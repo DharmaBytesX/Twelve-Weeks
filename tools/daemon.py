@@ -7180,6 +7180,8 @@ UDP_RATE_BPS = float(os.environ.get("T2R_UDP_BPS", str(6 * 1024 * 1024)))   # ..
 UDP_BURST_S = 1.5                                              # bucket depth in seconds of the rate
 RELAY_REBIND_S = 5.0                                           # a slot bound to another address this recently is not stolen by DATA
 RELAY_STRICT = os.environ.get("T2R_RELAY_STRICT", "0") == "1"  # 1 = relay only sids of matches the server formed
+UDP_RELAY_EXTERNAL = os.environ.get("T2R_UDP_RELAY", "") == "external"   # tools/relay-rs (t2r-relay) owns the UDP port: no udp_server thread here
+RELAY_SIDS_PATH = os.environ.get("T2R_RELAY_SIDS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "relay-sids.txt")
 
 
 class Bucket:
@@ -7407,6 +7409,23 @@ class UdpRelay:
 
 
 UDP = None
+
+def relay_sids_loop():
+    """T2R_UDP_RELAY=external + T2R_RELAY_STRICT=1: the external relay cannot ask MM which sids are live, so they go to RELAY_SIDS_PATH
+    (one hex sid per line, written atomically when the set changes, checked every second like the in-process relay's 2 s cache)."""
+    last = None
+    while True:
+        try:
+            sids = sorted({match_sid(pl) for _, pl, *_ in MM.snapshot()})
+            if sids != last:
+                tmp = RELAY_SIDS_PATH + ".tmp"
+                with open(tmp, "w") as f:
+                    f.write("".join("%08x\n" % x for x in sids))
+                os.replace(tmp, RELAY_SIDS_PATH)
+                last = sids
+        except Exception as e:
+            log("RELAY-SIDS", "write failed", repr(e))
+        time.sleep(1.0)
 
 def udp_server():
     global UDP
@@ -8622,7 +8641,12 @@ if __name__ == "__main__":
     log("DB check:", db_guard())
     live_load()
     log("daemon version", SERVER_VERSION or "dev (no version check)", "| require client version:", REQUIRE_VERSION)
-    threading.Thread(target=supervised(udp_server, "udp"), daemon=True).start()
+    if UDP_RELAY_EXTERNAL:
+        log("UDP relay external (T2R_UDP_RELAY=external): t2r-relay owns UDP %s:%d" % (HOST, PORT) + (", sids in %s" % RELAY_SIDS_PATH if RELAY_STRICT else ""))
+        if RELAY_STRICT:
+            threading.Thread(target=supervised(relay_sids_loop, "relay-sids"), daemon=True).start()
+    else:
+        threading.Thread(target=supervised(udp_server, "udp"), daemon=True).start()
     threading.Thread(target=supervised(status_loop, "status"), daemon=True).start()
     threading.Thread(target=supervised(matchmaker_loop, "matchmaker"), daemon=True).start()
     if DED.enabled:
