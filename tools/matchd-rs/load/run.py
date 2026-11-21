@@ -9,7 +9,7 @@ mpg, gens, secs = int(mpg), int(gens), float(secs)
 here = os.path.dirname(os.path.abspath(__file__))
 ctl, udp, secret = 7193, 7191, "loadtest"
 env = dict(os.environ, T2R_MATCHD_SECRET=secret, T2R_MATCHD_UDP=str(udp), T2R_MATCHD_CTL=str(ctl), T2R_MATCHD_BIND="127.0.0.1")
-BELOW = 0x00004000
+BELOW = 0x00004000 if os.name == "nt" else 0   # Linux: run under nice -n 19
 cmd = sys.argv[8:] or [sys.executable, "-m", "matchd.server"]
 srv = subprocess.Popen(cmd, cwd=tools, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=BELOW)
 try:
@@ -21,6 +21,9 @@ try:
 
 
     def cpu(pid):
+        if os.name != "nt":
+            f = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()
+            return (int(f[11]) + int(f[12])) / os.sysconf("SC_CLK_TCK")
         import ctypes
         from ctypes import wintypes
         h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)

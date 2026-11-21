@@ -9,7 +9,7 @@ prints one JSON line: server CPU (% of one core), packets in / out per second, d
 """
 import json, os, socket, struct, subprocess, sys, tempfile, time
 
-BELOW = 0x00004000
+BELOW = 0x00004000 if os.name == "nt" else 0   # Linux: run the whole test under nice -n 19 (children inherit it)
 
 
 def gen_main(port, sid0, mpg, players, host_hz, client_hz, secs, payload):
@@ -84,6 +84,10 @@ def gen_main(port, sid0, mpg, players, host_hz, client_hz, secs, payload):
 
 
 def cpu(pid):
+    if os.name != "nt":                 # Linux: /proc/<pid>/stat utime (14) + stime (15) in clock ticks
+        f = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()
+        tck = os.sysconf("SC_CLK_TCK")
+        return int(f[12]) / tck, int(f[11]) / tck
     import ctypes
     from ctypes import wintypes
     h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)

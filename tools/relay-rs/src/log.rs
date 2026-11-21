@@ -3,7 +3,7 @@
 //! in one LOG-SUPPRESSED line per category and 5 s. STATUS-like categories are never limited.
 //!
 //! Sinks: stdout, a file with size rotation (relay.log -> relay.log.1 ... .keep), or captured lines (tests).
-//! Times are UTC (the region boxes and fra1 run UTC; the daemon writes local time).
+//! Times are local, as the daemon's.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -33,9 +33,59 @@ pub struct Log {
 
 const UNLIMITED: [&str; 5] = ["STATUS", "LOG-SUPPRESSED", "relay", "RELAY-STATUS", "UDP-HEALTH"];
 
+/// Local wall-clock HH:MM:SS, the daemon's time.strftime('%H:%M:%S') (fra1 runs CET, the daemon log uses local time).
 pub fn clock_hms() -> String {
-    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    format!("{:02}:{:02}:{:02}", (t / 3600) % 24, (t / 60) % 60, t % 60)
+    let (h, m, s) = local_hms();
+    format!("{:02}:{:02}:{:02}", h, m, s)
+}
+
+#[cfg(windows)]
+fn local_hms() -> (u16, u16, u16) {
+    #[repr(C)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        dow: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        ms: u16,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetLocalTime(st: *mut SystemTime);
+    }
+    let mut st = SystemTime { year: 0, month: 0, dow: 0, day: 0, hour: 0, minute: 0, second: 0, ms: 0 };
+    unsafe { GetLocalTime(&mut st) };
+    (st.hour, st.minute, st.second)
+}
+
+#[cfg(unix)]
+fn local_hms() -> (u16, u16, u16) {
+    #[repr(C)]
+    struct Tm {
+        sec: i32,
+        min: i32,
+        hour: i32,
+        mday: i32,
+        mon: i32,
+        year: i32,
+        wday: i32,
+        yday: i32,
+        isdst: i32,
+        gmtoff: i64,
+        zone: *const u8,
+    }
+    extern "C" {
+        fn localtime_r(t: *const i64, out: *mut Tm) -> *mut Tm;
+    }
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let mut tm = Tm { sec: 0, min: 0, hour: 0, mday: 0, mon: 0, year: 0, wday: 0, yday: 0, isdst: 0, gmtoff: 0, zone: std::ptr::null() };
+    if unsafe { localtime_r(&t, &mut tm) }.is_null() {
+        return (((t / 3600) % 24) as u16, ((t / 60) % 60) as u16, (t % 60) as u16);
+    }
+    (tm.hour as u16, tm.min as u16, tm.sec as u16)
 }
 
 impl Log {
