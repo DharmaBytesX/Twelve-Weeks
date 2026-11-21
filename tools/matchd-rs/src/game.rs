@@ -259,7 +259,7 @@ impl Match {
             self.send(slot, pkt);
             return;
         }
-        let mut rej = |this: &mut Match, why: u8| {
+        let rej = |this: &mut Match, why: u8| {
             let mut b = vec![why];
             b.extend_from_slice(&W::PROTO_VERSION.to_le_bytes());
             let pkt = W::packet(W::REJECT, W::SERVER_SLOT, 0, &b);
@@ -333,8 +333,8 @@ impl Match {
         p.pos = Some(pos);
         p.hp = hp;
         let due = !cap || now - p.fwd_at >= 1.0 / self.state_hz - CAP_SLACK_S || p.fwd_actions[..] != fixed[W::ACTION_BYTES];
-        if !due && p.fwd_pending {
-            self.stats.state_dropped += 1; // the held State is replaced by this newer one
+        if p.fwd_pending {
+            self.stats.state_dropped += 1; // the held State is replaced by this newer one (sent now or held in its place)
         }
         if !due {
             p.fwd_pending = true;

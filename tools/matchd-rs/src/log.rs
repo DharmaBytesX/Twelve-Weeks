@@ -1,12 +1,11 @@
 //! Log handle shared by the server, its matches, pickers and loot: stdout with a time stamp, or captured lines (tests).
 
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 #[derive(Clone)]
 pub enum Log {
     Stdout,
-    Capture(Rc<RefCell<Vec<String>>>),
+    Capture(Arc<Mutex<Vec<String>>>),
     Null,
 }
 
@@ -19,7 +18,7 @@ impl Log {
                 let _ = writeln!(o, "{} {}", clock_hms(), s);
                 let _ = o.flush();
             }
-            Log::Capture(v) => v.borrow_mut().push(s.to_string()),
+            Log::Capture(v) => v.lock().unwrap().push(s.to_string()),
             Log::Null => {}
         }
     }

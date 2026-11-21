@@ -10,10 +10,9 @@ use matchd::loot::{self, MSG_CLOOT, MSG_ISPOT, MSG_MEDKIT};
 use matchd::rng::Rng;
 use matchd::server::Server;
 use matchd::wire as W;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 fn state_body(pos: [f32; 3], hp: f32, events: &[u8]) -> Vec<u8> {
     let mut f = vec![0u8; W::STATE_FIXED];
@@ -152,12 +151,12 @@ struct World {
     srv: Server,
     sid: u32,
     c: BTreeMap<u8, Client>,
-    log: Rc<RefCell<Vec<String>>>,
+    log: Arc<Mutex<Vec<String>>>,
 }
 
 impl World {
     fn new(n: u8, mode: &str, lives: i64, duration: f64, spawns: i64, seed: u64, state_hz: f64) -> World {
-        let log = Rc::new(RefCell::new(Vec::new()));
+        let log = Arc::new(Mutex::new(Vec::new()));
         let mut srv = Server::new("s3cret", BTreeMap::new(), Rng::new(seed), Log::Capture(log.clone()), state_hz);
         srv.itemspots = loot_table();
         let sid = 0x1234ABCD;
@@ -240,7 +239,7 @@ impl World {
         self.srv.outbox.iter().map(|l| json::parse(l).unwrap()).collect()
     }
     fn logged(&self, pat: &str) -> bool {
-        self.log.borrow().iter().any(|l| l.contains(pat))
+        self.log.lock().unwrap().iter().any(|l| l.contains(pat))
     }
 }
 
