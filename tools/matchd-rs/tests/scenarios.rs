@@ -1,0 +1,709 @@
+//! Port of tools/tests/test_matchd.py: fake winmm clients speak the client side of the session protocol (Hello / Welcome /
+//! State with the reliable event block / AnimCmd) through the relay framing; a fake clock drives everything.
+//! Plus the State rate cap checks (new in the Rust server).
+
+use matchd::channel::{Event, EventChannel};
+use matchd::game::MSG_SRVSPN;
+use matchd::json::{self, Json};
+use matchd::log::Log;
+use matchd::loot::{self, MSG_CLOOT, MSG_ISPOT, MSG_MEDKIT};
+use matchd::rng::Rng;
+use matchd::server::Server;
+use matchd::wire as W;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::net::SocketAddr;
+use std::rc::Rc;
+
+fn state_body(pos: [f32; 3], hp: f32, events: &[u8]) -> Vec<u8> {
+    let mut f = vec![0u8; W::STATE_FIXED];
+    for i in 0..3 {
+        f[4 * i..4 * i + 4].copy_from_slice(&pos[i].to_le_bytes());
+    }
+    f[61..65].copy_from_slice(&hp.to_le_bytes());
+    f[W::STATE_EVBYTES_OFF..W::STATE_EVBYTES_OFF + 2].copy_from_slice(&(events.len() as u16).to_le_bytes());
+    f.extend_from_slice(events);
+    f
+}
+
+fn death(victim: u8, killer: u8) -> Vec<u8> {
+    let mut v = vec![0u8; 9];
+    v.push(victim);
+    v.push(killer);
+    v
+}
+
+struct Client {
+    sid: u32,
+    slot: u8,
+    name: String,
+    addr: SocketAddr,
+    chan: EventChannel,
+    welcomed: bool,
+    your: u8,
+    roster: BTreeMap<u8, (u8, u8, String)>, // slot -> (active, team, name)
+    events: Vec<Event>,
+    states: BTreeMap<u8, ([f64; 3], f64, usize)>,
+    state_count: BTreeMap<u8, usize>,
+    anims: Vec<(u8, Vec<u8>)>,
+    rejects: Vec<u8>,
+    seq: u32,
+    pos: [f32; 3],
+    hp: f32,
+    flag: u8, // an action byte (fixed[28]) to test the cap's flag bypass
+}
+
+impl Client {
+    fn new(sid: u32, slot: u8, name: &str) -> Client {
+        Client {
+            sid,
+            slot,
+            name: name.into(),
+            addr: format!("10.0.0.{}:{}", slot, 40000 + slot as u16).parse().unwrap(),
+            chan: EventChannel::new(),
+            welcomed: false,
+            your: 0,
+            roster: BTreeMap::new(),
+            events: vec![],
+            states: BTreeMap::new(),
+            state_count: BTreeMap::new(),
+            anims: vec![],
+            rejects: vec![],
+            seq: 0,
+            pos: [0.0; 3],
+            hp: 100.0,
+            flag: 0,
+        }
+    }
+    fn frame(&self, body: &[u8]) -> Vec<u8> {
+        let mut d = vec![0x02];
+        d.extend_from_slice(&self.sid.to_le_bytes());
+        d.push(self.slot);
+        d.push(0);
+        d.extend_from_slice(body);
+        d
+    }
+    fn raw(&mut self, srv: &mut Server, now: f64, ptype: u8, body: &[u8]) {
+        self.seq += 1;
+        let pkt = W::packet(ptype, self.slot, self.seq, body);
+        let d = self.frame(&pkt);
+        srv.datagram(&d, self.addr, now);
+    }
+    fn join(&mut self, srv: &mut Server, now: f64) {
+        let mut h = vec![0x00];
+        h.extend_from_slice(&self.sid.to_le_bytes());
+        h.push(self.slot);
+        srv.datagram(&h, self.addr, now);
+        let mut body = self.name.as_bytes().to_vec();
+        body.resize(24, 0);
+        let mut look = b"abby-look".to_vec();
+        look.resize(40, 0);
+        body.extend_from_slice(&look);
+        self.raw(srv, now, W::HELLO, &body);
+    }
+    fn event(&mut self, now: f64, etype: u8, data: &[u8], target: u8) {
+        self.chan.queue(etype, self.slot, target, data, now);
+    }
+    fn send_state(&mut self, srv: &mut Server, now: f64) {
+        let blk = self.chan.write_block(now);
+        let mut b = state_body(self.pos, self.hp, &blk);
+        b[28] = self.flag;
+        self.raw(srv, now, W::STATE, &b);
+    }
+    fn recv(&mut self, d: &[u8]) {
+        if d[0] == 0x01 {
+            return;
+        }
+        assert!(d[0] == 2 && d[5] == 0 && d[6] == self.slot, "bad frame {:?}", &d[..7]);
+        let pkt = &d[7..];
+        let (_v, ptype, sender, _seq) = W::parse_header(pkt).unwrap();
+        let body = &pkt[W::HDR_LEN..];
+        match ptype {
+            W::WELCOME | W::ROSTER => {
+                let (your, ro) = W::parse_roster(body);
+                self.roster = ro.into_iter().map(|(s, a, t, n, _)| (s, (a, t, n))).collect();
+                if ptype == W::WELCOME {
+                    self.welcomed = true;
+                    self.your = your;
+                }
+            }
+            W::REJECT => self.rejects.push(body[0]),
+            W::STATE => {
+                let (p, hp) = W::state_info(body).unwrap();
+                let ev = W::state_events(body).to_vec();
+                self.states.insert(sender, (p, hp, ev.len()));
+                *self.state_count.entry(sender).or_insert(0) += 1;
+                if sender == 0 && !ev.is_empty() {
+                    let e = self.chan.read_block(&ev);
+                    self.events.extend(e);
+                }
+            }
+            W::ANIMCMD => self.anims.push((sender, body.to_vec())),
+            _ => {}
+        }
+    }
+    fn got(&self, etype: u8) -> Vec<&Event> {
+        self.events.iter().filter(|e| e.0 == etype).collect()
+    }
+}
+
+struct World {
+    t: f64,
+    srv: Server,
+    sid: u32,
+    c: BTreeMap<u8, Client>,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl World {
+    fn new(n: u8, mode: &str, lives: i64, duration: f64, spawns: i64, seed: u64, state_hz: f64) -> World {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let mut srv = Server::new("s3cret", BTreeMap::new(), Rng::new(seed), Log::Capture(log.clone()), state_hz);
+        srv.itemspots = loot_table();
+        let sid = 0x1234ABCD;
+        let roster: Vec<String> = (1..=n).map(|s| format!("\"{}\": {{\"name\": \"P{}\", \"team\": {}}}", s, s, s % 2)).collect();
+        let req = json::parse(&format!(
+            "{{\"op\": \"create\", \"sid\": {}, \"roster\": {{{}}}, \"map\": 19, \"spawns\": {}, \"mode\": \"{}\", \"lives\": {}, \"duration\": {}}}",
+            sid,
+            roster.join(", "),
+            spawns,
+            mode,
+            lives,
+            duration
+        ))
+        .unwrap();
+        let rep = srv.control(&req, 1000.0).unwrap();
+        assert_eq!(rep.get("ev"), Some(&Json::str("created")));
+        let c = (1..=n).map(|s| (s, Client::new(sid, s, &format!("P{}", s)))).collect();
+        World { t: 1000.0, srv, sid, c, log }
+    }
+    fn std(n: u8) -> World {
+        World::new(n, "", 20, 900.0, 8, 1, 0.0)
+    }
+    fn m(&self) -> &matchd::game::Match {
+        &self.srv.matches[&self.sid]
+    }
+    fn mm(&mut self) -> &mut matchd::game::Match {
+        self.srv.matches.get_mut(&self.sid).unwrap()
+    }
+    fn pump(&mut self) {
+        let out: Vec<_> = self.srv.udp_out.drain(..).collect();
+        for (addr, d) in out {
+            for c in self.c.values_mut() {
+                if c.addr == addr {
+                    c.recv(&d);
+                }
+            }
+        }
+    }
+    fn join(&mut self, s: u8) {
+        let t = self.t;
+        let mut c = self.c.remove(&s).unwrap();
+        c.join(&mut self.srv, t);
+        self.c.insert(s, c);
+    }
+    fn join_all(&mut self) {
+        let k: Vec<u8> = self.c.keys().copied().collect();
+        for s in k {
+            self.join(s);
+        }
+        self.pump();
+    }
+    fn ev(&mut self, s: u8, etype: u8, data: &[u8], target: u8) {
+        let t = self.t;
+        self.c.get_mut(&s).unwrap().event(t, etype, data, target);
+    }
+    fn run(&mut self, secs: f64) {
+        self.run_step(secs, 1.0 / 60.0, true);
+    }
+    fn run_step(&mut self, secs: f64, step: f64, states: bool) {
+        let end = self.t + secs;
+        while self.t < end {
+            self.t += step;
+            if states {
+                let k: Vec<u8> = self.c.keys().copied().collect();
+                for s in k {
+                    let t = self.t;
+                    let mut c = self.c.remove(&s).unwrap();
+                    if c.welcomed {
+                        c.send_state(&mut self.srv, t);
+                    }
+                    self.c.insert(s, c);
+                }
+            }
+            let t = self.t;
+            self.srv.tick(t);
+            self.pump();
+        }
+    }
+    fn results(&self) -> Vec<Json> {
+        self.srv.outbox.iter().map(|l| json::parse(l).unwrap()).collect()
+    }
+    fn logged(&self, pat: &str) -> bool {
+        self.log.borrow().iter().any(|l| l.contains(pat))
+    }
+}
+
+fn loot_table() -> BTreeMap<i64, Vec<[f64; 3]>> {
+    BTreeMap::new()
+}
+
+fn grant_of(e: &Event) -> (u64, u8, u8) {
+    (W::rd_u64(&e.3, 0), e.3[8], e.3[9])
+}
+
+// ---------------------------------------------------------------- units
+#[test]
+fn units() {
+    assert_eq!(W::ROSTER_LEN, 538);
+    assert_eq!(W::server_state(&[]).len(), 175);
+    let mut r: u64 = 0xCBF29CE484222325;
+    for &c in b"player" {
+        r = (r ^ c as u64).wrapping_mul(0x100000001B3);
+    }
+    assert_eq!(W::fnv64("player"), r);
+    let mut ch = EventChannel::new();
+    ch.queue(7, 1, 0xFF, b"abc", 1.0);
+    let b1 = ch.write_block(1.0);
+    let mut want = vec![0u8, 1];
+    want.extend_from_slice(&1u32.to_le_bytes());
+    want.extend_from_slice(&[7, 1, 0xFF, 3]);
+    want.extend_from_slice(b"abc");
+    assert_eq!(b1, want, "event block layout");
+    assert_eq!(ch.write_block(1.05), vec![0, 0], "no resend inside 0.1 s");
+    assert_eq!(ch.write_block(1.11)[1], 1, "resend after 0.1 s");
+    let b = ch.write_block(6.2);
+    assert!(b[1] == 0 && ch.expired == 1, "expired after 5 s");
+    let mut rx = EventChannel::new();
+    assert_eq!(rx.read_block(&b1), vec![(7, 1, 0xFF, b"abc".to_vec())]);
+    assert_eq!(rx.acks, vec![1]);
+    assert!(rx.read_block(&b1).is_empty() && rx.acks == vec![1, 1], "duplicate acked again, not delivered");
+    let mut tx2 = EventChannel::new();
+    tx2.queue(1, 0, 0xFF, b"", 1.0);
+    tx2.write_block(1.0);
+    let mut ack = vec![1u8];
+    ack.extend_from_slice(&1u32.to_le_bytes());
+    ack.push(0);
+    tx2.read_block(&ack);
+    assert!(tx2.pending.is_empty(), "ack removes the pending event");
+    assert_eq!(loot::mix(0), 0xE220A8397B1DCDAF, "splitmix64 finaliser");
+    for k in 0..8u8 {
+        for n in -1..5i64 {
+            let d = loot::mk_delay_s(k, n);
+            assert!((loot::MK_MIN_S..loot::MK_MIN_S + loot::MK_SPAN_S).contains(&d));
+        }
+    }
+    let fills = (0..10).flat_map(|si| (0..100).map(move |n| (si, n))).filter(|&(si, n)| loot::isp_filled(0xDEADBEEF, si, n)).count();
+    assert!((600..=800).contains(&fills), "item spot fill rate ~70 % ({})", fills);
+    // itemspots.h parse (the real header when the checkout has it)
+    let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ext/itemspots.h");
+    if let Ok(src) = std::fs::read_to_string(&here) {
+        let tab = loot::load_itemspots(&src);
+        let key = "map 19 (capitol-shops): ";
+        let want: usize = src.split(key).nth(1).and_then(|r| r.split(' ').next()).and_then(|n| n.parse().ok()).unwrap();
+        assert_eq!(tab.get(&19).map(|v| v.len()), Some(want), "capitol-shops spot count");
+        assert!((tab[&19][0][0] + 67.562).abs() < 1e-3);
+        // every map the header lists is parsed with its own count
+        for part in src.split("static const isp_spot_t ").skip(1) {
+            let hdr = part.lines().next().unwrap();
+            if let (Some(m), Some(c)) = (hdr.split("// map ").nth(1), hdr.split("): ").nth(1)) {
+                let mi: i64 = m.split(' ').next().unwrap().parse().unwrap();
+                let cnt: usize = c.split(' ').next().unwrap().parse().unwrap();
+                if tab.contains_key(&mi) {
+                    assert_eq!(tab[&mi].len(), cnt, "map {} spot count", mi);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn json_roundtrip() {
+    let v = json::parse(r#"{"op": "create", "sid": 77, "t": 5.5, "roster": {"1": {"name": "Aé\"", "team": 1}}, "x": [1, -2, null, true]}"#).unwrap();
+    assert_eq!(v.get("sid").unwrap().as_i64(), Some(77));
+    assert_eq!(v.get("roster").unwrap().get("1").unwrap().get("name").unwrap().as_string(), "A\u{e9}\"");
+    let back = json::parse(&v.dump()).unwrap();
+    assert_eq!(back, v);
+    assert!(json::parse("{\"a\": }").is_err());
+    assert!(json::parse(&"[".repeat(200)).is_err(), "deep nesting refused");
+}
+
+// ---------------------------------------------------------------- session
+#[test]
+fn join_and_relay() {
+    let mut w = World::std(3);
+    w.join(1);
+    w.join(2);
+    w.pump();
+    assert!(w.c[&1].welcomed && w.c[&1].your == 1 && w.c[&2].welcomed && w.c[&2].your == 2, "Welcome carries the relay slot");
+    let a = &w.c[&1];
+    assert_eq!(a.roster[&0].0, 0, "roster: slot 0 inactive");
+    assert!(a.roster[&1].0 == 1 && a.roster[&2].0 == 1 && a.roster[&2].1 == 0, "both active, team from the daemon");
+    assert_eq!(a.roster[&1].2, "P1", "roster name from the daemon");
+    w.c.get_mut(&1).unwrap().pos = [5.0, 1.0, -3.0];
+    w.run(0.2);
+    let st = w.c[&2].states.get(&1).copied().unwrap();
+    assert!((st.0[0] - 5.0).abs() < 1e-6 && st.2 == 0, "A's State relayed to B (no event bytes)");
+    assert!(w.c[&2].states[&0].0[1] < -1000.0, "slot 0's State reaches clients");
+    w.ev(1, 0x50, b"hello", 0xFF);
+    w.run(0.2);
+    assert!(w.c[&2].events.iter().any(|e| e.0 == 0x50 && e.1 == 1 && e.3 == b"hello"), "broadcast event delivered (sender kept)");
+    assert_eq!(w.c[&2].got(0x50).len(), 1, "delivered once despite resends");
+    assert!(w.m().peers.values().all(|q| q.chan.pending.is_empty()), "acks drain the server's pending events");
+    w.ev(1, 0x51, b"x", 2);
+    w.run(0.2);
+    assert!(!w.c[&2].got(0x51).is_empty() && w.c[&1].got(0x51).is_empty(), "targeted event to slot 2 only");
+    {
+        let t = w.t;
+        let mut a = w.c.remove(&1).unwrap();
+        a.raw(&mut w.srv, t, W::ANIMCMD, &[1u8; 30]);
+        w.c.insert(1, a);
+    }
+    w.pump();
+    assert_eq!(w.c[&2].anims.last().map(|x| x.0), Some(1), "AnimCmd forwarded with sender slot");
+    w.join(3);
+    w.pump();
+    assert!(w.c[&3].welcomed && w.c[&1].roster[&3].0 == 1, "late joiner welcomed, roster broadcast");
+    // reject paths
+    let mut x = Client::new(w.sid, 5, "X");
+    x.join(&mut w.srv, w.t);
+    w.c.insert(5, x);
+    w.pump();
+    assert!(!w.c[&5].welcomed, "slot outside the roster gets no welcome");
+    w.c.remove(&5);
+    let v = Client::new(w.sid, 4, "V");
+    w.mm().roster.insert(4, matchd::game::RosterEntry { name: Some("V".into()), team: Some(0) });
+    let mut h = vec![0x00];
+    h.extend_from_slice(&w.sid.to_le_bytes());
+    h.push(4);
+    let t = w.t;
+    w.srv.datagram(&h, v.addr, t);
+    let mut pkt = W::header_v(W::HELLO, 4, 1, 41);
+    let mut nm = b"V".to_vec();
+    nm.resize(64, 0);
+    pkt.extend_from_slice(&nm);
+    let d = v.frame(&pkt);
+    w.srv.datagram(&d, v.addr, t);
+    w.c.insert(4, v);
+    w.pump();
+    assert_eq!(w.c[&4].rejects, vec![W::REJECT_VERSION], "protocol 41 rejected");
+    // hijack
+    let before = w.srv.counters.refused;
+    let mut d = vec![0x02];
+    d.extend_from_slice(&w.sid.to_le_bytes());
+    d.extend_from_slice(&[1, 0]);
+    d.extend_from_slice(&W::packet(W::STATE, 1, 9, &state_body([0.0; 3], 100.0, &[])));
+    w.srv.datagram(&d, "6.6.6.6:1".parse().unwrap(), t);
+    assert_eq!(w.srv.counters.refused, before + 1, "DATA for a live slot from another address refused");
+    d[6] = 2;
+    let aaddr = w.c[&1].addr;
+    w.srv.datagram(&d, aaddr, t);
+    assert_eq!(w.srv.counters.refused, before + 2, "DATA to a slot other than 0 refused");
+    w.srv.datagram(b"\x03abcd", "1.2.3.4:5".parse().unwrap(), t);
+    assert_eq!(w.srv.udp_out.last().unwrap(), &("1.2.3.4:5".parse().unwrap(), b"\x04abcd".to_vec()), "region ping echoed");
+    w.srv.udp_out.clear();
+    // timeout
+    w.c.remove(&4);
+    w.c.get_mut(&3).unwrap().welcomed = false;
+    w.run(5.5);
+    assert!(!w.m().peers.contains_key(&3) && w.c[&1].roster[&3].0 == 0, "silent peer dropped after 5 s");
+}
+
+#[test]
+fn timer_and_respawn() {
+    let mut w = World::std(2);
+    w.join_all();
+    w.run(2.05);
+    let syncs = w.c[&1].got(W::EV_TIMER_SYNC);
+    assert!(syncs.len() >= 2, "timer sync about every second ({})", syncs.len());
+    let d = &syncs.last().unwrap().3;
+    let (run, rem, dur) = (d[0], W::rd_f32(d, 1), W::rd_f32(d, 5));
+    assert!(run == 1 && dur == 900.0 && 896.0 < rem && rem < 899.5 && d[9] == 20 && d[10] == 20, "sync: running, 900 s, 20/20 ({})", rem);
+    w.c.get_mut(&2).unwrap().hp = 0.0;
+    w.ev(2, W::EV_DEATH, &death(2, 1), 0xFF);
+    w.run(0.3);
+    assert!(w.m().ss[2].dead, "victim's own death marks the slot dead");
+    w.ev(2, W::EV_RESPAWN_REQ, &[], 0xFF);
+    w.run(0.3);
+    let g = w.c[&1].got(W::EV_RESPAWN_GRANT);
+    assert!(g.len() == 1 && (grant_of(g[0]).1, grant_of(g[0]).2) == (2, 0), "grant broadcast: slot 2, team byte 0");
+    let names: Vec<u64> = (1..=8).map(|i| W::fnv64(&format!("to1-spawn-point-{}", i))).collect();
+    assert!(names.contains(&grant_of(g[0]).0), "grant names to1-spawn-point-1..8");
+    assert_eq!(w.m().lives, [19, 20], "life charged to team 0");
+    w.c.get_mut(&2).unwrap().hp = 100.0;
+    w.ev(2, W::EV_RESPAWN_REQ, &[], 0xFF);
+    w.run(0.3);
+    assert_eq!(w.c[&1].got(W::EV_RESPAWN_GRANT).len(), 1, "second request inside the cooldown ignored");
+    w.run(2.5);
+    w.ev(2, W::EV_RESPAWN_REQ, &[], 0xFF);
+    w.run(0.3);
+    assert!(w.c[&1].got(W::EV_RESPAWN_GRANT).len() == 2 && w.m().lives == [19, 20], "grant without a recorded death: no charge");
+    w.ev(1, W::EV_PING, &W::ping(1234, 0xFFFF, 0), 0xFF);
+    w.run(0.2);
+    let pr: Vec<_> = w.c[&1].got(W::EV_PING).into_iter().filter(|e| e.3[6] == 1).collect();
+    assert!(!pr.is_empty() && W::rd_u32(&pr[0].3, 0) == 1234, "ping answered by slot 0");
+}
+
+#[test]
+fn elimination() {
+    let mut w = World::new(2, "", 1, 900.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    w.c.get_mut(&2).unwrap().hp = 0.0;
+    w.ev(2, W::EV_DEATH, &death(2, 1), 0xFF);
+    w.run(0.3);
+    w.ev(2, W::EV_RESPAWN_REQ, &[], 0xFF);
+    w.run(0.3);
+    assert_eq!(w.m().lives, [0, 1], "last life of team 0 spent");
+    w.run(0.2);
+    assert!(w.m().over.is_none(), "team 0 player alive again (grace): no elimination");
+    w.run(3.0);
+    w.ev(2, W::EV_DEATH, &death(2, 1), 0xFF);
+    w.run(0.3);
+    w.ev(2, W::EV_RESPAWN_REQ, &[], 0xFF);
+    w.run(0.2);
+    assert_eq!(w.c[&1].got(W::EV_RESPAWN_GRANT).len(), 1, "no lives: respawn denied");
+    w.run(1.0);
+    let over = w.c[&1].got(W::EV_MATCH_OVER);
+    assert!(w.m().over == Some(1) && !over.is_empty() && over[0].3[0] as i8 == 1, "team 0 eliminated -> team 1 wins");
+    let r = w.results();
+    assert!(r.last().unwrap().get("ev") == Some(&Json::str("result")) && r.last().unwrap().get("winner") == Some(&Json::Int(1)), "result queued");
+    w.run(21.0);
+    assert!(!w.srv.matches.contains_key(&w.sid) && w.results().last().unwrap().get("ev") == Some(&Json::str("closed")), "closed 20 s after the end");
+}
+
+#[test]
+fn time_up() {
+    let mut w = World::new(2, "", 20, 3.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(1.0);
+    w.c.get_mut(&1).unwrap().hp = 0.0;
+    w.ev(1, W::EV_DEATH, &death(1, 2), 0xFF);
+    w.run(2.5);
+    assert_eq!(w.m().over, Some(0), "time up, lives equal: team with fewer dead wins");
+    let mut w2 = World::new(2, "", 20, 2.0, 8, 1, 0.0);
+    w2.join_all();
+    w2.run(2.5);
+    assert_eq!(w2.m().over, Some(2), "time up, all equal -> draw");
+}
+
+fn spn_table(n: u8, first: u8, rows: &[[f32; 5]], map: u8) -> Vec<u8> {
+    let mut b = vec![1u8, map, n, first, rows.len() as u8];
+    for r in rows {
+        for v in r {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    b
+}
+
+#[test]
+fn spawn_picker() {
+    let mut w = World::std(4);
+    w.join_all();
+    let rows: Vec<[f32; 5]> = [0.0, 40.0, 80.0, 120.0].iter().map(|&x| [x, 0.0, 0.0, 0.0, 1.0]).collect();
+    w.ev(1, MSG_SRVSPN, &spn_table(4, 1, &rows, 19), 0);
+    w.c.get_mut(&1).unwrap().pos = [0.0, 0.0, 0.0];
+    w.c.get_mut(&3).unwrap().pos = [5.0, 0.0, 0.0];
+    w.c.get_mut(&2).unwrap().pos = [60.0, 0.0, 0.0];
+    w.c.get_mut(&4).unwrap().pos = [65.0, 0.0, 0.0];
+    w.run(0.5);
+    assert_eq!(w.m().picker.n, 4, "spawner table taken");
+    for s in [1u8, 3] {
+        w.ev(s, MSG_SRVSPN, &[2, 4, 0, 1 << 3, 0, 0, 0], 0);
+    }
+    w.run(0.3);
+    w.c.get_mut(&2).unwrap().hp = 0.0;
+    w.ev(2, W::EV_DEATH, &death(2, 1), 0xFF);
+    w.run(0.3);
+    w.ev(2, W::EV_RESPAWN_REQ, &[], 0xFF);
+    w.run(1.5);
+    let g = w.c[&1].got(W::EV_RESPAWN_GRANT);
+    let pick = g.last().and_then(|e| (1..=4).find(|i| W::fnv64(&format!("to1-spawn-point-{}", i)) == grant_of(e).0));
+    assert_eq!(pick, Some(3), "pick: far from the enemies and not the spawner they see");
+    assert!(w.logged("spawn pick: slot 2"), "pick logged");
+}
+
+#[test]
+fn spawn_picker_many() {
+    let mut w = World::std(2);
+    w.join_all();
+    let n = 55u8;
+    let rows: Vec<[f32; 5]> = (0..n).map(|i| [i as f32 * 3.0, 0.0, 0.0, 0.0, 1.0]).collect();
+    let mut first = 1usize;
+    while first <= n as usize {
+        let k = 9.min(n as usize - first + 1);
+        w.ev(1, MSG_SRVSPN, &spn_table(n, first as u8, &rows[first - 1..first - 1 + k], 12), 0);
+        first += 9;
+    }
+    w.run(0.5);
+    assert_eq!(w.m().picker.n, 55, "55-spawner table from 7 chunks");
+    let nb = (n as usize + 7) / 8;
+    let mut rep = vec![2u8, n, 1];
+    let mut seen = vec![0u8; nb];
+    seen[39 / 8] |= 1 << (39 % 8);
+    rep.extend_from_slice(&seen);
+    rep.extend(std::iter::repeat(0).take(3 * nb));
+    w.ev(1, MSG_SRVSPN, &rep, 0);
+    w.run(0.3);
+    let t1 = w.m().team_of(1) as usize;
+    assert!(w.m().picker.seen_until[t1][40] > 0.0 && w.m().picker.seen_until[t1][39] == 0.0, "bit 39 = spawner 40");
+}
+
+#[test]
+fn loot_flow() {
+    let mut w = World::new(3, "", 20, 900.0, 8, 7, 0.0);
+    w.mm().loot.set_spots(vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]]);
+    w.join(1);
+    w.join(2);
+    w.pump();
+    w.run(0.5);
+    let seed = w.m().loot.isp_seed;
+    let seeds: Vec<_> = w.c[&1].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 1).collect();
+    let cl: Vec<_> = w.c[&1].got(MSG_CLOOT).into_iter().filter(|e| e.3[0] == 1).collect();
+    assert!(!seeds.is_empty() && !cl.is_empty() && W::rd_u32(&seeds[0].3, 1) == seed, "seeds from slot 0");
+    w.run(10.0);
+    {
+        let m = w.mm();
+        m.loot.isp[0].rolls = 1;
+        m.loot.isp[0].held = true;
+    }
+    w.ev(1, MSG_ISPOT, &[2, 0, 0], 0xFF);
+    w.run(0.2);
+    w.c.get_mut(&2).unwrap().pos = [2.0, 0.0, 0.0];
+    w.run(0.1);
+    w.ev(2, MSG_ISPOT, &[2, 0, 0], 0xFF);
+    w.run(1.2);
+    let grants: Vec<Vec<u8>> = w.c[&2].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 3).map(|e| e.3.clone()).collect();
+    assert!(!grants.is_empty() && grants.iter().all(|g| g == &vec![3, 0, 0, 1]), "first claimer (slot 1) wins");
+    assert!(grants.len() >= 3, "grant sent 3 times + again for the late claim");
+    w.c.get_mut(&1).unwrap().pos = [500.0, 0.0, 0.0];
+    w.run(0.1);
+    w.ev(1, MSG_ISPOT, &[2, 1, 0], 0xFF);
+    w.run(0.5);
+    assert!(!w.c[&2].got(MSG_ISPOT).iter().any(|e| e.3[..2] == [3, 1]), "claim from far away dropped");
+    w.ev(2, MSG_MEDKIT, &[2, 1, 0xFF], 0xFF);
+    w.run(0.3);
+    w.join(3);
+    w.pump();
+    w.run(4.0);
+    let t_isp: Vec<Vec<u8>> = w.c[&3].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 4).map(|e| e.3.clone()).collect();
+    let t_mk: Vec<Vec<u8>> = w.c[&3].got(MSG_MEDKIT).into_iter().filter(|e| e.3[0] == 4).map(|e| e.3.clone()).collect();
+    assert!(!t_isp.is_empty() && t_isp[0][1] == 2 && t_isp[0][2..5] == [1, 0, 2] && (50..=60).contains(&t_isp[0][5]), "item spot table {:?}", t_isp.first());
+    assert!(!t_mk.is_empty() && t_mk[0][1] == 2 && t_mk[0][2..5] == [0, 0xFF, 3] && t_mk[0][6..9] == [0, 0xFF, 2], "medkit table {:?}", t_mk.first());
+}
+
+#[test]
+fn same_sid_new_match() {
+    let mut w = World::std(2);
+    w.join_all();
+    w.run(1.0);
+    assert!(w.m().running, "first match live");
+    let t = w.t;
+    let rep = w.srv.control(&json::parse(&format!(r#"{{"op": "create", "sid": {}, "gen": 0, "roster": {{"1": {{"name": "P1", "team": 1}}, "2": {{"name": "P2", "team": 0}}}}, "map": 19}}"#, w.sid)).unwrap(), t);
+    assert_eq!(rep.unwrap().get("again"), Some(&Json::Bool(true)), "same gen: update in place");
+    assert!(w.m().running);
+    w.srv.outbox.clear();
+    w.srv.control(&json::parse(&format!(r#"{{"op": "create", "sid": {}, "gen": 7, "roster": {{"1": {{"name": "P1", "team": 1}}, "2": {{"name": "P2", "team": 0}}}}, "map": 6}}"#, w.sid)).unwrap(), t);
+    assert!(!w.m().running && w.m().map_idx == 6, "new gen: a new match");
+    assert!(w.results().iter().any(|e| e.get("ev") == Some(&Json::str("closed")) && e.get("gen") == Some(&Json::Int(0))), "old close carries its own gen");
+    assert!(!w.srv.addr.keys().any(|k| k.0 == w.sid), "old relay addresses dropped");
+}
+
+#[test]
+fn control_requests() {
+    let mut srv = Server::new("k", BTreeMap::new(), Rng::new(1), Log::Null, 30.0);
+    let p = srv.control(&json::parse(r#"{"op": "ping", "t": 5}"#).unwrap(), 1.0).unwrap();
+    assert_eq!(p, json::parse(r#"{"ev": "pong", "t": 5, "matches": 0}"#).unwrap());
+    let c = srv.control(&json::parse(r#"{"op": "create", "sid": 77, "roster": {"1": {"name": "A", "team": 1}}}"#).unwrap(), 1.0).unwrap();
+    assert_eq!(c.get("ev"), Some(&Json::str("created")));
+    assert!(srv.matches.contains_key(&77));
+    srv.control(&json::parse(r#"{"op": "end", "sid": 77, "winner": 1}"#).unwrap(), 2.0);
+    let r = json::parse(srv.outbox.last().unwrap()).unwrap();
+    assert!(r.get("ev") == Some(&Json::str("result")) && r.get("winner") == Some(&Json::Int(1)));
+    let s = srv.control(&json::parse(r#"{"op": "status"}"#).unwrap(), 2.0).unwrap();
+    assert_eq!(s.get("matches").map(|m| matches!(m, Json::Arr(v) if v.len() == 1)), Some(true));
+    let e = srv.control(&json::parse(r#"{"op": "nope"}"#).unwrap(), 2.0).unwrap();
+    assert_eq!(e.get("ev"), Some(&Json::str("error")));
+}
+
+// ---------------------------------------------------------------- new: State rate cap
+#[test]
+fn state_cap_halves_60hz() {
+    let mut w = World::new(3, "", 20, 900.0, 8, 1, 30.0);
+    w.join_all();
+    w.run(0.1);
+    for c in w.c.values_mut() {
+        c.state_count.clear();
+    }
+    w.run(2.0); // 120 States from each player at 60 Hz
+    let got = w.c[&2].state_count.get(&1).copied().unwrap_or(0);
+    assert!((55..=65).contains(&got), "30 Hz cap: ~60 of 120 States forwarded ({})", got);
+    // the newest State is the one that arrives
+    w.c.get_mut(&1).unwrap().pos = [42.0, 0.0, 0.0];
+    w.run(0.1);
+    assert!((w.c[&2].states[&1].0[0] - 42.0).abs() < 1e-6, "newest State forwarded");
+    assert!(w.m().stats.state_dropped > 40, "dropped States counted ({})", w.m().stats.state_dropped);
+}
+
+#[test]
+fn state_cap_keeps_action_changes() {
+    let mut w = World::new(2, "", 20, 900.0, 8, 1, 30.0);
+    w.join_all();
+    w.run(0.5);
+    // a one-frame flag on every frame for 1 s: each change forwarded although above the cap
+    for c in w.c.values_mut() {
+        c.state_count.clear();
+    }
+    for i in 0..60 {
+        w.c.get_mut(&1).unwrap().flag = (i % 2) as u8;
+        w.run(1.0 / 60.0);
+    }
+    let got = w.c[&2].state_count.get(&1).copied().unwrap_or(0);
+    assert!(got >= 58, "action byte changes bypass the cap ({})", got);
+}
+
+#[test]
+fn state_cap_off_forwards_all() {
+    let mut w = World::new(2, "", 20, 900.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.1);
+    for c in w.c.values_mut() {
+        c.state_count.clear();
+    }
+    w.run(1.0);
+    let got = w.c[&2].state_count.get(&1).copied().unwrap_or(0);
+    assert!(got >= 59, "cap off: every State forwarded ({})", got);
+}
+
+#[test]
+fn garbage_never_panics() {
+    let mut w = World::new(3, "", 20, 900.0, 8, 1, 30.0);
+    w.join_all();
+    let mut r = Rng::new(99);
+    let t = w.t;
+    for i in 0..200_000 {
+        let n = r.below(300);
+        let mut d: Vec<u8> = (0..n).map(|_| r.u32() as u8).collect();
+        if n >= 7 && i % 2 == 0 {
+            // well framed for a live slot, garbage inside
+            d[0] = 2;
+            d[1..5].copy_from_slice(&w.sid.to_le_bytes());
+            d[5] = 1 + r.below(3) as u8;
+            d[6] = 0;
+            if n >= 19 && i % 4 == 0 {
+                d[7..11].copy_from_slice(&W::MAGIC.to_le_bytes());
+                d[11..13].copy_from_slice(&W::PROTO_VERSION.to_le_bytes());
+                d[13] = 1 + r.below(7) as u8;
+                d[14] = d[5];
+            }
+        }
+        let addr = w.c[&(1 + (i % 3) as u8)].addr;
+        w.srv.datagram(&d, addr, t + i as f64 * 1e-4);
+        if i % 1000 == 0 {
+            w.srv.tick(t + i as f64 * 1e-4);
+            w.srv.udp_out.clear();
+        }
+    }
+    assert_eq!(w.srv.counters.panics, 0);
+}

@@ -1,0 +1,17 @@
+[package]
+name = "matchd"
+version = "0.1.0"
+edition = "2021"
+description = "Twelve Weeks dedicated match server (port of tools/matchd, same wire and control protocol)"
+publish = false
+
+# No dependencies on purpose: builds offline, one static binary for the region boxes
+# (cargo build --release --target x86_64-unknown-linux-musl).
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"   # a panic in one match is caught per datagram / tick and logged (see server.rs), the process keeps serving
+debug = 1

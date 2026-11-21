@@ -1,0 +1,336 @@
+//! matchd core without sockets: relay framing, control requests, matches. Port of tools/matchd/server.py (class Server).
+//!
+//!   UDP: [00][u32 sid][u8 slot] HELLO -> [01]; [02][u32 sid][u8 src][u8 dst][payload] DATA; [03][4 B nonce] PING -> [04][nonce].
+//!        Every DATA must go to dst 0 (the server); the server answers with src 0.
+//!   Control (one JSON object per line, see main.rs for the link):
+//!        daemon -> matchd: {"op": "create", "sid", "gen", "roster": {slot: {"name", "team"}}, "map", "spawns", "mode", "duration", "lives"}
+//!                          {"op": "roster", "sid", "roster"} | {"op": "end", "sid", "winner"} | {"op": "close", "sid"}
+//!                          {"op": "ping", "t"} | {"op": "status"}
+//!        matchd -> daemon: {"ev": "result", "sid", "gen", "winner", "info"} | {"ev": "closed", "sid", "gen", "why"} | {"ev": "pong", "t", "matches"}
+//!                          {"ev": "status", "matches": [...]}
+//!        Results wait for a daemon link (kept until one is connected and has read them).
+
+use crate::game::{roster_from_json, Match, MatchCfg};
+use crate::json::Json;
+use crate::log::Log;
+use crate::rng::Rng;
+use std::collections::{BTreeMap, HashMap};
+use std::net::{IpAddr, SocketAddr};
+
+pub const TICK_HZ: f64 = 60.0;
+const REBIND_S: f64 = 5.0;
+const CLOSE_AFTER_OVER_S: f64 = 20.0;
+const CLOSE_EMPTY_S: f64 = 240.0; // since the last create / update from the daemon (vote + countdown + level load can take > 90 s)
+const PING_PPS: u32 = 50; // per source address
+
+#[derive(Default, Clone, Debug)]
+pub struct Counters {
+    pub udp_in: u64,
+    pub udp_out: u64,
+    pub bad: u64,
+    pub refused: u64,
+    pub panics: u64,
+}
+
+pub struct Server {
+    pub secret: String,
+    pub log: Log,
+    rng: Rng,
+    pub itemspots: BTreeMap<i64, Vec<[f64; 3]>>,
+    pub state_hz: f64,
+    pub default_duration: f64,
+    pub matches: BTreeMap<u32, Match>,
+    created: HashMap<u32, f64>,
+    gen: HashMap<u32, i64>,
+    pub addr: HashMap<(u32, u8), SocketAddr>,
+    addr_ts: HashMap<(u32, u8), f64>,
+    ping_budget: HashMap<IpAddr, (f64, u32)>,
+    pub counters: Counters,
+    /// datagrams to send (drained by the socket layer)
+    pub udp_out: Vec<(SocketAddr, Vec<u8>)>,
+    /// lines for the daemon: kept here while no daemon link is up
+    pub outbox: Vec<String>,
+    /// lines for the linked daemon(s) (drained by the socket layer)
+    pub emit_q: Vec<String>,
+    pub linked: bool,
+}
+
+impl Server {
+    pub fn new(secret: &str, itemspots: BTreeMap<i64, Vec<[f64; 3]>>, rng: Rng, log: Log, state_hz: f64) -> Server {
+        Server {
+            secret: secret.to_string(),
+            log,
+            rng,
+            itemspots,
+            state_hz,
+            default_duration: 900.0,
+            matches: BTreeMap::new(),
+            created: HashMap::new(),
+            gen: HashMap::new(),
+            addr: HashMap::new(),
+            addr_ts: HashMap::new(),
+            ping_budget: HashMap::new(),
+            counters: Counters::default(),
+            udp_out: Vec::new(),
+            outbox: Vec::new(),
+            emit_q: Vec::new(),
+            linked: false,
+        }
+    }
+
+    // ---------------------------------------------------------------- UDP
+    pub fn datagram(&mut self, data: &[u8], addr: SocketAddr, now: f64) {
+        self.counters.udp_in += 1;
+        if data.is_empty() {
+            return;
+        }
+        match data[0] {
+            0x03 if data.len() >= 5 => {
+                if self.ping_budget.len() > 100_000 {
+                    self.ping_budget.retain(|_, b| now - b.0 < 1.0);
+                }
+                let b = self.ping_budget.entry(addr.ip()).or_insert((now, 0));
+                if now - b.0 >= 1.0 {
+                    *b = (now, 0);
+                }
+                b.1 += 1;
+                if b.1 <= PING_PPS {
+                    let mut r = vec![0x04];
+                    r.extend_from_slice(&data[1..5]);
+                    self.sendto(r, addr);
+                }
+            }
+            0x00 if data.len() >= 6 => {
+                let sid = u32::from_le_bytes(data[1..5].try_into().unwrap());
+                let slot = data[5];
+                let ok = self.matches.get(&sid).map(|m| m.roster.contains_key(&slot)).unwrap_or(false);
+                if !ok {
+                    self.counters.refused += 1;
+                    return;
+                }
+                let cur = self.addr.get(&(sid, slot)).copied();
+                if cur != Some(addr) {
+                    self.log.line(&format!("[{:08x}] relay hello slot {} from {}{}", sid, slot, addr, if cur.is_some() { " (rebind)" } else { "" }));
+                }
+                self.addr.insert((sid, slot), addr);
+                self.addr_ts.insert((sid, slot), now);
+                self.sendto(vec![0x01], addr);
+            }
+            0x02 if data.len() >= 7 => {
+                let sid = u32::from_le_bytes(data[1..5].try_into().unwrap());
+                let (src, dst) = (data[5], data[6]);
+                let ok = self.matches.get(&sid).map(|m| m.roster.contains_key(&src)).unwrap_or(false);
+                if !ok || dst != 0 {
+                    self.counters.refused += 1;
+                    return;
+                }
+                let cur = self.addr.get(&(sid, src)).copied();
+                if cur != Some(addr) {
+                    if cur.is_some() && now - self.addr_ts.get(&(sid, src)).copied().unwrap_or(0.0) < REBIND_S {
+                        self.counters.refused += 1;
+                        return;
+                    }
+                    self.addr.insert((sid, src), addr);
+                }
+                self.addr_ts.insert((sid, src), now);
+                let m = self.matches.get_mut(&sid).unwrap();
+                m.on_packet(src, &data[7..], now);
+                self.drain_match(sid);
+            }
+            _ => self.counters.bad += 1,
+        }
+    }
+
+    fn sendto(&mut self, data: Vec<u8>, addr: SocketAddr) {
+        self.counters.udp_out += 1;
+        self.udp_out.push((addr, data));
+    }
+
+    /// Move a match's queued packets / results out (relay framing + address lookup).
+    fn drain_match(&mut self, sid: u32) {
+        let Some(m) = self.matches.get_mut(&sid) else { return };
+        let out = std::mem::take(&mut m.out);
+        let results = std::mem::take(&mut m.results);
+        for (slot, payload) in out {
+            if let Some(&a) = self.addr.get(&(sid, slot)) {
+                let mut d = Vec::with_capacity(7 + payload.len());
+                d.push(0x02);
+                d.extend_from_slice(&sid.to_le_bytes());
+                d.push(0);
+                d.push(slot);
+                d.extend_from_slice(&payload);
+                self.counters.udp_out += 1;
+                self.udp_out.push((a, d));
+            }
+        }
+        let gen = self.gen.get(&sid).copied().unwrap_or(0);
+        for (winner, info) in results {
+            self.emit(Json::obj(vec![("ev", Json::str("result")), ("sid", Json::Int(sid as i64)), ("gen", Json::Int(gen)), ("winner", Json::Int(winner)), ("info", info)]));
+        }
+    }
+
+    // ---------------------------------------------------------------- control
+    /// One control request -> reply (or None).
+    pub fn control(&mut self, req: &Json, now: f64) -> Option<Json> {
+        let op = req.get("op").map(|o| o.as_string()).unwrap_or_default();
+        let sid_of = |r: &Json| r.get("sid").and_then(|v| v.as_i64()).map(|v| v as u32);
+        match op.as_str() {
+            "create" => {
+                let Some(sid) = sid_of(req) else { return Some(err("create without sid")) };
+                let roster = roster_from_json(req.get("roster"));
+                let gen = req.get("gen").and_then(|v| v.as_i64()).unwrap_or(0);
+                if self.matches.contains_key(&sid) && self.gen.get(&sid).copied().unwrap_or(0) != gen {
+                    // same sid (a hash of the lineup), new match: drop the old one
+                    self.log.line(&format!("[{:08x}] new match generation {:08x} (was {:08x}) - the old match is dropped", sid, gen, self.gen.get(&sid).copied().unwrap_or(0)));
+                    self.close(sid, "replaced by a new match");
+                }
+                if self.matches.contains_key(&sid) {
+                    // the daemon re-syncs: vote winner map, mode at the start, JIP / team moves
+                    let spots = req.get("map").and_then(|v| v.as_i64()).map(|mi| self.itemspots.get(&mi).cloned().unwrap_or_default());
+                    let m = self.matches.get_mut(&sid).unwrap();
+                    let changed = m.roster != roster;
+                    m.roster = roster;
+                    if let Some(mi) = req.get("map").and_then(|v| v.as_i64()) {
+                        if mi != m.map_idx && !m.running {
+                            m.map_idx = mi;
+                            m.loot.set_spots(spots.unwrap_or_default());
+                        }
+                    }
+                    if let Some(sp) = req.get("spawns").and_then(|v| v.as_i64()) {
+                        m.spawn_count = sp.max(0) as usize;
+                    }
+                    if let Some(md) = req.get("mode").map(|v| v.as_string()).filter(|s| !s.is_empty()) {
+                        m.mode = md;
+                    }
+                    if changed {
+                        m.broadcast_roster();
+                    }
+                    let line = format!("[{:08x}] updated: map {}, mode '{}', roster {}", sid, m.map_idx, m.mode, roster_line(&m.roster));
+                    self.created.insert(sid, now); // (the empty-match timer counts from the daemon's latest word)
+                    self.log.line(&line);
+                    self.drain_match(sid);
+                    return Some(Json::obj(vec![("ev", Json::str("created")), ("sid", Json::Int(sid as i64)), ("again", Json::Bool(true))]));
+                }
+                let map_idx = req.get("map").and_then(|v| v.as_i64()).unwrap_or(0);
+                let cfg = MatchCfg {
+                    map_idx,
+                    spawns: req.get("spawns").and_then(|v| v.as_i64()).unwrap_or(8).max(0) as usize,
+                    mode: req.get("mode").map(|v| v.as_string()).unwrap_or_default(),
+                    duration: req.get("duration").and_then(|v| v.as_f64()).unwrap_or(self.default_duration),
+                    lives: req.get("lives").and_then(|v| v.as_i64()).unwrap_or(20),
+                    state_hz: self.state_hz,
+                };
+                let spots = self.itemspots.get(&map_idx).cloned().unwrap_or_default();
+                let mrng = Rng::new(self.rng.next_u64());
+                let m = Match::new(sid, roster, cfg, spots, mrng, self.log.prefixed(format!("[{:08x}]", sid)));
+                self.log.line(&format!("[{:08x}] created: map {}, mode '{}', roster {}", sid, m.map_idx, m.mode, roster_line(&m.roster)));
+                self.matches.insert(sid, m);
+                self.gen.insert(sid, gen);
+                self.created.insert(sid, now);
+                Some(Json::obj(vec![("ev", Json::str("created")), ("sid", Json::Int(sid as i64))]))
+            }
+            "roster" => {
+                let sid = sid_of(req).unwrap_or(0);
+                let ok = if let Some(m) = self.matches.get_mut(&sid) {
+                    m.roster = roster_from_json(req.get("roster"));
+                    m.broadcast_roster();
+                    true
+                } else {
+                    false
+                };
+                self.drain_match(sid);
+                Some(Json::obj(vec![("ev", Json::str("roster")), ("sid", req.get("sid").cloned().unwrap_or(Json::Null)), ("ok", Json::Bool(ok))]))
+            }
+            "end" => {
+                let sid = sid_of(req).unwrap_or(0);
+                let ok = if let Some(m) = self.matches.get_mut(&sid) {
+                    let w = req.get("winner").and_then(|v| v.as_i64()).unwrap_or(2);
+                    let why = req.get("why").map(|v| v.as_string()).unwrap_or_else(|| "daemon".into());
+                    m.end(w, &why, now);
+                    true
+                } else {
+                    false
+                };
+                self.drain_match(sid);
+                Some(Json::obj(vec![("ev", Json::str("ended")), ("sid", req.get("sid").cloned().unwrap_or(Json::Null)), ("ok", Json::Bool(ok))]))
+            }
+            "close" => {
+                if let Some(sid) = sid_of(req) {
+                    self.close(sid, "daemon");
+                }
+                None
+            }
+            "ping" => Some(Json::obj(vec![("ev", Json::str("pong")), ("t", req.get("t").cloned().unwrap_or(Json::Null)), ("matches", Json::Int(self.matches.len() as i64))])),
+            "status" => {
+                let c = &self.counters;
+                Some(Json::obj(vec![
+                    ("ev", Json::str("status")),
+                    ("matches", Json::Arr(self.matches.values().map(|m| m.status()).collect())),
+                    (
+                        "counters",
+                        Json::obj(vec![
+                            ("udp_in", Json::Int(c.udp_in as i64)),
+                            ("udp_out", Json::Int(c.udp_out as i64)),
+                            ("bad", Json::Int(c.bad as i64)),
+                            ("refused", Json::Int(c.refused as i64)),
+                            ("panics", Json::Int(c.panics as i64)),
+                        ]),
+                    ),
+                ]))
+            }
+            other => Some(err(&format!("unknown op '{}'", other))),
+        }
+    }
+
+    pub fn emit(&mut self, ev: Json) {
+        let line = ev.dump();
+        if self.linked {
+            self.emit_q.push(line);
+        } else {
+            self.outbox.push(line);
+        }
+    }
+
+    pub fn close(&mut self, sid: u32, why: &str) {
+        self.drain_match(sid);
+        let m = self.matches.remove(&sid);
+        self.created.remove(&sid);
+        let gen = self.gen.remove(&sid).unwrap_or(0);
+        self.addr.retain(|k, _| k.0 != sid);
+        self.addr_ts.retain(|k, _| k.0 != sid);
+        if m.is_some() {
+            self.log.line(&format!("[{:08x}] closed ({})", sid, why));
+            self.emit(Json::obj(vec![("ev", Json::str("closed")), ("sid", Json::Int(sid as i64)), ("gen", Json::Int(gen)), ("why", Json::str(why))]));
+        }
+    }
+
+    pub fn tick(&mut self, now: f64) {
+        let sids: Vec<u32> = self.matches.keys().copied().collect();
+        for sid in sids {
+            let m = self.matches.get_mut(&sid).unwrap();
+            m.tick(now);
+            let over_close = m.over.is_some() && now - m.ended_at.unwrap_or(now) > CLOSE_AFTER_OVER_S;
+            let empty_close = m.peers.is_empty() && {
+                let last = m.last_recv_any();
+                now - self.created.get(&sid).copied().unwrap_or(now).max(last) > CLOSE_EMPTY_S
+            };
+            self.drain_match(sid);
+            if over_close {
+                self.close(sid, "match over");
+            } else if empty_close {
+                self.close(sid, "nobody connected");
+            }
+        }
+    }
+}
+
+fn err(why: &str) -> Json {
+    Json::obj(vec![("ev", Json::str("error")), ("why", Json::str(why))])
+}
+
+fn roster_line(r: &crate::game::Roster) -> String {
+    r.iter()
+        .map(|(s, v)| format!("{}:{}/t{}", s, v.name.clone().unwrap_or_else(|| "None".into()), v.team.map(|t| t.to_string()).unwrap_or_else(|| "None".into())))
+        .collect::<Vec<_>>()
+        .join(", ")
+}

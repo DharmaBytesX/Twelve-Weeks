@@ -1,0 +1,231 @@
+//! winmm session protocol (the 'T2RO' packets), as the host sees it. Port of tools/matchd/wire.py.
+//!
+//! Layouts as winmm reads them: 12-byte header, State fixed part 175 bytes, event block, 8-slot roster
+//! (2 + 8 x 67 bytes, protocol 42 once slots8 is applied).
+
+pub const MAGIC: u32 = 0x4F52_3254; // 'T2RO' little endian
+pub const PROTO_VERSION: u16 = 42; // 41 = 4-slot base DLL, 42 = slots8
+pub const MAX_SLOTS: usize = 8;
+pub const SERVER_SLOT: u8 = 0;
+pub const BROADCAST: u8 = 0xFF;
+pub const NAME_LEN: usize = 24;
+pub const LOOK_LEN: usize = 40;
+
+// packet types
+pub const HELLO: u8 = 1;
+pub const WELCOME: u8 = 2;
+pub const REJECT: u8 = 3;
+pub const ROSTER: u8 = 4;
+pub const STATE: u8 = 5;
+pub const GOODBYE: u8 = 6;
+pub const ANIMCMD: u8 = 7;
+pub const REJECT_VERSION: u8 = 1;
+pub const REJECT_FULL: u8 = 2;
+
+// event types (NetEventType, winmm's dispatcher FUN_1800367c0)
+pub const EV_DEATH: u8 = 4;
+pub const EV_TIMER_SYNC: u8 = 6;
+pub const EV_MATCH_OVER: u8 = 8;
+pub const EV_RESPAWN_REQ: u8 = 11;
+pub const EV_RESPAWN_GRANT: u8 = 12;
+pub const EV_PING: u8 = 13;
+
+pub const HDR_LEN: usize = 12; // magic u32, version u16, type u8, senderSlot u8, sequence u32
+pub const STATE_FIXED: usize = 175; // offsetof(PlayerNetState, eventBuf)
+pub const STATE_EVBYTES_OFF: usize = 173; // u16 eventBytes right before eventBuf
+pub const ROSTER_ENTRY: usize = 67; // slot, active, team, name[24], look[40]
+pub const ROSTER_LEN: usize = 2 + MAX_SLOTS * ROSTER_ENTRY; // 538 (0x21A)
+
+pub const HEALTH_OFF: usize = 12 + 16 + 13 + 8 + 8 + 4; // pos, rot, 13 flag bytes, weaponId, meleeAction, shotCount -> 61
+/// Bytes of the fixed part that carry actions (13 flag bytes, weaponId, meleeAction, shotCount): a State whose action bytes
+/// changed is forwarded at once, even above the State rate cap (a one-frame flag must not be lost).
+pub const ACTION_BYTES: std::ops::Range<usize> = 28..HEALTH_OFF;
+const _: () = assert!(HEALTH_OFF == 61 && 61 + 4 + 28 + 80 == STATE_EVBYTES_OFF && ROSTER_LEN == 0x21A);
+
+// event payload sizes
+pub const TIMER_SYNC_LEN: usize = 11; // running u8, remaining f32, duration f32, lives[2] u8
+pub const GRANT_LEN: usize = 10; // spawner sid u64, slot u8, team u8
+pub const DEATH_LEN: usize = 11; // weapon sid u64, headshot u8, victim u8, killer u8
+pub const PING_LEN: usize = 7; // sendMs u32, hostPingMs u16, reply u8
+
+pub fn rd_u16(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+pub fn rd_u32(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+pub fn rd_u64(b: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}
+pub fn rd_f32(b: &[u8], o: usize) -> f32 {
+    f32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+
+/// ND string id (FNV-1a 64, as HostGrantRespawn hashes the spawner name).
+pub fn fnv64(s: &str) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325;
+    for &c in s.as_bytes() {
+        h = (h ^ c as u64).wrapping_mul(0x100_0000_01B3);
+    }
+    h
+}
+
+pub fn header(ptype: u8, sender: u8, seq: u32) -> Vec<u8> {
+    header_v(ptype, sender, seq, PROTO_VERSION)
+}
+
+pub fn header_v(ptype: u8, sender: u8, seq: u32, version: u16) -> Vec<u8> {
+    let mut v = Vec::with_capacity(HDR_LEN + STATE_FIXED);
+    v.extend_from_slice(&MAGIC.to_le_bytes());
+    v.extend_from_slice(&version.to_le_bytes());
+    v.push(ptype);
+    v.push(sender);
+    v.extend_from_slice(&seq.to_le_bytes());
+    v
+}
+
+pub fn packet(ptype: u8, sender: u8, seq: u32, body: &[u8]) -> Vec<u8> {
+    let mut v = header(ptype, sender, seq);
+    v.extend_from_slice(body);
+    v
+}
+
+/// -> (version, type, sender, seq) or None.
+pub fn parse_header(d: &[u8]) -> Option<(u16, u8, u8, u32)> {
+    if d.len() < HDR_LEN {
+        return None;
+    }
+    let ptype = d[6];
+    if rd_u32(d, 0) != MAGIC || !(1..=7).contains(&ptype) {
+        return None;
+    }
+    Some((rd_u16(d, 4), ptype, d[7], rd_u32(d, 8)))
+}
+
+fn cstr(b: &[u8]) -> String {
+    let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
+    b[..end].iter().map(|&c| c as char).collect() // latin1
+}
+
+fn latin1(s: &str, max: usize) -> Vec<u8> {
+    s.chars().map(|c| if (c as u32) < 256 { c as u8 } else { b'?' }).take(max).collect()
+}
+
+/// HelloPayload: name[24], look[40] (missing tail = empty).
+pub fn parse_hello(body: &[u8]) -> (String, String) {
+    let mut b = [0u8; 64];
+    let n = body.len().min(64);
+    b[..n].copy_from_slice(&body[..n]);
+    (cstr(&b[..NAME_LEN]), cstr(&b[NAME_LEN..64]))
+}
+
+/// RosterPayload. players: (slot, name, look, team); slot 0 (the server) is always inactive.
+pub fn build_roster(your_slot: u8, players: &[(u8, String, String, u8)]) -> Vec<u8> {
+    let mut out = vec![0u8; ROSTER_LEN];
+    out[0] = your_slot;
+    let mut used = 0usize;
+    for s in 0..MAX_SLOTS {
+        let o = 2 + s * ROSTER_ENTRY;
+        out[o] = s as u8;
+        match players.iter().find(|p| p.0 as usize == s && s != SERVER_SLOT as usize) {
+            Some((_, name, look, team)) => {
+                out[o + 1] = 1;
+                out[o + 2] = *team;
+                let n = latin1(name, NAME_LEN - 1);
+                out[o + 3..o + 3 + n.len()].copy_from_slice(&n);
+                let l = latin1(look, LOOK_LEN - 1);
+                out[o + 3 + NAME_LEN..o + 3 + NAME_LEN + l.len()].copy_from_slice(&l);
+                used = s + 1;
+            }
+            None => {
+                out[o + 1] = 0;
+                out[o + 2] = 0xFF;
+            }
+        }
+    }
+    out[1] = used.max(1) as u8;
+    out
+}
+
+/// -> (your_slot, [(slot, active, team, name, look)])
+pub fn parse_roster(body: &[u8]) -> (u8, Vec<(u8, u8, u8, String, String)>) {
+    let mut out = Vec::new();
+    for s in 0..MAX_SLOTS {
+        let o = 2 + s * ROSTER_ENTRY;
+        if o + ROSTER_ENTRY > body.len() {
+            break;
+        }
+        out.push((
+            body[o],
+            body[o + 1],
+            body[o + 2],
+            cstr(&body[o + 3..o + 3 + NAME_LEN]),
+            cstr(&body[o + 3 + NAME_LEN..o + ROSTER_ENTRY]),
+        ));
+    }
+    (body[0], out)
+}
+
+/// Fixed-part fields the rules need: position, health. None if too short.
+pub fn state_info(body: &[u8]) -> Option<([f64; 3], f64)> {
+    if body.len() < STATE_FIXED {
+        return None;
+    }
+    let p = [rd_f32(body, 0) as f64, rd_f32(body, 4) as f64, rd_f32(body, 8) as f64];
+    Some((p, rd_f32(body, HEALTH_OFF) as f64))
+}
+
+/// Event block bytes of a State body (empty if absent or inconsistent: kFixedPart + eventBytes must equal the length).
+pub fn state_events(body: &[u8]) -> &[u8] {
+    if body.len() < STATE_FIXED {
+        return &[];
+    }
+    let n = rd_u16(body, STATE_EVBYTES_OFF) as usize;
+    if STATE_FIXED + n != body.len() {
+        return &[];
+    }
+    &body[STATE_FIXED..]
+}
+
+/// The State fixed part with eventBytes = 0 (what the host forwards to the other peers).
+pub fn state_strip_events(body: &[u8]) -> [u8; STATE_FIXED] {
+    let mut f = [0u8; STATE_FIXED];
+    f.copy_from_slice(&body[..STATE_FIXED]);
+    f[STATE_EVBYTES_OFF] = 0;
+    f[STATE_EVBYTES_OFF + 1] = 0;
+    f
+}
+
+/// slot 0's own State: no character (far below the map, health 100), carrying the event block.
+pub fn server_state(events: &[u8]) -> Vec<u8> {
+    let mut f = vec![0u8; STATE_FIXED];
+    f[4..8].copy_from_slice(&(-10000.0f32).to_le_bytes());
+    f[24..28].copy_from_slice(&1.0f32.to_le_bytes()); // rotation w = 1
+    f[HEALTH_OFF..HEALTH_OFF + 4].copy_from_slice(&100.0f32.to_le_bytes());
+    f[STATE_EVBYTES_OFF..STATE_EVBYTES_OFF + 2].copy_from_slice(&(events.len() as u16).to_le_bytes());
+    f.extend_from_slice(events);
+    f
+}
+
+pub fn timer_sync(running: bool, remaining: f64, duration: f64, l0: u8, l1: u8) -> Vec<u8> {
+    let mut v = vec![running as u8];
+    v.extend_from_slice(&(remaining as f32).to_le_bytes());
+    v.extend_from_slice(&(duration as f32).to_le_bytes());
+    v.push(l0);
+    v.push(l1);
+    v
+}
+
+pub fn grant(spawner: u64, slot: u8, team: u8) -> Vec<u8> {
+    let mut v = spawner.to_le_bytes().to_vec();
+    v.push(slot);
+    v.push(team);
+    v
+}
+
+pub fn ping(ms: u32, host_ping: u16, reply: u8) -> Vec<u8> {
+    let mut v = ms.to_le_bytes().to_vec();
+    v.extend_from_slice(&host_ping.to_le_bytes());
+    v.push(reply);
+    v
+}
