@@ -42,7 +42,8 @@ namespace t2r::abi {
                       ".t2r8 descriptor layout = t2r-ext.c s8_init()");
 
 #pragma section(".t2r8", read, write)
-        __declspec(allocate(".t2r8")) T2r8Section s_t2r8 = {};
+        // volatile: winmm itself never reads it back, and the compiler must not drop the stores (only the ext reads them)
+        __declspec(allocate(".t2r8")) volatile T2r8Section s_t2r8 = {};
 
         // ---- .t2rstub: RWX pool for the ext's hook stubs (t2r-ext.c, "stub pool:"). The linker gives the section
         // execute rights (/SECTION:.t2rstub,RWE in CMakeLists.txt); it is never written by winmm itself.
