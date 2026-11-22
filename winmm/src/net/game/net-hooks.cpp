@@ -945,8 +945,15 @@ namespace net::hooks {
     static volatile long    g_dCraftPage = 0;
     static bool             g_backpackPageUp = false;
 
+    // TAB opens the game's own backpack / crafting menu: the detour passes straight to the game function (was
+    // winmm_patches.py: tab-native-backpack, which turned this detour's first instruction into a jump to the trampoline).
+    // false = the mod store page below.
+    static constexpr bool kTabNativeBackpack = true;
+
     static uintptr_t __fastcall hk_CraftPush(uintptr_t hud2, uintptr_t a2, int tab)
     {
+        if (kTabNativeBackpack)
+            return g_hkCraftPush.fastcall<uintptr_t>(hud2, a2, tab);
         (void)hud2; (void)a2; (void)tab;
         if (!g_backpackPageUp) {
             MENU2::PUSH_PAGE(MenuStack::hudMenuStack, "to1/backpack-menu");

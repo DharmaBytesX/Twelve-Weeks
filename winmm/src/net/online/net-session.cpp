@@ -994,3 +994,8 @@ namespace net::session {
     }
 
 }
+
+// t2r-ext address table: this file's entries (tools/winmm_abi/abi_map.txt, loader/t2r-abi.hpp)
+static_assert(sizeof(net::session::NetPeer) == 0x40A0, "peer record: 0x40A0 bytes (v1.08 stride, tools/winmm_abi/abi_map.txt g_peers)");
+#define T2R_ABI_TU 1
+#include "loader/t2r-abi-tu.inc"

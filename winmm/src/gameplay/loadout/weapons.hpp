@@ -86,7 +86,7 @@ namespace gameplay::weapons {
             .name = "BERETTA",
             .icon = "hud/weapons/guns/pistol-beretta/beretta.png",
             .sid = "pistol-beretta",
-            .lpCost = 1,
+            .lpCost = 0,   // was 1 (winmm_patches.py: lp-9mm-free)
             .startingAmmoAmount = 10,
             .ammoCost = 150,
             .ammoAmount = 5,
@@ -97,7 +97,7 @@ namespace gameplay::weapons {
             .name = "REVOLVER",
             .icon = "hud/weapons/guns/pistol-revolver-taurus/revolver.png",
             .sid = "pistol-revolver-taurus",
-            .lpCost = 2,
+            .lpCost = 0,   // was 2 (winmm_patches.py: lp-revolver-free)
             .startingAmmoAmount = 7,
             .ammoCost = 180,
             .ammoAmount = 4,
@@ -158,7 +158,7 @@ namespace gameplay::weapons {
             .name = "MPX5",
             .icon = "hud/weapons/guns/rifle-mpx5/mpx5.png",
             .sid = "rifle-mpx5",
-            .lpCost = 6,
+            .lpCost = 3,   // was 6 (winmm_patches.py: lp-mpx5-3)
             .startingAmmoAmount = 15,
             .buyCost = 400,
             .ammoCost = 250,
@@ -170,7 +170,7 @@ namespace gameplay::weapons {
             .name = "CROSSBOW",
             .icon = "hud/weapons/guns/crossbow/crossbow.png",
             .sid = "crossbow",
-            .lpCost = 2,
+            .lpCost = 3,   // was 2 (winmm_patches.py: lp-crossbow-3)
             .startingAmmoAmount = 4,
             .buyCost = 350,
             .ammoCost = 285,

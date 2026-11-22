@@ -56,13 +56,24 @@ endforeach()
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
+# Twelve Weeks build (re/winmm-source-build.md):
+#   TO1_EXTERNAL_PACK  embed a zero placeholder as RCDATA 1001 instead of baking widgets/ + psarc/ with gui2 / ndarc;
+#                      tools/t2r_pack.py writes the real payload (or the pack-file stub) into the built DLL.
+#   TO1_DEPLOY         copy winmm.dll into TO1_GAME_INSTALLS after the build (OFF: build only, no install needed).
+#   T2R_NET_SLOTS      net player slots (kMaxNetPlayers, net-protocol.hpp).
+option(TO1_EXTERNAL_PACK "Placeholder RCDATA 1001, payload written by tools/t2r_pack.py (no gui2 / ndarc)" OFF)
+option(TO1_DEPLOY "Copy the built winmm.dll into TO1_GAME_INSTALLS" ON)
+set(T2R_NET_SLOTS "8" CACHE STRING "Net player slots (4..9)")
+set(TO1_PACK_PLACEHOLDER_BYTES "65560" CACHE STRING
+    "TO1_EXTERNAL_PACK: placeholder size; tools/t2r_pack.py write_dll_stub needs 24 + 0x10000")
+
 include("${CMAKE_CURRENT_SOURCE_DIR}/local-config.cmake" OPTIONAL RESULT_VARIABLE TO1_LOCAL_CONFIG)
-if(NOT TO1_LOCAL_CONFIG)
+if(NOT TO1_LOCAL_CONFIG AND (TO1_DEPLOY OR NOT TO1_EXTERNAL_PACK))
     message(FATAL_ERROR
         "local-config.cmake not found. Copy local-config.cmake.example to local-config.cmake "
         "(gitignored) and set TO1_GAME_INSTALLS to your TLOU2 install path(s).")
 endif()
-if(NOT TO1_GAME_INSTALLS)
+if(NOT TO1_GAME_INSTALLS AND (TO1_DEPLOY OR NOT TO1_EXTERNAL_PACK))
     message(FATAL_ERROR "local-config.cmake does not set TO1_GAME_INSTALLS -- it is required.")
 endif()
 set(TO1_INSTALLS "")
@@ -86,6 +97,7 @@ if(TARGET safetyhook)
     target_compile_options(safetyhook PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR->)
 endif()
 
+if(NOT TO1_EXTERNAL_PACK)
 find_program(TO1_GUI2_CLI NAMES gui2 gui2.exe DOC "Naughty Dog GUI2 CLI (gui2.exe)")
 find_program(TO1_NDARC    NAMES ndarc ndarc.exe DOC "psarc packer (ndarc.exe)")
 if(NOT TO1_GUI2_CLI)
@@ -103,6 +115,7 @@ foreach(tool TO1_GUI2_CLI TO1_NDARC)
             "CMake find the tool on PATH:  cmake -U${tool} -B <builddir>")
     endif()
 endforeach()
+endif()
 
 get_filename_component(TO1_LLVM_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
 find_program(TO1_LLVM_STRIP
@@ -138,12 +151,15 @@ set(TO1_VERIFY_FULL_MAX_MB "128" CACHE STRING
     "Game psarcs up to this many MB are hashed in full at load (bin.psarc, which holds the gameplay dc1 data, is ~77 MB); larger ones fall back to index + sampled payload.")
 set(TO1_GAME_DATA_DIR "" CACHE PATH
     "Reference game data dir (…/build/pc/main) whose psarcs get fingerprinted. Empty disables game-archive verification.")
-if(NOT TO1_GAME_DATA_DIR)
+if(NOT TO1_GAME_DATA_DIR AND TO1_INSTALLS)
     list(GET TO1_INSTALLS 0 TO1_FIRST_INSTALL)
     set(TO1_GAME_DATA_DIR "${TO1_FIRST_INSTALL}/build/pc/main" CACHE PATH "" FORCE)
 endif()
 message(STATUS "Game psarc verification: fingerprinting ${TO1_GAME_DATA_DIR}")
-file(GLOB_RECURSE TO1_GAME_PSARCS CONFIGURE_DEPENDS "${TO1_GAME_DATA_DIR}/*.psarc")
+set(TO1_GAME_PSARCS "")
+if(TO1_GAME_DATA_DIR)
+    file(GLOB_RECURSE TO1_GAME_PSARCS CONFIGURE_DEPENDS "${TO1_GAME_DATA_DIR}/*.psarc")
+endif()
 
 set(TO1_PSARC_MANIFEST "${CMAKE_BINARY_DIR}/generated/game-psarc-manifest.inc")
 add_custom_command(OUTPUT "${TO1_PSARC_MANIFEST}"
@@ -154,6 +170,15 @@ add_custom_command(OUTPUT "${TO1_PSARC_MANIFEST}"
     COMMENT "fingerprint: game psarcs -> game-psarc-manifest.inc"
     VERBATIM)
 
+if(TO1_EXTERNAL_PACK)
+set(TO1_PSARC_ENC "${TO1_DATA_DIR}/pack-placeholder.bin")
+add_custom_command(OUTPUT "${TO1_PSARC_ENC}"
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${TO1_DATA_DIR}"
+    COMMAND "${Python3_EXECUTABLE}" -c "import sys; open(sys.argv[1], 'wb').write(bytes(int(sys.argv[2])))"
+            "${TO1_PSARC_ENC}" "${TO1_PACK_PLACEHOLDER_BYTES}"
+    COMMENT "pack: ${TO1_PACK_PLACEHOLDER_BYTES}-byte RCDATA placeholder (tools/t2r_pack.py fills it)"
+    VERBATIM)
+else()
 file(GLOB_RECURSE TO1_WIDGET_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/widgets/*.widget.json")
 file(GLOB_RECURSE TO1_PSARC_SOURCES  CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/psarc/*")
 if(NOT TO1_WIDGET_SOURCES)
@@ -185,6 +210,7 @@ add_custom_command(OUTPUT "${TO1_PSARC_ENC}"
     DEPENDS "${TO1_PSARC}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/encrypt-resource.py"
     COMMENT "obfuscate: tlou-ii-mp.psarc -> tlou-ii-mp.psarc.enc"
     VERBATIM)
+endif()
 
 file(CONFIGURE OUTPUT "${TO1_PSARC_RC}"
     CONTENT "${TO1_RES_PSARC_ID} RCDATA \"${TO1_PSARC_ENC}\"\n"
@@ -247,6 +273,7 @@ target_compile_definitions(tlou-ii-mp PRIVATE
     TO1_PSARC_KEY=${TO1_PSARC_KEY}ull
     TO1_PSARC_NONCE=${TO1_PSARC_NONCE}ull
     TO1_VERIFY_KEY=${TO1_VERIFY_KEY}ull
+    T2R_NET_SLOTS=${T2R_NET_SLOTS}
     $<$<CONFIG:TO1Debug>:TO1_DEBUG>
     $<$<CONFIG:TO1Release>:TO1_RELEASE>)
 
@@ -261,6 +288,8 @@ target_compile_options(tlou-ii-mp PRIVATE
     -Wno-microsoft-unqualified-friend)
 
 target_link_libraries(tlou-ii-mp PRIVATE safetyhook ws2_32 iphlpapi bcrypt winmm-thunks)
+# t2r-ext hook stub pool (src/loader/t2r-abi.cpp): read + write + execute
+target_link_options(tlou-ii-mp PRIVATE "/SECTION:.t2rstub,ERW")
 
 set_target_properties(tlou-ii-mp PROPERTIES
     OUTPUT_NAME "winmm"
@@ -288,6 +317,9 @@ if(TO1_STRIP_ASI)
 endif()
 
 set(n 0)
+if(NOT TO1_DEPLOY)
+    set(TO1_INSTALLS "")
+endif()
 foreach(dir IN LISTS TO1_INSTALLS)
     set(stamp "${TO1_STAMP_DIR}/deploy${n}.stamp")
     add_custom_command(OUTPUT "${stamp}"

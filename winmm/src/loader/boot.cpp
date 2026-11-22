@@ -14,6 +14,7 @@
 #include "gameplay/barrel-check.hpp"
 #include "hwid.hpp"
 #include "log.hpp"
+#include "loader/t2r-abi.hpp"
 
 #include <safetyhook.hpp>
 #include <cstdio>
@@ -148,6 +149,24 @@ namespace boot {
 
 		EnforceFocusLossSettings();
 		engine::framecap::Tick();
+	}
+
+	// t2r-ext.dll loader (was tools/features/ext_loader.py, the '.t2rx' cave on the entry of net::gui2::UpdateMenu).
+	// Same behaviour as the cave: the first call tries LoadLibraryW(L"t2r-ext.dll") once (the normal DLL search, i.e.
+	// next to the game exe) and looks up t2r_tick; every call runs t2r_tick() when it was found. A missing ext is not
+	// an error and is not retried. Runs on the game thread, from UpdateMenu, before anything else there.
+	void TickExt() {
+		using TickFn = void (*)();
+		static bool s_tried = false;
+		static TickFn s_tick = nullptr;
+		if (!s_tried) {
+			s_tried = true;
+			t2r::abi::Publish();      // address table + .t2r8 descriptor complete before the ext reads them
+			if (HMODULE h = LoadLibraryW(L"t2r-ext.dll"))
+				s_tick = reinterpret_cast<TickFn>(GetProcAddress(h, "t2r_tick"));
+			TO1_LOG("[boot] t2r-ext.dll: %s\n", s_tick ? "loaded" : "not loaded");
+		}
+		if (s_tick) s_tick();
 	}
 
 	bool InitCore(HMODULE gameModule, HMODULE selfModule) {

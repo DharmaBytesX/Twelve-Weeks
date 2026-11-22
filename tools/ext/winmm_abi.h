@@ -1,0 +1,74 @@
+// winmm address table client (re/winmm-source-build.md, part 2). Opt-in: build t2r-ext.c with -DT2R_WINMM_ABI.
+//
+// The ext names winmm functions and globals by their address in the byte-patched v1.08 winmm (VMA(0x18...), base
+// 0x180000000). A winmm built from source (winmm/src/loader/t2r-abi.cpp) exports `t2r_abi`, a table sorted by that
+// old address; with T2R_WINMM_ABI, VMA() looks every address up there, so the same ext source runs on both DLLs:
+//   * legacy winmm (no `t2r_abi` export): VMA() = the old fixed-offset formula, nothing changes;
+//   * source winmm: a mapped address gives the symbol's address in that image (offsets inside a DATA object kept);
+//     an unmapped address gives a read-only page of 0xCC bytes (t2r_abi_trap), so a byte check fails (the ext's
+//     hook_fail path turns that feature off), a call traps (int3) and a write faults, instead of acting on whatever
+//     code happens to sit at the old offset. t2r_abi_misses / t2r_abi_miss[] list them for the log.
+#ifndef T2R_WINMM_ABI_H
+#define T2R_WINMM_ABI_H
+#ifdef T2R_WINMM_ABI
+
+#include <stdint.h>
+#include <string.h>
+#include <windows.h>
+
+typedef struct { uint64_t old_vma, addr; uint32_t old_size, kind; } t2r_abi_entry;      // = t2r::abi::Entry (24 bytes)
+typedef struct {
+    uint32_t magic, version, count, entry_size;
+    const t2r_abi_entry *entries;
+    uint64_t old_base, stub_pool, stub_size;
+} t2r_abi_table;                                                                        // = t2r::abi::Table (48 bytes)
+_Static_assert(sizeof(t2r_abi_entry) == 24, "t2r_abi entry layout (winmm/src/loader/t2r-abi.hpp)");
+_Static_assert(sizeof(t2r_abi_table) == 48, "t2r_abi table layout (winmm/src/loader/t2r-abi.hpp)");
+
+#define T2R_ABI_MAGIC 0x41523254u          // 'T2RA'
+#define T2R_ABI_TRAP_BYTES 0x10000
+
+static const t2r_abi_table *g_abi;         // NULL: legacy winmm
+static volatile LONG g_abi_state;          // 0 not looked up, 1 looked up
+static uint8_t *t2r_abi_trap;
+static volatile LONG t2r_abi_misses;
+static uint64_t t2r_abi_miss[64];          // first unmapped old addresses (in order of first use)
+
+static void t2r_abi_init(uintptr_t winmm) {
+    if (!winmm) return;                    // before the ext found winmm: try again on the next VMA()
+    typedef const t2r_abi_table *(*abi_fn)(void);
+    abi_fn f = (abi_fn)(void *)GetProcAddress((HMODULE)winmm, "t2r_abi");
+    const t2r_abi_table *t = f ? f() : NULL;
+    if (t && (t->magic != T2R_ABI_MAGIC || t->version != 1 || t->entry_size != sizeof(t2r_abi_entry))) t = NULL;
+    if (t) {
+        uint8_t *p = (uint8_t *)VirtualAlloc(NULL, T2R_ABI_TRAP_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        DWORD old;
+        if (p) { memset(p, 0xCC, T2R_ABI_TRAP_BYTES); VirtualProtect(p, T2R_ABI_TRAP_BYTES, PAGE_READONLY, &old); }
+        t2r_abi_trap = p;
+    }
+    g_abi = t;
+    InterlockedExchange(&g_abi_state, 1);
+}
+
+static uintptr_t t2r_vma(uintptr_t winmm, uint64_t old) {
+    if (!g_abi_state) t2r_abi_init(winmm);
+    const t2r_abi_table *t = g_abi;
+    if (!t) return winmm + (uintptr_t)(old - 0x180000000ULL);          // legacy winmm: its own fixed addresses
+    uint32_t lo = 0, hi = t->count;                                    // first entry above old
+    while (lo < hi) { uint32_t mid = (lo + hi) / 2; if (t->entries[mid].old_vma <= old) lo = mid + 1; else hi = mid; }
+    if (lo) {
+        const t2r_abi_entry *e = &t->entries[lo - 1];
+        if (old - e->old_vma < (e->old_size ? e->old_size : 1)) return (uintptr_t)(e->addr + (old - e->old_vma));
+    }
+    for (LONG i = 0, n = t2r_abi_misses < 64 ? t2r_abi_misses : 64; i < n; i++)
+        if (t2r_abi_miss[i] == old) return (uintptr_t)t2r_abi_trap;
+    LONG k = InterlockedIncrement(&t2r_abi_misses) - 1;
+    if (k < 64) t2r_abi_miss[k] = old;
+    return (uintptr_t)t2r_abi_trap;
+}
+
+#undef VMA
+#define VMA(x) t2r_vma((uintptr_t)g_winmm, (uint64_t)(x))
+
+#endif
+#endif

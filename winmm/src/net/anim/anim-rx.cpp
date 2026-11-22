@@ -1069,3 +1069,8 @@ void NetClearRemoteAnimAll(bool dropLastGood)
 {
     for (int s = 0; s < kMaxNetPlayers; ++s) NetClearRemoteAnim(s, dropLastGood);
 }
+
+// t2r-ext address table: this file's entries (tools/winmm_abi/abi_map.txt, loader/t2r-abi.hpp)
+static_assert(sizeof(AnimReplay) == 0x77E8, "PA_SLOT record: 0x77E8 bytes (v1.08 stride, tools/winmm_abi/abi_map.txt s_replay)");
+#define T2R_ABI_TU 3
+#include "loader/t2r-abi-tu.inc"

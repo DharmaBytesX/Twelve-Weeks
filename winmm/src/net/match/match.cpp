@@ -19,6 +19,15 @@ namespace net::match {
 
     static constinit Match g_theMatch;
 
+    // per-slot tables kept outside the object when the slot count is not the original 4 (match.hpp, v1.08 object layout)
+#if T2R_NET_SLOTS != 4
+    constinit NetPlayer Match::players[kMaxNetPlayers];
+    constinit SlotMatchState Match::slotState[kMaxNetPlayers];
+#endif
+#if T2R_NET_SLOTS > 8
+    constinit PlayerStats Match::stats[kMaxNetPlayers];
+#endif
+
     Match& Get() { return g_theMatch; }
 
     void Match::EnsurePlayersInit()

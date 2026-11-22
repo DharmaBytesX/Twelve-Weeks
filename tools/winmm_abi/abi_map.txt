@@ -1,0 +1,37 @@
+# t2r-ext address table: v1.08 winmm address -> source symbol (re/winmm-source-build.md, part 2).
+# tools/winmm_abi/gen_abi.py turns this file into winmm/src/loader/t2r-abi-map.inc.
+#
+# "@tu <id> <file>" names a translation unit; an entry is registered by the TU that can name its symbol (file-local
+# statics included): that file ends with `#define T2R_ABI_TU <id>` + `#include "loader/t2r-abi-tu.inc"`.
+#
+# Entry: tu | old_vma | kind | old_size | name | expr | evidence
+#   old_vma   address in the v1.08 client (tools/local/winmm-nocave-127.0.0.1-7001.dll, base 0x180000000)
+#   kind      FUNC (only the entry address maps) or DATA (old_vma .. old_vma + old_size maps, offsets kept)
+#   old_size  bytes the object covered in v1.08 (DATA), 0 for FUNC
+#   expr      C++ expression giving the address in the source build (t2r::abi::Addr overloads)
+#   evidence  where the v1.08 address is proven (disassembly / patch tool); no guessed rows
+#
+# Not yet mapped: every other address in tools/winmm_abi/ext_uses.json (gen_abi.py --coverage lists them).
+
+@tu 0 winmm/src/loader/t2r-abi.cpp
+@tu 1 winmm/src/net/online/net-session.cpp
+@tu 2 winmm/src/net/ui/net-gui2.cpp
+@tu 3 winmm/src/net/anim/anim-rx.cpp
+
+0 | 0x18000A190 | FUNC | 0 | DcManager::Lookup | &DcManager::Lookup | asserts "DcManager::Lookup_ == nullptr" / "Function pointer was not set!" with line 0x1e (engine/script.cpp:30), then tail-jumps through the pattern pointer 0x180139cd8 with edx = 0
+0 | 0x18004BF70 | FUNC | 0 | net::match::Get | &net::match::Get | lea rax,[0x180135388]; ret (match.cpp: `Match& Get() { return g_theMatch; }`)
+0 | 0x18004C030 | FUNC | 0 | net::match::Match::TeamOf | &net::match::Match::TeamOf | tools/features/slots8_players.py: TeamOf(ctx rcx, slot edx) = record +0x48, else the matchmaker roster team
+0 | 0x180050FD0 | FUNC | 0 | NetPlayers::BySlot | &NetPlayers::BySlot | tools/features/slots8_players.py: BySlot(slot) -> record, slot clamped (hooked entry S8_byslot)
+0 | 0x180051060 | FUNC | 0 | NetPlayers::Local | &NetPlayers::Local | tools/features/slots8_players.py: Local() = first record with active && isLocal (S8_local)
+0 | 0x180051120 | FUNC | 0 | NetPlayers::FromEnginePtr | &NetPlayers::FromEnginePtr | tools/features/slots8_players.py: FromEnginePtr(ptr) = record whose engine object is ptr (S8_fromptr)
+0 | 0x18005DA70 | FUNC | 0 | net::session::IsConnected | &net::session::IsConnected | disassembly: role byte 0x180177f40 == 1 -> OR of peers[1..3].active (0x18016bd60 / 0x18016fe00 / 0x180173ea0), == 2 -> byte 0x180177f41, else 0 (net-session.cpp IsConnected)
+0 | 0x180135388 | DATA | 0x2CC8 | net::match::g_theMatch | &net::match::Get() | Get() returns it; field offsets = MatchAbi static_asserts (match.hpp); next .data object at 0x180138050 = +0x2CC8 (rip references)
+1 | 0x18005DB30 | FUNC | 0 | net::session::BroadcastRoster | &net::session::BroadcastRoster | tools/features/slots8_peers.py: BroadcastRoster FUN_18005DB30 (hook_entry S8_bcastroster)
+1 | 0x180167CC0 | DATA | 0x10280 | net::session::g_peers | &net::session::g_peers | 4 x 0x40A0: IsConnected reads +0x40A0 / +0x8140 / +0xC1E0 (.active of peers 1..3); slots8.py peer table; the next object g_role is at +0x10280
+1 | 0x180177F40 | DATA | 1 | net::session::g_role | &net::session::g_role | IsConnected: movzx eax, byte [0x180177f40]; cmp 2 (Client) / 1 (Host); NetRole is uint8_t
+1 | 0x180177F41 | DATA | 1 | net::session::g_welcomed | &net::session::g_welcomed | IsConnected: role == 2 (Client) returns this byte (`return g_welcomed;`)
+2 | 0x180063370 | FUNC | 0 | net::gui2::UpdateMenu | &net::gui2::UpdateMenu | 21 string literals shared with net-gui2.cpp UpdateMenu; tools/features/ext_loader.py cave site
+2 | 0x180138228 | DATA | 4 | g_reticleValue | &g_reticleValue | hk_DsGetValuePtr (0x180069170): SID to1-reticle-mode 0x1aeb38f76ffe976a -> lea 0x180138228; initial 2 = source default (winmm_patches.py reticle-marker-default)
+2 | 0x18013822C | DATA | 4 | g_menuFpsCapValue | &g_menuFpsCapValue | hk_DsGetValuePtr: SID to1-menu-fps-cap 0x3f2a5f5ce777b0c2 -> lea 0x18013822c; initial 1 = source default (NOT the radar, as winmm_patches.py's comment says)
+2 | 0x180189BC4 | DATA | 4 | g_radarValue | &g_radarValue | hk_DsGetValuePtr: SID to1-radar-mode 0x81093fffcbf10a96 -> lea 0x180189bc4 (.bss: source default 0)
+3 | 0x18013B2A0 | DATA | 0x1DFA0 | s_replay | &s_replay | tools/features/slots8_misc.py: PA_SLOT 0x18013B2A0, 4 x 0x77E8 (offset loop FUN_180028C40 ends at 4 * 0x77E8)

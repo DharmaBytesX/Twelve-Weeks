@@ -214,7 +214,7 @@ namespace {
     constexpr StringId64 kReticleOptionCiphers[] = {
         SID("TO1_RETICLE_MOVING"), SID("TO1_RETICLE_MARKER"), SID("TO1_RETICLE_GREY"), SID("TO1_RETICLE_NONE") };
     constexpr int kReticleModeCount = int(sizeof(kReticleOptionCiphers) / sizeof(kReticleOptionCiphers[0]));
-    int g_reticleValue = 2; // default greyed
+    int g_reticleValue = 1; // default marker widget (was winmm_patches.py: reticle-marker-default; a saved profile value still wins)
 
     constexpr StringId64 kDsMenuFpsCap = SID("to1-menu-fps-cap");
     constexpr StringId64 kOnOffCiphers[] = { SID("MENU_OFF"), SID("MENU_ON") };
@@ -313,7 +313,7 @@ namespace {
     const char* Username() { return net::account::Name()[0] ? net::account::Name() : "Player"; }
     const char* g_teamSymbol = "hud/interactions/marker-scars.png";
     const int   kLobbyRows  = 8;
-    const int   kLobbySlots = kMaxNetPlayers;
+    const int   kLobbySlots = kMaxNetPlayers < kLobbyRows ? kMaxNetPlayers : kLobbyRows;   // 8 for 4v4 (was winmm_patches.py: lobby8-*); the widget has 8 rows
     bool        g_searching = false;
     enum class Lobby { Idle, Found, MapShown, Countdown };
     Lobby       g_lobby = Lobby::Idle;
@@ -1390,6 +1390,7 @@ namespace net::gui2 {
 
     void UpdateMenu()
     {
+        boot::TickExt();    // t2r-ext.dll: loaded on the first call, its t2r_tick() every frame (was tools/features/ext_loader.py)
         UpdateMenuMusic(CurPhase() == Phase::FrontEnd);
 
         {
@@ -1748,3 +1749,7 @@ namespace net::gui2 {
     int SecondaryWeaponStartingAmmo() { const auto w = gameplay::loadout::Selected(gameplay::weapons::Slot::Secondary);   return w.startingAmmoAmount ? w.startingAmmoAmount : 0; }
     int PurchasableWeaponStartingAmmo() { const auto w = gameplay::loadout::Selected(gameplay::weapons::Slot::Purchasable);   return w.startingAmmoAmount ? w.startingAmmoAmount : 0; }
 }
+
+// t2r-ext address table: this file's entries (tools/winmm_abi/abi_map.txt, loader/t2r-abi.hpp)
+#define T2R_ABI_TU 2
+#include "loader/t2r-abi-tu.inc"

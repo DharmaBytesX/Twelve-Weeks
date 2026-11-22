@@ -131,8 +131,10 @@ namespace gameplay::perks {
     void Tick(float dt)
     {
         const PerkIds set = ActiveSet();
+        // Marking runs in Hawk-eyed's tick; as in 2013 Factions anyone can mark, so that tick runs without the perk
+        // (was winmm_patches.py: mark-without-perk). Its spawn / death / reset callbacks stay behind the perk.
         for (const Perk* p : kAllPerks)
-            if (p->OnTick && HasPerk(set, p->id)) p->OnTick(dt);
+            if (p->OnTick && (HasPerk(set, p->id) || p->id == PerkId::HAWKEYED)) p->OnTick(dt);
     }
 
     void NotifySpawn(bool respawn)

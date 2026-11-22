@@ -44,6 +44,9 @@
 #endif
 
 #define VMA(x) ((uintptr_t)g_winmm + ((x) - 0x180000000ULL))
+#ifdef T2R_WINMM_ABI
+#include "winmm_abi.h"         // winmm built from source: VMA() through its t2r_abi address table (re/winmm-source-build.md)
+#endif
 
 // IsBadWritePtr is NOT a probe: kernel32 implements it as `mov al,[p]; mov [p],al` on the first byte of the range and on the first byte of every
 // following page (disassembled from kernel32 IsBadWritePtr, Win11 26200). On engine memory that is a non-atomic write the engine's other threads

@@ -278,8 +278,10 @@ void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
     // Insert medkit to index 0
     if (ShouldSpawnHealthKitInBox(rubberbandingState)) availableItemSpawnTypes.insert(availableItemSpawnTypes.begin(), "health-kit");
 
-    // Inser smokebomb to index 1
-    if (ShouldSpawnSmokeBombInBox(rubberbandingState)) availableItemSpawnTypes.insert(availableItemSpawnTypes.begin()+1, "smoke-bomb");
+    // Index 1: a crowbar on every refill, not gated by the losing-team rule (was winmm_patches.py: box-crowbar +
+    // box-crowbar-ungated; this replaced the smoke-bomb insert, smoke bombs are craftable). The byte-patched build still
+    // ran the smoke-bomb gate's inventory query and ignored its answer; the query has no side effect.
+    availableItemSpawnTypes.insert(availableItemSpawnTypes.begin()+1, "crowbar");
 
     //#TODO: Give purchasable ammo if team is losing and sudden death mode
 
@@ -310,7 +312,7 @@ void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
         }
         else
         {
-            quantity = 0; //#TODO #HACK Restore up to 4 again once crafting is available //full ingredient
+            quantity = 3; // crafting ingredients (and the crowbar): 3 per pickup (was winmm_patches.py: box-ingredients)
         }
 
         if (quantity == 0)
@@ -350,7 +352,7 @@ void NetPlayers::InitializeSupplyBoxes()
 
     NetPlayers::supplyBoxes.clear();
 
-    constexpr int num_boxes = 4;
+    constexpr int num_boxes = 12;   // to1-supplybox-1..12; a number the level does not have stays an empty entry (was winmm_patches.py: supplybox-12-*)
     NetPlayers::supplyBoxes.resize(num_boxes);
 
     for (int i = 0; i < num_boxes; ++i)
