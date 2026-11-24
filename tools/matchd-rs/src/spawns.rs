@@ -1,7 +1,7 @@
 //! Respawn spawner picker on the server: port of tools/matchd/spawns.py (itself a port of the ext's host picker, spn_eval with
 //! the 2013 weights and the exposure memory), with the world inputs reported by the clients instead of the host's own rays:
 //!
-//!   ext -> slot 0, MSG_SRVSPN
+//!   ext -> server (event target 0, consumed by the match server), MSG_SRVSPN
 //!     op 1  spawner table chunk: [1][map][n total][first][k][k x (f32 x, y, z, f32 fwd x, fwd z)]
 //!     op 2  visibility from MY eye: [2][n][u8 Strategist level] + 4 bitmaps of (n + 7) / 8 bytes each (bit c - 1 = spawner c,
 //!           little endian): seen now, seen from my place in 1.2/2.4 s, blocked (mine / lockbox within 10 m), bad (inside geometry)

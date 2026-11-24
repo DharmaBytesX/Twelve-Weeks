@@ -10,7 +10,7 @@ publish = false
 [dependencies]
 
 [features]
-slots9 = []   # 9-slot winmm (T2R_SLOTS=9): server + a full 4v4, protocol 43
+slots9 = []   # 9-slot winmm (T2R_SLOTS=9): 9 players in slots 0..8, protocol 43
 
 [profile.release]
 opt-level = 3

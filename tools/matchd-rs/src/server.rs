@@ -1,9 +1,10 @@
 //! matchd core without sockets: relay framing, control requests, matches. Port of tools/matchd/server.py (class Server).
 //!
 //!   UDP: [00][u32 sid][u8 slot] HELLO -> [01]; [02][u32 sid][u8 src][u8 dst][payload] DATA; [03][4 B nonce] PING -> [04][nonce].
-//!        Every DATA must go to dst 0 (the server); the server answers with src 0.
+//!        Every DATA must go to dst 0 (the server); the server answers with src 0 (the host link). The sender's src is its own
+//!        player slot, 0 included: matchd is no seat, every slot 0..MAX_SLOTS-1 is a player.
 //!   Control (one JSON object per line, see main.rs for the link):
-//!        daemon -> matchd: {"op": "create", "sid", "gen", "roster": {slot: {"name", "team"}}, "map", "spawns", "mode", "duration", "lives"}
+//!        daemon -> matchd: {"op": "create", "sid", "gen", "roster": {slot: {"name", "team"}} (slots 0..N-1, all players), "map", "spawns", "mode", "duration", "lives"}
 //!                          {"op": "roster", "sid", "roster"} | {"op": "end", "sid", "winner", "why"} | {"op": "close", "sid"}
 //!                          {"op": "join", "sid", "slot", "name", "team"}       join in progress (see tools/matchd/server.py for the full spec)
 //!                          {"op": "intstate", "sid", "stages": [s0, s1], "progress": [p0, p1], "need": 5}   interrogation progress

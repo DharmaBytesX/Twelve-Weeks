@@ -1,4 +1,4 @@
-//! The host's storm schedule (weather.c weather_tick, the `wx_is_host()` branch), run by slot 0 for a dedicated match.
+//! The host's storm schedule (weather.c weather_tick, the `wx_is_host()` branch), run by the match server for a dedicated match.
 //! Port of tools/matchd/weather.py: first storm 90..300 s after the match goes live, each 20 + 60..120 s long; a second one with 70 %
 //! (max 2 per match) 20 + 150..360 s after the first ended; the target (0 / 1) goes out every second as [1][on][u16 strength x 10000].
 

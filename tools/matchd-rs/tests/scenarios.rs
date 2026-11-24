@@ -47,6 +47,14 @@ struct Client {
     anims: Vec<(u8, Vec<u8>)>,
     rejects: Vec<u8>,
     seq: u32,
+    now: f64,
+    /// States whose eventBytes did not match bodyLen - 175 (the real client would ignore their block)
+    bad_blocks: usize,
+    /// States whose sequence was not newer than the last one of that sender (the real client's PushState drops them)
+    dups: usize,
+    last_seq: BTreeMap<u8, u32>,
+    /// (time, header sender) of every State received
+    state_log: Vec<(f64, u8)>,
     pos: [f32; 3],
     hp: f32,
     flag: u8, // an action byte (fixed[28]) to test the cap's flag bypass
@@ -69,6 +77,11 @@ impl Client {
             anims: vec![],
             rejects: vec![],
             seq: 0,
+            now: 0.0,
+            bad_blocks: 0,
+            dups: 0,
+            last_seq: BTreeMap::new(),
+            state_log: vec![],
             pos: [0.0; 3],
             hp: 100.0,
             flag: 0,
@@ -115,7 +128,7 @@ impl Client {
         }
         assert!(d[0] == 2 && d[5] == 0 && d[6] == self.slot, "bad frame {:?}", &d[..7]);
         let pkt = &d[7..];
-        let (_v, ptype, sender, _seq) = W::parse_header(pkt).unwrap();
+        let (_v, ptype, sender, seq) = W::parse_header(pkt).unwrap();
         let body = &pkt[W::HDR_LEN..];
         match ptype {
             W::WELCOME | W::ROSTER => {
@@ -128,6 +141,16 @@ impl Client {
             }
             W::REJECT => self.rejects.push(body[0]),
             W::STATE => {
+                assert!(body.len() >= W::STATE_FIXED);
+                if W::STATE_FIXED + W::rd_u16(body, W::STATE_EVBYTES_OFF) as usize != body.len() {
+                    self.bad_blocks += 1;
+                }
+                assert_ne!(sender, self.slot, "a client drops a State carrying its own slot");
+                if self.last_seq.get(&sender).map_or(false, |&l| (seq.wrapping_sub(l) as i32) <= 0) {
+                    self.dups += 1;
+                }
+                self.last_seq.insert(sender, seq);
+                self.state_log.push((self.now, sender));
                 let (p, hp) = W::state_info(body).unwrap();
                 let ev = W::state_events(body).to_vec();
                 self.states.insert(sender, (p, hp, ev.len()));
@@ -197,6 +220,7 @@ impl World {
         for (addr, d) in out {
             for c in self.c.values_mut() {
                 if c.addr == addr {
+                    c.now = self.t;
                     c.recv(&d);
                 }
             }
@@ -1266,4 +1290,234 @@ fn flood_full_lobby() {
     }
     println!("flood: {} packets out in {:.3} s CPU ({:.1} % of one core)", out, wall, 100.0 * wall / secs);
     assert!(wall < secs * 0.6, "CPU sane");
+}
+
+// ---------------------------------------------------------------- dedicated server outside the player slots
+fn seated(n: u8) -> World {
+    let slots: Vec<u8> = (0..n).collect();
+    World::seats(&slots, "", 20, 900.0, 8, 1, 0.0)
+}
+
+fn all_slots() -> World {
+    seated(W::MAX_SLOTS as u8)
+}
+
+#[test]
+fn seats_zero_to_n() {
+    let n = W::MAX_SLOTS as u8;
+    let mut w = all_slots();
+    w.join_all();
+    for s in 0..n {
+        let c = &w.c[&s];
+        assert!(c.welcomed && c.your == s, "slot {} welcomed with its own yourSlot", s);
+        for o in 0..n {
+            assert_eq!(c.roster[&o].0, 1, "slot {} sees slot {} active in the roster", s, o);
+            assert_eq!(c.roster[&o].2, format!("P{}", o));
+        }
+    }
+    assert_eq!(w.m().peers.len(), n as usize);
+}
+
+#[test]
+fn player_zero_states_flow() {
+    let mut w = seated(3);
+    w.join_all();
+    w.c.get_mut(&0).unwrap().pos = [11.0, 2.0, 3.0];
+    w.c.get_mut(&2).unwrap().pos = [-4.0, 1.0, 9.0];
+    w.run(0.3);
+    for r in [1u8, 2] {
+        let st = w.c[&r].states.get(&0).copied().expect("player 0's State arrives");
+        assert!((st.0[0] - 11.0).abs() < 1e-6, "sender 0 keeps player 0's own position");
+    }
+    let st = w.c[&0].states.get(&2).copied().expect("player 0 gets the others' States");
+    assert!((st.0[0] + 4.0).abs() < 1e-6);
+    assert!(!w.c[&0].states.contains_key(&0), "never its own State back");
+    assert!(w.c.values().all(|c| c.bad_blocks == 0), "eventBytes is always bodyLen - 175");
+}
+
+#[test]
+fn server_events_ride_forwarded_states() {
+    let mut w = seated(4);
+    w.join_all();
+    w.run(2.2);
+    for s in 0..4u8 {
+        let c = &w.c[&s];
+        let syncs = c.got(W::EV_TIMER_SYNC);
+        assert!(syncs.len() >= 2, "slot {} gets the timer sync ({})", s, syncs.len());
+        assert!(syncs.iter().all(|e| e.1 == 0 && e.2 == 0xFF), "server events carry sender 0");
+        assert_eq!(c.bad_blocks, 0);
+    }
+    for c in w.c.values_mut() {
+        c.state_log.clear(); // (before the first forwards the server may have used a marker carrier)
+    }
+    // a respawn request to target 0 is the server's: the grant reaches player 0 and the others, sender 0
+    w.ev(3, W::EV_RESPAWN_REQ, &[], 0);
+    w.run(0.4);
+    for s in 0..4u8 {
+        let g: Vec<_> = w.c[&s].got(W::EV_RESPAWN_GRANT).into_iter().filter(|e| e.3[8] == 3).collect();
+        assert_eq!(g.len(), 1, "slot {} hears slot 3's grant once", s);
+        assert_eq!(g[0].1, 0, "grant sender is 0");
+    }
+    // the block rode in a State of ANOTHER player (the server sent none of its own)
+    assert!(w.c.values().all(|c| c.bad_blocks == 0 && !c.state_log.iter().any(|&(_, snd)| snd >= 4)), "no marker State with other players around");
+}
+
+#[test]
+fn acks_both_ways() {
+    let mut w = seated(3);
+    w.join_all();
+    w.ev(0, 0x50, b"from zero", 0xFF);
+    w.ev(2, 0x51, b"from two", 0);
+    w.run(1.0);
+    assert!(w.c[&0].chan.pending.is_empty(), "the server acked player 0's event");
+    assert_eq!(w.c[&1].got(0x50).len(), 1, "delivered once, not resent forever");
+    assert!(w.c[&2].got(0x50).len() == 1);
+    assert_eq!(w.c[&0].got(0x51).len(), 1, "a target-0 event of an unknown kind is player 0's");
+    assert!(w.c[&1].got(0x51).is_empty());
+    // the server's own events stop after the client's ack
+    assert!(w.m().peers.values().all(|p| p.chan.pending.is_empty()), "every server event acked, nothing left to resend");
+}
+
+#[test]
+fn lone_player_marker_carrier() {
+    let mut w = seated(1);
+    w.join_all();
+    w.run(3.5);
+    let c = &w.c[&0];
+    let carriers: Vec<f64> = c.state_log.iter().map(|x| x.0).collect();
+    assert!(carriers.len() >= 3, "a keepalive at least once a second ({})", carriers.len());
+    for pair in carriers.windows(2) {
+        assert!(pair[1] - pair[0] <= 1.1, "no gap above a second: {:.3}", pair[1] - pair[0]);
+    }
+    let free = c.state_log[0].1;
+    assert!(free != 0 && (free as usize) < W::MAX_SLOTS, "header sender is a free slot ({})", free);
+    assert!(c.state_log.iter().all(|x| x.1 == free));
+    assert!(c.states[&free].0[1] < -1000.0, "marker body: far below the map");
+    assert!(!c.got(W::EV_TIMER_SYNC).is_empty(), "the timer sync arrived in the carrier");
+    assert!(c.bad_blocks == 0 && c.dups == 0);
+}
+
+#[test]
+fn full_lobby_silent_partner_gets_duplicates() {
+    let n = W::MAX_SLOTS as u8;
+    let mut w = all_slots();
+    w.join_all();
+    w.run(0.4); // everybody sends: every link has a forwarded State to duplicate
+    for s in 0..n {
+        w.silent(s); // nobody sends any more (under the 5 s peer timeout)
+    }
+    let before: Vec<usize> = (0..n).map(|s| w.c[&s].got(W::EV_TIMER_SYNC).len()).collect();
+    let cb = w.m().stats.carrier_b;
+    w.run_step(2.5, 1.0 / 60.0, false);
+    for s in 0..n {
+        assert!(w.c[&s].got(W::EV_TIMER_SYNC).len() >= before[s as usize] + 2, "slot {} stays fed", s);
+        assert!(w.c[&s].dups > 0, "the carrier was a duplicate State (same sequence)");
+        assert_eq!(w.c[&s].bad_blocks, 0);
+    }
+    assert!(w.m().stats.carrier_a > 0 && w.m().stats.carrier_b == cb, "6a only: every slot is taken, no marker State");
+    assert!(w.m().peers.len() == n as usize, "still all connected");
+}
+
+#[test]
+fn target_zero_rule() {
+    let mut w = seated(4);
+    w.join_all();
+    w.run(0.3);
+    // consumed as the host: the winmm respawn request, tamper reports, ping, the ext spawn message, a loot ask
+    w.ev(3, W::EV_RESPAWN_REQ, &[], 0);
+    w.ev(3, W::EV_DEBUGGING, &[1, 0], 0);
+    w.ev(3, W::EV_SUSPICIOUS_PROCESS, &[0u8; 4], 0);
+    w.ev(3, W::EV_PING, &W::ping(5, 20, 0), 0);
+    w.ev(3, MSG_SRVSPN, &[9], 0);
+    w.ev(3, MSG_CLOOT, &[0], 0);
+    w.ev(3, MSG_ISPOT, &[0], 0);
+    // for player 0: a damage event (type 3), an execution request (17) and an unknown ext type
+    w.ev(3, 3, b"dmg", 0);
+    w.ev(3, 17, &[0], 0);
+    w.ev(3, 0x77, b"ext", 0);
+    // player 0's own target-0 events: its respawn request is the server's; an unknown kind to itself is dropped
+    w.ev(0, W::EV_RESPAWN_REQ, &[], 0);
+    w.ev(0, 0x78, b"self", 0);
+    w.run(0.6);
+    let z = &w.c[&0];
+    for t in [W::EV_RESPAWN_REQ, W::EV_DEBUGGING, W::EV_SUSPICIOUS_PROCESS, MSG_SRVSPN] {
+        assert!(z.got(t).is_empty(), "type 0x{:02x} at target 0 is consumed, not forwarded", t);
+    }
+    assert!(z.got(W::EV_PING).iter().all(|e| e.1 == 0 && e.3[6] == 1), "player 0 only sees the server's ping REPLY");
+    assert!(z.got(MSG_CLOOT).iter().all(|e| e.1 == 0) && z.got(MSG_ISPOT).iter().all(|e| e.1 == 0), "loot ask consumed (only server events)");
+    assert_eq!(z.got(3).len(), 1, "a damage-type event to target 0 reaches player 0");
+    assert_eq!(z.got(17).len(), 1);
+    assert_eq!(z.got(0x77).len(), 1);
+    assert_eq!(z.got(0x78).len(), 0, "player 0 does not hear its own target-0 event");
+    for o in [1u8, 2] {
+        assert!(w.c[&o].got(3).is_empty() && w.c[&o].got(0x77).is_empty(), "target 0 is not seen by the others");
+    }
+    // the server's side effects happened: both respawn requests were granted (slot 3 and slot 0), the ping was answered to slot 3
+    let grants: Vec<u8> = w.c[&1].got(W::EV_RESPAWN_GRANT).iter().map(|e| e.3[8]).collect();
+    assert!(grants.contains(&3) && grants.contains(&0), "grants for 3 and 0: {:?}", grants);
+    assert!(w.c[&3].got(W::EV_PING).iter().any(|e| e.1 == 0 && e.3[6] == 1), "ping answered, sender 0");
+    assert!(w.m().stats.consumed_t0 >= 8);
+    // a broadcast of a consumed kind is still processed AND relayed (unchanged)
+    w.ev(2, MSG_SRVSPN, &[9], 0xFF);
+    w.run(0.3);
+    assert!(!w.c[&1].got(MSG_SRVSPN).is_empty(), "broadcast: relayed as before");
+}
+
+#[test]
+fn forged_host_events_dropped() {
+    let mut w = seated(4);
+    w.join_all();
+    w.run(0.3);
+    let seed = 0xDEADBEEFu32.to_le_bytes();
+    let mut seed_msg = vec![1u8];
+    seed_msg.extend_from_slice(&seed);
+    let mut grant = W::grant(W::fnv64("to1-spawn-point-1"), 3, 1);
+    grant.extend_from_slice(b"forged");
+    for from in [0u8, 3] {
+        for target in [0xFFu8, 0, 1, 2] {
+            w.ev(from, W::EV_RESPAWN_GRANT, &grant, target);
+            w.ev(from, W::EV_MATCH_OVER, &[0], target);
+            w.ev(from, W::EV_TIMER_SYNC, &W::timer_sync(true, 1.0, 900.0, 0, 0), target);
+            w.ev(from, MSG_ISPOT, &seed_msg, target);
+            w.ev(from, MSG_CLOOT, &seed_msg, target);
+            w.ev(from, MSG_ISPOT, &[3, 1, 2, from], target); // an item spot GRANT
+            w.ev(from, loot::MSG_MEDKIT, &[4, 1], target);
+            w.ev(from, 0xAC, &[1, 1, 0, 0], target); // weather
+            w.ev(from, 0xAD, &[0], target); // honours
+        }
+    }
+    w.run(0.6);
+    assert!(w.m().over.is_none(), "no forged MATCH_OVER ended the match");
+    let n = 2 * 4 * 9;
+    assert_eq!(w.m().stats.forged_dropped, n as u64, "every forgery counted");
+    for s in 0..4u8 {
+        let c = &w.c[&s];
+        assert!(!c.events.iter().any(|e| e.3.ends_with(b"forged")), "no forged grant reaches slot {}", s);
+        assert!(!c.events.iter().any(|e| e.3.len() >= 5 && e.3[1..5] == seed && e.0 != W::EV_RESPAWN_GRANT), "no forged seed reaches slot {}", s);
+        assert!(c.got(W::EV_MATCH_OVER).is_empty());
+        assert!(c.got(W::EV_TIMER_SYNC).iter().all(|e| W::rd_f32(&e.3, 1) > 800.0), "only the server's clock");
+    }
+    // the client ops stay open: a medkit-taken broadcast is still relayed
+    w.ev(3, MSG_MEDKIT, &[2, 1, 0], 0xFF);
+    w.run(0.3);
+    assert!(w.c[&0].got(MSG_MEDKIT).iter().any(|e| e.3[0] == 2), "medkit taken still flows");
+}
+
+#[test]
+fn jip_into_slot_zero() {
+    let mut w = World::seats(&[1, 2], "", 20, 900.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(3.0);
+    let sid = w.sid;
+    let rep = w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 0, \"name\": \"Late0\", \"team\": 0}}", sid));
+    assert_eq!(rep.get("ok"), Some(&Json::Bool(true)), "slot 0 is a free seat");
+    w.join_client(0, "Late0");
+    assert!(w.c[&0].welcomed && w.c[&0].your == 0 && w.c[&0].roster[&0].2 == "Late0" && w.c[&0].roster[&1].0 == 1);
+    assert_eq!(w.c[&1].roster[&0].0, 1, "the others see slot 0 join");
+    w.run(0.3);
+    assert!(!w.c[&0].got(W::EV_TIMER_SYNC).is_empty(), "running clock at once");
+    w.run(3.0);
+    let g: Vec<_> = w.c[&1].got(W::EV_RESPAWN_GRANT).into_iter().filter(|e| e.3[8] == 0).collect();
+    assert_eq!(g.len(), 1, "the joiner in slot 0 gets its grant");
+    assert_eq!(w.c[&0].bad_blocks, 0);
 }

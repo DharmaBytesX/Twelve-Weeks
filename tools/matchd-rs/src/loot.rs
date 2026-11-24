@@ -1,4 +1,5 @@
-//! The ext's host-authored loot messages, served by slot 0 (tools/ext/itemspots.c, containers.c, medkits.c).
+//! The ext's host-authored loot messages, served by the match server (tools/ext/itemspots.c, containers.c, medkits.c). The server is
+//! no player slot: its events carry sender 0 like player 0's own (game.rs HOST_ONLY_* keeps players from authoring these ops).
 //! Port of tools/matchd/loot.py.
 //!
 //!   MSG_CLOOT 0x66  containers: op 0 ask seed, op 1 [u32 seed]                      (server: seed + answers)
@@ -172,7 +173,7 @@ pub struct Kit {
     pub due: f64,
 }
 
-/// An event slot 0 sends: (type, data, target).
+/// An event the server sends (sender 0): (type, data, target).
 pub type Tx = (u8, Vec<u8>, u8);
 
 /// itemspots.c SD_SLOT_SHIFT: satchel id = slot << shift | seq (3 slot bits on the 8-slot winmm, 4 on the 9-slot one).
