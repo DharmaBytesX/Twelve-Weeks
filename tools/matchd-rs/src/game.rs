@@ -13,9 +13,10 @@
 use crate::channel::EventChannel;
 use crate::json::Json;
 use crate::log::PLog;
-use crate::loot::{self, Loot, Tx};
+use crate::loot::{self, Loot, SpotDef, Tx};
 use crate::rng::Rng;
 use crate::spawns::{Living, Mask, SpawnPicker};
+use crate::weather::Weather;
 use crate::wire as W;
 use std::collections::BTreeMap;
 
@@ -32,6 +33,17 @@ const RESYNC_AT: [f64; 2] = [0.7, 3.5]; // peerresync.h RS_DELAY_MS
 const INT_LIVES_FLOOR: i64 = 5;
 const INT_LIVES_ADD: i64 = 10;
 pub const MSG_SRVSPN: u8 = 0xA1; // ext -> slot 0 spawn reports (spawns.rs)
+pub const MSG_DOWNED: u8 = 0x43; // t2r-ext.c: [state 0 up / 1 downed / 2 dying, downer (0xFE = revived), .., .., bleed s, epoch], resent every 1 s
+pub const MSG_WEATHER: u8 = 0xAC; // weather.c: [1][on][u16 strength x 10000]
+pub const MSG_HONOURS: u8 = 0xAD; // immersion.c: [n][n x {u8 column, u8 slot, i32 value}]
+pub const MSG_OWN: u8 = 0xAE; // immersion.c: [1][i32 downs][i32 parts][u32 executions][u32 revives] per player every 1.5 s
+const OT_START: f64 = 2.0; // overtime.c
+const OT_FLOOR: f64 = 30.0;
+const OT_EMPTY_S: f64 = 5.0;
+const DOWNED_STALE_S: f64 = 4.0; // a downed state counts while its 1 s resend keeps coming
+const HONOURS_AT_S: f64 = 1.0;
+const JIP_GRANT_S: f64 = 2.0; // a joiner that has not asked for its first respawn this long after its Hello gets the grant
+pub const WINTER_MAPS: [i64; 1] = [23]; // weather.c wx_winter_map: "Supermarket" = daemon MAPS index 23
 const CAP_SLACK_S: f64 = 0.004; // a 60 Hz sender's every second State still makes a 30 Hz cap (tick jitter)
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +87,13 @@ pub struct Peer {
     fwd_at: f64,
     fwd_pending: bool,
     fwd_actions: [u8; 33],
+    // downs / own totals
+    down: u8,
+    down_at: f64,
+    downer: Option<u8>,
+    down_ep: u8,
+    down_ep_at: f64,
+    own: Option<[i64; 4]>, // downs, parts, executions, revives
 }
 
 #[derive(Clone, Default)]
@@ -82,6 +101,26 @@ pub struct SlotState {
     pub dead: bool,
     pub grace: f64,
     pub cooldown: f64,
+    pub granted: u32,
+}
+
+/// overtime.c g_ot: the round goes on until a team is eliminated while a team is out of lives.
+#[derive(Clone, Debug)]
+pub struct Overtime {
+    pub state: u8, // 1 holding, 2 released
+    pub t0: f64,
+    pub had: [bool; 2],
+    empty_since: Option<f64>,
+    empty_team: i32,
+    ended: bool,
+}
+
+/// interrogation progress pushed by the daemon.
+#[derive(Clone, Debug)]
+pub struct IntState {
+    pub stages: [i64; 2],
+    pub progress: [i64; 2],
+    pub need: i64,
 }
 
 #[derive(Default, Clone, Debug)]
@@ -121,6 +160,16 @@ pub struct Match {
     pub picker: SpawnPicker,
     pub loot: Loot,
     pub stats: Stats,
+    pub kills: BTreeMap<u8, u32>,
+    pub deaths: BTreeMap<u8, u32>,
+    pub overtime_on: bool,
+    pub ot: Option<Overtime>,
+    pub int_state: Option<IntState>,
+    pub winter: bool,
+    wx: Weather,
+    honours_done: bool,
+    /// joiners added through add_joiner: slot -> time of their Hello (None = not yet)
+    pub jip: BTreeMap<u8, Option<f64>>,
     last_any: f64,
     /// (slot, packet) to send; drained by the server after every call.
     pub out: Vec<(u8, Vec<u8>)>,
@@ -138,9 +187,18 @@ pub struct MatchCfg {
 }
 
 impl Match {
-    pub fn new(sid: u32, roster: Roster, cfg: MatchCfg, spots: Vec<[f64; 3]>, mut rng: Rng, log: PLog) -> Match {
+    pub fn new(sid: u32, roster: Roster, cfg: MatchCfg, spots: Vec<SpotDef>, mut rng: Rng, log: PLog) -> Match {
         let loot = Loot::new(&mut rng, spots, log.clone());
         Match {
+            winter: WINTER_MAPS.contains(&cfg.map_idx),
+            kills: BTreeMap::new(),
+            deaths: BTreeMap::new(),
+            overtime_on: true,
+            ot: None,
+            int_state: None,
+            wx: Weather::new(),
+            honours_done: false,
+            jip: BTreeMap::new(),
             sid,
             picker: SpawnPicker::new(log.clone()),
             loot,
@@ -293,6 +351,12 @@ impl Match {
             fwd_at: f64::NEG_INFINITY,
             fwd_pending: false,
             fwd_actions: [0; 33],
+            down: 0,
+            down_at: 0.0,
+            downer: None,
+            down_ep: 0,
+            down_ep_at: 0.0,
+            own: None,
         };
         self.peers.insert(slot, p);
         self.ss[slot as usize] = SlotState::default();
@@ -300,6 +364,12 @@ impl Match {
         let pkt = W::packet(W::WELCOME, W::SERVER_SLOT, 0, &W::build_roster(slot, &self.roster_players()));
         self.send(slot, pkt);
         self.broadcast_roster();
+        if let Some(j) = self.jip.get_mut(&slot) {
+            if j.is_none() {
+                *j = Some(now); // join in progress: the current clock / score now, a respawn grant soon
+                self.timer_sync(now, slot);
+            }
+        }
     }
 
     fn drop_peer(&mut self, slot: u8, why: &str) {
@@ -382,6 +452,7 @@ impl Match {
                 if victim == s {
                     self.ss[s as usize].dead = true;
                     self.stats.deaths += 1;
+                    self.credit(s, killer);
                     if let Some(pos) = self.peers.get(&s).and_then(|p| p.pos) {
                         let t = self.team_of(s);
                         self.picker.note_death(pos, t, now);
@@ -397,6 +468,14 @@ impl Match {
                 }
             }
             MSG_SRVSPN => self.spawn_report(s, data, now),
+            MSG_DOWNED => self.downed(s, data, now),
+            MSG_OWN if data.len() >= 17 && data[0] == 1 => {
+                let i = |o: usize| i32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]) as i64;
+                let u = |o: usize| u32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]) as i64;
+                if let Some(p) = self.peers.get_mut(&s) {
+                    p.own = Some([i(1), i(5), u(9), u(13)]);
+                }
+            }
             loot::MSG_CLOOT | loot::MSG_MEDKIT | loot::MSG_ISPOT => {
                 let mut txs = Vec::new();
                 let peers = &self.peers;
@@ -413,6 +492,62 @@ impl Match {
                 self.send_loot(txs, now);
             }
             _ => {}
+        }
+    }
+
+    /// MSG_DOWNED: a downed player is not dead - it can be revived or bleed out. An older epoch than the newest seen in the last 10 s is a
+    /// reordered / late resend and is ignored (the clients' rule).
+    fn downed(&mut self, s: u8, d: &[u8], now: f64) {
+        if d.is_empty() || d[0] > 2 {
+            return;
+        }
+        let Some(p) = self.peers.get_mut(&s) else { return };
+        if d.len() >= 6 {
+            let ep = d[5];
+            if p.down_ep_at != 0.0 && now - p.down_ep_at < 10.0 && (ep.wrapping_sub(p.down_ep) as i8) < 0 {
+                return;
+            }
+            p.down_ep = ep;
+            p.down_ep_at = now;
+        }
+        let state = d[0];
+        if state != 0 {
+            p.down = state;
+            p.down_at = now;
+            if state == 1 && d.len() >= 2 && (d[1] as usize) < W::MAX_SLOTS {
+                p.downer = Some(d[1]);
+            }
+        } else {
+            let was = p.down;
+            p.down = 0;
+            if d.len() >= 2 && d[1] == 0xFE {
+                p.downer = None; // revived: the down is closed, no credit later
+            }
+            if was != 0 {
+                let why = if d.len() >= 2 && d[1] == 0xFE { "revived" } else { "up / dead" };
+                self.log.line(&format!("slot {} {} (was downed)", s, why));
+            }
+        }
+    }
+
+    /// The death report names the killer (an execution / finisher is the executioner's kill). A death with no killer after a down (bled
+    /// out: winmm drops the credit hit) is the downer's kill.
+    fn credit(&mut self, s: u8, killer: u8) {
+        *self.deaths.entry(s).or_insert(0) += 1;
+        let downer = self.peers.get(&s).and_then(|p| p.downer);
+        let who = if (killer as usize) < W::MAX_SLOTS && killer != s {
+            Some(killer)
+        } else {
+            downer.filter(|&d| d != s)
+        };
+        if let Some(p) = self.peers.get_mut(&s) {
+            p.down = 0;
+            p.downer = None;
+        }
+        if let Some(w) = who {
+            if self.team_of(w) != self.team_of(s) {
+                *self.kills.entry(w).or_insert(0) += 1;
+            }
         }
     }
 
@@ -442,7 +577,15 @@ impl Match {
 
     // ---------------------------------------------------------------- rules
     /// As the Python: a player seen alive (health > 0) also loses the rest of their respawn grace.
+    /// Downed (bleeding, may be revived) = still in the match: winmm's elimination check counts a downed player as alive.
+    pub fn is_downed(&self, s: u8) -> bool {
+        self.peers.get(&s).map_or(false, |p| p.down != 0 && !self.ss[s as usize].dead && self.last_tick.unwrap_or(0.0) - p.down_at <= DOWNED_STALE_S)
+    }
+
     pub fn alive(&mut self, s: u8) -> bool {
+        if self.is_downed(s) {
+            return true;
+        }
         let Some(p) = self.peers.get(&s) else { return false };
         if p.fixed.is_none() || self.last_tick.unwrap_or(0.0) - p.state_at > ALIVE_STALE_S {
             return true;
@@ -500,6 +643,10 @@ impl Match {
             self.lives[team as usize] = (self.lives[team as usize] - 1).max(0);
         }
         self.ss[s as usize].grace = RESPAWN_GRACE_S;
+        self.ss[s as usize].granted += 1;
+        if let Some(p) = self.peers.get_mut(&s) {
+            p.down = 0;
+        }
         self.stats.grants += 1;
         self.log.line(&format!(
             "respawn: grant slot {} -> R{}{}, lives {:?}",
@@ -511,6 +658,129 @@ impl Match {
         self.flush(now, false);
     }
 
+    /// event 6: running, remaining (the held value in overtime), duration, team lives.
+    fn timer_sync(&mut self, now: f64, target: u8) {
+        let ts = W::timer_sync(self.running, self.remaining, self.duration, self.lives[0].clamp(0, 255) as u8, self.lives[1].clamp(0, 255) as u8);
+        self.send_event(W::EV_TIMER_SYNC, &ts, target, now);
+    }
+
+    fn team_counts(&self) -> [u32; 2] {
+        let mut n = [0u32; 2];
+        for s in self.peers.keys() {
+            n[self.team_of(*s) as usize] += 1;
+        }
+        n
+    }
+
+    /// overtime.c: the clock is within OT_START of the end while a team is out of lives: the round goes on until a team is eliminated.
+    fn overtime_start(&mut self, now: f64) {
+        if self.ot.is_some() || !self.overtime_on || self.mode == "interrogation" {
+            return;
+        }
+        if self.duration <= 0.0 || !(self.remaining > 0.0 && self.remaining <= OT_START) || self.lives[0].min(self.lives[1]) > 0 {
+            return;
+        }
+        if self.remaining < OT_FLOOR {
+            let d = OT_FLOOR - self.remaining;
+            self.duration += d;
+            self.remaining += d;
+        }
+        let n = self.team_counts();
+        self.ot = Some(Overtime { state: 1, t0: now, had: [n[0] > 0, n[1] > 0], empty_since: None, empty_team: -1, ended: false });
+        self.log.line(&format!("overtime: START - team lives {:?}, players {:?}: the round goes on until a team is eliminated", self.lives, n));
+    }
+
+    fn overtime_hold(&mut self, now: f64) {
+        let Some(ot) = self.ot.as_mut() else { return };
+        if ot.state != 1 {
+            return;
+        }
+        if self.lives[0].min(self.lives[1]) > 0 {
+            ot.state = 2; // both teams have lives again: released, the clock runs out
+            let t0 = ot.t0;
+            if self.remaining > OT_START {
+                self.remaining = OT_START;
+            }
+            self.log.line(&format!("overtime: RELEASED after {:.1} s (both teams have lives again) - the time-out rule decides", now - t0));
+            return;
+        }
+        if self.remaining < OT_FLOOR {
+            self.remaining = OT_FLOOR; // event 6 carries the held value
+        }
+    }
+
+    /// A team that left the match entirely (both had players at the start) for OT_EMPTY_S: the other team wins. Overtime only.
+    fn overtime_empty(&mut self, now: f64) {
+        let n = self.team_counts();
+        let Some(ot) = self.ot.as_mut() else { return };
+        let mut et: i32 = -1;
+        if ot.had[0] && ot.had[1] {
+            et = if n[0] == 0 && n[1] > 0 { 0 } else if n[1] == 0 && n[0] > 0 { 1 } else { -1 };
+        }
+        if et < 0 {
+            ot.empty_since = None;
+        } else if ot.empty_since.is_none() || ot.empty_team != et {
+            ot.empty_since = Some(now);
+            ot.empty_team = et;
+            self.log.line(&format!("overtime: team {} has no player in the match any more - ends in {:.0} s unless one is back", et, OT_EMPTY_S));
+        } else if !ot.ended && now - ot.empty_since.unwrap() >= OT_EMPTY_S {
+            ot.ended = true;
+            self.end((et ^ 1) as i64, &format!("team {} left the match (overtime)", et), now);
+        }
+    }
+
+    /// immersion.c imm_honours_compute (the host's list): per column the player with the highest total (> 0; a tie goes to the lowest
+    /// slot) from the owners' 0xAE totals. Columns: 0 downs, 1 executions, 2 revives, 3 parts. Needs >= 2 players. Sent twice.
+    fn honours(&mut self, now: f64) {
+        if self.peers.len() < 2 {
+            return;
+        }
+        let mut lines: Vec<(u8, u8, i32)> = Vec::new();
+        for (c, idx) in [0usize, 2, 3, 1].iter().enumerate() {
+            let (mut best, mut who) = (0i64, None);
+            for (s, p) in &self.peers {
+                let v = p.own.map_or(0, |o| o[*idx]);
+                if v > best {
+                    best = v;
+                    who = Some(*s);
+                }
+            }
+            if let Some(w) = who {
+                lines.push((c as u8, w, best as i32));
+            }
+        }
+        let mut msg = vec![lines.len() as u8];
+        for (c, s, v) in &lines {
+            msg.push(*c);
+            msg.push(*s);
+            msg.extend_from_slice(&v.to_le_bytes());
+        }
+        self.send_event(MSG_HONOURS, &msg, W::BROADCAST, now);
+        self.send_event(MSG_HONOURS, &msg, W::BROADCAST, now);
+        self.log.line(&format!("honours: {:?}", lines));
+    }
+
+    /// Join in progress (daemon command `join`): the slot enters the roster before its Hello. -> false when the match is over or the
+    /// slot is taken by someone connected.
+    pub fn add_joiner(&mut self, slot: i64, name: &str, team: i64) -> bool {
+        if !(1..W::MAX_SLOTS as i64).contains(&slot) || self.over.is_some() {
+            return false;
+        }
+        let slot = slot as u8;
+        if self.peers.contains_key(&slot) {
+            return false;
+        }
+        self.roster.insert(slot, RosterEntry { name: Some(name.to_string()), team: Some(team & 1) });
+        self.jip.insert(slot, None);
+        self.ss[slot as usize] = SlotState::default();
+        self.log.line(&format!("jip: slot {} '{}' added to team {} (waiting for its Hello)", slot, name, team & 1));
+        true
+    }
+
+    pub fn set_int_state(&mut self, stages: [i64; 2], progress: [i64; 2], need: i64) {
+        self.int_state = Some(IntState { stages, progress, need });
+    }
+
     fn side_eliminated(&mut self, team: u8) -> bool {
         if !self.running || self.lives[team as usize] > 0 {
             return false;
@@ -519,7 +789,33 @@ impl Match {
         !on.is_empty() && !on.iter().any(|&s| self.alive(s)) // short-circuits like the Python's any()
     }
 
+    /// interrogation.c: the clock ends an Interrogation match by PROGRESS - lockbox stages, then interrogations (capped at `need`); equal =
+    /// draw. No report from the daemon = both 0 = a draw, as on the clients.
+    fn int_verdict(&self) -> i64 {
+        let (st, pr, need) = match &self.int_state {
+            Some(i) => (i.stages, i.progress, if i.need != 0 { i.need } else { 5 }),
+            None => ([0, 0], [0, 0], 5),
+        };
+        let (p0, p1) = (pr[0].min(need), pr[1].min(need));
+        let r = if st[0] > st[1] {
+            0
+        } else if st[1] > st[0] {
+            1
+        } else if p0 > p1 {
+            0
+        } else if p1 > p0 {
+            1
+        } else {
+            2
+        };
+        self.log.line(&format!("match end: interrogation clock - stages {}/{}, interrogations {}/{} -> {}", st[0], st[1], p0, p1, ["team 0 ahead", "team 1 ahead", "DRAW"][r as usize]));
+        r
+    }
+
     fn tiebreak(&self) -> i64 {
+        if self.mode == "interrogation" {
+            return self.int_verdict();
+        }
         let mut dead = [0u32; 2];
         for (s, p) in &self.peers {
             let st = &self.ss[*s as usize];
@@ -557,6 +853,8 @@ impl Match {
             ("why", Json::str(why)),
             ("lives", Json::Arr(vec![Json::Int(self.lives[0]), Json::Int(self.lives[1])])),
             ("remaining", Json::Num((self.remaining * 10.0).round() / 10.0)),
+            ("kills", Json::Obj(self.kills.iter().map(|(s, n)| (s.to_string(), Json::Int(*n as i64))).collect())),
+            ("deaths", Json::Obj(self.deaths.iter().map(|(s, n)| (s.to_string(), Json::Int(*n as i64))).collect())),
         ]);
         self.results.push((winner, info));
     }
@@ -592,7 +890,9 @@ impl Match {
                 self.log.line(&format!("match live: {:.0} s, lives {:?}, map {}, mode '{}'", self.duration, self.lives, self.map_idx, self.mode));
             }
             if self.running {
+                self.overtime_start(now);
                 self.remaining = (self.remaining - dt).max(0.0);
+                self.overtime_hold(now);
                 if self.remaining <= 0.0 {
                     self.expired = true;
                 }
@@ -604,8 +904,22 @@ impl Match {
             self.sync_acc += dt;
             if self.sync_acc >= SYNC_S {
                 self.sync_acc -= SYNC_S;
-                let ts = W::timer_sync(self.running, self.remaining, self.duration, self.lives[0].clamp(0, 255) as u8, self.lives[1].clamp(0, 255) as u8);
-                self.send_event(W::EV_TIMER_SYNC, &ts, W::BROADCAST, now);
+                self.timer_sync(now, W::BROADCAST);
+            }
+            if self.running && self.winter {
+                if let Some(wx) = self.wx.due(now, &mut self.rng) {
+                    self.send_event(MSG_WEATHER, &wx, W::BROADCAST, now);
+                }
+            }
+            let joiners: Vec<(u8, f64)> = self.jip.iter().filter_map(|(s, a)| a.map(|t| (*s, t))).collect();
+            for (s, at) in joiners {
+                if now - at >= JIP_GRANT_S && self.peers.contains_key(&s) && self.running {
+                    self.jip.remove(&s);
+                    if self.ss[s as usize].granted == 0 {
+                        self.log.line(&format!("jip: slot {} asked for no respawn - granting one", s));
+                        self.request_respawn(s, now, true);
+                    }
+                }
             }
             let waiting: Vec<(u8, f64)> = self.picker.wait.iter().map(|(s, t)| (*s, *t)).collect();
             for (s, t) in waiting {
@@ -626,7 +940,7 @@ impl Match {
                     } else {
                         0
                     }
-                } else if self.lives[0] != self.lives[1] {
+                } else if self.mode != "interrogation" && self.lives[0] != self.lives[1] {
                     if self.lives[0] > self.lives[1] {
                         0
                     } else {
@@ -637,7 +951,13 @@ impl Match {
                 };
                 let why = if self.expired && !(e0 || e1) { "time up" } else { "elimination" };
                 self.end(w, why, now);
+            } else if self.ot.as_ref().map_or(false, |o| o.state == 1) {
+                self.overtime_empty(now);
             }
+        }
+        if self.over.is_some() && !self.honours_done && now - self.ended_at.unwrap_or(now) >= HONOURS_AT_S {
+            self.honours_done = true;
+            self.honours(now);
         }
         let mut resync_to = Vec::new();
         for (s, p) in self.peers.iter_mut() {
@@ -676,6 +996,8 @@ impl Match {
             ("remaining", Json::Num((self.remaining * 10.0).round() / 10.0)),
             ("lives", Json::Arr(vec![Json::Int(self.lives[0]), Json::Int(self.lives[1])])),
             ("over", self.over.map(Json::Int).unwrap_or(Json::Null)),
+            ("overtime", Json::Bool(self.ot.as_ref().map_or(false, |o| o.state == 1))),
+            ("downed", Json::Arr(self.peers.keys().filter(|s| self.is_downed(**s)).map(|s| Json::Int(*s as i64)).collect())),
             (
                 "stats",
                 Json::obj(vec![

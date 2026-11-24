@@ -4,13 +4,16 @@
 //!        Every DATA must go to dst 0 (the server); the server answers with src 0.
 //!   Control (one JSON object per line, see main.rs for the link):
 //!        daemon -> matchd: {"op": "create", "sid", "gen", "roster": {slot: {"name", "team"}}, "map", "spawns", "mode", "duration", "lives"}
-//!                          {"op": "roster", "sid", "roster"} | {"op": "end", "sid", "winner"} | {"op": "close", "sid"}
+//!                          {"op": "roster", "sid", "roster"} | {"op": "end", "sid", "winner", "why"} | {"op": "close", "sid"}
+//!                          {"op": "join", "sid", "slot", "name", "team"}       join in progress (see tools/matchd/server.py for the full spec)
+//!                          {"op": "intstate", "sid", "stages": [s0, s1], "progress": [p0, p1], "need": 5}   interrogation progress
 //!                          {"op": "ping", "t"} | {"op": "status"}
 //!        matchd -> daemon: {"ev": "result", "sid", "gen", "winner", "info"} | {"ev": "closed", "sid", "gen", "why"} | {"ev": "pong", "t", "matches"}
 //!                          {"ev": "status", "matches": [...]}
 //!        Results wait for a daemon link (kept until one is connected and has read them).
 
-use crate::game::{roster_from_json, Match, MatchCfg};
+use crate::game::{roster_from_json, Match, MatchCfg, WINTER_MAPS};
+use crate::loot::SpotDef;
 use crate::json::Json;
 use crate::log::Log;
 use crate::rng::Rng;
@@ -36,7 +39,7 @@ pub struct Server {
     pub secret: String,
     pub log: Log,
     rng: Rng,
-    pub itemspots: BTreeMap<i64, Vec<[f64; 3]>>,
+    pub itemspots: BTreeMap<i64, Vec<SpotDef>>,
     pub state_hz: f64,
     pub default_duration: f64,
     pub matches: BTreeMap<u32, Match>,
@@ -56,7 +59,7 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn new(secret: &str, itemspots: BTreeMap<i64, Vec<[f64; 3]>>, rng: Rng, log: Log, state_hz: f64) -> Server {
+    pub fn new(secret: &str, itemspots: BTreeMap<i64, Vec<SpotDef>>, rng: Rng, log: Log, state_hz: f64) -> Server {
         Server {
             secret: secret.to_string(),
             log,
@@ -193,6 +196,7 @@ impl Server {
                     if let Some(mi) = req.get("map").and_then(|v| v.as_i64()) {
                         if mi != m.map_idx && !m.running {
                             m.map_idx = mi;
+                            m.winter = WINTER_MAPS.contains(&mi);
                             m.loot.set_spots(spots.unwrap_or_default());
                         }
                     }
@@ -253,6 +257,30 @@ impl Server {
                 };
                 self.drain_match(sid);
                 Some(Json::obj(vec![("ev", Json::str("ended")), ("sid", req.get("sid").cloned().unwrap_or(Json::Null)), ("ok", Json::Bool(ok))]))
+            }
+            "join" => {
+                let sid = sid_of(req).unwrap_or(0);
+                let slot = req.get("slot").and_then(|v| v.as_i64()).unwrap_or(-1);
+                let name = req.get("name").map(|v| v.as_string()).unwrap_or_default();
+                let team = req.get("team").and_then(|v| v.as_i64()).unwrap_or(slot & 1);
+                let ok = self.matches.get_mut(&sid).map_or(false, |m| m.add_joiner(slot, &name, team));
+                Some(Json::obj(vec![("ev", Json::str("joined")), ("sid", req.get("sid").cloned().unwrap_or(Json::Null)), ("slot", req.get("slot").cloned().unwrap_or(Json::Null)), ("ok", Json::Bool(ok))]))
+            }
+            "intstate" => {
+                let sid = sid_of(req).unwrap_or(0);
+                let pair = |k: &str| -> [i64; 2] {
+                    match req.get(k) {
+                        Some(Json::Arr(a)) => [a.get(0).and_then(|v| v.as_i64()).unwrap_or(0), a.get(1).and_then(|v| v.as_i64()).unwrap_or(0)],
+                        _ => [0, 0],
+                    }
+                };
+                let (st, pr) = (pair("stages"), pair("progress"));
+                let need = req.get("need").and_then(|v| v.as_i64()).unwrap_or(5);
+                let ok = self.matches.get_mut(&sid).map_or(false, |m| {
+                    m.set_int_state(st, pr, need);
+                    true
+                });
+                Some(Json::obj(vec![("ev", Json::str("intstate")), ("sid", req.get("sid").cloned().unwrap_or(Json::Null)), ("ok", Json::Bool(ok))]))
             }
             "close" => {
                 if let Some(sid) = sid_of(req) {

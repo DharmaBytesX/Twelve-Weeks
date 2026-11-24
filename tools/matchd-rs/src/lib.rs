@@ -10,4 +10,5 @@ pub mod loot;
 pub mod rng;
 pub mod server;
 pub mod spawns;
+pub mod weather;
 pub mod wire;

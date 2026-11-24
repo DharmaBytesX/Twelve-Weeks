@@ -243,7 +243,7 @@ impl World {
     }
 }
 
-fn loot_table() -> BTreeMap<i64, Vec<[f64; 3]>> {
+fn loot_table() -> BTreeMap<i64, Vec<loot::SpotDef>> {
     BTreeMap::new()
 }
 
@@ -302,7 +302,7 @@ fn units() {
         let key = "map 19 (capitol-shops): ";
         let want: usize = src.split(key).nth(1).and_then(|r| r.split(' ').next()).and_then(|n| n.parse().ok()).unwrap();
         assert_eq!(tab.get(&19).map(|v| v.len()), Some(want), "capitol-shops spot count");
-        assert!((tab[&19][0][0] + 67.562).abs() < 1e-3);
+        assert!((tab[&19][0].pos[0] + 67.562).abs() < 1e-3);
         // every map the header lists is parsed with its own count
         for part in src.split("static const isp_spot_t ").skip(1) {
             let hdr = part.lines().next().unwrap();
@@ -553,7 +553,7 @@ fn spawn_picker_many() {
 #[test]
 fn loot_flow() {
     let mut w = World::new(3, "", 20, 900.0, 8, 7, 0.0);
-    w.mm().loot.set_spots(vec![[0.0, 0.0, 0.0], [100.0, 0.0, 0.0]]);
+    w.mm().loot.set_spots(vec![loot::SpotDef::plain([0.0, 0.0, 0.0]), loot::SpotDef::plain([100.0, 0.0, 0.0])]);
     w.join(1);
     w.join(2);
     w.pump();
@@ -754,4 +754,508 @@ fn satchel_claims() {
     w.run(2.0);
     let rs: Vec<Vec<u8>> = w.c[&3].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 8).map(|e| e.3.clone()).collect();
     assert!(rs.iter().any(|m| m[1] == id2) && !rs.iter().any(|m| m[1] == id), "newcomer gets only the standing drop: {:?}", rs);
+}
+
+// ================================================================ gaps closed 11-24 (mirror of the Python's new tests)
+use matchd::game::{MSG_DOWNED, MSG_HONOURS, MSG_OWN, MSG_WEATHER};
+
+impl World {
+    fn goodbye(&mut self, s: u8) {
+        let t = self.t;
+        let mut c = self.c.remove(&s).unwrap();
+        c.raw(&mut self.srv, t, W::GOODBYE, &[]);
+        self.c.insert(s, c);
+    }
+    fn silent(&mut self, s: u8) {
+        self.c.get_mut(&s).unwrap().welcomed = false;
+    }
+    fn ctl(&mut self, s: &str) -> Json {
+        let t = self.t;
+        self.srv.control(&json::parse(s).unwrap(), t).unwrap()
+    }
+    fn down(&mut self, s: u8, state: u8, downer: u8, epoch: u8) {
+        self.ev(s, MSG_DOWNED, &[state, downer, 0, 0, 15, epoch], 0xFF);
+    }
+    fn spend_last_life(&mut self, s: u8, killer: u8) {
+        self.c.get_mut(&s).unwrap().hp = 0.0;
+        self.ev(s, W::EV_DEATH, &death(s, killer), 0xFF);
+        self.run(0.3);
+        self.ev(s, W::EV_RESPAWN_REQ, &[], 0xFF);
+        self.run(0.3);
+        self.c.get_mut(&s).unwrap().hp = 100.0;
+        self.run(3.5);
+    }
+    fn join_client(&mut self, s: u8, name: &str) {
+        let sid = self.sid;
+        self.c.insert(s, Client::new(sid, s, name));
+        self.join(s);
+        self.pump();
+    }
+}
+
+fn over_winner(w: &World, s: u8) -> Option<i8> {
+    w.c[&s].got(W::EV_MATCH_OVER).first().map(|e| e.3[0] as i8)
+}
+
+#[test]
+fn downed_elimination() {
+    let mut w = World::new(2, "", 1, 900.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    w.spend_last_life(2, 1);
+    assert_eq!(w.m().lives, [0, 1]);
+    assert!(w.m().over.is_none());
+    w.c.get_mut(&2).unwrap().hp = 0.0;
+    for _ in 0..6 {
+        w.down(2, 1, 1, 1);
+        w.run(1.0);
+    }
+    assert!(w.m().over.is_none() && w.m().is_downed(2), "downed teammate (6 s, resent): no elimination");
+    w.c.get_mut(&2).unwrap().hp = 40.0;
+    w.down(2, 0, 0xFE, 2);
+    w.run(2.0);
+    assert!(w.m().over.is_none() && !w.m().is_downed(2), "revived");
+    for _ in 0..3 {
+        w.down(2, 1, 1, 3);
+        w.run(1.0);
+    }
+    w.c.get_mut(&2).unwrap().hp = 0.0;
+    w.down(2, 0, 1, 4);
+    w.ev(2, W::EV_DEATH, &death(2, 0xFF), 0xFF);
+    w.run(0.4);
+    assert!(w.m().over.is_none(), "held 0.5 s");
+    w.run(1.0);
+    assert_eq!(w.m().over, Some(1));
+    assert_eq!(over_winner(&w, 1), Some(1));
+    assert!(w.m().kills.get(&1) == Some(&2) && w.m().deaths.get(&2) == Some(&2), "bled-out death credited to the downer: {:?} {:?}", w.m().kills, w.m().deaths);
+}
+
+#[test]
+fn downed_stale() {
+    let mut w = World::new(2, "", 1, 900.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    w.spend_last_life(2, 1);
+    w.c.get_mut(&2).unwrap().hp = 0.0;
+    w.down(2, 1, 1, 1);
+    w.run(2.0);
+    assert!(w.m().over.is_none());
+    w.run(3.5);
+    assert_eq!(w.m().over, Some(1), "no resend for > 4 s: eliminated");
+    let mut o = World::new(2, "", 1, 900.0, 8, 1, 0.0);
+    o.join_all();
+    o.run(0.5);
+    o.down(2, 1, 1, 5);
+    o.run(0.2);
+    o.down(2, 0, 0xFE, 6);
+    o.run(0.2);
+    o.down(2, 1, 1, 4);
+    o.run(0.2);
+    assert!(!o.m().is_downed(2), "older epoch ignored");
+}
+
+#[test]
+fn execution_credit() {
+    let mut w = World::std(3);
+    w.join_all();
+    w.run(0.5);
+    w.down(2, 1, 1, 1);
+    w.run(0.5);
+    assert!(w.m().is_downed(2));
+    w.c.get_mut(&2).unwrap().hp = 0.0;
+    w.down(2, 0, 1, 2);
+    w.ev(2, W::EV_DEATH, &death(2, 1), 0xFF);
+    w.run(0.5);
+    assert!(w.m().kills.get(&1) == Some(&1) && w.m().deaths.get(&2) == Some(&1) && !w.m().is_downed(2));
+    w.ev(3, W::EV_DEATH, &death(3, 1), 0xFF);
+    w.run(0.3);
+    assert!(w.m().kills.len() == 1 && w.m().kills[&1] == 1 && w.m().deaths.get(&3) == Some(&1), "team kill: a death but no kill");
+    let t = w.t;
+    w.mm().end(1, "test", t);
+    w.run(0.1);
+    let r = w.results();
+    let info = r.last().unwrap().get("info").unwrap();
+    assert_eq!(info.get("kills").unwrap().get("1"), Some(&Json::Int(1)));
+    assert_eq!(info.get("deaths").unwrap().get("3"), Some(&Json::Int(1)));
+}
+
+#[test]
+fn leavers() {
+    let mut w = World::std(4);
+    w.join_all();
+    w.run(0.5);
+    w.mm().lives = [5, 0];
+    w.goodbye(3);
+    w.run(0.2);
+    assert!(!w.m().peers.contains_key(&3) && w.c[&1].roster[&3].0 == 0);
+    w.c.get_mut(&1).unwrap().hp = 0.0;
+    w.ev(1, W::EV_DEATH, &death(1, 2), 0xFF);
+    w.run(1.2);
+    assert_eq!(w.m().over, Some(0), "leaver's team eliminated: team 0 wins");
+    let mut w = World::std(4);
+    w.join_all();
+    w.run(0.5);
+    w.mm().lives = [5, 0];
+    w.silent(3);
+    w.c.get_mut(&1).unwrap().hp = 0.0;
+    w.ev(1, W::EV_DEATH, &death(1, 2), 0xFF);
+    w.run(3.0);
+    assert!(w.m().over.is_none() && w.m().peers.contains_key(&3));
+    w.run(3.0);
+    assert!(!w.m().peers.contains_key(&3) && w.m().over == Some(0), "5 s silence: dropped, team eliminated");
+    let mut w = World::new(4, "", 5, 8.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    w.mm().lives = [5, 3];
+    w.goodbye(1);
+    w.goodbye(3);
+    w.run(3.0);
+    assert!(w.m().over.is_none() && w.m().peers.len() == 2, "team emptied, lives left: goes on");
+    w.run(6.0);
+    assert_eq!(w.m().over, Some(0), "time up: more lives");
+}
+
+#[test]
+fn jip_control() {
+    let mut w = World::std(2);
+    w.join_all();
+    w.run(3.0);
+    w.join_client(3, "P3");
+    assert!(!w.c[&3].welcomed && w.srv.counters.refused >= 1, "no join command: refused");
+    let sid = w.sid;
+    let rep = w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 3, \"name\": \"Late\", \"team\": 1}}", sid));
+    assert_eq!(rep.get("ok"), Some(&Json::Bool(true)));
+    assert_eq!(w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 2, \"name\": \"x\", \"team\": 0}}", sid)).get("ok"), Some(&Json::Bool(false)));
+    assert_eq!(w.ctl("{\"op\": \"join\", \"sid\": 99, \"slot\": 4, \"name\": \"x\", \"team\": 0}").get("ok"), Some(&Json::Bool(false)));
+    assert_eq!(w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 0, \"name\": \"x\", \"team\": 0}}", sid)).get("ok"), Some(&Json::Bool(false)));
+    let lives = w.m().lives;
+    w.join(3);
+    w.pump();
+    assert!(w.c[&3].welcomed && w.c[&3].roster[&3].2 == "Late" && w.c[&3].roster[&3].1 == 1 && w.c[&1].roster[&3].0 == 1);
+    w.run(0.3);
+    let sy = w.c[&3].got(W::EV_TIMER_SYNC);
+    assert!(!sy.is_empty() && sy[0].3[0] == 1, "running clock at once");
+    w.run(3.0);
+    let g: Vec<_> = w.c[&1].got(W::EV_RESPAWN_GRANT).into_iter().filter(|e| e.3[8] == 3).collect();
+    assert!(g.len() == 1 && g[0].3[9] == 1, "joiner that did not ask gets one grant");
+    assert_eq!(w.m().lives, lives, "no life charged");
+    w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 4, \"name\": \"Late2\", \"team\": 0}}", sid));
+    w.join_client(4, "P4");
+    w.run(0.3);
+    w.ev(4, W::EV_RESPAWN_REQ, &[], 0xFF);
+    w.run(5.0);
+    let g4 = w.c[&1].got(W::EV_RESPAWN_GRANT).into_iter().filter(|e| e.3[8] == 4).count();
+    assert_eq!(g4, 1, "joiner that asked itself: one grant");
+    let t = w.t;
+    w.mm().end(0, "x", t);
+    assert_eq!(w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 5, \"name\": \"x\", \"team\": 0}}", sid)).get("ok"), Some(&Json::Bool(false)));
+}
+
+#[test]
+fn interrogation_end() {
+    let mut w = World::new(2, "interrogation", 20, 60.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(3.0);
+    let rem = w.m().remaining;
+    let sid = w.sid;
+    let rep = w.ctl(&format!("{{\"op\": \"end\", \"sid\": {}, \"winner\": 1, \"why\": \"interrogation\"}}", sid));
+    assert_eq!(rep.get("ok"), Some(&Json::Bool(true)));
+    w.run(0.3);
+    assert_eq!(w.m().over, Some(1));
+    assert_eq!(over_winner(&w, 1), Some(1));
+    assert_eq!(over_winner(&w, 2), Some(1));
+    let n = w.c[&1].got(W::EV_TIMER_SYNC).len();
+    w.run(4.0);
+    assert!(w.c[&1].got(W::EV_TIMER_SYNC).len() == n && (w.m().remaining - rem).abs() < 0.5, "clock stopped");
+    let r = w.results();
+    let last = r.last().unwrap();
+    assert!(last.get("winner") == Some(&Json::Int(1)) && last.get("info").unwrap().get("why") == Some(&Json::str("interrogation")));
+    // clock end by progress
+    let mut w = World::new(2, "interrogation", 20, 3.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    w.mm().lives = [30, 20];
+    let sid = w.sid;
+    let rep = w.ctl(&format!("{{\"op\": \"intstate\", \"sid\": {}, \"stages\": [0, 1], \"progress\": [4, 1], \"need\": 5}}", sid));
+    assert_eq!(rep.get("ok"), Some(&Json::Bool(true)));
+    w.run(3.5);
+    assert_eq!(w.m().over, Some(1), "stages decide the time-out, not lives");
+    let mut w = World::new(2, "interrogation", 20, 3.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    let sid = w.sid;
+    w.ctl(&format!("{{\"op\": \"intstate\", \"sid\": {}, \"stages\": [1, 1], \"progress\": [9, 3], \"need\": 5}}", sid));
+    w.mm().lives = [10, 40];
+    w.run(3.5);
+    assert_eq!(w.m().over, Some(0), "equal stages: interrogations capped at need");
+    let mut w = World::new(2, "interrogation", 20, 3.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    w.mm().lives = [30, 20];
+    w.run(3.5);
+    assert_eq!(w.m().over, Some(2), "no report: draw");
+}
+
+fn last_sync(w: &World, s: u8) -> (u8, f32, f32) {
+    let e = w.c[&s].got(W::EV_TIMER_SYNC);
+    let d = &e.last().unwrap().3;
+    (d[0], f32::from_le_bytes([d[1], d[2], d[3], d[4]]), f32::from_le_bytes([d[5], d[6], d[7], d[8]]))
+}
+
+#[test]
+fn overtime() {
+    let mut w = World::new(2, "", 0, 6.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(5.2);
+    assert!(w.m().ot.as_ref().map_or(false, |o| o.state == 1), "overtime started");
+    let (run, rem, dur) = last_sync(&w, 1);
+    assert!(run == 1 && (rem - 30.0).abs() < 0.01 && dur > 26.0, "held value {} of {}", rem, dur);
+    w.run(40.0);
+    let (_r, rem, _d) = last_sync(&w, 1);
+    assert!(w.m().over.is_none() && (rem - 30.0).abs() < 0.01, "no time cap");
+    w.c.get_mut(&1).unwrap().hp = 0.0;
+    w.ev(1, W::EV_DEATH, &death(1, 2), 0xFF);
+    w.run(1.5);
+    assert_eq!(w.m().over, Some(0), "elimination ends overtime");
+    let mut w = World::new(2, "", 3, 3.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(3.5);
+    assert!(w.m().ot.is_none() && w.m().over == Some(2));
+    let mut w = World::new(2, "", 3, 5.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(1.0);
+    w.mm().lives = [3, 0];
+    w.run(3.0);
+    assert!(w.m().ot.as_ref().map_or(false, |o| o.state == 1) && w.m().over.is_none());
+    w.mm().lives = [3, 2];
+    w.run(0.5);
+    assert!(w.m().ot.as_ref().unwrap().state == 2 && w.m().remaining <= 2.0, "released");
+    w.run(2.5);
+    assert!(w.m().over.is_some(), "time-out rule ends it");
+    let mut w = World::new(4, "", 0, 6.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(4.5);
+    assert!(w.m().ot.as_ref().map_or(false, |o| o.had == [true, true]));
+    w.goodbye(1);
+    w.goodbye(3);
+    w.run(4.0);
+    assert!(w.m().over.is_none(), "empty 4 s: not yet");
+    w.run(1.5);
+    assert_eq!(w.m().over, Some(0), "empty 5 s: team 0 wins");
+    let mut w = World::new(2, "interrogation", 0, 3.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(3.5);
+    assert!(w.m().ot.is_none() && w.m().over.is_some(), "interrogation: no overtime");
+}
+
+#[test]
+fn weather() {
+    use matchd::weather::Weather;
+    for seed in 0..60u64 {
+        let mut rng = Rng::new(seed);
+        let mut wx = Weather::new();
+        let (mut on, mut ons, mut offs, mut t) = (false, vec![], vec![], 0.0f64);
+        while t < 1500.0 {
+            let tgt = wx.target(t, &mut rng) > 0.0;
+            if tgt != on {
+                on = tgt;
+                if on { ons.push(t) } else { offs.push(t) }
+            }
+            t += 0.25;
+        }
+        let mut ok = !ons.is_empty() && ons.len() <= 2 && ons[0] >= 90.0 && ons[0] <= 300.25 && offs[0] - ons[0] >= 80.0 && offs[0] - ons[0] <= 140.25;
+        if ons.len() == 2 {
+            ok = ok && ons[1] - offs[0] >= 170.0 && ons[1] - offs[0] <= 380.5 && offs[1] - ons[1] >= 80.0 && offs[1] - ons[1] <= 140.25;
+        }
+        assert!(ok, "seed {}: {:?} {:?}", seed, ons, offs);
+    }
+    let mut w = World::new(2, "", 20, 900.0, 8, 1, 0.0);
+    w.mm().winter = true;
+    w.join_all();
+    for _ in 0..330 {
+        w.run_step(1.0, 0.05, true);
+    }
+    let msgs: Vec<Vec<u8>> = w.c[&1].got(MSG_WEATHER).into_iter().map(|e| e.3.clone()).collect();
+    assert!(msgs.len() >= 300 && msgs.iter().all(|m| m.len() == 4 && m[0] == 1), "{} messages", msgs.len());
+    assert!(msgs.iter().any(|m| m[1] == 1 && m[2..4] == 10000u16.to_le_bytes()) && msgs.iter().any(|m| m[1] == 0 && m[2..4] == [0, 0]));
+    let mut w3 = World::std(2);
+    w3.join_all();
+    w3.run(5.0);
+    assert!(w3.c[&1].got(MSG_WEATHER).is_empty(), "no snow map: no message");
+}
+
+#[test]
+fn honours() {
+    let mut w = World::std(3);
+    w.join_all();
+    w.run(0.5);
+    let tot: [(u8, [i32; 4]); 3] = [(1, [3, 100, 0, 1]), (2, [5, 50, 2, 1]), (3, [0, 0, 0, 0])];
+    for (s, t) in tot {
+        let mut d = vec![1u8];
+        for v in t {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        w.ev(s, MSG_OWN, &d, 0xFF);
+    }
+    w.run(1.0);
+    let sid = w.sid;
+    w.ctl(&format!("{{\"op\": \"end\", \"sid\": {}, \"winner\": 0, \"why\": \"test\"}}", sid));
+    w.run(0.5);
+    assert!(w.c[&1].got(MSG_HONOURS).is_empty(), "not before the totals had time");
+    w.run(1.0);
+    let h = w.c[&1].got(MSG_HONOURS);
+    assert!(h.len() == 2 && h[0].3 == h[1].3);
+    let d = &h[0].3;
+    let lines: Vec<(u8, u8, i32)> = (0..d[0] as usize).map(|i| (d[1 + 6 * i], d[2 + 6 * i], i32::from_le_bytes([d[3 + 6 * i], d[4 + 6 * i], d[5 + 6 * i], d[6 + 6 * i]]))).collect();
+    assert_eq!(lines, vec![(0, 2, 5), (1, 2, 2), (2, 1, 1), (3, 1, 100)]);
+    let mut w = World::std(1);
+    w.join_all();
+    w.run(0.5);
+    w.ev(1, MSG_OWN, &[1, 9, 0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0], 0xFF);
+    w.run(0.5);
+    let t = w.t;
+    w.mm().end(0, "x", t);
+    w.run(2.0);
+    assert!(w.c[&1].got(MSG_HONOURS).is_empty(), "one player: no honours");
+}
+
+fn spot(p: f64, sh: bool, fill: u32, resp: u32, c: &[(&str, u32)]) -> loot::SpotDef {
+    loot::SpotDef { pos: [p, 0.0, 0.0], sh, fill, resp, cands: c.iter().map(|(n, w)| (n.to_string(), *w)).collect() }
+}
+
+#[test]
+fn loot_ops() {
+    use matchd::loot::Loot;
+    let mut rng = Rng::new(3);
+    let log = Log::Capture(Arc::new(Mutex::new(Vec::new()))).prefixed(String::new());
+    let mut spots: Vec<loot::SpotDef> = (0..60).map(|i| spot(i as f64 * 10.0, false, 0, 0, &[("molotov", 1), ("shiv", 1)])).collect();
+    spots[1] = spot(10.0, true, 100, 150, &[("molotov", 1)]);
+    spots[2] = spot(20.0, false, 100, 150, &[("health-small", 3)]);
+    spots[3] = spot(30.0, false, 100, 90, &[("molotov", 1)]);
+    let mut lt = Loot::new(&mut rng, spots, log);
+    let near = |_s: u8, _a: [f64; 3], _x: f64, _y: f64| true;
+    let mut out: Vec<loot::Tx> = Vec::new();
+    lt.start(0.0);
+    lt.tick(9.0, &mut out);
+    assert!(lt.isp[3].rolls == 1 && lt.isp[3].held, "fill 100: filled");
+    assert!(lt.isp[2].rolls == 1 && !lt.isp[2].held, "only health-small: empty");
+    assert_eq!(lt.isp[1].rolls, 0, "shared: no host state");
+    assert!((lt.isp[2].due - 159.0).abs() < 1e-6 && (lt.isp[3].due - 8.18).abs() < 1e-6, "{} {}", lt.isp[2].due, lt.isp[3].due);
+    out.clear();
+    lt.resync(5, 9.0, &mut out);
+    let tabs: Vec<&loot::Tx> = out.iter().filter(|o| o.0 == MSG_ISPOT && (o.1[0] == 4 || o.1[0] == 8)).collect();
+    assert!(tabs.len() == 2 && tabs[0].1[..2] == [4, 56] && tabs[0].1.len() == 2 + 4 * 56 && tabs[1].1[..3] == [8, 56, 4] && tabs[1].1.len() == 3 + 16 && tabs.iter().all(|t| t.2 == 5));
+    assert!(tabs[0].1[2 + 12..2 + 16] == [1, 0xFF, 1, 0] && tabs[0].1[2 + 4..2 + 8] == [0, 0xFF, 0, 0], "table rows");
+    let mut tx: Vec<loot::Tx> = Vec::new();
+    lt.on_event(MSG_ISPOT, 2, &[2, 1, 0], 10.0, &near, &mut tx);
+    lt.tick(10.0, &mut tx);
+    assert!(!tx.iter().any(|t| t.1[0] == 3), "shared spot never granted");
+    lt.isp[3].rolls = 5;
+    lt.isp[3].held = true;
+    lt.isp[3].win_roll = -1;
+    lt.on_event(MSG_ISPOT, 2, &[2, 3, 2], 10.0, &near, &mut tx);
+    assert!(lt.isp[3].held, "stale claim leaves the held roll");
+    tx.clear();
+    lt.tick(10.1, &mut tx);
+    assert!(tx.iter().any(|t| t.1 == vec![3, 3, 2, 2]), "stale claim granted to its claimer");
+    lt.on_event(MSG_ISPOT, 3, &[2, 3, 4], 11.0, &near, &mut tx);
+    assert!(!lt.isp[3].held && (lt.isp[3].due - 101.0).abs() < 1e-6, "held roll claimed: cools 90 s");
+    lt.on_event(MSG_ISPOT, 5, &[2, 3, 4], 11.5, &near, &mut tx);
+    tx.clear();
+    lt.tick(11.6, &mut tx);
+    assert!(tx.iter().all(|t| t.1 != vec![3, 3, 4, 5]), "later claim hears the first grant");
+    lt.on_event(MSG_ISPOT, 6, &[2, 3, 3], 12.0, &near, &mut tx);
+    assert_eq!(lt.isp[3].win_roll, 4);
+    // claim one ahead
+    lt.isp[0].rolls = 1;
+    lt.isp[0].held = false;
+    lt.isp[0].due = 500.0;
+    lt.on_event(MSG_ISPOT, 4, &[2, 0, 2], 12.0, &near, &mut tx);
+    assert_eq!(lt.isp[0].taken, 2);
+    lt.isp[0].due = 12.0;
+    lt.isp[0].rolls = 2;
+    lt.tick(13.0, &mut tx);
+    assert!(!lt.isp[0].held && lt.isp[0].rolls == 3 && lt.isp[0].due >= 73.0, "taken roll skipped");
+    // supply drops: unknown id -> first claimer, expiry
+    let near_if = |slot: u8, at: [f64; 3], _x: f64, _y: f64| (at[0] - 100.0).abs() < 1.0 && slot != 7;
+    let did = ((2u32 << loot::SD_SLOT_SHIFT) | 1) as u8;
+    let mut drop = vec![5u8, did];
+    for v in [100.0f32, 5.0, 0.0] {
+        drop.extend_from_slice(&v.to_le_bytes());
+    }
+    drop.push(4);
+    lt.on_event(MSG_ISPOT, 2, &drop, 20.0, &near_if, &mut tx);
+    let mut bad = drop.clone();
+    bad[1] = ((2u32 << loot::SD_SLOT_SHIFT) | 2) as u8;
+    lt.on_event(MSG_ISPOT, 3, &bad, 20.0, &near_if, &mut tx);
+    assert!(lt.satchels.len() == 1 && lt.satchels.contains_key(&did));
+    lt.on_event(MSG_ISPOT, 7, &[6, did], 21.0, &near_if, &mut tx);
+    assert!(lt.satchels[&did].winner.is_none(), "far claim dropped");
+    lt.on_event(MSG_ISPOT, 3, &[6, did], 21.0, &near_if, &mut tx);
+    lt.on_event(MSG_ISPOT, 1, &[6, did], 21.1, &near_if, &mut tx);
+    assert_eq!(lt.satchels[&did].winner, Some(3));
+    out.clear();
+    let mut d2 = drop.clone();
+    d2[0] = 8;
+    d2[1] = ((2u32 << loot::SD_SLOT_SHIFT) | 9) as u8;
+    lt.on_event(MSG_ISPOT, 2, &d2, 22.0, &near_if, &mut tx);
+    lt.resync(6, 22.0, &mut out);
+    let sd: Vec<&loot::Tx> = out.iter().filter(|o| o.0 == MSG_ISPOT && o.1.len() == 15 && (o.1[0] == 5 || o.1[0] == 8)).collect();
+    assert!(sd.len() == 1 && sd[0].1[1] == d2[1] && sd[0].2 == 6, "newcomer gets the live drop only");
+    lt.tick(21.0 + loot::SD_KEEP_S + 1.0, &mut tx);
+    assert!(!lt.satchels.contains_key(&did), "granted drop forgotten after 30 s");
+    // medkits
+    lt.on_event(MSG_MEDKIT, 2, &[2, 1, 0xFF], 30.0, &near, &mut tx);
+    let k = &lt.kits[&1];
+    assert!(k.taken == -1 && k.cycle == 0 && k.due >= 210.0 && k.due < 271.0);
+    lt.on_event(MSG_MEDKIT, 2, &[2, 1, 0], 31.0, &near, &mut tx);
+    assert!(lt.kits[&1].taken == 0 && lt.kits[&1].cycle == 1);
+    out.clear();
+    lt.resync(2, 40.0, &mut out);
+    let mk = out.iter().find(|o| o.0 == MSG_MEDKIT).unwrap();
+    assert!(mk.1[..2] == [4, 2] && mk.1[2..6] == [0, 0xFF, 3, 0] && mk.1[6..9] == [1, 0, 2], "medkit table {:?}", mk.1);
+    // the real header
+    let here = std::env::var("T2R_ITEMSPOTS_H").unwrap_or_else(|_| "C:/t2r-wt/dedext-1124/tools/ext/itemspots.h".into());
+    if let Ok(src) = std::fs::read_to_string(&here) {
+        let tab = loot::load_itemspots(&src);
+        let j = &tab[&23];
+        assert!(j.len() == 50 && j.iter().filter(|s| s.sh).count() == 23 && j[0].fill == 45 && j[0].resp == 120 && j[0].cands[0] == ("health-kit".to_string(), 2), "jackson");
+    }
+}
+
+#[test]
+fn flood_full_lobby() {
+    const N: u8 = (W::MAX_SLOTS - 1) as u8; // 7 players on 8 slots, a full 4v4 on 9
+    let mut w = World::new(N, "", 20, 900.0, 8, 1, 0.0);
+    w.join_all();
+    w.run(0.5);
+    let before = w.srv.counters.udp_out;
+    let t0 = std::time::Instant::now();
+    let secs = 10.0;
+    for _ in 0..600 {
+        w.t += 1.0 / 60.0;
+        let t = w.t;
+        for s in 1..=N {
+            let mut c = w.c.remove(&s).unwrap();
+            c.pos = [s as f32 * 3.0 + t as f32 * 0.1, 0.0, 0.0];
+            c.send_state(&mut w.srv, t);
+            w.c.insert(s, c);
+        }
+        w.srv.tick(t);
+        w.pump();
+    }
+    let wall = t0.elapsed().as_secs_f64();
+    let out = w.srv.counters.udp_out - before;
+    assert!(w.srv.counters.refused == 0 && w.srv.counters.bad == 0 && w.srv.counters.panics == 0);
+    assert!(out >= 600 * N as u64 * (N as u64 - 1), "{} forwarded", out);
+    for s in 1..=N {
+        for o in 1..=N {
+            if o != s {
+                let p = w.c[&s].states[&o].0;
+                assert!((p[0] - (o as f64 * 3.0 + w.t * 0.1)).abs() < 0.2, "slot {} holds the newest position of {}", s, o);
+            }
+        }
+    }
+    println!("flood: {} packets out in {:.3} s CPU ({:.1} % of one core)", out, wall, 100.0 * wall / secs);
+    assert!(wall < secs * 0.6, "CPU sane");
 }
