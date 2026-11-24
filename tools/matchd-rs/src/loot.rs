@@ -178,7 +178,7 @@ pub type Tx = (u8, Vec<u8>, u8);
 /// itemspots.c SD_SLOT_SHIFT: satchel id = slot << shift | seq (3 slot bits on the 8-slot winmm, 4 on the 9-slot one).
 pub const SD_SLOT_SHIFT: u32 = if crate::wire::MAX_SLOTS > 8 { 4 } else { 5 };
 
-/// An execution satchel / lockbox bottle bag a client dropped (MSG_ISPOT op 5 or 8).
+/// An execution satchel / lockbox bottle bag a client dropped (MSG_ISPOT op 5 or 9; op 8 is the roll table chunk).
 pub struct Satchel {
     pub op: u8,
     pub pos: [f64; 3],
@@ -328,7 +328,7 @@ impl Loot {
             out.push((MSG_ISPOT, a, 0xFF));
         } else if etype == MSG_ISPOT && op == 2 && data.len() >= 3 {
             self.claim(data[1] as usize, data[2] as u32, sender, now, near);
-        } else if etype == MSG_ISPOT && (op == 5 || op == 8) && data.len() >= 14 {
+        } else if etype == MSG_ISPOT && (op == 5 || op == 9) && data.len() >= 14 {
             let id = data[1];
             if (id as u32 >> SD_SLOT_SHIFT) != sender as u32 {
                 self.log.line(&format!("supply drop: {:02x} from slot {} dropped (not its own id)", id, sender));

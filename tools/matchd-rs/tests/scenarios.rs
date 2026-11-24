@@ -717,7 +717,7 @@ fn satchel_claims() {
     w.pump();
     w.run(1.0);
     let id = ((2u32 << SD_SLOT_SHIFT) | 3) as u8;
-    let mut drop = vec![8u8, id];
+    let mut drop = vec![9u8, id];
     for v in [1.0f32, 0.0, 1.0] { drop.extend_from_slice(&v.to_le_bytes()); }
     drop.push(1);
     let mut forged = drop.clone();
@@ -752,7 +752,7 @@ fn satchel_claims() {
     w.join(3);
     w.pump();
     w.run(2.0);
-    let rs: Vec<Vec<u8>> = w.c[&3].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 8).map(|e| e.3.clone()).collect();
+    let rs: Vec<Vec<u8>> = w.c[&3].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 9).map(|e| e.3.clone()).collect();
     assert!(rs.iter().any(|m| m[1] == id2) && !rs.iter().any(|m| m[1] == id), "newcomer gets only the standing drop: {:?}", rs);
 }
 
@@ -1196,11 +1196,11 @@ fn loot_ops() {
     assert_eq!(lt.satchels[&did].winner, Some(3));
     out.clear();
     let mut d2 = drop.clone();
-    d2[0] = 8;
+    d2[0] = 9;
     d2[1] = ((2u32 << loot::SD_SLOT_SHIFT) | 9) as u8;
     lt.on_event(MSG_ISPOT, 2, &d2, 22.0, &near_if, &mut tx);
     lt.resync(6, 22.0, &mut out);
-    let sd: Vec<&loot::Tx> = out.iter().filter(|o| o.0 == MSG_ISPOT && o.1.len() == 15 && (o.1[0] == 5 || o.1[0] == 8)).collect();
+    let sd: Vec<&loot::Tx> = out.iter().filter(|o| o.0 == MSG_ISPOT && o.1.len() == 15 && (o.1[0] == 5 || o.1[0] == 9)).collect();
     assert!(sd.len() == 1 && sd[0].1[1] == d2[1] && sd[0].2 == 6, "newcomer gets the live drop only");
     lt.tick(21.0 + loot::SD_KEEP_S + 1.0, &mut tx);
     assert!(!lt.satchels.contains_key(&did), "granted drop forgotten after 30 s");
