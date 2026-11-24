@@ -4,8 +4,13 @@
 //! (2 + 8 x 67 bytes, protocol 42 once slots8 is applied).
 
 pub const MAGIC: u32 = 0x4F52_3254; // 'T2RO' little endian
-pub const PROTO_VERSION: u16 = 42; // 41 = 4-slot base DLL, 42 = slots8
+// Slot count N of the winmm build (tools/features/slots8.py, re/winmm-nslots.md): protocol 0x2A + (N - 8), roster 2 + N x 67.
+// Default 8 (protocol 42); `--features slots9` = the 9-slot client (protocol 43): the server in slot 0 plus a full 4v4.
+#[cfg(not(feature = "slots9"))]
 pub const MAX_SLOTS: usize = 8;
+#[cfg(feature = "slots9")]
+pub const MAX_SLOTS: usize = 9;
+pub const PROTO_VERSION: u16 = 0x2A + (MAX_SLOTS as u16 - 8); // 41 = 4-slot base DLL, 42 = slots8, 43 = slots 9
 pub const SERVER_SLOT: u8 = 0;
 pub const BROADCAST: u8 = 0xFF;
 pub const NAME_LEN: usize = 24;
@@ -34,13 +39,13 @@ pub const HDR_LEN: usize = 12; // magic u32, version u16, type u8, senderSlot u8
 pub const STATE_FIXED: usize = 175; // offsetof(PlayerNetState, eventBuf)
 pub const STATE_EVBYTES_OFF: usize = 173; // u16 eventBytes right before eventBuf
 pub const ROSTER_ENTRY: usize = 67; // slot, active, team, name[24], look[40]
-pub const ROSTER_LEN: usize = 2 + MAX_SLOTS * ROSTER_ENTRY; // 538 (0x21A)
+pub const ROSTER_LEN: usize = 2 + MAX_SLOTS * ROSTER_ENTRY; // 538 (0x21A) for 8 slots, 605 (0x25D) for 9
 
 pub const HEALTH_OFF: usize = 12 + 16 + 13 + 8 + 8 + 4; // pos, rot, 13 flag bytes, weaponId, meleeAction, shotCount -> 61
 /// Bytes of the fixed part that carry actions (13 flag bytes, weaponId, meleeAction, shotCount): a State whose action bytes
 /// changed is forwarded at once, even above the State rate cap (a one-frame flag must not be lost).
 pub const ACTION_BYTES: std::ops::Range<usize> = 28..HEALTH_OFF;
-const _: () = assert!(HEALTH_OFF == 61 && 61 + 4 + 28 + 80 == STATE_EVBYTES_OFF && ROSTER_LEN == 0x21A);
+const _: () = assert!(HEALTH_OFF == 61 && 61 + 4 + 28 + 80 == STATE_EVBYTES_OFF && (ROSTER_LEN == 0x21A || ROSTER_LEN == 0x25D));
 
 // event payload sizes
 pub const TIMER_SYNC_LEN: usize = 11; // running u8, remaining f32, duration f32, lives[2] u8

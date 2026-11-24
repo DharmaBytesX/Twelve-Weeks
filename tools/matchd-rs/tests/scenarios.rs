@@ -254,7 +254,8 @@ fn grant_of(e: &Event) -> (u64, u8, u8) {
 // ---------------------------------------------------------------- units
 #[test]
 fn units() {
-    assert_eq!(W::ROSTER_LEN, 538);
+    assert_eq!(W::ROSTER_LEN, if W::MAX_SLOTS == 9 { 605 } else { 538 });
+    assert_eq!(W::PROTO_VERSION, if W::MAX_SLOTS == 9 { 43 } else { 42 });
     assert_eq!(W::server_state(&[]).len(), 175);
     let mut r: u64 = 0xCBF29CE484222325;
     for &c in b"player" {
@@ -705,4 +706,52 @@ fn garbage_never_panics() {
         }
     }
     assert_eq!(w.srv.counters.panics, 0);
+}
+
+#[test]
+fn satchel_claims() {
+    use matchd::loot::SD_SLOT_SHIFT;
+    let mut w = World::new(3, "", 20, 900.0, 8, 7, 0.0);
+    w.join(1);
+    w.join(2);
+    w.pump();
+    w.run(1.0);
+    let id = ((2u32 << SD_SLOT_SHIFT) | 3) as u8;
+    let mut drop = vec![8u8, id];
+    for v in [1.0f32, 0.0, 1.0] { drop.extend_from_slice(&v.to_le_bytes()); }
+    drop.push(1);
+    let mut forged = drop.clone();
+    forged[1] = ((1u32 << SD_SLOT_SHIFT) | 4) as u8;
+    w.ev(2, MSG_ISPOT, &drop, 0xFF);
+    w.ev(2, MSG_ISPOT, &forged, 0xFF);
+    w.run(0.2);
+    assert!(w.m().loot.satchels.contains_key(&id) && !w.m().loot.satchels.contains_key(&forged[1]), "own-id drop kept, forged id dropped");
+    w.c.get_mut(&1).unwrap().pos = [500.0, 0.0, 0.0];
+    w.run(0.1);
+    w.ev(1, MSG_ISPOT, &[6, id], 0xFF);
+    w.run(0.5);
+    assert!(w.m().loot.satchels[&id].winner.is_none(), "far claim dropped");
+    w.c.get_mut(&1).unwrap().pos = [1.5, 0.0, 1.0];
+    w.c.get_mut(&2).unwrap().pos = [1.0, 0.0, 1.5];
+    w.run(0.1);
+    w.ev(1, MSG_ISPOT, &[6, id], 0xFF);
+    w.run(0.1);
+    w.ev(2, MSG_ISPOT, &[6, id], 0xFF);
+    w.run(1.2);
+    let grants: Vec<Vec<u8>> = w.c[&2].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 7).map(|e| e.3.clone()).collect();
+    assert!(grants.len() >= 3 && grants.iter().all(|g| g == &vec![7, id, 1]), "first claimer (slot 1) wins, re-granted for the late claim: {:?}", grants);
+    let lost = ((2u32 << SD_SLOT_SHIFT) | 5) as u8;
+    w.ev(2, MSG_ISPOT, &[6, lost], 0xFF);
+    w.run(0.5);
+    assert!(w.c[&1].got(MSG_ISPOT).iter().any(|e| e.3 == vec![7, lost, 2]), "claim without a drop: first claimer");
+    let id2 = ((1u32 << SD_SLOT_SHIFT) | 1) as u8;
+    let mut d2 = drop.clone();
+    d2[1] = id2;
+    w.ev(1, MSG_ISPOT, &d2, 0xFF);
+    w.run(0.2);
+    w.join(3);
+    w.pump();
+    w.run(2.0);
+    let rs: Vec<Vec<u8>> = w.c[&3].got(MSG_ISPOT).into_iter().filter(|e| e.3[0] == 8).map(|e| e.3.clone()).collect();
+    assert!(rs.iter().any(|m| m[1] == id2) && !rs.iter().any(|m| m[1] == id), "newcomer gets only the standing drop: {:?}", rs);
 }

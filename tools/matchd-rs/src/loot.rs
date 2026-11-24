@@ -5,6 +5,8 @@
 //!   MSG_MEDKIT 0x67 medkits:    op 2 [kit][cycle] taken (peer broadcast), op 4 table (server: table for newcomers)
 //!   MSG_ISPOT 0x68  item spots: op 0 ask, op 1 seed, op 2 CLAIM [spot][roll], op 3 GRANT [spot][roll][slot],
 //!                               op 4 roll table                                        (server: seed, first-claim arbiter, table)
+//!                               op 5 / 8 satchel DROP [id][x y z][victim], op 6 satchel CLAIM [id], op 7 GRANT [id][slot]
+//!                                                                                      (server: first-claim arbiter, drops for newcomers)
 
 use crate::log::PLog;
 use crate::rng::Rng;
@@ -105,6 +107,17 @@ pub struct Kit {
 /// An event slot 0 sends: (type, data, target).
 pub type Tx = (u8, Vec<u8>, u8);
 
+/// itemspots.c SD_SLOT_SHIFT: satchel id = slot << shift | seq (3 slot bits on the 8-slot winmm, 4 on the 9-slot one).
+pub const SD_SLOT_SHIFT: u32 = if crate::wire::MAX_SLOTS > 8 { 4 } else { 5 };
+
+/// An execution satchel / lockbox bottle bag a client dropped (MSG_ISPOT op 5 or 8).
+pub struct Satchel {
+    pub op: u8,
+    pub pos: [f64; 3],
+    pub raw: Vec<u8>,            // the drop message as the client sent it (resent to newcomers)
+    pub winner: Option<u8>,
+}
+
 pub struct Loot {
     log: PLog,
     pub cl_seed: u32,
@@ -114,6 +127,7 @@ pub struct Loot {
     next_seed: f64,
     pub isp: Vec<Spot>,
     pub kits: BTreeMap<u8, Kit>,
+    pub satchels: BTreeMap<u8, Satchel>,
     tx: Vec<(f64, u32, u8, Vec<u8>, u8)>, // [at, left, etype, data, target]
 }
 
@@ -128,7 +142,7 @@ fn nonzero(v: u32) -> u32 {
 impl Loot {
     pub fn new(rng: &mut Rng, spots: Vec<[f64; 3]>, log: PLog) -> Loot {
         let isp = spots.iter().map(|_| Spot::fresh()).collect();
-        Loot { log, cl_seed: nonzero(rng.u32()), isp_seed: nonzero(rng.u32()), spots, live: None, next_seed: 0.0, isp, kits: BTreeMap::new(), tx: Vec::new() }
+        Loot { log, cl_seed: nonzero(rng.u32()), isp_seed: nonzero(rng.u32()), spots, live: None, next_seed: 0.0, isp, kits: BTreeMap::new(), satchels: BTreeMap::new(), tx: Vec::new() }
     }
 
     pub fn set_spots(&mut self, spots: Vec<[f64; 3]>) {
@@ -207,6 +221,20 @@ impl Loot {
             out.push((MSG_ISPOT, a, 0xFF));
         } else if etype == MSG_ISPOT && op == 2 && data.len() >= 3 {
             self.claim(data[1] as usize, data[2] as u32, sender, now, near);
+        } else if etype == MSG_ISPOT && (op == 5 || op == 8) && data.len() >= 14 {
+            let id = data[1];
+            if (id as u32 >> SD_SLOT_SHIFT) != sender as u32 {
+                self.log.line(&format!("supply drop: {:02x} from slot {} dropped (not its own id)", id, sender));
+                return;
+            }
+            let f = |o: usize| f32::from_le_bytes([data[o], data[o + 1], data[o + 2], data[o + 3]]) as f64;
+            let pos = [f(2), f(6), f(10)];
+            if pos.iter().any(|v| !v.is_finite() || v.abs() > 1e5) {
+                return;
+            }
+            self.satchels.entry(id).or_insert_with(|| Satchel { op, pos, raw: data.to_vec(), winner: None });
+        } else if etype == MSG_ISPOT && op == 6 && data.len() >= 2 {
+            self.satchel_claim(data[1], sender, now, near);
         } else if etype == MSG_MEDKIT && op == 2 && data.len() >= 3 {
             let (ki, n) = (data[1], data[2] as i8 as i64);
             let k = self.kits.entry(ki).or_insert(Kit { cycle: 0, taken: -2, due: 0.0 });
@@ -250,9 +278,30 @@ impl Loot {
         self.tx.push((now, 3, MSG_ISPOT, vec![3, si as u8, n as u8, c.win_slot as u8], 0xFF));
     }
 
+    /// Satchel CLAIM: the first claimer near it wins; every later claim gets the same GRANT again (the loser's client takes its parts back).
+    /// An id we never saw a DROP for (the drop was lost) goes to its first claimer.
+    fn satchel_claim(&mut self, id: u8, slot: u8, now: f64, near: &dyn Fn(u8, [f64; 3], f64, f64) -> bool) {
+        let s = self.satchels.entry(id).or_insert_with(|| Satchel { op: 5, pos: [0.0; 3], raw: Vec::new(), winner: None });
+        if s.winner.is_none() {
+            if !s.raw.is_empty() && !near(slot, s.pos, 16.0, 8.0) {
+                self.log.line(&format!("supply drop: claim {:02x} from slot {} dropped (too far from it)", id, slot));
+                return;
+            }
+            s.winner = Some(slot);
+            self.log.line(&format!("supply drop: {:02x} claim from slot {} - GRANT (first claimer)", id, slot));
+        }
+        let w = s.winner.unwrap_or(slot);
+        self.tx.push((now, 3, MSG_ISPOT, vec![7, id, w], 0xFF));
+    }
+
     /// A newcomer: roll / cycle tables (isp_resync / mk_resync formats) and the seeds.
     pub fn resync(&mut self, to: u8, now: f64, out: &mut Vec<Tx>) {
         self.seeds(to, out);
+        for s in self.satchels.values() {
+            if s.winner.is_none() && !s.raw.is_empty() {
+                out.push((MSG_ISPOT, s.raw.clone(), to));     // sd_resync: standing drops for a player who joins late
+            }
+        }
         if !self.isp.is_empty() {
             let mut m = vec![4u8, self.isp.len() as u8];
             for i in 0..self.isp.len() {
