@@ -156,12 +156,18 @@ struct World {
 }
 
 impl World {
+    /// n players in slots 1..=n (slot 0 not seated: a smaller lobby, which is legal - every slot is a player now)
     fn new(n: u8, mode: &str, lives: i64, duration: f64, spawns: i64, seed: u64, state_hz: f64) -> World {
+        let slots: Vec<u8> = (1..=n).collect();
+        World::seats(&slots, mode, lives, duration, spawns, seed, state_hz)
+    }
+    /// players in exactly these slots (team = slot & 1)
+    fn seats(slots: &[u8], mode: &str, lives: i64, duration: f64, spawns: i64, seed: u64, state_hz: f64) -> World {
         let log = Arc::new(Mutex::new(Vec::new()));
         let mut srv = Server::new("s3cret", BTreeMap::new(), Rng::new(seed), Log::Capture(log.clone()), state_hz);
         srv.itemspots = loot_table();
         let sid = 0x1234ABCD;
-        let roster: Vec<String> = (1..=n).map(|s| format!("\"{}\": {{\"name\": \"P{}\", \"team\": {}}}", s, s, s % 2)).collect();
+        let roster: Vec<String> = slots.iter().map(|s| format!("\"{}\": {{\"name\": \"P{}\", \"team\": {}}}", s, s, s % 2)).collect();
         let req = json::parse(&format!(
             "{{\"op\": \"create\", \"sid\": {}, \"roster\": {{{}}}, \"map\": 19, \"spawns\": {}, \"mode\": \"{}\", \"lives\": {}, \"duration\": {}}}",
             sid,
@@ -174,7 +180,7 @@ impl World {
         .unwrap();
         let rep = srv.control(&req, 1000.0).unwrap();
         assert_eq!(rep.get("ev"), Some(&Json::str("created")));
-        let c = (1..=n).map(|s| (s, Client::new(sid, s, &format!("P{}", s)))).collect();
+        let c = slots.iter().map(|&s| (s, Client::new(sid, s, &format!("P{}", s)))).collect();
         World { t: 1000.0, srv, sid, c, log }
     }
     fn std(n: u8) -> World {
@@ -344,8 +350,8 @@ fn join_and_relay() {
     w.c.get_mut(&1).unwrap().pos = [5.0, 1.0, -3.0];
     w.run(0.2);
     let st = w.c[&2].states.get(&1).copied().unwrap();
-    assert!((st.0[0] - 5.0).abs() < 1e-6 && st.2 == 0, "A's State relayed to B (no event bytes)");
-    assert!(w.c[&2].states[&0].0[1] < -1000.0, "slot 0's State reaches clients");
+    assert!((st.0[0] - 5.0).abs() < 1e-6 && st.2 <= 2, "A's State relayed to B (B's own empty block only)");
+    assert!(!w.c[&2].states.contains_key(&0), "the server sends no State of its own while others carry its block");
     w.ev(1, 0x50, b"hello", 0xFF);
     w.run(0.2);
     assert!(w.c[&2].events.iter().any(|e| e.0 == 0x50 && e.1 == 1 && e.3 == b"hello"), "broadcast event delivered (sender kept)");
@@ -928,7 +934,7 @@ fn jip_control() {
     assert_eq!(rep.get("ok"), Some(&Json::Bool(true)));
     assert_eq!(w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 2, \"name\": \"x\", \"team\": 0}}", sid)).get("ok"), Some(&Json::Bool(false)));
     assert_eq!(w.ctl("{\"op\": \"join\", \"sid\": 99, \"slot\": 4, \"name\": \"x\", \"team\": 0}").get("ok"), Some(&Json::Bool(false)));
-    assert_eq!(w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": 0, \"name\": \"x\", \"team\": 0}}", sid)).get("ok"), Some(&Json::Bool(false)));
+    assert_eq!(w.ctl(&format!("{{\"op\": \"join\", \"sid\": {}, \"slot\": {}, \"name\": \"x\", \"team\": 0}}", sid, W::MAX_SLOTS)).get("ok"), Some(&Json::Bool(false)), "a slot past the seats");
     let lives = w.m().lives;
     w.join(3);
     w.pump();
@@ -1226,8 +1232,9 @@ fn loot_ops() {
 
 #[test]
 fn flood_full_lobby() {
-    const N: u8 = (W::MAX_SLOTS - 1) as u8; // 7 players on 8 slots, a full 4v4 on 9
-    let mut w = World::new(N, "", 20, 900.0, 8, 1, 0.0);
+    const N: u8 = W::MAX_SLOTS as u8; // 8 players in slots 0..7 (9 on the slots9 build)
+    let slots: Vec<u8> = (0..N).collect();
+    let mut w = World::seats(&slots, "", 20, 900.0, 8, 1, 0.0);
     w.join_all();
     w.run(0.5);
     let before = w.srv.counters.udp_out;
@@ -1236,7 +1243,7 @@ fn flood_full_lobby() {
     for _ in 0..600 {
         w.t += 1.0 / 60.0;
         let t = w.t;
-        for s in 1..=N {
+        for s in 0..N {
             let mut c = w.c.remove(&s).unwrap();
             c.pos = [s as f32 * 3.0 + t as f32 * 0.1, 0.0, 0.0];
             c.send_state(&mut w.srv, t);
@@ -1249,8 +1256,8 @@ fn flood_full_lobby() {
     let out = w.srv.counters.udp_out - before;
     assert!(w.srv.counters.refused == 0 && w.srv.counters.bad == 0 && w.srv.counters.panics == 0);
     assert!(out >= 600 * N as u64 * (N as u64 - 1), "{} forwarded", out);
-    for s in 1..=N {
-        for o in 1..=N {
+    for s in 0..N {
+        for o in 0..N {
             if o != s {
                 let p = w.c[&s].states[&o].0;
                 assert!((p[0] - (o as f64 * 3.0 + w.t * 0.1)).abs() < 0.2, "slot {} holds the newest position of {}", s, o);
