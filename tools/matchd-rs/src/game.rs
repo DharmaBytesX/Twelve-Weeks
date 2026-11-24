@@ -1,4 +1,7 @@
-//! One dedicated match: the winmm host (slot 0) without a game. Port of tools/matchd/match.py.
+//! One dedicated match: a pure hub OUTSIDE the player slots (it simulates nothing and is no seat). Port of tools/matchd/match.py.
+//!
+//! Every slot 0..MAX_SLOTS-1 is a player. Towards the clients the server is only the host link (relay src 0, header sender 0 on its
+//! own packets and events); the stock client keeps its host role (HostGrantRespawn, ping replies, ...) in this process.
 //!
 //! Session = winmm's host side (Hello/Welcome/Roster/Goodbye, timeouts, star relay of State, events and AnimCmd). Rules = winmm's
 //! match authority + respawn grant (900 s, 20 lives, sync every 1 s, elimination held 0.5 s, grant cooldown 2.5 s) + the ext's host
@@ -7,6 +10,11 @@
 //! New against the Python: the State relay rate cap (`state_hz`, T2R_MATCHD_STATE_HZ, default 30). A player's State goes to the
 //! others at most state_hz times a second (the newest one; older ones in between are dropped). A State whose action bytes
 //! (flags, weapon, melee action, shot count) differ from the last one forwarded goes out at once, so a one-frame flag is never lost.
+//!
+//! The server sends no State of its own. A forwarded State is the sender's 175 fixed bytes plus the RECIPIENT's event block (its own
+//! sequence, acks and resends: `EventChannel::write_block`), so the server's events ride in the other players' States. When a recipient is
+//! owed a block and gets no State, a carrier goes out: (a) a duplicate of another player's last State (same sequence, the client drops it
+//! as a dupe but reads the block), else (b) the server_state marker under a free slot's sender, else (c) nothing.
 //!
 //! The match knows nothing about sockets: it gets (slot, packet bytes, now) and queues (slot, packet bytes) in `out`.
 
@@ -28,11 +36,12 @@ const GRANT_COOLDOWN_S: f64 = 2.5;
 const RESPAWN_GRACE_S: f64 = 3.0;
 const ALIVE_STALE_S: f64 = 3.0;
 pub const PEER_TIMEOUT_S: f64 = 5.0; // kNetTimeoutSeconds
-const OWN_STATE_S: f64 = 1.0 / 30.0; // slot 0's State (the event carrier) at least this often per peer
+const CARRIER_S: f64 = 1.0 / 30.0; // a recipient that is owed a block (events, resends, acks) gets a State at least this often
+const KEEPALIVE_S: f64 = 1.0; // a recipient that got no State for this long gets a carrier (the clients time the host link out at 5 s)
 const RESYNC_AT: [f64; 2] = [0.7, 3.5]; // peerresync.h RS_DELAY_MS
 const INT_LIVES_FLOOR: i64 = 5;
 const INT_LIVES_ADD: i64 = 10;
-pub const MSG_SRVSPN: u8 = 0xA1; // ext -> slot 0 spawn reports (spawns.rs)
+pub const MSG_SRVSPN: u8 = 0xA1; // ext -> server spawn reports (spawns.rs)
 pub const MSG_DOWNED: u8 = 0x43; // t2r-ext.c: [state 0 up / 1 downed / 2 dying, downer (0xFE = revived), .., .., bleed s, epoch], resent every 1 s
 pub const MSG_WEATHER: u8 = 0xAC; // weather.c: [1][on][u16 strength x 10000]
 pub const MSG_HONOURS: u8 = 0xAD; // immersion.c: [n][n x {u8 column, u8 slot, i32 value}]
@@ -46,6 +55,62 @@ const JIP_GRANT_S: f64 = 2.0; // a joiner that has not asked for its first respa
 pub const WINTER_MAPS: [i64; 1] = [23]; // weather.c wx_winter_map: "Supermarket" = daemon MAPS index 23
 const CAP_SLACK_S: f64 = 0.004; // a 60 Hz sender's every second State still makes a 30 Hz cap (tick jitter)
 
+/// Rule 8, event TYPES a player sends with target 0 that the server consumes as the host (no forward to player 0). These are the kinds
+/// `on_event` handles (their handling used to depend on target == slot 0) plus the tamper reports.
+pub const TARGET0_CONSUMED_TYPES: [u8; 8] = [
+    W::EV_DEATH,              // 4: ApplyConfirmedDeath's feed (kill credit, lives, spawn picker death memory)
+    W::EV_RESPAWN_REQ,        // 11: the winmm respawn request (HostGrantRespawn is the server's job)
+    W::EV_PING,               // 13: ping request, answered with sender 0 (reply = 1)
+    W::EV_SUSPICIOUS_PROCESS, // 14: tamper report (host-only handler in winmm), nothing to relay
+    W::EV_DEBUGGING,          // 15: tamper report (host-only handler in winmm), nothing to relay
+    MSG_SRVSPN,               // 0xA1: ext spawn reports for the spawn picker
+    MSG_DOWNED,               // 0x43: ext downed / revived state (credit for a bleed-out)
+    MSG_OWN,                  // 0xAE: ext per-player totals for the MVP honours
+];
+
+/// Rule 8, (type, op) pairs of the loot messages that are REQUESTS to the host (consumed at target 0). The other ops of these types
+/// are host-authored (HOST_ONLY_OPS) or for player 0.
+pub const TARGET0_CONSUMED_OPS: [(u8, u8); 7] = [
+    (loot::MSG_CLOOT, 0),  // container seed ask
+    (loot::MSG_MEDKIT, 2), // medkit taken [kit][cycle]
+    (loot::MSG_ISPOT, 0),  // item spot seed ask
+    (loot::MSG_ISPOT, 2),  // item spot CLAIM [spot][roll]
+    (loot::MSG_ISPOT, 5),  // execution satchel DROP
+    (loot::MSG_ISPOT, 6),  // satchel CLAIM [id]
+    (loot::MSG_ISPOT, 9),  // lockbox bottle bag DROP
+];
+
+/// Rule 9, event TYPES only the server authors: a player's event of one of these is dropped and counted, whatever its target.
+pub const HOST_ONLY_TYPES: [u8; 5] = [
+    W::EV_TIMER_SYNC,    // 6: match clock + team lives (matchd timer_sync, once a second)
+    W::EV_MATCH_OVER,    // 8: the verdict (matchd end)
+    W::EV_RESPAWN_GRANT, // 12: spawn grant (winmm accepts it from sender 0 only, which player 0 now shares with the server)
+    MSG_WEATHER,         // 0xAC: storm schedule
+    MSG_HONOURS,         // 0xAD: MVP honours lines
+];
+
+/// Rule 9, (type, op) pairs the server authors inside types the clients also use. The ops clients send (asks, claims, drops, medkit
+/// taken) keep flowing.
+pub const HOST_ONLY_OPS: [(u8, u8); 7] = [
+    (loot::MSG_CLOOT, 1),  // container seed
+    (loot::MSG_MEDKIT, 4), // medkit cycle table for newcomers
+    (loot::MSG_ISPOT, 1),  // item spot seed
+    (loot::MSG_ISPOT, 3),  // item spot GRANT [spot][roll][slot] (first-claim arbiter result)
+    (loot::MSG_ISPOT, 4),  // item spot roll table
+    (loot::MSG_ISPOT, 7),  // satchel GRANT [id][slot]
+    (loot::MSG_ISPOT, 8),  // item spot roll table, later chunks
+];
+
+/// Rule 9: is this a type / op only the host authors? (`data[0]` is the op of the ext loot messages.)
+pub fn is_host_only(etype: u8, data: &[u8]) -> bool {
+    HOST_ONLY_TYPES.contains(&etype) || data.first().map_or(false, |&op| HOST_ONLY_OPS.contains(&(etype, op)))
+}
+
+/// Rule 8: does the server consume this target-0 event as the host (instead of forwarding it to player 0)?
+pub fn is_target0_consumed(etype: u8, data: &[u8]) -> bool {
+    TARGET0_CONSUMED_TYPES.contains(&etype) || data.first().map_or(false, |&op| TARGET0_CONSUMED_OPS.contains(&(etype, op)))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct RosterEntry {
     pub name: Option<String>,
@@ -54,11 +119,11 @@ pub struct RosterEntry {
 
 pub type Roster = BTreeMap<u8, RosterEntry>;
 
-/// Roster from the daemon's JSON ({"1": {"name", "team"}}), slots 1..7 only.
+/// Roster from the daemon's JSON ({"0": {"name", "team"}, ...}): every slot 0..MAX_SLOTS-1 is a player.
 pub fn roster_from_json(v: Option<&Json>) -> Roster {
     let mut r = Roster::new();
     for (k, x) in crate::json::int_keyed(v) {
-        if (1..W::MAX_SLOTS as i64).contains(&k) {
+        if (0..W::MAX_SLOTS as i64).contains(&k) {
             let name = x.get("name").and_then(|n| match n {
                 Json::Null => None,
                 n => Some(n.as_string()),
@@ -74,7 +139,10 @@ pub struct Peer {
     pub slot: u8,
     pub chan: EventChannel,
     pub last_recv: f64,
-    last_own: f64,
+    /// when the last State (forwarded or carrier) went to this peer (0 = none yet)
+    last_state_out: f64,
+    /// the last State forwarded to the others: (fixed part, sequence) - what a carrier duplicates (rule 6a)
+    fwd_last: Option<([u8; W::STATE_FIXED], u32)>,
     pub name: String,
     pub look: String,
     pub fixed: Option<[u8; W::STATE_FIXED]>,
@@ -130,6 +198,13 @@ pub struct Stats {
     pub grants: u64,
     pub deaths: u64,
     pub relayed_events: u64,
+    /// events a player sent that only the host authors (HOST_ONLY_*), dropped
+    pub forged_dropped: u64,
+    /// events a player sent to target 0 that the server consumed as the host (TARGET0_CONSUMED_*), not forwarded
+    pub consumed_t0: u64,
+    /// carriers by kind: a = duplicate of another player's State, b = free-slot marker State
+    pub carrier_a: u64,
+    pub carrier_b: u64,
     pub state_dropped: u64,
     pub ev: BTreeMap<String, u64>,
 }
@@ -253,7 +328,8 @@ impl Match {
         }
     }
 
-    /// An event from slot 0 (the host's SendEvent): queued on each matching peer's channel, carried by our next State.
+    /// An event the SERVER authors (the host's SendEvent): sender byte 0, queued on each matching peer's channel and carried by the next
+    /// State that goes to that peer. Target 0xFF = every player, else one player (slot 0 included).
     pub fn send_event(&mut self, etype: u8, data: &[u8], target: u8, now: f64) {
         for (s, p) in self.peers.iter_mut() {
             if target == W::BROADCAST || target == *s {
@@ -268,16 +344,47 @@ impl Match {
         }
     }
 
+    /// A slot no player holds, for the rule 6b carrier's header sender: the highest one the daemon's roster does not list either (a
+    /// player of that roster may still connect), else the highest not connected. None when every slot is connected.
+    fn free_slot(&self) -> Option<u8> {
+        let top = W::MAX_SLOTS as u8;
+        (0..top).rev().find(|s| !self.peers.contains_key(s) && !self.roster.contains_key(s)).or_else(|| (0..top).rev().find(|s| !self.peers.contains_key(s)))
+    }
+
+    /// Carrier State for `to` (rules 6a-6c): the block of `to`'s link rides in (a) another player's last State, resent with the sequence
+    /// unchanged (the client drops the duplicate, reads the block), else (b) the server_state marker under a free slot, else (c) nothing.
+    fn carrier(&mut self, to: u8, now: f64) {
+        let donor = self
+            .peers
+            .values()
+            .filter(|p| p.slot != to && p.fwd_last.is_some())
+            .max_by(|a, b| a.state_at.partial_cmp(&b.state_at).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|p| (p.slot, p.fwd_last.unwrap()));
+        let pkt = if let Some((ds, (fixed, dseq))) = donor {
+            let blk = self.peers.get_mut(&to).unwrap().chan.write_block(now);
+            self.stats.carrier_a += 1;
+            W::packet(W::STATE, ds, dseq, &W::state_with_block(&fixed, &blk))
+        } else if let Some(free) = self.free_slot() {
+            let blk = self.peers.get_mut(&to).unwrap().chan.write_block(now);
+            self.seq = self.seq.wrapping_add(1);
+            self.stats.carrier_b += 1;
+            W::packet(W::STATE, free, self.seq, &W::server_state(&blk))
+        } else {
+            return;
+        };
+        self.peers.get_mut(&to).unwrap().last_state_out = now;
+        self.send(to, pkt);
+    }
+
+    /// A peer that is owed a block (acks, events due) and got no State for CARRIER_S, or got none for KEEPALIVE_S, gets a carrier.
+    /// `force` skips the CARRIER_S wait (match over: the last events go out at once).
     fn flush(&mut self, now: f64, force: bool) {
         let slots: Vec<u8> = self.peers.keys().copied().collect();
         for s in slots {
-            let p = self.peers.get_mut(&s).unwrap();
-            if force || p.chan.due(now) || now - p.last_own >= OWN_STATE_S {
-                let blk = p.chan.write_block(now);
-                p.last_own = now;
-                self.seq = self.seq.wrapping_add(1);
-                let pkt = W::packet(W::STATE, W::SERVER_SLOT, self.seq, &W::server_state(&blk));
-                self.send(s, pkt);
+            let p = &self.peers[&s];
+            let idle = now - p.last_state_out;
+            if (p.chan.due(now) && (force || idle >= CARRIER_S)) || idle >= KEEPALIVE_S {
+                self.carrier(s, now);
             }
         }
     }
@@ -339,7 +446,8 @@ impl Match {
             slot,
             chan: EventChannel::new(),
             last_recv: now,
-            last_own: 0.0,
+            last_state_out: 0.0,
+            fwd_last: None,
             name: name.clone(),
             look: look.clone(),
             fixed: None,
@@ -379,16 +487,22 @@ impl Match {
         }
     }
 
+    /// P's State to every other player: P's 175 fixed bytes (header sender P, P's sequence) plus the RECIPIENT's own event block.
     fn forward_state(&mut self, slot: u8, now: f64) {
         let p = self.peers.get_mut(&slot).unwrap();
         let Some(fixed) = p.fixed else { return };
         p.fwd_at = now;
         p.fwd_pending = false;
         p.fwd_actions.copy_from_slice(&fixed[W::ACTION_BYTES]);
-        let pkt = W::packet(W::STATE, slot, p.seq, &fixed);
+        let seq = p.seq;
+        p.fwd_last = Some((fixed, seq));
         let slots: Vec<u8> = self.peers.keys().copied().filter(|&s| s != slot).collect();
         for s in slots {
-            self.send(s, pkt.clone());
+            let q = self.peers.get_mut(&s).unwrap();
+            let blk = q.chan.write_block(now);
+            q.last_state_out = now;
+            let pkt = W::packet(W::STATE, slot, seq, &W::state_with_block(&fixed, &blk));
+            self.send(s, pkt);
         }
     }
 
@@ -427,10 +541,24 @@ impl Match {
             if sender != slot {
                 continue;
             }
-            if target == W::BROADCAST || target == W::SERVER_SLOT {
+            // rule 9: a type (or type + op) only the host authors is dropped, whatever its target
+            if is_host_only(etype, &data) {
+                self.stats.forged_dropped += 1;
+                let k = format!("forged {:02x}", etype);
+                if !self.stats.ev.contains_key(&k) {
+                    self.log.line(&format!("forged host event dropped: type 0x{:02x} op {} from slot {} (target {})", etype, data.first().copied().unwrap_or(0), slot, target));
+                }
+                *self.stats.ev.entry(k).or_insert(0) += 1;
+                continue;
+            }
+            // rule 8: target 0xFF = processed here AND relayed; target 0 = the host's: consumed here if the server handles that kind,
+            // else it is for player 0; any other target is relayed to that player only
+            let consume = target == W::SERVER_SLOT && is_target0_consumed(etype, &data);
+            if target == W::BROADCAST || consume {
                 self.on_event(slot, etype, &data, now);
             }
-            if target == W::SERVER_SLOT {
+            if consume {
+                self.stats.consumed_t0 += 1;
                 continue;
             }
             for (s, q) in self.peers.iter_mut() {
@@ -763,7 +891,7 @@ impl Match {
     /// Join in progress (daemon command `join`): the slot enters the roster before its Hello. -> false when the match is over or the
     /// slot is taken by someone connected.
     pub fn add_joiner(&mut self, slot: i64, name: &str, team: i64) -> bool {
-        if !(1..W::MAX_SLOTS as i64).contains(&slot) || self.over.is_some() {
+        if !(0..W::MAX_SLOTS as i64).contains(&slot) || self.over.is_some() {
             return false;
         }
         let slot = slot as u8;
@@ -1006,6 +1134,10 @@ impl Match {
                     ("grants", Json::Int(st.grants as i64)),
                     ("deaths", Json::Int(st.deaths as i64)),
                     ("relayed_events", Json::Int(st.relayed_events as i64)),
+                    ("forged_dropped", Json::Int(st.forged_dropped as i64)),
+                    ("consumed_t0", Json::Int(st.consumed_t0 as i64)),
+                    ("carrier_a", Json::Int(st.carrier_a as i64)),
+                    ("carrier_b", Json::Int(st.carrier_b as i64)),
                     ("state_dropped", Json::Int(st.state_dropped as i64)),
                 ]),
             ),

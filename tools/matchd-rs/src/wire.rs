@@ -1,16 +1,21 @@
-//! winmm session protocol (the 'T2RO' packets), as the host sees it. Port of tools/matchd/wire.py.
+//! winmm session protocol (the 'T2RO' packets), as the hub sees it. Port of tools/matchd/wire.py.
+//!
+//! matchd is a pure hub outside the player slots: every slot 0..MAX_SLOTS-1 is a player, and the server is only the host link
+//! (relay frames src 0, header senderSlot 0 on Welcome / Roster / Reject / Goodbye and on server-authored events).
 //!
 //! Layouts as winmm reads them: 12-byte header, State fixed part 175 bytes, event block, 8-slot roster
 //! (2 + 8 x 67 bytes, protocol 42 once slots8 is applied).
 
 pub const MAGIC: u32 = 0x4F52_3254; // 'T2RO' little endian
 // Slot count N of the winmm build (tools/features/slots8.py, re/winmm-nslots.md): protocol 0x2A + (N - 8), roster 2 + N x 67.
-// Default 8 (protocol 42); `--features slots9` = the 9-slot client (protocol 43): the server in slot 0 plus a full 4v4.
+// Default 8 (protocol 42); `--features slots9` = the 9-slot client (protocol 43): a full 4v4 plus one more player. Every slot is a player.
 #[cfg(not(feature = "slots9"))]
 pub const MAX_SLOTS: usize = 8;
 #[cfg(feature = "slots9")]
 pub const MAX_SLOTS: usize = 9;
 pub const PROTO_VERSION: u16 = 0x2A + (MAX_SLOTS as u16 - 8); // 41 = 4-slot base DLL, 42 = slots8, 43 = slots 9
+/// The byte the server puts in the header senderSlot of Welcome / Roster / Reject / Goodbye and in the sender of events it authors.
+/// It is NOT a seat: slot 0 is a normal player too (the clients take every packet from the host link, relay src 0, whoever the sender is).
 pub const SERVER_SLOT: u8 = 0;
 pub const BROADCAST: u8 = 0xFF;
 pub const NAME_LEN: usize = 24;
@@ -34,6 +39,8 @@ pub const EV_MATCH_OVER: u8 = 8;
 pub const EV_RESPAWN_REQ: u8 = 11;
 pub const EV_RESPAWN_GRANT: u8 = 12;
 pub const EV_PING: u8 = 13;
+pub const EV_SUSPICIOUS_PROCESS: u8 = 14; // NEVT_SUSPICIOUS_PROCESS (tamper report to the host)
+pub const EV_DEBUGGING: u8 = 15; // NEVT_DEBUGGING (tamper report to the host)
 
 pub const HDR_LEN: usize = 12; // magic u32, version u16, type u8, senderSlot u8, sequence u32
 pub const STATE_FIXED: usize = 175; // offsetof(PlayerNetState, eventBuf)
@@ -124,7 +131,7 @@ pub fn parse_hello(body: &[u8]) -> (String, String) {
     (cstr(&b[..NAME_LEN]), cstr(&b[NAME_LEN..64]))
 }
 
-/// RosterPayload. players: (slot, name, look, team); slot 0 (the server) is always inactive.
+/// RosterPayload. players: (slot, name, look, team); every slot 0..MAX_SLOTS-1 can hold a player, there is no server row.
 pub fn build_roster(your_slot: u8, players: &[(u8, String, String, u8)]) -> Vec<u8> {
     let mut out = vec![0u8; ROSTER_LEN];
     out[0] = your_slot;
@@ -132,7 +139,7 @@ pub fn build_roster(your_slot: u8, players: &[(u8, String, String, u8)]) -> Vec<
     for s in 0..MAX_SLOTS {
         let o = 2 + s * ROSTER_ENTRY;
         out[o] = s as u8;
-        match players.iter().find(|p| p.0 as usize == s && s != SERVER_SLOT as usize) {
+        match players.iter().find(|p| p.0 as usize == s) {
             Some((_, name, look, team)) => {
                 out[o + 1] = 1;
                 out[o + 2] = *team;
@@ -192,7 +199,7 @@ pub fn state_events(body: &[u8]) -> &[u8] {
     &body[STATE_FIXED..]
 }
 
-/// The State fixed part with eventBytes = 0 (what the host forwards to the other peers).
+/// The State fixed part with eventBytes = 0 (the player's own 175 bytes; a recipient's link block is added per recipient).
 pub fn state_strip_events(body: &[u8]) -> [u8; STATE_FIXED] {
     let mut f = [0u8; STATE_FIXED];
     f.copy_from_slice(&body[..STATE_FIXED]);
@@ -201,7 +208,18 @@ pub fn state_strip_events(body: &[u8]) -> [u8; STATE_FIXED] {
     f
 }
 
-/// slot 0's own State: no character (far below the map, health 100), carrying the event block.
+/// A player's fixed part plus one recipient's event block: eventBytes = block length (the clients ignore a block whose size is not
+/// bodyLen - 175).
+pub fn state_with_block(fixed: &[u8; STATE_FIXED], blk: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(STATE_FIXED + blk.len());
+    v.extend_from_slice(fixed);
+    v[STATE_EVBYTES_OFF..STATE_EVBYTES_OFF + 2].copy_from_slice(&(blk.len() as u16).to_le_bytes());
+    v.extend_from_slice(blk);
+    v
+}
+
+/// The server's own carrier State (rule 6b, a lone player): no character (far below the map, health 100), carrying the event block.
+/// Sent under the header sender of a FREE slot; the dedicated-match ext drops it by this body marker and clears the active byte.
 pub fn server_state(events: &[u8]) -> Vec<u8> {
     let mut f = vec![0u8; STATE_FIXED];
     f[4..8].copy_from_slice(&(-10000.0f32).to_le_bytes());

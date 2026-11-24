@@ -132,7 +132,8 @@ impl Client {
                 let ev = W::state_events(body).to_vec();
                 self.states.insert(sender, (p, hp, ev.len()));
                 *self.state_count.entry(sender).or_insert(0) += 1;
-                if sender == 0 && !ev.is_empty() {
+                // the event block is per link: it rides in whichever State the server sends (forwarded, duplicate or marker carrier)
+                if !ev.is_empty() {
                     let e = self.chan.read_block(&ev);
                     self.events.extend(e);
                 }
