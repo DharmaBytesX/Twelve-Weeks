@@ -4,7 +4,9 @@
 #include <windows.h>
 
 #include "engine/script.hpp"
+#include "gameplay/loadout/purchase.hpp"
 #include "gameplay/loadout/weapons.hpp"
+#include "net/game/net-hooks.hpp"
 #include "match.hpp"
 #include "net-player.hpp"
 #include "net-session.hpp"

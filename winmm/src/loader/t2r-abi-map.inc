@@ -3,6 +3,9 @@
 
 #if T2R_ABI_TU == 0   // winmm/src/loader/t2r-abi.cpp
 T2R_ABI(0x18000A190ull, kFunc, 0x0u, "DcManager::Lookup", &DcManager::Lookup)
+T2R_ABI(0x180018A00ull, kFunc, 0x0u, "gameplay::weapons::Get", &gameplay::weapons::Get)
+T2R_ABI(0x180018ED0ull, kFunc, 0x0u, "gameplay::purchase::CanAfford", &gameplay::purchase::CanAfford)
+T2R_ABI(0x18002CD10ull, kFunc, 0x0u, "net::hooks::ReportWithheldMeleeKill", &net::hooks::ReportWithheldMeleeKill)
 T2R_ABI(0x18004BF70ull, kFunc, 0x0u, "net::match::Get", &net::match::Get)
 T2R_ABI(0x18004C030ull, kFunc, 0x0u, "net::match::Match::TeamOf", &net::match::Match::TeamOf)
 T2R_ABI(0x180050FD0ull, kFunc, 0x0u, "NetPlayers::BySlot", &NetPlayers::BySlot)
@@ -22,6 +25,8 @@ T2R_ABI(0x180177F41ull, kData, 0x1u, "net::session::g_welcomed", &net::session::
 
 #if T2R_ABI_TU == 2   // winmm/src/net/ui/net-gui2.cpp
 T2R_ABI(0x180063370ull, kFunc, 0x0u, "net::gui2::UpdateMenu", &net::gui2::UpdateMenu)
+T2R_ABI(0x180064450ull, kFunc, 0x0u, "setTxt (net-gui2.cpp)", &setTxt)
+T2R_ABI(0x180068260ull, kFunc, 0x0u, "setImg (net-gui2.cpp)", &setImg)
 T2R_ABI(0x180138228ull, kData, 0x4u, "g_reticleValue", &g_reticleValue)
 T2R_ABI(0x18013822Cull, kData, 0x4u, "g_menuFpsCapValue", &g_menuFpsCapValue)
 T2R_ABI(0x180189BC4ull, kData, 0x4u, "g_radarValue", &g_radarValue)

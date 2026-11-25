@@ -28,6 +28,7 @@ GCC = next((c for c in ("./tools/win/ext/msys64/ucrt64/bin/gcc.exe",
 SOURCE_ONLY = {0x18005DB30, 0x180063370}
 # used through a computed address (t2r-ext.c VOX_TAB: VMA(0x180000000 + rva)): the faction vox line tables
 SOURCE_ONLY |= {0x1800A7700, 0x1800A7780, 0x1800A7800, 0x1800A7830, 0x1800A7860, 0x1800A78B0}
+SOURCE_ONLY |= {0x18005B170}   # net::session::JoinGameRelay: called by the 202 ext line, not yet by this tree
 HEAD = "@tu 0 winmm/src/loader/t2r-abi.cpp\n"
 
 

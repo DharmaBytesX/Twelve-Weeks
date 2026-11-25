@@ -34,6 +34,9 @@
 0 | 0x18005DA70 | FUNC | 0 | net::session::IsConnected | &net::session::IsConnected | disassembly: role byte 0x180177f40 == 1 -> OR of peers[1..3].active (0x18016bd60 / 0x18016fe00 / 0x180173ea0), == 2 -> byte 0x180177f41, else 0 (net-session.cpp IsConnected)
 0 | 0x180135388 | DATA | 0x2CC8 | net::match::g_theMatch | &net::match::Get() | Get() returns it; field offsets = MatchAbi static_asserts (match.hpp); next .data object at 0x180138050 = +0x2CC8 (rip references)
 0 | 0x1800A0DA4 | DATA | 0xC | t2r::abi::kWeaponCounts | &t2r::abi::kWeaponCounts | v1.08 u32[3] {4, 3, 5} in front of the primary weapon table = kPrimaryCount / kSecondaryCount / kPurchasableCount (constexpr in the source; t2r-abi.cpp keeps the array for the ext)
+0 | 0x180018A00 | FUNC | 0 | gameplay::weapons::Get | &gameplay::weapons::Get | v1.08 body reads the u32[3] counts 0x1800A0DA4 and the row tables from 0x1800A0DB0 and fills a returned row (hidden out pointer, slot u8, index); t2r-ext.c lo_weapon_name reads out[0] = name, out[1] = icon = weapons.hpp View Get(Slot, int); constexpr in the source, the row keeps an out-of-line copy
+0 | 0x180018ED0 | FUNC | 0 | gameplay::purchase::CanAfford | &gameplay::purchase::CanAfford | v1.08 body (0x48 bytes): net::session::MySlot, then net::match::Get() twice (stats[slot].parts - partsSpent) against the cost argument = purchase.cpp CanAfford(int) with PartsBalance inlined; the ext calls it as affordable(cost)
+0 | 0x18002CD10 | FUNC | 0 | net::hooks::ReportWithheldMeleeKill | &net::hooks::ReportWithheldMeleeKill | v1.08 body: NetPlayers::BySlot(slot), net::match::Get, the hit ledger call, SendEventRaw, gameplay::perks::NotifyDealHit = net-hooks.cpp ReportWithheldMeleeKill(int, uint64_t, float) with ReportLocalHitOnPuppet inlined; the ext calls it (slot, weapon SID, damage) for pipe bomb hits
 1 | 0x18005DB30 | FUNC | 0 | net::session::BroadcastRoster | &net::session::BroadcastRoster | tools/features/slots8_peers.py: BroadcastRoster FUN_18005DB30 (hook_entry S8_bcastroster)
 1 | 0x180167CC0 | DATA | 0x10280 | net::session::g_peers | &net::session::g_peers | 4 x 0x40A0: IsConnected reads +0x40A0 / +0x8140 / +0xC1E0 (.active of peers 1..3); slots8.py peer table; the next object g_role is at +0x10280
 1 | 0x180177F40 | DATA | 1 | net::session::g_role | &net::session::g_role | IsConnected: movzx eax, byte [0x180177f40]; cmp 2 (Client) / 1 (Host); NetRole is uint8_t
@@ -42,6 +45,8 @@
 2 | 0x180138228 | DATA | 4 | g_reticleValue | &g_reticleValue | hk_DsGetValuePtr (0x180069170): SID to1-reticle-mode 0x1aeb38f76ffe976a -> lea 0x180138228; initial 2 = source default (winmm_patches.py reticle-marker-default)
 2 | 0x18013822C | DATA | 4 | g_menuFpsCapValue | &g_menuFpsCapValue | hk_DsGetValuePtr: SID to1-menu-fps-cap 0x3f2a5f5ce777b0c2 -> lea 0x18013822c; initial 1 = source default (NOT the radar, as winmm_patches.py's comment says)
 2 | 0x180189BC4 | DATA | 4 | g_radarValue | &g_radarValue | hk_DsGetValuePtr: SID to1-radar-mode 0x81093fffcbf10a96 -> lea 0x180189bc4 (.bss: source default 0)
+2 | 0x180064450 | FUNC | 0 | setTxt (net-gui2.cpp) | &setTxt | v1.08 body: DC call through DcManager::Lookup of SID 0x1c0bb1580702f9aa with (widget rcx, MEMORY::ALLOC_STRING(rdx)), 0x1f0 arg block, assert line 0xe3 = net-gui2.cpp setTxt ("gui2-set-widget-text-devonly"); the source out-of-line copy has the same SID and block
+2 | 0x180068260 | FUNC | 0 | setImg (net-gui2.cpp) | &setImg | v1.08 body: same DC call wrapper with SID 0xee4a9ec9dc055182 = net-gui2.cpp setImg ("gui2-set-widget-image"); the source inlines it into the menus next to setTxt (the compare lists both SIDs as only-src constants of those functions); the row forces an out-of-line copy
 3 | 0x18013B2A0 | DATA | 0x1DFA0 | s_replay | &s_replay | tools/features/slots8_misc.py: PA_SLOT 0x18013B2A0, 4 x 0x77E8 (offset loop FUN_180028C40 ends at 4 * 0x77E8)
 
 # ---- link-time rows (tools/winmm_abi/link_abi.py) ----
@@ -149,6 +154,7 @@
 - | 0x18005A9F0 | FUNC | 0 | net::session::SendRaw | pdb:net::session::SendRaw | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
 - | 0x18005ACE0 | FUNC | 0 | NetEventChannel::Reset | pdb:NetEventChannel::Reset | map_ext: v1.08 function paired with the source function (code); ext use: call
 - | 0x18005B0F0 | FUNC | 0 | net::session::EnsureLocalTeamLook | pdb:net::session::EnsureLocalTeamLook | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18005B170 | FUNC | 0 | net::session::JoinGameRelay | pdb:net::session::JoinGameRelay | compare_winmm: v1.08 function paired with the source function (callgraph, 225/226 instructions); used by the 202 ext line
 - | 0x18005DA50 | FUNC | 0 | net::session::IsHost | pdb:net::session::IsHost | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
 - | 0x18005DA60 | FUNC | 0 | net::session::MySlot | pdb:net::session::MySlot | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
 - | 0x18005DC60 | FUNC | 0 | net::session::SendEventRaw | pdb:net::session::SendEventRaw | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
@@ -167,6 +173,7 @@
 - | 0x180068E80 | FUNC | 0 | `anonymous namespace'::hk_DsGetItemData | pdb:`anonymous namespace'::hk_DsGetItemData | map_ext: v1.08 function paired with the source function (aligned-lea); ext use: code
 - | 0x180069050 | FUNC | 0 | `anonymous namespace'::hk_DsGetRange | pdb:`anonymous namespace'::hk_DsGetRange | map_ext: v1.08 function paired with the source function (code); ext use: code
 - | 0x180069170 | FUNC | 0 | `anonymous namespace'::hk_DsGetValuePtr | pdb:`anonymous namespace'::hk_DsGetValuePtr | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x180072DE8 | FUNC | 0 | _Mtx_lock | pdb:_Mtx_lock | v1.08 7-byte CRT entry the ext names as MSVC _Mtx_lock (paired.c, with _Mtx_unlock 0x180072E10 mapped by call-graph votes); the source build links the same CRT function
 - | 0x180072E10 | FUNC | 0 | _Mtx_unlock | pdb:_Mtx_unlock | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
 - | 0x18007F430 | FUNC | 0 | strcpy | pdb:strcpy | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
 - | 0x18009DBF0 | FUNC | 0 | memcpy | pdb:memcpy | map_ext: v1.08 function paired with the source function (callgraph); ext use: code

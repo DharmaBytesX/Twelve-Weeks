@@ -134,7 +134,7 @@ def pdb_symbols(pdb, pe):
 
 def mod_name(mod):
     m = re.search(r"tlou-ii-mp\.dir[\\/]src[\\/](.*)\.obj$", mod)
-    return ("src/" + m.group(1).replace("\\", "/") + ".cpp") if m else os.path.basename(mod)
+    return ("src/" + m.group(1).replace("\\", "/")) if m else os.path.basename(mod)
 
 
 class Resolver:
