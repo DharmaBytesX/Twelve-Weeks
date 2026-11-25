@@ -61,8 +61,12 @@ def parse(text):
         n = int(size, 0)
         if (kind != "DATA") != (n == 0):
             raise MapError(f"line {ln}: FUNC / SLOT rows have old_size 0, DATA rows a size")
-        if kind == "SLOT" and (link or not expr.startswith("T2R_SLOT(")):
-            raise MapError(f"line {ln}: SLOT rows take a TU and expr T2R_SLOT(&impl) (loader/t2r-hook.hpp)")
+        if kind == "SLOT" and (link or not expr.startswith(("T2R_SLOT(", "T2R_SITE_SLOT("))):
+            raise MapError(f"line {ln}: SLOT rows take a TU and expr T2R_SLOT(&impl) or T2R_SITE_SLOT(site, &callee) (loader/t2r-hook.hpp)")
+        if kind == "SLOT" and expr.startswith("T2R_SITE_SLOT("):
+            m = re.match(r"T2R_SITE_SLOT\((0x[0-9A-Fa-f]+),", expr)
+            if not m or int(m.group(1), 16) != int(vma, 16):
+                raise MapError(f"line {ln}: T2R_SITE_SLOT names site {m.group(1) if m else '?'}, the row is {vma}")
         if not evidence:
             raise MapError(f"line {ln}: no evidence")
         a = int(vma, 16)

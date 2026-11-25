@@ -416,7 +416,8 @@ namespace gameplay::melee {
             ExemptMeleeTarget(0, 0.0f);
 
             if (v.playerPtr && v.playerPtr == NetPlayers::LocalPtr())
-                net::hooks::ForceLocalDeath(why);
+                // v1.08 jump site 0x180019AB6 (t2r-ext victim kill hook; a tail jump there): through a site slot
+                T2R_SITE(0x180019AB6, &net::hooks::ForceLocalDeath)(why);
             else
                 TO1_LOG("[MELEE] not forcing death -- the local player was replaced mid-move\n");
         }

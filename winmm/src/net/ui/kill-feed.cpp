@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cmath>
 #include <net-gui2.hpp>
+#include "loader/t2r-hook.hpp"
 
 static constexpr float ENTRY_LIFETIME = 5.0f;
 static constexpr int   MAX_ENTRIES = 5;
@@ -253,7 +254,8 @@ void DrawRadar()
         radarY = pos.second;
 
         auto    boxSize = DebugDrawCommon::GetTextWidthHeight(kSupplyBoxGlyph, SUPPLYBOX_BLIP_FONT);
-        DebugDrawCommon::DrawTextPrintV(radarX - boxSize.x * 0.5f, radarY - boxSize.y * 0.5f,
+        // v1.08 call site 0x1800611CF (t2r-ext radar box: the blip becomes a widget): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x1800611CF, &DebugDrawCommon::DrawTextPrintV)(radarX - boxSize.x * 0.5f, radarY - boxSize.y * 0.5f,
             SUPPLYBOX_BLIP_FONT, _rgba(220, 220, 220, 255),
             "%s", kSupplyBoxGlyph);      
 
@@ -275,7 +277,7 @@ void DrawRadar()
             teammate = (myTeam >= 0 && t >= 0 && t == myTeam);
             // IsSlotMarked is only ever true for enemies, so it cannot reveal a teammate here.
             visible = ptr && (teammate || g_radarShowAll ||
-                gameplay::IsSlotMarked(slot) ||
+                T2R_SITE(0x1800615FD, &gameplay::IsSlotMarked)(slot) ||   // v1.08 call site 0x1800615FD (t2r-ext shot radar)
                 p.IsSprinting());
         }
 
@@ -331,3 +333,6 @@ void ResetKillFeed()
     for (int i = 0; i < kMaxNetPlayers; ++i)
         NetPlayers::BySlot(i).radarFade = 0.0f;
 }
+
+#define T2R_ABI_TU 11
+#include "loader/t2r-abi-tu.inc"

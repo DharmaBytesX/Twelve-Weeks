@@ -147,7 +147,8 @@ namespace {
         setLpTotal();
     }
 
-    void skillPicker(bool entered)
+    // v1.08 FUN_180066840 (t2r-ext gear up skill page hook): through a slot, loader/t2r-hook.hpp
+    static void skillPickerImpl(bool entered)
     {
         using namespace gameplay;
 
@@ -210,6 +211,8 @@ namespace {
             return;
         }
     }
+
+    T2R_HOOK_ENTRY void skillPicker(bool entered) { T2R_HOOKABLE(&skillPickerImpl)(entered); }
 
     int        g_map = 0;
     StringId64 g_lastPage = StringId64(0);
@@ -949,7 +952,8 @@ namespace net::gui2 {
         if (uintptr_t p = ScoreBannerPath("allyLives"))  GUI2::SET_WIDGET_TEXT(p, allyText);
         if (uintptr_t p = ScoreBannerPath("enemyLives")) GUI2::SET_WIDGET_TEXT(p, enemyText);
 
-        int myTeam = net::matchmaking::MyTeam();
+        // v1.08 call site 0x180062489 (t2r-ext faction hud names): through a site slot, loader/t2r-hook.hpp
+        int myTeam = T2R_SITE(0x180062489, &net::matchmaking::MyTeam)();
         if (myTeam >= 0) {
             int enemyTeam = (myTeam == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
             if (uintptr_t p = ScoreBannerPath("allyLabel"))
@@ -1157,7 +1161,8 @@ namespace net::gui2 {
 
     static void RefreshScoreboard()
     {
-        const int myTeam = net::matchmaking::MyTeam();
+        // v1.08 call site 0x180062F7A (t2r-ext faction hud names, scoreboard): through a site slot
+        const int myTeam = T2R_SITE(0x180062F7A, &net::matchmaking::MyTeam)();
         if (myTeam < 0) return;
         const int enemyTeam = (myTeam == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
 
@@ -1180,7 +1185,8 @@ namespace net::gui2 {
         setTxt(node("anim-group.scoreBanner.fader.teamPanel.allyLives"), allyText);
         setTxt(node("anim-group.scoreBanner.fader.teamPanel.enemyLives"), enemyText);
 
-        const int myTeam = net::matchmaking::MyTeam();
+        // v1.08 call site 0x1800630F3 (t2r-ext faction hud names): through a site slot
+        const int myTeam = T2R_SITE(0x1800630F3, &net::matchmaking::MyTeam)();
         if (myTeam >= 0) {
             const int enemyTeam = (myTeam == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
             setTxt(node("anim-group.scoreBanner.fader.teamPanel.allyLabel"), MMTeamName(static_cast<uint8_t>(myTeam)));
@@ -1560,7 +1566,8 @@ namespace net::gui2 {
             if (liveTop == TO1_HUD("backpack-menu"))
                 backpackMenu(liveEntered);
 
-            updatePauseMenu();
+            // v1.08 call site 0x1800640E0 (t2r-ext Esc handler, options back): through a site slot
+            T2R_SITE(0x1800640E0, &updatePauseMenu)();
             if (PauseMenuOpen()) {
                 EnsureReticleDataSource();
                 RefreshScoreboard();
@@ -1712,8 +1719,9 @@ namespace net::gui2 {
 
             case Lobby::Countdown:
                 if (visible) {
-                    showMatchMap();
-                    fillLobby("", false, m);
+                    // v1.08 call sites 0x1800641A8 / 0x1800641B9 (t2r-ext countdown blink: silenced): through site slots
+                    T2R_SITE(0x1800641A8, &showMatchMap)();
+                    T2R_SITE(0x1800641B9, &fillLobby)("", false, m);
                 }
                 if (cd > 0)
                 {

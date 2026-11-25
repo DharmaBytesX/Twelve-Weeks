@@ -28,6 +28,16 @@ namespace t2r::hook {
         static inline decltype(Impl) volatile fn = Impl;   // the ext swaps it with one aligned pointer store
     };
 
+    // A call site the ext redirects: on v1.08 it rewrote the rel32 of one `call Callee` inside some function. Here that
+    // call goes through a pointer of its own, keyed by the v1.08 address of the call instruction, so the other callers
+    // of Callee stay direct. Callee's signature is the hook's; the ext keeps the old value (Callee) and calls it back.
+    template <unsigned long long OldSite, auto Callee>
+    struct SiteSlot {
+        static_assert(std::is_pointer_v<decltype(Callee)> && std::is_function_v<std::remove_pointer_t<decltype(Callee)>>,
+                      "T2R_SITE takes the address of a free function");
+        static inline decltype(Callee) volatile fn = Callee;
+    };
+
 }
 
 // On the wrapper: it stays a real function, as each of these was in v1.08. The ext also calls some of them by their old
@@ -35,3 +45,8 @@ namespace t2r::hook {
 #define T2R_HOOK_ENTRY __declspec(noinline)
 #define T2R_HOOKABLE(impl) (*::t2r::hook::Slot<impl>::fn)
 #define T2R_SLOT(impl) (&::t2r::hook::Slot<impl>::fn)       // abi_map.txt expr of a SLOT row
+
+// A redirected call site: `T2R_SITE(0x180012345, &Callee)(args)` in place of `Callee(args)`. The abi_map.txt SLOT row
+// for 0x180012345 names T2R_SITE_SLOT(0x180012345, &Callee); the table keys it like an entry slot (old | kSlotKey).
+#define T2R_SITE(old, callee) (*::t2r::hook::SiteSlot<old##ull, callee>::fn)
+#define T2R_SITE_SLOT(old, callee) (&::t2r::hook::SiteSlot<old##ull, callee>::fn)

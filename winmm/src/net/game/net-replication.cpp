@@ -279,10 +279,14 @@ namespace net::replication {
         net::session::SendEvent(NEVT_PING, ping);
     }
 
+    // NetTimer::Start as a free function (same registers: the timer in rcx, the seconds in xmm1), for the call site below
+    static void NetTimerStart(NetTimer* t, float seconds) { t->Start(seconds); }
+
     static void StartRespawnCountdown()
     {
         auto& L = LocalState();
-        L.respawnTimer.Start(kRespawnSeconds);
+        // v1.08 call site 0x180034A63 (t2r-ext wave respawn): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x180034A63, &NetTimerStart)(&L.respawnTimer, kRespawnSeconds);
         L.respawnLastSec = L.respawnTimer.Ceil();
         net::gui2::SetDeathBannerVisible(true);
         TO1_LOG("[NET] death detected — respawning in %.0fs\n", kRespawnSeconds);
@@ -633,7 +637,8 @@ namespace net::replication {
         if (sec != L.respawnLastSec && sec > 0) {
             //AUDIO::PLAY_SOUND(SID("sfx-ui-acc-sonar-npc-infected-menu"));
             //AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-tick-negative"));
-            AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-tick-positive"));
+            // v1.08 call site 0x180034B8B (t2r-ext respawn tick: silenced): through a site slot
+            T2R_SITE(0x180034B8B, &AUDIO::PLAY_SOUND)(SID("sfx-rl-round-timer-tick-positive"));
             //AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-tick"));
             //AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-end"));
             L.respawnLastSec = sec;
@@ -794,7 +799,8 @@ namespace net::replication {
 
         if (!p.announcedSpawn) {
             const std::string msg = std::format("{} connected!", p.name);
-            HUD::SHOW_NOTIFICATION(msg.c_str(), 5.0f);
+            // v1.08 call site 0x1800358D5 (t2r-ext connect notes: silenced): through a site slot, all arguments spelled out
+            T2R_SITE(0x1800358D5, &HUD::SHOW_NOTIFICATION)(msg.c_str(), 5.0f, 1, SID("CUSTOM_CIPHER_MESSAGE"));
             p.announcedSpawn = true;
         }
     }
@@ -841,7 +847,8 @@ namespace net::replication {
             };
             const float q[4] = { st.rotX, st.rotY, st.rotZ, st.rotW };
 
-            LOCATOR::SET_OBJECT_LOCATOR(p.npcSid,
+            // v1.08 call site 0x180035DDF (t2r-ext fling / locator hook): through a site slot
+            T2R_SITE(0x180035DDF, &LOCATOR::SET_OBJECT_LOCATOR)(p.npcSid,
                 MEMORY::ALLOC_BOUND_FRAME(Vector3{ pos[0], pos[1], pos[2] },
                     Quaternion{ q[0], q[1], q[2], q[3] }));
         }
@@ -989,7 +996,8 @@ namespace net::replication {
 
         //SPAWN AMMO ON KILL - only for the clien who just killed an enemy, and if it wasn't a suicide
         if (haveKiller && killerSlot == mySlot && victimSlot != mySlot) {
-            SpawnItemFromKill(killerSlot, victimSlot, weaponSID);
+            // v1.08 call site 0x180037A6B (t2r-ext kill-drop gate): through a site slot
+            T2R_SITE(0x180037A6B, &SpawnItemFromKill)(killerSlot, victimSlot, weaponSID);
         }
 
         if (haveKiller && killerSlot == mySlot && victimSlot != mySlot && !NetPlayers::SlotIsFriendly(victimSlot))
@@ -1450,7 +1458,8 @@ namespace net::replication {
         UpdateKillFeed();
         UpdateListenMode();
 
-        const bool dead = PLAYER::IS_IN_STATE(SID("Death"));
+        // v1.08 call site 0x18003482A (t2r-ext death check): through a site slot
+        const bool dead = T2R_SITE(0x18003482A, &PLAYER::IS_IN_STATE)(SID("Death"));
         const bool haveLives = TheMatch().BlueLives() > 0;
         const bool scoreboard = net::gui2::ScoreboardShowing();
         auto& L = LocalState();

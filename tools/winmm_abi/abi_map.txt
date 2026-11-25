@@ -7,7 +7,8 @@
 # Entry: tu | old_vma | kind | old_size | name | expr | evidence
 #   old_vma   address in the v1.08 client (tools/local/winmm-nocave-127.0.0.1-7001.dll, base 0x180000000)
 #   kind      FUNC (only the entry address maps) or DATA (old_vma .. old_vma + old_size maps, offsets kept), or
-#             SLOT: the call pointer of a function the ext hooks at its entry (loader/t2r-hook.hpp), expr T2R_SLOT(&impl)
+#             SLOT: the call pointer of a function the ext hooks at its entry (loader/t2r-hook.hpp), expr T2R_SLOT(&impl),
+#             or of one call site the ext redirects (old_vma = the call / jmp instruction), expr T2R_SITE_SLOT(site, &callee)
 #   old_size  bytes the object covered in v1.08 (DATA), 0 for FUNC
 #   expr      C++ expression giving the address in the source build (t2r::abi::Addr overloads)
 #   evidence  where the v1.08 address is proven (disassembly / patch tool); no guessed rows
@@ -32,6 +33,8 @@
 @tu 8 winmm/src/net/anim/anim-hooks.cpp
 @tu 9 winmm/src/net/online/net-matchmaking.cpp
 @tu 10 winmm/src/menu/net-menu.cpp
+@tu 11 winmm/src/net/ui/kill-feed.cpp
+@tu 12 winmm/src/gameplay/perks/definitions/hawk_eyed.cpp
 
 0 | 0x18000A190 | FUNC | 0 | DcManager::Lookup | &DcManager::Lookup | asserts "DcManager::Lookup_ == nullptr" / "Function pointer was not set!" with line 0x1e (engine/script.cpp:30), then tail-jumps through the pattern pointer 0x180139cd8 with edx = 0
 0 | 0x18004BF70 | FUNC | 0 | net::match::Get | &net::match::Get | lea rax,[0x180135388]; ret (match.cpp: `Match& Get() { return g_theMatch; }`)
@@ -294,3 +297,33 @@
 - | 0x180189BB3 | DATA | 0x1 | net::gui2::s_hudHiddenForPause+0x2 | pdb:net::gui2::s_hudHiddenForPause+0x2 | map_ext: 10 aligned rip operands -> net::gui2::s_hudHiddenForPause+0x2 (+0 other)
 - | 0x180189BD0 | DATA | 0x1 | net::gui2::g_menuMusicFiredMs | pdb:net::gui2::g_menuMusicFiredMs | map_ext: 2 aligned rip operands -> net::gui2::g_menuMusicFiredMs+0x0 (+0 other)
 - | 0x180189BFA | DATA | 0x1 | created | pdb:created | map_ext: 2 aligned rip operands -> created+0x0 (+0 other)
+
+# step 5, batch 2: call-site slots (T2R_SITE) and two more entry slots
+6 | 0x180034A63 | SLOT | 0 | NetTimer::Start @ StartRespawnCountdown | T2R_SITE_SLOT(0x180034A63, &net::replication::NetTimerStart) | wave respawn; sitechk (v1.08 bytes): call 0x18002c0e0 in FUN_1800344e0+0x583 (Tick, StartRespawnCountdown inlined)
+6 | 0x180034B8B | SLOT | 0 | AUDIO::PLAY_SOUND @ UpdateRespawnCountdown | T2R_SITE_SLOT(0x180034B8B, &AUDIO::PLAY_SOUND) | respawn tick (silenced); sitechk (v1.08 bytes): call 0x18000b560 in FUN_1800344e0+0x6ab (Tick, UpdateRespawnCountdown inlined)
+6 | 0x1800358D5 | SLOT | 0 | HUD::SHOW_NOTIFICATION @ AutoSpawnRemote | T2R_SITE_SLOT(0x1800358D5, &HUD::SHOW_NOTIFICATION) | connect notes (silenced); sitechk (v1.08 bytes): call 0x18000bc00 in FUN_1800344e0+0x13f5 (Tick, AutoSpawnRemote inlined, "{} connected!")
+6 | 0x180035DDF | SLOT | 0 | LOCATOR::SET_OBJECT_LOCATOR @ ApplyRemote | T2R_SITE_SLOT(0x180035DDF, &LOCATOR::SET_OBJECT_LOCATOR) | fling / locator hook; sitechk (v1.08 bytes): call 0x18000b0e0 in FUN_1800344e0+0x18ff (Tick, ApplyRemote inlined)
+6 | 0x180037A6B | SLOT | 0 | SpawnItemFromKill @ ApplyConfirmedDeath | T2R_SITE_SLOT(0x180037A6B, &net::replication::SpawnItemFromKill) | kill-drop gate; sitechk (v1.08 bytes): call 0x180033c60 in FUN_1800379b0+0xbb (ApplyConfirmedDeath)
+6 | 0x18003482A | SLOT | 0 | PLAYER::IS_IN_STATE @ Tick (dead) | T2R_SITE_SLOT(0x18003482A, &PLAYER::IS_IN_STATE) | death check; sitechk (v1.08 bytes): call 0x18000b820 in FUN_1800344e0+0x34a (Tick, `dead = IS_IN_STATE(Death)`)
+7 | 0x18004E0CA | SLOT | 0 | NetPlayers::OpenSupplyBox @ UpdateSupplyBoxesInteractBridge | T2R_SITE_SLOT(0x18004E0CA, &NetPlayers::OpenSupplyBox) | box open gate; sitechk (v1.08 bytes): call 0x18004ee40 in FUN_18004df20+0x1aa
+7 | 0x180051954 | SLOT | 0 | HUD::SHOW_NOTIFICATION @ ApplyRoster | T2R_SITE_SLOT(0x180051954, &HUD::SHOW_NOTIFICATION) | connect notes (silenced); sitechk (v1.08 bytes): call 0x18000bc00 in FUN_180051700+0x254 (ApplyRoster, "{} disconnected")
+7 | 0x180051C4E | SLOT | 0 | HUD::SHOW_NOTIFICATION @ OnPeerDropped | T2R_SITE_SLOT(0x180051C4E, &HUD::SHOW_NOTIFICATION) | connect notes (silenced); sitechk (v1.08 bytes): call 0x18000bc00 in FUN_180051b70+0xde (OnPeerDropped)
+7 | 0x180050F61 | SLOT | 0 | net::engine::ForceMeleeAction @ NetPlayer::ForceMelee | T2R_SITE_SLOT(0x180050F61, &net::engine::ForceMeleeAction) | puppet event guard; sitechk (v1.08 bytes): jmp 0x18002c290 (tail) in FUN_180050f20+0x41
+7 | 0x18002C290 | FUNC | 0 | net::engine::ForceMeleeAction | &net::engine::ForceMeleeAction | target of the v1.08 tail jump at 0x180050f61 (ForceMelee); the ext checks it
+4 | 0x180019AB6 | SLOT | 0 | net::hooks::ForceLocalDeath @ FinishBeingExecuted | T2R_SITE_SLOT(0x180019AB6, &net::hooks::ForceLocalDeath) | victim kill hook; sitechk (v1.08 bytes): jmp 0x18002d360 (tail) in FUN_180019a10+0xa6
+2 | 0x180062489 | SLOT | 0 | net::matchmaking::MyTeam @ RefreshScoreBanner | T2R_SITE_SLOT(0x180062489, &net::matchmaking::MyTeam) | faction hud names; sitechk (v1.08 bytes): call 0x1800589e0 in FUN_1800623d0+0xb9
+2 | 0x180062F7A | SLOT | 0 | net::matchmaking::MyTeam @ RefreshScoreboard | T2R_SITE_SLOT(0x180062F7A, &net::matchmaking::MyTeam) | faction hud names (scoreboard); sitechk (v1.08 bytes): call 0x1800589e0 in FUN_180062f70+0xa
+2 | 0x1800630F3 | SLOT | 0 | net::matchmaking::MyTeam @ RefreshEmbeddedScoreBanner | T2R_SITE_SLOT(0x1800630F3, &net::matchmaking::MyTeam) | faction hud names; sitechk (v1.08 bytes): call 0x1800589e0 in FUN_180063020+0xd3
+2 | 0x1800640E0 | SLOT | 0 | updatePauseMenu @ UpdateMenu | T2R_SITE_SLOT(0x1800640E0, &updatePauseMenu) | Esc handler (options back); sitechk (v1.08 bytes): call 0x180064e30 in FUN_180063370+0xd70
+2 | 0x1800641A8 | SLOT | 0 | showMatchMap @ UpdateMenu (Countdown) | T2R_SITE_SLOT(0x1800641A8, &showMatchMap) | countdown blink (silenced); sitechk (v1.08 bytes): call 0x1800660e0 in FUN_180063370+0xe38
+2 | 0x1800641B9 | SLOT | 0 | fillLobby @ UpdateMenu (Countdown) | T2R_SITE_SLOT(0x1800641B9, &fillLobby) | countdown blink (silenced); sitechk (v1.08 bytes): call 0x180065760 in FUN_180063370+0xe49
+2 | 0x180066840 | SLOT | 0 | skillPicker (net-gui2.cpp) | T2R_SLOT(&skillPickerImpl) | gear up skill page hook; 1 source caller (UpdateMenu picker-skill)
+9 | 0x180059300 | SLOT | 0 | net::matchmaking::LobbyCountdown | T2R_SLOT(&net::matchmaking::LobbyCountdownImpl) | match horn (the ext replaces the getter); 1 source caller (net-gui2 lobby countdown)
+8 | 0x180027353 | SLOT | 0 | CaptureLocalList @ hk_CreateAnimCmds | T2R_SITE_SLOT(0x180027353, &CaptureLocalList) | puppet anim capture; sitechk (v1.08 bytes): call 0x180029b80 in FUN_180026ff0+0x363
+8 | 0x180029B80 | FUNC | 0 | CaptureLocalList | &CaptureLocalList | target of the v1.08 call at 0x180027353 (hk_CreateAnimCmds); the ext calls it back
+11 | 0x1800611CF | SLOT | 0 | DebugDrawCommon::DrawTextPrintV @ DrawRadar (supply box blip) | T2R_SITE_SLOT(0x1800611CF, &DebugDrawCommon::DrawTextPrintV) | radar box; sitechk (v1.08 bytes): call 0x1800039d0 in FUN_180060e60+0x36f
+11 | 0x1800615FD | SLOT | 0 | gameplay::IsSlotMarked @ DrawRadar | T2R_SITE_SLOT(0x1800615FD, &gameplay::IsSlotMarked) | shot radar; sitechk (v1.08 bytes): call 0x18001d030 in FUN_180060e60+0x79d
+12 | 0x18001D030 | FUNC | 0 | gameplay::IsSlotMarked | &gameplay::IsSlotMarked | target of the v1.08 call at 0x1800615fd (DrawRadar); the ext calls it back
+12 | 0x18001C58F | SLOT | 0 | WaitRaycastGetObject @ Hawk Eyed tick | T2R_SITE_SLOT(0x18001C58F, &gameplay::WaitRaycastGetObject) | mark assist; sitechk (v1.08 bytes): call 0x18001cd40 in FUN_18001c370+0x21f
+12 | 0x18001CD40 | FUNC | 0 | gameplay::WaitRaycastGetObject | &gameplay::WaitRaycastGetObject | target of the v1.08 call at 0x18001c58f (wait-raycast-get-object); the ext calls it back
+12 | 0x18001C6C2 | SLOT | 0 | gameplay::ApplyMark @ Hawk Eyed tick | T2R_SITE_SLOT(0x18001C6C2, &gameplay::ApplyMark) | mark restart / Covert Training III; sitechk (v1.08 bytes): call 0x18001cef0 in FUN_18001c370+0x352

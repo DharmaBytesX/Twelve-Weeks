@@ -623,7 +623,9 @@ namespace net::matchmaking {
     }
 
     int LobbyPhase() { return TheMatch().lobbyPhase; }
-    int LobbyCountdown() { return TheMatch().lobbyCountdown; }
+    // v1.08 FUN_180059300 (t2r-ext match horn: the ext replaces it): through a slot, loader/t2r-hook.hpp
+    static int LobbyCountdownImpl() { return TheMatch().lobbyCountdown; }
+    T2R_HOOK_ENTRY int LobbyCountdown() { return T2R_HOOKABLE(&LobbyCountdownImpl)(); }
 
     uint32_t ServerAddr()
     {

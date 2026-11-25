@@ -29,6 +29,9 @@ SOURCE_ONLY = {0x18005DB30, 0x180063370}
 # used through a computed address (t2r-ext.c VOX_TAB: VMA(0x180000000 + rva)): the faction vox line tables
 SOURCE_ONLY |= {0x1800A7700, 0x1800A7780, 0x1800A7800, 0x1800A7830, 0x1800A7860, 0x1800A78B0}
 SOURCE_ONLY |= {0x18005B170}   # net::session::JoinGameRelay: called by the 202 ext line, not yet by this tree
+# call-site slots the ext names as 0x180000000 + an offset (install_faction_hud_names SITES[], pa_redirect_call), which
+# scan_ext.py does not add up
+SOURCE_ONLY |= {0x180062489, 0x180062F7A, 0x1800630F3, 0x1800640E0, 0x180027353}
 HEAD = "@tu 0 winmm/src/loader/t2r-abi.cpp\n"
 
 
@@ -43,7 +46,7 @@ class MapTests(unittest.TestCase):
     def test_rows(self):
         self.assertGreaterEqual(len(self.entries), 17)
         for e in self.entries:
-            self.assertTrue(e["evidence"] and (e["expr"].startswith(("&", "T2R_SLOT(")) if e["tu"] >= 0 else e["expr"].startswith(gen_abi.LINK_FORMS)), e["name"])
+            self.assertTrue(e["evidence"] and (e["expr"].startswith(("&", "T2R_SLOT(", "T2R_SITE_SLOT(")) if e["tu"] >= 0 else e["expr"].startswith(gen_abi.LINK_FORMS)), e["name"])
 
     def test_mapped_addresses_are_used(self):
         used = {int(k, 16) for k in json.load(open(gen_abi.USES))["winmm"]}
@@ -79,6 +82,8 @@ class MapTests(unittest.TestCase):
         self.bad("- | 0x18004BF70 | SLOT | 0 | a | pdb:a | x\n")                     # SLOT rows are not link-time rows
         self.bad("0 | 0x180135388 | SLOT | 0 | a | T2R_SLOT(&a) | x\n")              # SLOT in .data
         self.bad("0 | 0x18004BF70 | SLOT | 8 | a | T2R_SLOT(&a) | x\n")              # SLOT with a size
+        gen_abi.parse(HEAD + ok + "0 | 0x18004BF84 | SLOT | 0 | a | T2R_SITE_SLOT(0x18004BF84, &a) | call\n")   # a call-site slot
+        self.bad("0 | 0x18004BF84 | SLOT | 0 | a | T2R_SITE_SLOT(0x18004BF88, &a) | x\n")    # names another site
 
 
 class ScanTests(unittest.TestCase):

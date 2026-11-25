@@ -66,6 +66,7 @@ static void radar_box_install(void) {
     static int done;
     if (done) return;
     done = 1;
+    if (t2r_abi_hook(0x1800611CF, (void *)radar_box_blip, NULL)) { xlog("radar box: supply box blips go through radar_box_blip (lootbox icon widgets when the pak has them) (source winmm hook slot)"); return; }
     uint8_t *call = (uint8_t *)VMA(0x1800611CF);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x1800039D0)) { hook_fail("radar box: call site differs, not installed"); return; }
     uint8_t *stub = alloc_near((uint8_t *)g_winmm, 0x1000);

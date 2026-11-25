@@ -477,7 +477,8 @@ void NetPlayers::UpdateSupplyBoxesInteractBridge()
 
     if (kPressedInteract && !kIsAiming && playerInInteractRadius) {
         TO1_LOG("[NetPlayer] Interacted with %s, which is %s\n", NdGameSdk::Sidbase::StringIdToStringInternal(winnerBox.boxSID), winnerBox.opened ? "opened" : "not opened");
-        NetPlayers::OpenSupplyBox(winnerBox);
+        // v1.08 call site 0x18004E0CA (t2r-ext box open gate): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x18004E0CA, &NetPlayers::OpenSupplyBox)(winnerBox);
     }
 }
 
@@ -930,7 +931,8 @@ int NetPlayer::PingMs() const
 }
 
 void NetPlayer::StopMelee() { net::engine::StopMeleeAction(UserSid()); }
-void NetPlayer::ForceMelee(StringId64 actionSid) { net::engine::ForceMeleeAction(Ptr(), actionSid); }
+// v1.08 jump site 0x180050F61 (t2r-ext puppet event guard; a tail jump there): through a site slot, loader/t2r-hook.hpp
+void NetPlayer::ForceMelee(StringId64 actionSid) { T2R_SITE(0x180050F61, &net::engine::ForceMeleeAction)(Ptr(), actionSid); }
 
 void NetPlayer::ApplyTeamFaction()
 {
@@ -1085,7 +1087,8 @@ namespace NetPlayers {
             if (wasActive && !nowActive) {
                 TO1_LOG("[NET] roster: \"%s\" (slot %d) left\n", p.name, e.slot);
                 const std::string msg = std::format("{} disconnected", p.name);
-                HUD::SHOW_NOTIFICATION(msg.c_str(), 5.0f);
+                // v1.08 call site 0x180051954 (t2r-ext connect notes: silenced): through a site slot, all arguments spelled out
+                T2R_SITE(0x180051954, &HUD::SHOW_NOTIFICATION)(msg.c_str(), 5.0f, 1, SID("CUSTOM_CIPHER_MESSAGE"));
                 p.Despawn();
                 p.active = false;
                 p.team = -1;
@@ -1111,7 +1114,8 @@ namespace NetPlayers {
         if (!p.active || p.isLocal) return;
         TO1_LOG("[NET] \"%s\" (slot %d) dropped\n", p.name, netSlot);
         const std::string msg = std::format("{} disconnected", p.name);
-        HUD::SHOW_NOTIFICATION(msg.c_str(), 5.0f);
+        // v1.08 call site 0x180051C4E (t2r-ext connect notes: silenced): through a site slot, all arguments spelled out
+        T2R_SITE(0x180051C4E, &HUD::SHOW_NOTIFICATION)(msg.c_str(), 5.0f, 1, SID("CUSTOM_CIPHER_MESSAGE"));
         p.Despawn();
         p.active = false;
     }

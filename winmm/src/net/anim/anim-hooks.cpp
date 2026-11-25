@@ -189,8 +189,8 @@ static uintptr_t __fastcall hk_CreateAnimCmdsImpl(uintptr_t a1, uintptr_t a2, ui
     }
     uint32_t cursorIn = isLocal ? Rd<uint32_t>(a3 + 12) : 0;
     uintptr_t r = g_hkCreateAnimCmds.call<uintptr_t>(a1, a2, a3);
-    if (isLocal)
-        CaptureLocalList(a3, cursorIn, Rd<uint32_t>(a3 + 12));
+    if (isLocal)   // v1.08 call site 0x180027353 (t2r-ext puppet anim capture): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x180027353, &CaptureLocalList)(a3, cursorIn, Rd<uint32_t>(a3 + 12));
     return r;
 }
 
