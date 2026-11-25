@@ -21,7 +21,11 @@
 
 namespace t2r::abi {
 
-    enum Kind : uint32_t { kFunc = 1, kData = 2 };
+    // kSlot: a function the ext hooks (loader/t2r-hook.hpp). addr = the pointer winmm calls it through. The entry's
+    // oldVma is the function's v1.08 address | kSlotKey: a plain address lookup (Find, the ext's VMA()) never lands on
+    // it, and the function's own kFunc entry, if any, keeps its old address.
+    enum Kind : uint32_t { kFunc = 1, kData = 2, kSlot = 3 };
+    inline constexpr uint64_t kSlotKey = 1ull << 63;
 
     struct Entry {
         uint64_t oldVma;    // address in the v1.08 client (base 0x180000000)

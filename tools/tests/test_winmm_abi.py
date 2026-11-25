@@ -43,7 +43,7 @@ class MapTests(unittest.TestCase):
     def test_rows(self):
         self.assertGreaterEqual(len(self.entries), 17)
         for e in self.entries:
-            self.assertTrue(e["evidence"] and (e["expr"].startswith("&") if e["tu"] >= 0 else e["expr"].startswith(gen_abi.LINK_FORMS)), e["name"])
+            self.assertTrue(e["evidence"] and (e["expr"].startswith(("&", "T2R_SLOT(")) if e["tu"] >= 0 else e["expr"].startswith(gen_abi.LINK_FORMS)), e["name"])
 
     def test_mapped_addresses_are_used(self):
         used = {int(k, 16) for k in json.load(open(gen_abi.USES))["winmm"]}
@@ -73,6 +73,12 @@ class MapTests(unittest.TestCase):
         gen_abi.parse(HEAD + "- | 0x18004BF70 | FUNC | 0 | a | pdb:a | votes\n")       # link-time row
         self.bad("0 | 0x18004BF70 | FUNC | 0 | a | pdb:a | votes\n")                  # link-time row with a TU
         self.bad("- | 0x18004BF70 | FUNC | 0 | a | &a | votes\n")                     # C++ row without a TU
+        gen_abi.parse(HEAD + ok + "0 | 0x18004BF70 | SLOT | 0 | a | T2R_SLOT(&a) | hook\n")   # a SLOT row beside its FUNC row
+        self.bad("0 | 0x18004BF70 | SLOT | 0 | a | T2R_SLOT(&a) | x\n" * 2)        # duplicate SLOT row
+        self.bad("0 | 0x18004BF70 | SLOT | 0 | a | &a | x\n")                       # SLOT expr not T2R_SLOT(...)
+        self.bad("- | 0x18004BF70 | SLOT | 0 | a | pdb:a | x\n")                     # SLOT rows are not link-time rows
+        self.bad("0 | 0x180135388 | SLOT | 0 | a | T2R_SLOT(&a) | x\n")              # SLOT in .data
+        self.bad("0 | 0x18004BF70 | SLOT | 8 | a | T2R_SLOT(&a) | x\n")              # SLOT with a size
 
 
 class ScanTests(unittest.TestCase):

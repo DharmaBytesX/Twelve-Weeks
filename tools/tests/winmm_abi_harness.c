@@ -1,6 +1,6 @@
 // tools/ext/winmm_abi.h against a fake source-built winmm (this exe exports `t2r_abi`), and the legacy path
 // (a module without the export). Built and run by tools/tests/test_winmm_abi.py.
-//   winmm_abi_harness.exe table    VMA() through the table: FUNC / DATA / offsets / misses -> trap
+//   winmm_abi_harness.exe table    VMA() through the table: FUNC / DATA / offsets / misses -> trap; SLOT hooks
 //   winmm_abi_harness.exe legacy   VMA() on a module without t2r_abi = the fixed-offset formula
 #include <stdint.h>
 #include <stdio.h>
@@ -18,7 +18,11 @@ static int fails;
 static int fake_lookup(void) { return 7; }
 static int fake_match[16];
 static uint8_t fake_peers[3 * 0x40];
-static t2r_abi_entry E[3];
+static int fake_impl(int x) { return x + 1; }
+static int (*volatile fake_slot)(int) = fake_impl;      // = t2r::hook::Slot<&fake_impl>::fn
+static int (*fake_orig)(int);
+static int fake_hook(int x) { return fake_orig(x) * 10; }
+static t2r_abi_entry E[4];
 static t2r_abi_table T;
 
 __declspec(dllexport) const t2r_abi_table *t2r_abi(void) { return &T; }
@@ -33,7 +37,8 @@ int main(int argc, char **argv) {
     E[0] = (t2r_abi_entry){0x18000A190ULL, (uint64_t)(uintptr_t)fake_lookup, 0, 1};
     E[1] = (t2r_abi_entry){0x180135388ULL, (uint64_t)(uintptr_t)fake_match, sizeof fake_match, 2};
     E[2] = (t2r_abi_entry){0x180167CC0ULL, (uint64_t)(uintptr_t)fake_peers, sizeof fake_peers, 2};
-    T = (t2r_abi_table){T2R_ABI_MAGIC, 1, 3, sizeof(t2r_abi_entry), E, 0x180000000ULL, 0, 0};
+    E[3] = (t2r_abi_entry){0x18000A190ULL | T2R_ABI_SLOT_KEY, (uint64_t)(uintptr_t)&fake_slot, 0, T2R_ABI_KIND_SLOT};   // sorts last
+    T = (t2r_abi_table){T2R_ABI_MAGIC, 1, 4, sizeof(t2r_abi_entry), E, 0x180000000ULL, 0, 0};
     g_winmm = GetModuleHandleA(NULL);
 
     CHECK(((int (*)(void))VMA(0x18000A190ULL))() == 7, "FUNC entry: the call reaches the mapped function");
@@ -50,6 +55,11 @@ int main(int argc, char **argv) {
     CHECK(t2r_abi_misses == 3 && t2r_abi_miss[0] == 0x180135388ULL + sizeof fake_match && t2r_abi_miss[2] == 0x180001000ULL, "misses recorded in order");
     (void)VMA(0x180001000ULL);
     CHECK(t2r_abi_misses == 3, "a repeated miss is recorded once");
+    CHECK(!t2r_abi_hook(0x180135388ULL, (void *)fake_hook, (void **)&fake_orig) && !fake_orig, "no SLOT row: not hooked, orig untouched");
+    CHECK(t2r_abi_hook(0x18000A190ULL, (void *)fake_hook, (void **)&fake_orig) && fake_orig == fake_impl, "SLOT row: hooked, orig = the function");
+    CHECK(fake_slot(4) == 50, "calls through the slot reach the hook, the hook reaches the function");
+    CHECK(((int (*)(void))VMA(0x18000A190ULL))() == 7, "the FUNC entry at the same old address is unchanged");
+    CHECK(t2r_abi_misses == 3, "slot lookups never count as misses");
     MEMORY_BASIC_INFORMATION mi;
     CHECK(VirtualQuery(t2r_abi_trap, &mi, sizeof mi) && mi.Protect == PAGE_READONLY, "trap page is read-only (a write faults)");
     return fails != 0;

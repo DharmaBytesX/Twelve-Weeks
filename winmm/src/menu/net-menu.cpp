@@ -10,6 +10,7 @@
 #include <gameplay/loadout/purchase.hpp>
 #include "net-player.hpp"
 #include "net-session.hpp"
+#include "loader/t2r-hook.hpp"
 
 
 namespace net::menu {
@@ -40,13 +41,16 @@ void ResetMpAssetState() {
   multiplayer = false;
 }
 
-void ApplyLocalModel() {
+// v1.08 FUN_1800235f0 (t2r-ext faction look, match-start spawn): through a slot, loader/t2r-hook.hpp
+static void ApplyLocalModelImpl() {
   net::session::EnsureLocalTeamLook();
   const char *look = net::session::LocalLook();
   if (!look[0])
     look = NetPlayers::DefaultLook(net::session::MySlot());
   FEDRA::CHANGE_MODEL(look);
 }
+
+T2R_HOOK_ENTRY void ApplyLocalModel() { T2R_HOOKABLE(&ApplyLocalModelImpl)(); }
 } // namespace net::menu
 
 bool noVis = false;
@@ -205,3 +209,6 @@ void NetMenuTick() {
 }
 
 #endif
+
+#define T2R_ABI_TU 10
+#include "loader/t2r-abi-tu.inc"

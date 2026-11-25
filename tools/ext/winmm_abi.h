@@ -78,8 +78,31 @@ __attribute__((noinline)) static uintptr_t t2r_vma(uintptr_t winmm, uint64_t old
     return (uintptr_t)t2r_abi_trap;
 }
 
+// A function the ext hooks at its entry: a source winmm calls it through a pointer, published as a kSlot entry
+// (winmm/src/loader/t2r-hook.hpp) under old | T2R_ABI_SLOT_KEY. Swap in `hook`; *orig gets the pointer's old value,
+// the function itself, which the hook calls the way it called the prologue trampoline on the byte-patched winmm.
+// 1 = hooked; 0 = no slot (legacy winmm, or no SLOT row for `old`): the caller goes on with its byte-patch path.
+#define T2R_ABI_SLOT_KEY 0x8000000000000000ULL
+#define T2R_ABI_KIND_SLOT 3u
+static int t2r_abi_hook_at(uintptr_t winmm, uint64_t old, void *hook, void **orig) {
+    if (!g_abi_state) t2r_abi_init(winmm);
+    const t2r_abi_table *t = g_abi;
+    if (!t || !hook) return 0;
+    uint64_t key = old | T2R_ABI_SLOT_KEY;
+    uint32_t lo = 0, hi = t->count;
+    while (lo < hi) { uint32_t mid = (lo + hi) / 2; if (t->entries[mid].old_vma < key) lo = mid + 1; else hi = mid; }
+    if (lo >= t->count || t->entries[lo].old_vma != key || t->entries[lo].kind != T2R_ABI_KIND_SLOT) return 0;
+    void *volatile *slot = (void *volatile *)(uintptr_t)t->entries[lo].addr;
+    if (orig) *orig = *slot;                       // published before the swap: the hook may run at once on another thread
+    InterlockedExchangePointer((PVOID volatile *)slot, hook);
+    return 1;
+}
+#define t2r_abi_hook(old, hook, orig) t2r_abi_hook_at((uintptr_t)g_winmm, (old), (hook), (orig))
+
 #undef VMA
 #define VMA(x) t2r_vma((uintptr_t)g_winmm, (uint64_t)(x))
 
+#else
+#define t2r_abi_hook(old, hook, orig) ((void)(old), (void)(hook), (void)(orig), 0)   // legacy-only build: always the byte-patch path
 #endif
 #endif

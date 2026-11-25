@@ -22,7 +22,7 @@ OUT = os.path.join(ROOT, "winmm", "src", "loader", "t2r-abi-map.inc")
 sys.path.insert(0, HERE)
 from scan_ext import V108_SECTIONS, section_of  # noqa: E402
 
-KINDS = {"FUNC": "kFunc", "DATA": "kData"}
+KINDS = {"FUNC": "kFunc", "DATA": "kData", "SLOT": "kSlot"}   # SLOT: a hooked function's call pointer (loader/t2r-hook.hpp)
 LINK_FORMS = ("pdb:", "str:", "imp:", "sect:")   # resolved after linking: tools/winmm_abi/link_abi.py -> section .t2rab
 CODE_USES = ("code", "hook", "calltarget", "retaddr")
 
@@ -57,23 +57,26 @@ def parse(text):
         if not re.fullmatch(r"0x18[0-9A-Fa-f]{7}", vma):
             raise MapError(f"line {ln}: old_vma {vma} is not a 0x18xxxxxxx address")
         if kind not in KINDS:
-            raise MapError(f"line {ln}: kind {kind} (FUNC or DATA)")
+            raise MapError(f"line {ln}: kind {kind} (FUNC, DATA or SLOT)")
         n = int(size, 0)
-        if (kind == "FUNC") != (n == 0):
-            raise MapError(f"line {ln}: FUNC rows have old_size 0, DATA rows a size")
+        if (kind != "DATA") != (n == 0):
+            raise MapError(f"line {ln}: FUNC / SLOT rows have old_size 0, DATA rows a size")
+        if kind == "SLOT" and (link or not expr.startswith("T2R_SLOT(")):
+            raise MapError(f"line {ln}: SLOT rows take a TU and expr T2R_SLOT(&impl) (loader/t2r-hook.hpp)")
         if not evidence:
             raise MapError(f"line {ln}: no evidence")
         a = int(vma, 16)
         sec = section_of(a, V108_SECTIONS)
-        if (kind == "FUNC") != (sec == ".text"):
+        if (kind != "DATA") != (sec == ".text"):
             raise MapError(f"line {ln}: {kind} {vma} lies in {sec} of the v1.08 image")
         entries.append(dict(tu=-1 if link else int(tu), vma=a, kind=kind, size=n, name=name, expr=expr, evidence=evidence, line=ln))
     seen = {}
-    for e in sorted(entries, key=lambda e: e["vma"]):
-        if e["vma"] in seen:
-            raise MapError(f"line {e['line']}: {e['vma']:#x} already mapped on line {seen[e['vma']]['line']}")
-        seen[e["vma"]] = e
-    spans = sorted((e["vma"], e["vma"] + max(e["size"], 1), e) for e in entries)
+    for e in sorted(entries, key=lambda e: e["vma"]):      # a SLOT row shares its function's address, under its own key
+        key = (e["vma"], e["kind"] == "SLOT")
+        if key in seen:
+            raise MapError(f"line {e['line']}: {e['vma']:#x} already mapped on line {seen[key]['line']}")
+        seen[key] = e
+    spans = sorted(((e["vma"], e["vma"] + max(e["size"], 1), e) for e in entries if e["kind"] != "SLOT"), key=lambda s: s[:2])
     for (a0, a1, e0), (b0, _, e1) in zip(spans, spans[1:]):
         if b0 < a1:
             raise MapError(f"line {e1['line']}: {b0:#x} lies inside {e0['name']} (line {e0['line']})")

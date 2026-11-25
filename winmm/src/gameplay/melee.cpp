@@ -6,6 +6,7 @@
 #include "net-engine.hpp"
 #include "anim.hpp"
 #include "log.hpp"
+#include "loader/t2r-hook.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -194,7 +195,8 @@ namespace gameplay::melee {
         return s_executedBy.active && attackerSlot >= 0 && attackerSlot == s_executedBy.slot;
     }
 
-    bool PuppetFrozenForExecution(int slot)
+    // v1.08 FUN_180019980 (t2r-ext melee pose fix replaces it): through a slot, loader/t2r-hook.hpp
+    static bool PuppetFrozenForExecutionImpl(int slot)
     {
         if (slot < 0) return false;
         if (s_execution.phase == Execution::Phase::Running && slot == s_execution.slot) return true;
@@ -202,8 +204,12 @@ namespace gameplay::melee {
         return false;
     }
 
+    T2R_HOOK_ENTRY bool PuppetFrozenForExecution(int slot) { return T2R_HOOKABLE(&PuppetFrozenForExecutionImpl)(slot); }
+
     namespace {
-        void FinishExecution(const char* why);
+        void FinishExecutionImpl(const char* why);
+        // v1.08 FUN_180019ad0 (t2r-ext resolve hook): every caller goes through the slot, loader/t2r-hook.hpp
+        T2R_HOOK_ENTRY void FinishExecution(const char* why) { T2R_HOOKABLE(&FinishExecutionImpl)(why); }
         void FinishBeingExecuted(const char* why);
         void BeginExecution();
     }
@@ -234,7 +240,8 @@ namespace gameplay::melee {
         ExemptMeleeTarget(0, 0.0f);
     }
 
-    bool QueueExecution(const NetPlayer& victim, uint64_t weapon, float damage)
+    // v1.08 FUN_180019cc0 (t2r-ext park hook): through a slot, loader/t2r-hook.hpp
+    static bool QueueExecutionImpl(const NetPlayer& victim, uint64_t weapon, float damage)
     {
         if (!net::session::IsConnected()) return false;
         if (s_execution.phase != Execution::Phase::Idle) return false;
@@ -259,6 +266,11 @@ namespace gameplay::melee {
             victim.netSlot);
 
         return true;
+    }
+
+    T2R_HOOK_ENTRY bool QueueExecution(const NetPlayer& victim, uint64_t weapon, float damage)
+    {
+        return T2R_HOOKABLE(&QueueExecutionImpl)(victim, weapon, damage);
     }
 
     void OnExecutionReply(int victimSlot, int replyCode)
@@ -361,7 +373,7 @@ namespace gameplay::melee {
     }
 
     namespace {
-        void FinishExecution(const char* why)
+        void FinishExecutionImpl(const char* why)
         {
             const Execution exec = s_execution;
             s_execution = Execution{};
@@ -709,3 +721,6 @@ namespace gameplay::melee {
             them.Position.x, them.Position.y, them.Position.z);
     }
 }
+
+#define T2R_ABI_TU 4
+#include "loader/t2r-abi-tu.inc"

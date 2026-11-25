@@ -22,6 +22,7 @@
 #include "gameplay/loadout/weapons.hpp"
 #include "gameplay/loadout/loadout.hpp"
 #include "gameplay/loadout/purchase.hpp"
+#include "loader/t2r-hook.hpp"
 
 #define TO1_HUD(name) SID("canvas.hudRoot.hudMenuStack.to1/" name)
 
@@ -53,11 +54,14 @@ namespace {
         return isHovered(widgetPath) != 0;
     }
 
-    bool pressed(StringId64 cmd)
+    // v1.08 FUN_180068af0 (t2r-ext click gate): through a slot, loader/t2r-hook.hpp
+    bool pressedImpl(StringId64 cmd)
     {
         if (DC::JOYPAD_COMMAND_ACTIVE(cmd)) return true;
         return cmd == SID("menu-select") && mouseEdge();
     }
+
+    T2R_HOOK_ENTRY bool pressed(StringId64 cmd) { return T2R_HOOKABLE(&pressedImpl)(cmd); }
 
     bool selectTarget(StringId64 widgetPath)
     {
@@ -242,7 +246,8 @@ namespace {
         return nullptr;
     }
 
-    void* __fastcall hk_DsGetItemData(void* ds, int index, void* widget)
+    // v1.08 FUN_180068e80 .. FUN_180069170, FUN_180065070 (t2r-ext option sources): through slots, loader/t2r-hook.hpp
+    void* __fastcall hk_DsGetItemDataImpl(void* ds, int index, void* widget)
     {
         int count = 0;
         const StringId64* options = DsOptions(ds, count);
@@ -261,7 +266,9 @@ namespace {
         return wrapList(arr, 1);
     }
 
-    void __fastcall hk_DsGetRange(void* ds, int* minOut, int* maxOut, int* defOut)
+    T2R_HOOK_ENTRY void* __fastcall hk_DsGetItemData(void* ds, int index, void* widget) { return T2R_HOOKABLE(&hk_DsGetItemDataImpl)(ds, index, widget); }
+
+    void __fastcall hk_DsGetRangeImpl(void* ds, int* minOut, int* maxOut, int* defOut)
     {
         int count = 0;
         if (DsOptions(ds, count))
@@ -274,7 +281,9 @@ namespace {
         g_hkDsGetRange.fastcall<void>(ds, minOut, maxOut, defOut);
     }
 
-    int* __fastcall hk_DsGetValuePtr(void* ds)
+    T2R_HOOK_ENTRY void __fastcall hk_DsGetRange(void* ds, int* minOut, int* maxOut, int* defOut) { T2R_HOOKABLE(&hk_DsGetRangeImpl)(ds, minOut, maxOut, defOut); }
+
+    int* __fastcall hk_DsGetValuePtrImpl(void* ds)
     {
         const uint64_t sid = DsSid(ds);
         if (sid == kDsReticleMode) return &g_reticleValue;
@@ -283,7 +292,9 @@ namespace {
         return g_hkDsGetValuePtr.fastcall<int*>(ds);
     }
 
-    void EnsureReticleDataSource()
+    T2R_HOOK_ENTRY int* __fastcall hk_DsGetValuePtr(void* ds) { return T2R_HOOKABLE(&hk_DsGetValuePtrImpl)(ds); }
+
+    void EnsureReticleDataSourceImpl()
     {
         static bool hooked = false;
         if (!hooked)
@@ -309,6 +320,8 @@ namespace {
             TO1_LOG("[GUI2] to1-reticle-mode data source: %p, to1-menu-fps-cap: %p, to1-radar-mode: %p\n", ds, fpsDs, radarDs);
         }
     }
+
+    T2R_HOOK_ENTRY void EnsureReticleDataSource() { T2R_HOOKABLE(&EnsureReticleDataSourceImpl)(); }
 
     const char* Username() { return net::account::Name()[0] ? net::account::Name() : "Player"; }
     const char* g_teamSymbol = "hud/interactions/marker-scars.png";

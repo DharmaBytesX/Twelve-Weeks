@@ -13,6 +13,7 @@
 #include "net-debug.hpp"
 #include <intrin.h>            // _InterlockedExchange (publish received lists)
 #include <malloc.h>            // _aligned_malloc (pose-snapshot node buffers)
+#include "loader/t2r-hook.hpp"
 
 // ===========================================================================
 //  THE per-slot state. One struct per ORIGINAL author's net slot
@@ -987,7 +988,8 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
 //  whose baked root motion drags the puppet against the replicated locator. Aim
 //  (spine) is copied post-anim, exactly as it was locally.
 // ============================================================================
-void NetApplyRemoteAnim(int slot, uint64_t npcSid, const float* spine20)
+// v1.08 FUN_1800297b0 (t2r-ext pose writer hook): through a slot, loader/t2r-hook.hpp
+static void NetApplyRemoteAnimImpl(int slot, uint64_t npcSid, const float* spine20)
 {
     if (slot < 0 || slot >= kMaxNetPlayers) return;
     uint64_t obj = npcSid ? DcManager::LookupObject(npcSid) : 0;
@@ -1036,6 +1038,11 @@ void NetApplyRemoteAnim(int slot, uint64_t npcSid, const float* spine20)
     for (int i = 0; i < 20; ++i) rep.rxSpine[i] = spine20[i];
     rep.rxSpineValid = true;
     rep.spineGen.fetch_add(1, std::memory_order_release);       // even: write closed
+}
+
+T2R_HOOK_ENTRY void NetApplyRemoteAnim(int slot, uint64_t npcSid, const float* spine20)
+{
+    T2R_HOOKABLE(&NetApplyRemoteAnimImpl)(slot, npcSid, spine20);
 }
 
 // GAME THREAD. Publish one puppet's replicated weapon-IK feather fade (0..1). Plain

@@ -6,10 +6,12 @@
 #endif
 
 #include "loader/t2r-abi.hpp"
+#include "loader/t2r-hook.hpp"     // T2R_SLOT
 
 namespace {
     const t2r::abi::Entry kT2rAbiEntries[] = {
-#define T2R_ABI(oldVma, kind, oldSize, name, expr) { oldVma, t2r::abi::Addr(expr), oldSize, t2r::abi::kind },
+#define T2R_ABI(oldVma, kind, oldSize, name, expr) \
+        { (t2r::abi::kind == t2r::abi::kSlot ? t2r::abi::kSlotKey : 0) | oldVma, t2r::abi::Addr(expr), oldSize, t2r::abi::kind },
 #include "loader/t2r-abi-map.inc"
 #undef T2R_ABI
         { 0, 0, 0, 0 }   // end (keeps the array non-empty)

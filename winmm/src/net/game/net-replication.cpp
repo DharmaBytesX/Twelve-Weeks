@@ -23,6 +23,7 @@
 #include <gameplay/perks/perk-registry.hpp>
 #include <gameplay/loadout/purchase.hpp>
 #include <gameplay/melee.hpp>
+#include "loader/t2r-hook.hpp"
 
 namespace net::replication {
 
@@ -328,7 +329,8 @@ namespace net::replication {
         return net::match::Get().SpawnCount();
     }
 
-    static int PickRespawnPoint(int forSlot)
+    // v1.08 FUN_180038300 (t2r-ext spawn picker): through a slot, loader/t2r-hook.hpp
+    static int PickRespawnPointImpl(int forSlot)
     {
         static std::mt19937 rng{ std::random_device{}() };
 
@@ -410,10 +412,13 @@ namespace net::replication {
         return bestIdx[chosen];
     }
 
+    T2R_HOOK_ENTRY static int PickRespawnPoint(int forSlot) { return T2R_HOOKABLE(&PickRespawnPointImpl)(forSlot); }
+
     // HOST ONLY. The single decision point for "may this player come back?". Checks that side's
     // pool, picks the spawn point so every machine agrees where they reappear, and broadcasts the
     // grant. Applies it locally too, since we never receive our own broadcast.
-    static void HostGrantRespawn(int slot)
+    // v1.08 FUN_1800334d0 (t2r-ext respawn defer): through a slot, loader/t2r-hook.hpp
+    static void HostGrantRespawnImpl(int slot)
     {
         if (!net::session::IsHost()) return;
         if (slot < 0 || slot >= kMaxNetPlayers) return;
@@ -461,6 +466,8 @@ namespace net::replication {
         TO1_LOG("[NET] respawn GRANTED slot%d at %s (lives were %d)\n", slot, spawnerName, lives);
         ApplyRespawnGrant(slot, g.spawnerSid, g.team); // the host never receives its own broadcast
     }
+
+    T2R_HOOK_ENTRY static void HostGrantRespawn(int slot) { T2R_HOOKABLE(&HostGrantRespawnImpl)(slot); }
 
     // Request host respawn. The host will check the pool and, if a life is available, broadcast a grant to all
     void RequestRespawn()
@@ -510,7 +517,8 @@ namespace net::replication {
         gameplay::perks::NotifySpawn(true);
     }
 
-    static void ApplyRespawnGrant(int slot, uint64_t spawnerSid, int absTeam)
+    // v1.08 FUN_1800374f0 (t2r-ext respawn grant hook): through a slot, loader/t2r-hook.hpp
+    static void ApplyRespawnGrantImpl(int slot, uint64_t spawnerSid, int absTeam)
     {
         if (slot < 0 || slot >= kMaxNetPlayers) return;
 
@@ -541,6 +549,11 @@ namespace net::replication {
         NoteRespawn(slot);
         NetClearRemoteAnim(slot);
         sender.Respawn(pos, rot);
+    }
+
+    T2R_HOOK_ENTRY static void ApplyRespawnGrant(int slot, uint64_t spawnerSid, int absTeam)
+    {
+        T2R_HOOKABLE(&ApplyRespawnGrantImpl)(slot, spawnerSid, absTeam);
     }
 
     void PlaceLocalAtSpawn(int spawnIndex)
@@ -1175,7 +1188,8 @@ namespace net::replication {
     }
 
 
-    void AwardParts(int partsAmount, int slot, std::string reason)
+    // v1.08 FUN_180033b80 (t2r-ext awards hook): through a slot, loader/t2r-hook.hpp
+    static void AwardPartsImpl(int partsAmount, int slot, std::string reason)
     {
         if (slot < 0 || slot >= kMaxNetPlayers || partsAmount == 0) return;
 
@@ -1187,6 +1201,11 @@ namespace net::replication {
 
         if (slot == net::session::MySlot())
             gameplay::perks::NotifyPartsAwarded(partsAmount);
+    }
+
+    T2R_HOOK_ENTRY void AwardParts(int partsAmount, int slot, std::string reason)
+    {
+        T2R_HOOKABLE(&AwardPartsImpl)(partsAmount, slot, std::move(reason));
     }
 
     void SpawnItemFromKill(int killerSlot, int victimSlot, StringId64 weaponSID)
@@ -1909,3 +1928,6 @@ namespace net::replication {
     }
 
 }
+
+#define T2R_ABI_TU 6
+#include "loader/t2r-abi-tu.inc"

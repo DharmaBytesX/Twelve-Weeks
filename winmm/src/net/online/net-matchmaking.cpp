@@ -12,6 +12,7 @@
 #include <cstring>
 #include <vector>
 #include <string>
+#include "loader/t2r-hook.hpp"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -417,7 +418,8 @@ namespace net::matchmaking {
         beginConnect(State::Connected);
     }
 
-    void FindMatch(const char* playerName, uint8_t mode, uint8_t map,
+    // v1.08 FUN_180057110 (t2r-ext steam-only gate): through a slot, loader/t2r-hook.hpp
+    static void FindMatchImpl(const char* playerName, uint8_t mode, uint8_t map,
         uint64_t primaryWeapon, uint64_t secondaryWeapon)
     {
         auto buildQueue = [&](MMQueue& q) {
@@ -465,6 +467,12 @@ namespace net::matchmaking {
         TO1_LOG("[MM] searching %s:%u (mode=%u map=%u)\n",
             ServerHost(), kMatchmakerPort, mode, map);
         beginConnect(State::Searching);
+    }
+
+    T2R_HOOK_ENTRY void FindMatch(const char* playerName, uint8_t mode, uint8_t map,
+        uint64_t primaryWeapon, uint64_t secondaryWeapon)
+    {
+        T2R_HOOKABLE(&FindMatchImpl)(playerName, mode, map, primaryWeapon, secondaryWeapon);
     }
 
     void Cancel()
@@ -634,3 +642,6 @@ namespace net::matchmaking {
 
     uint16_t    ServerPort() { return kMatchmakerPort; }
 }
+
+#define T2R_ABI_TU 9
+#include "loader/t2r-abi-tu.inc"

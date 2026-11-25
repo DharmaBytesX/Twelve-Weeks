@@ -13,6 +13,7 @@
 #include "gameplay/perks/perk-registry.hpp"
 #include "gameplay/barrel-check.hpp"
 #include "gameplay/melee.hpp"
+#include "loader/t2r-hook.hpp"
 
 #include <bit>
 #include <cmath>
@@ -175,7 +176,9 @@ namespace net::hooks {
         return g_hkShouldSprint.call<char>(sprintCtrl);
     }
 
-    static bool ReportLocalHitOnPuppet(NetPlayer& puppet, uint64_t weapon, uint64_t ammo, float damage, bool headshot)
+    // v1.08 FUN_18002ce70 (t2r-ext dmelee direct hit hook). v1.08 called it only from hk_AttackDispatch (0x18002fb3d);
+    // ReportWithheldMeleeKill and hk_BulletHitVictim had it inlined, so they call the body, not the slot.
+    static bool ReportLocalHitOnPuppetImpl(NetPlayer& puppet, uint64_t weapon, uint64_t ammo, float damage, bool headshot)
     {
         const float ownerHp = puppet.State().health;
         const HealthLedger::HitPrediction hit =
@@ -203,6 +206,11 @@ namespace net::hooks {
         return predictedLethal;
     }
 
+    T2R_HOOK_ENTRY static bool ReportLocalHitOnPuppet(NetPlayer& puppet, uint64_t weapon, uint64_t ammo, float damage, bool headshot)
+    {
+        return T2R_HOOKABLE(&ReportLocalHitOnPuppetImpl)(puppet, weapon, ammo, damage, headshot);
+    }
+
     void ReportWithheldMeleeKill(int netSlot, uint64_t weapon, float damage)
     {
         if (netSlot < 0 || netSlot >= kMaxNetPlayers) return;
@@ -211,7 +219,7 @@ namespace net::hooks {
 
         if (puppet.dead || net::match::Get().slotState[netSlot].dead) return;
 
-        ReportLocalHitOnPuppet(puppet, weapon, 0, damage, false);
+        ReportLocalHitOnPuppetImpl(puppet, weapon, 0, damage, false);
     }
 
     static uintptr_t g_deathBlowVictim = 0;
@@ -273,7 +281,7 @@ namespace net::hooks {
 
                 // headshot: AttackInfo+2484 == 0x9.
                 const bool headshot = (*reinterpret_cast<uint8_t*>(attackInfo + 2484) == 0x9);
-                predictedLethal = ReportLocalHitOnPuppet(*puppet, weapon, ammo, damage, headshot);
+                predictedLethal = ReportLocalHitOnPuppetImpl(*puppet, weapon, ammo, damage, headshot);
             }
         }
 
@@ -1331,3 +1339,6 @@ namespace net::hooks {
     }
 
 }
+
+#define T2R_ABI_TU 5
+#include "loader/t2r-abi-tu.inc"

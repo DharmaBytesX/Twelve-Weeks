@@ -22,6 +22,7 @@
 #include <random>
 #include <gameplay/loadout/purchase.hpp>
 #include <gameplay/loadout/loadout.hpp>
+#include "loader/t2r-hook.hpp"
 
 #undef max
 
@@ -206,7 +207,9 @@ std::vector<std::string> sharedItemSpawnTypes =
     "rag",
 };
 
-void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
+// v1.08 FUN_18004ce10 (t2r-ext boxfill hook): through a slot, loader/t2r-hook.hpp
+namespace NetPlayers { void SpawnItemsFromSupplyBoxImpl(SupplyBox& box); }
+void NetPlayers::SpawnItemsFromSupplyBoxImpl(SupplyBox& box)
 {
 
     if (box.itemSpawnPoints.empty())
@@ -329,6 +332,8 @@ void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
         }
     }
 }
+
+T2R_HOOK_ENTRY void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box) { T2R_HOOKABLE(&NetPlayers::SpawnItemsFromSupplyBoxImpl)(box); }
 
 //SUPPLY BOXES
 
@@ -522,7 +527,9 @@ static void InvalidatePathfindHandle(uintptr_t npc)
     handle = 0xFFFFFFFF;
 }
 
-void NetPlayer::Spawn(Vector3 position, Quaternion rotation)
+// v1.08 FUN_18004f2d0 (t2r-ext faction look, puppet spawn): through a slot, loader/t2r-hook.hpp. The member body
+// stays a member (SpawnBody); the slot holds a free function taking the object first, the x64 `this` register.
+void NetPlayer::SpawnBody(Vector3 position, Quaternion rotation)
 {
     if (isLocal) {
         TO1_LOG("[NetPlayer] Spawn() called on local player — use NetPlayers::RespawnLocal\n");
@@ -586,6 +593,9 @@ void NetPlayer::Spawn(Vector3 position, Quaternion rotation)
     TO1_LOG("[NetPlayer] spawned slot %d (\"%s\") as NPC sid=0x%016llX\n",
         netSlot, name, static_cast<unsigned long long>(npc));
 }
+
+static void NetPlayerSpawnImpl(NetPlayer* self, Vector3 position, Quaternion rotation) { self->SpawnBody(position, rotation); }
+T2R_HOOK_ENTRY void NetPlayer::Spawn(Vector3 position, Quaternion rotation) { T2R_HOOKABLE(&NetPlayerSpawnImpl)(this, position, rotation); }
 
 // ---- RAGDOLL HANDOFF, engine side --------------------------------------------------
 static constexpr uintptr_t kOffRagdollComposite = 0x898;
@@ -653,7 +663,8 @@ void NetPlayer::ResumeFromEngineAction()
     TO1_LOG("[NetPlayer] slot %d (\"%s\") resumed from engine melee action\n", netSlot, name);
 }
 
-void NetPlayer::ReclaimFromEngine()
+// v1.08 FUN_1800500b0 (t2r-ext peer-dead hook): through a slot, loader/t2r-hook.hpp (member body as Spawn above)
+void NetPlayer::ReclaimFromEngineBody()
 {
     if (isLocal || engineHold != EngineHold::Releasing) return;
 
@@ -676,6 +687,9 @@ void NetPlayer::ReclaimFromEngine()
     TO1_LOG("[NetPlayer] slot %d (\"%s\") reclaimed -- our finisher never killed it\n",
         netSlot, name);
 }
+
+static void ReclaimFromEngineImpl(NetPlayer* self) { self->ReclaimFromEngineBody(); }
+T2R_HOOK_ENTRY void NetPlayer::ReclaimFromEngine() { T2R_HOOKABLE(&ReclaimFromEngineImpl)(this); }
 
 void NetPlayer::Die()
 {
@@ -1102,7 +1116,8 @@ namespace NetPlayers {
         p.active = false;
     }
 
-    void RespawnLocal(Vector3 position, Quaternion rotation)
+    // v1.08 FUN_180050870 (t2r-ext faction look, own respawn): through a slot, loader/t2r-hook.hpp
+    static void RespawnLocalImpl(Vector3 position, Quaternion rotation)
     {
         const char* look = Local() ? Local()->LookOrDefault() : DefaultLook(0);
         SetupModelChangerSpawner(position, rotation, look);
@@ -1116,6 +1131,8 @@ namespace NetPlayers {
         if (deadPlayerPtr)
             net::engine::KillProcess(deadPlayerPtr);
     }
+
+    T2R_HOOK_ENTRY void RespawnLocal(Vector3 position, Quaternion rotation) { T2R_HOOKABLE(&RespawnLocalImpl)(position, rotation); }
 
     static const char* kSeraphiteLooks[] = { "scar-male-13" };
     static const char* kWlfLooks[] = { "militia-male-11-backpack" };
@@ -1141,3 +1158,6 @@ namespace NetPlayers {
     }
 
 }
+
+#define T2R_ABI_TU 7
+#include "loader/t2r-abi-tu.inc"

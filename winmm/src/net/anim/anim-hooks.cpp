@@ -12,6 +12,7 @@
 #include "net-debug.hpp"
 #include <safetyhook.hpp>
 #include <intrin.h>            // _InterlockedExchange / _ReadWriteBarrier
+#include "loader/t2r-hook.hpp"
 
 // ============================================================================
 //  Shared CreateAnimCmds hook. One machine is BOTH a sender (its own local
@@ -89,7 +90,8 @@ static uintptr_t EmitBindPoseList(uintptr_t a3) {
     return buf + 4ull * (cursorIn + 1);
 }
 
-static uintptr_t __fastcall hk_CreateAnimCmds(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
+// v1.08 FUN_180026ff0 / FUN_180026d60 (t2r-ext puppet anim replay / root apply): through slots, loader/t2r-hook.hpp
+static uintptr_t __fastcall hk_CreateAnimCmdsImpl(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     if (!g_animSyncEnabled)                                      // kill switch: pure pass-through
         return g_hkCreateAnimCmds.call<uintptr_t>(a1, a2, a3);
 
@@ -192,8 +194,12 @@ static uintptr_t __fastcall hk_CreateAnimCmds(uintptr_t a1, uintptr_t a2, uintpt
     return r;
 }
 
+T2R_HOOK_ENTRY static uintptr_t __fastcall hk_CreateAnimCmds(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
+    return T2R_HOOKABLE(&hk_CreateAnimCmdsImpl)(a1, a2, a3);
+}
+
 static SafetyHookInline g_hkPostAnim;
-static uintptr_t __fastcall hk_PostAnim(uintptr_t obj) {
+static uintptr_t __fastcall hk_PostAnimImpl(uintptr_t obj) {
     uintptr_t r = g_hkPostAnim.call<uintptr_t>(obj);          // engine post-anim runs first
     if (obj && g_animSyncEnabled) {
         uintptr_t ac = Rd<uintptr_t>(obj + GO_ANIMCONTROL);
@@ -229,6 +235,8 @@ static uintptr_t __fastcall hk_PostAnim(uintptr_t obj) {
     return r;
 }
 
+T2R_HOOK_ENTRY static uintptr_t __fastcall hk_PostAnim(uintptr_t obj) { return T2R_HOOKABLE(&hk_PostAnimImpl)(obj); }
+
 // Install both receiver/sender anim hooks once (idempotent). Call from NetTick.
 void NetPuppetAnimInstall() {
     static bool s_installed = false;
@@ -258,3 +266,6 @@ void NetAnimTickEarly()
     // NetApplyRemoteAnim).
     NetPuppetAnimInstall();
 }
+
+#define T2R_ABI_TU 8
+#include "loader/t2r-abi-tu.inc"

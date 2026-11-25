@@ -6,7 +6,8 @@
 #
 # Entry: tu | old_vma | kind | old_size | name | expr | evidence
 #   old_vma   address in the v1.08 client (tools/local/winmm-nocave-127.0.0.1-7001.dll, base 0x180000000)
-#   kind      FUNC (only the entry address maps) or DATA (old_vma .. old_vma + old_size maps, offsets kept)
+#   kind      FUNC (only the entry address maps) or DATA (old_vma .. old_vma + old_size maps, offsets kept), or
+#             SLOT: the call pointer of a function the ext hooks at its entry (loader/t2r-hook.hpp), expr T2R_SLOT(&impl)
 #   old_size  bytes the object covered in v1.08 (DATA), 0 for FUNC
 #   expr      C++ expression giving the address in the source build (t2r::abi::Addr overloads)
 #   evidence  where the v1.08 address is proven (disassembly / patch tool); no guessed rows
@@ -24,6 +25,13 @@
 @tu 1 winmm/src/net/online/net-session.cpp
 @tu 2 winmm/src/net/ui/net-gui2.cpp
 @tu 3 winmm/src/net/anim/anim-rx.cpp
+@tu 4 winmm/src/gameplay/melee.cpp
+@tu 5 winmm/src/net/game/net-hooks.cpp
+@tu 6 winmm/src/net/game/net-replication.cpp
+@tu 7 winmm/src/net/match/net-player.cpp
+@tu 8 winmm/src/net/anim/anim-hooks.cpp
+@tu 9 winmm/src/net/online/net-matchmaking.cpp
+@tu 10 winmm/src/menu/net-menu.cpp
 
 0 | 0x18000A190 | FUNC | 0 | DcManager::Lookup | &DcManager::Lookup | asserts "DcManager::Lookup_ == nullptr" / "Function pointer was not set!" with line 0x1e (engine/script.cpp:30), then tail-jumps through the pattern pointer 0x180139cd8 with edx = 0
 0 | 0x18004BF70 | FUNC | 0 | net::match::Get | &net::match::Get | lea rax,[0x180135388]; ret (match.cpp: `Match& Get() { return g_theMatch; }`)
@@ -48,6 +56,32 @@
 2 | 0x180064450 | FUNC | 0 | setTxt (net-gui2.cpp) | &setTxt | v1.08 body: DC call through DcManager::Lookup of SID 0x1c0bb1580702f9aa with (widget rcx, MEMORY::ALLOC_STRING(rdx)), 0x1f0 arg block, assert line 0xe3 = net-gui2.cpp setTxt ("gui2-set-widget-text-devonly"); the source out-of-line copy has the same SID and block
 2 | 0x180068260 | FUNC | 0 | setImg (net-gui2.cpp) | &setImg | v1.08 body: same DC call wrapper with SID 0xee4a9ec9dc055182 = net-gui2.cpp setImg ("gui2-set-widget-image"); the source inlines it into the menus next to setTxt (the compare lists both SIDs as only-src constants of those functions); the row forces an out-of-line copy
 3 | 0x18013B2A0 | DATA | 0x1DFA0 | s_replay | &s_replay | tools/features/slots8_misc.py: PA_SLOT 0x18013B2A0, 4 x 0x77E8 (offset loop FUN_180028C40 ends at 4 * 0x77E8)
+
+# ---- hook slots (loader/t2r-hook.hpp): functions the ext hooks at their entry. Evidence: the ext's prologue hook at
+#      old_vma, and the v1.08 rel32 / lea references to it matched against the source call sites (inlined sites call the body) ----
+4 | 0x180019980 | SLOT | 0 | melee::PuppetFrozenForExecution | T2R_SLOT(&gameplay::melee::PuppetFrozenForExecutionImpl) | melee pose fix; 4 calls (Tick x3, ApplyConfirmedDeath) = 4 source sites
+4 | 0x180019AD0 | SLOT | 0 | melee::FinishExecution | T2R_SLOT(&gameplay::melee::FinishExecutionImpl) | resolve hook; 6 refs, every source site a call (why unused in release: MSVC merged the identical calls)
+4 | 0x180019CC0 | SLOT | 0 | melee::QueueExecution | T2R_SLOT(&gameplay::melee::QueueExecutionImpl) | park hook; 1 call (hk_AttackDispatch 0x18002fb26) = 1 source site
+10 | 0x1800235F0 | SLOT | 0 | net::menu::ApplyLocalModel | T2R_SLOT(&net::menu::ApplyLocalModelImpl) | faction look match-start spawn; 1 call (UpdateMenu) = 1 release site (the other is the TO1_DEBUG menu)
+8 | 0x180026D60 | SLOT | 0 | hk_PostAnim | T2R_SLOT(&hk_PostAnimImpl) | puppet anim root apply; address taken once (lea in the anim hook install) = source
+8 | 0x180026FF0 | SLOT | 0 | hk_CreateAnimCmds | T2R_SLOT(&hk_CreateAnimCmdsImpl) | puppet anim replay; address taken once (lea in the anim hook install) = source
+3 | 0x1800297B0 | SLOT | 0 | NetApplyRemoteAnim | T2R_SLOT(&NetApplyRemoteAnimImpl) | pose writer hook; 1 call (Tick, ApplyRemote inlined) = 1 source site
+5 | 0x18002CE70 | SLOT | 0 | net::hooks::ReportLocalHitOnPuppet | T2R_SLOT(&net::hooks::ReportLocalHitOnPuppetImpl) | dmelee direct hit; 1 call (hk_AttackDispatch 0x18002fb3d) = the one slotted site; the 2 inlined sites call the body
+6 | 0x1800334D0 | SLOT | 0 | net::replication::HostGrantRespawn | T2R_SLOT(&net::replication::HostGrantRespawnImpl) | spawn picker respawn defer; 3 refs (Tick x2 via the inlined requester, HandleNetEvent) = 2 source sites
+6 | 0x180033B80 | SLOT | 0 | net::replication::AwardParts | T2R_SLOT(&net::replication::AwardPartsImpl) | awards; 3 calls (hawk eyed, gui2 x2) = 3 source sites
+6 | 0x1800374F0 | SLOT | 0 | net::replication::ApplyRespawnGrant | T2R_SLOT(&net::replication::ApplyRespawnGrantImpl) | respawn grant hook; 2 refs = 2 source sites
+6 | 0x180038300 | SLOT | 0 | net::replication::PickRespawnPoint | T2R_SLOT(&net::replication::PickRespawnPointImpl) | spawn picker; 2 calls in HostGrantRespawn = 2 source sites
+7 | 0x18004CE10 | SLOT | 0 | NetPlayers::SpawnItemsFromSupplyBox | T2R_SLOT(&NetPlayers::SpawnItemsFromSupplyBoxImpl) | boxfill hook; 1 call = 1 source site
+7 | 0x18004F2D0 | SLOT | 0 | NetPlayer::Spawn | T2R_SLOT(&NetPlayerSpawnImpl) | faction look puppet spawn; 3 calls = 3 source sites
+7 | 0x1800500B0 | SLOT | 0 | NetPlayer::ReclaimFromEngine | T2R_SLOT(&ReclaimFromEngineImpl) | peer-dead hook; 3 calls (FinishExecution, Tick, ApplyConfirmedDeath) = 3 source sites
+7 | 0x180050870 | SLOT | 0 | NetPlayers::RespawnLocal | T2R_SLOT(&NetPlayers::RespawnLocalImpl) | faction look own respawn; 3 calls = 3 source sites
+9 | 0x180057110 | SLOT | 0 | net::matchmaking::FindMatch | T2R_SLOT(&net::matchmaking::FindMatchImpl) | steam-only gate; 1 call (UpdateMenu) = 1 source site
+1 | 0x18005DC60 | SLOT | 0 | net::session::SendEventRaw | T2R_SLOT(&net::session::SendEventRawImpl) | send hook; 25 calls, all real calls (22 source lines + copies in inlined callers)
+2 | 0x180065070 | SLOT | 0 | EnsureReticleDataSource (net-gui2.cpp) | T2R_SLOT(&EnsureReticleDataSourceImpl) | option sources; 2 calls (UpdateMenu) = 2 source sites
+2 | 0x180068AF0 | SLOT | 0 | pressed (net-gui2.cpp) | T2R_SLOT(&pressedImpl) | click gate; 7 calls = 7 source sites
+2 | 0x180068E80 | SLOT | 0 | hk_DsGetItemData (net-gui2.cpp) | T2R_SLOT(&hk_DsGetItemDataImpl) | option item data; address taken once (EnsureReticleDataSource) = source
+2 | 0x180069050 | SLOT | 0 | hk_DsGetRange (net-gui2.cpp) | T2R_SLOT(&hk_DsGetRangeImpl) | option range; address taken once (EnsureReticleDataSource) = source
+2 | 0x180069170 | SLOT | 0 | hk_DsGetValuePtr (net-gui2.cpp) | T2R_SLOT(&hk_DsGetValuePtrImpl) | option value pointer; address taken once (EnsureReticleDataSource) = source
 
 # ---- link-time rows (tools/winmm_abi/link_abi.py) ----
 - | 0x180001000 | FUNC | 0 | .text start | sect:.text | v1.08 .text start (t2r-ext.c caller range check, lower bound)

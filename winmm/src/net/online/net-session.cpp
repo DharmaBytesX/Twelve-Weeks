@@ -13,6 +13,7 @@
 #include "net-matchmaking.hpp"
 #include "net-account.hpp"
 #include "net-debug.hpp"
+#include "loader/t2r-hook.hpp"
 
 namespace net::session {
 
@@ -930,7 +931,8 @@ namespace net::session {
             g_localLook, MMTeamName(static_cast<uint8_t>(team)));
     }
 
-    void SendEventRaw(uint8_t type, const void* data, uint8_t size, uint8_t targetSlot)
+    // v1.08 FUN_18005dc60 (t2r-ext send hook): every send goes through the slot, loader/t2r-hook.hpp
+    static void SendEventRawImpl(uint8_t type, const void* data, uint8_t size, uint8_t targetSlot)
     {
         if (g_role == NetRole::None) return;
 
@@ -954,6 +956,11 @@ namespace net::session {
         e.size   = size;
         if (size && data) memcpy(e.data, data, size);
         e.ready.store(1, std::memory_order_release);
+    }
+
+    T2R_HOOK_ENTRY void SendEventRaw(uint8_t type, const void* data, uint8_t size, uint8_t targetSlot)
+    {
+        T2R_HOOKABLE(&SendEventRawImpl)(type, data, size, targetSlot);
     }
 
     void SendEventString(NetEventType type, const char* str, uint8_t targetSlot)

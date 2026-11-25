@@ -18,6 +18,7 @@ T2R_ABI(0x180135388ull, kData, 0x2CC8u, "net::match::g_theMatch", &net::match::G
 
 #if T2R_ABI_TU == 1   // winmm/src/net/online/net-session.cpp
 T2R_ABI(0x18005DB30ull, kFunc, 0x0u, "net::session::BroadcastRoster", &net::session::BroadcastRoster)
+T2R_ABI(0x18005DC60ull, kSlot, 0x0u, "net::session::SendEventRaw", T2R_SLOT(&net::session::SendEventRawImpl))
 T2R_ABI(0x180167CC0ull, kData, 0x10280u, "net::session::g_peers", &net::session::g_peers)
 T2R_ABI(0x180177F40ull, kData, 0x1u, "net::session::g_role", &net::session::g_role)
 T2R_ABI(0x180177F41ull, kData, 0x1u, "net::session::g_welcomed", &net::session::g_welcomed)
@@ -26,12 +27,55 @@ T2R_ABI(0x180177F41ull, kData, 0x1u, "net::session::g_welcomed", &net::session::
 #if T2R_ABI_TU == 2   // winmm/src/net/ui/net-gui2.cpp
 T2R_ABI(0x180063370ull, kFunc, 0x0u, "net::gui2::UpdateMenu", &net::gui2::UpdateMenu)
 T2R_ABI(0x180064450ull, kFunc, 0x0u, "setTxt (net-gui2.cpp)", &setTxt)
+T2R_ABI(0x180065070ull, kSlot, 0x0u, "EnsureReticleDataSource (net-gui2.cpp)", T2R_SLOT(&EnsureReticleDataSourceImpl))
 T2R_ABI(0x180068260ull, kFunc, 0x0u, "setImg (net-gui2.cpp)", &setImg)
+T2R_ABI(0x180068AF0ull, kSlot, 0x0u, "pressed (net-gui2.cpp)", T2R_SLOT(&pressedImpl))
+T2R_ABI(0x180068E80ull, kSlot, 0x0u, "hk_DsGetItemData (net-gui2.cpp)", T2R_SLOT(&hk_DsGetItemDataImpl))
+T2R_ABI(0x180069050ull, kSlot, 0x0u, "hk_DsGetRange (net-gui2.cpp)", T2R_SLOT(&hk_DsGetRangeImpl))
+T2R_ABI(0x180069170ull, kSlot, 0x0u, "hk_DsGetValuePtr (net-gui2.cpp)", T2R_SLOT(&hk_DsGetValuePtrImpl))
 T2R_ABI(0x180138228ull, kData, 0x4u, "g_reticleValue", &g_reticleValue)
 T2R_ABI(0x18013822Cull, kData, 0x4u, "g_menuFpsCapValue", &g_menuFpsCapValue)
 T2R_ABI(0x180189BC4ull, kData, 0x4u, "g_radarValue", &g_radarValue)
 #endif
 
 #if T2R_ABI_TU == 3   // winmm/src/net/anim/anim-rx.cpp
+T2R_ABI(0x1800297B0ull, kSlot, 0x0u, "NetApplyRemoteAnim", T2R_SLOT(&NetApplyRemoteAnimImpl))
 T2R_ABI(0x18013B2A0ull, kData, 0x1DFA0u, "s_replay", &s_replay)
+#endif
+
+#if T2R_ABI_TU == 4   // winmm/src/gameplay/melee.cpp
+T2R_ABI(0x180019980ull, kSlot, 0x0u, "melee::PuppetFrozenForExecution", T2R_SLOT(&gameplay::melee::PuppetFrozenForExecutionImpl))
+T2R_ABI(0x180019AD0ull, kSlot, 0x0u, "melee::FinishExecution", T2R_SLOT(&gameplay::melee::FinishExecutionImpl))
+T2R_ABI(0x180019CC0ull, kSlot, 0x0u, "melee::QueueExecution", T2R_SLOT(&gameplay::melee::QueueExecutionImpl))
+#endif
+
+#if T2R_ABI_TU == 5   // winmm/src/net/game/net-hooks.cpp
+T2R_ABI(0x18002CE70ull, kSlot, 0x0u, "net::hooks::ReportLocalHitOnPuppet", T2R_SLOT(&net::hooks::ReportLocalHitOnPuppetImpl))
+#endif
+
+#if T2R_ABI_TU == 6   // winmm/src/net/game/net-replication.cpp
+T2R_ABI(0x1800334D0ull, kSlot, 0x0u, "net::replication::HostGrantRespawn", T2R_SLOT(&net::replication::HostGrantRespawnImpl))
+T2R_ABI(0x180033B80ull, kSlot, 0x0u, "net::replication::AwardParts", T2R_SLOT(&net::replication::AwardPartsImpl))
+T2R_ABI(0x1800374F0ull, kSlot, 0x0u, "net::replication::ApplyRespawnGrant", T2R_SLOT(&net::replication::ApplyRespawnGrantImpl))
+T2R_ABI(0x180038300ull, kSlot, 0x0u, "net::replication::PickRespawnPoint", T2R_SLOT(&net::replication::PickRespawnPointImpl))
+#endif
+
+#if T2R_ABI_TU == 7   // winmm/src/net/match/net-player.cpp
+T2R_ABI(0x18004CE10ull, kSlot, 0x0u, "NetPlayers::SpawnItemsFromSupplyBox", T2R_SLOT(&NetPlayers::SpawnItemsFromSupplyBoxImpl))
+T2R_ABI(0x18004F2D0ull, kSlot, 0x0u, "NetPlayer::Spawn", T2R_SLOT(&NetPlayerSpawnImpl))
+T2R_ABI(0x1800500B0ull, kSlot, 0x0u, "NetPlayer::ReclaimFromEngine", T2R_SLOT(&ReclaimFromEngineImpl))
+T2R_ABI(0x180050870ull, kSlot, 0x0u, "NetPlayers::RespawnLocal", T2R_SLOT(&NetPlayers::RespawnLocalImpl))
+#endif
+
+#if T2R_ABI_TU == 8   // winmm/src/net/anim/anim-hooks.cpp
+T2R_ABI(0x180026D60ull, kSlot, 0x0u, "hk_PostAnim", T2R_SLOT(&hk_PostAnimImpl))
+T2R_ABI(0x180026FF0ull, kSlot, 0x0u, "hk_CreateAnimCmds", T2R_SLOT(&hk_CreateAnimCmdsImpl))
+#endif
+
+#if T2R_ABI_TU == 9   // winmm/src/net/online/net-matchmaking.cpp
+T2R_ABI(0x180057110ull, kSlot, 0x0u, "net::matchmaking::FindMatch", T2R_SLOT(&net::matchmaking::FindMatchImpl))
+#endif
+
+#if T2R_ABI_TU == 10   // winmm/src/menu/net-menu.cpp
+T2R_ABI(0x1800235F0ull, kSlot, 0x0u, "net::menu::ApplyLocalModel", T2R_SLOT(&net::menu::ApplyLocalModelImpl))
 #endif
