@@ -32,7 +32,8 @@ static const t2r_abi_table *g_abi;         // NULL: legacy winmm
 static volatile LONG g_abi_state;          // 0 not looked up, 1 looked up
 static uint8_t *t2r_abi_trap;
 static volatile LONG t2r_abi_misses;
-static uint64_t t2r_abi_miss[64];          // first unmapped old addresses (in order of first use)
+#define T2R_ABI_MISS_MAX 256
+static uint64_t t2r_abi_miss[T2R_ABI_MISS_MAX];   // first unmapped old addresses (in order of first use)
 
 static void t2r_abi_init(uintptr_t winmm) {
     if (!winmm) return;                    // before the ext found winmm: try again on the next VMA()
@@ -50,7 +51,17 @@ static void t2r_abi_init(uintptr_t winmm) {
     InterlockedExchange(&g_abi_state, 1);
 }
 
-static uintptr_t t2r_vma(uintptr_t winmm, uint64_t old) {
+// each first miss -> one line in t2r-abi-miss.log (game folder): old address + the ext code that asked (RVA in t2r-ext.dll)
+static void t2r_abi_log_miss(uint64_t old, void *ra) {
+    HMODULE self = NULL;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)(void *)t2r_abi_log_miss, &self);
+    char line[96];
+    int n = wsprintfA(line, "miss 0x%08X%08X from t2r-ext+0x%X\r\n", (unsigned)(old >> 32), (unsigned)old,
+                      (unsigned)((uintptr_t)ra - (uintptr_t)self));
+    HANDLE h = CreateFileA("t2r-abi-miss.log", FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, line, (DWORD)n, &w, NULL); CloseHandle(h); }
+}
+__attribute__((noinline)) static uintptr_t t2r_vma(uintptr_t winmm, uint64_t old) {
     if (!g_abi_state) t2r_abi_init(winmm);
     const t2r_abi_table *t = g_abi;
     if (!t) return winmm + (uintptr_t)(old - 0x180000000ULL);          // legacy winmm: its own fixed addresses
@@ -60,10 +71,10 @@ static uintptr_t t2r_vma(uintptr_t winmm, uint64_t old) {
         const t2r_abi_entry *e = &t->entries[lo - 1];
         if (old - e->old_vma < (e->old_size ? e->old_size : 1)) return (uintptr_t)(e->addr + (old - e->old_vma));
     }
-    for (LONG i = 0, n = t2r_abi_misses < 64 ? t2r_abi_misses : 64; i < n; i++)
+    for (LONG i = 0, n = t2r_abi_misses < T2R_ABI_MISS_MAX ? t2r_abi_misses : T2R_ABI_MISS_MAX; i < n; i++)
         if (t2r_abi_miss[i] == old) return (uintptr_t)t2r_abi_trap;
     LONG k = InterlockedIncrement(&t2r_abi_misses) - 1;
-    if (k < 64) t2r_abi_miss[k] = old;
+    if (k < T2R_ABI_MISS_MAX) { t2r_abi_miss[k] = old; t2r_abi_log_miss(old, __builtin_return_address(0)); }
     return (uintptr_t)t2r_abi_trap;
 }
 

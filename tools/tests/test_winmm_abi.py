@@ -26,6 +26,8 @@ GCC = next((c for c in ("./tools/win/ext/msys64/ucrt64/bin/gcc.exe",
 # mapped although the ext names no address equal to them: BroadcastRoster (the slots8_peers.py hook site), UpdateMenu (the
 # ext_loader.py cave; the ext's own references are code sites inside it, 0x1800641a8 / 0x1800641b9)
 SOURCE_ONLY = {0x18005DB30, 0x180063370}
+# used through a computed address (t2r-ext.c VOX_TAB: VMA(0x180000000 + rva)): the faction vox line tables
+SOURCE_ONLY |= {0x1800A7700, 0x1800A7780, 0x1800A7800, 0x1800A7830, 0x1800A7860, 0x1800A78B0}
 HEAD = "@tu 0 winmm/src/loader/t2r-abi.cpp\n"
 
 

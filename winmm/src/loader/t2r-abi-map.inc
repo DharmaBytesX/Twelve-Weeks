@@ -9,6 +9,7 @@ T2R_ABI(0x180050FD0ull, kFunc, 0x0u, "NetPlayers::BySlot", &NetPlayers::BySlot)
 T2R_ABI(0x180051060ull, kFunc, 0x0u, "NetPlayers::Local", &NetPlayers::Local)
 T2R_ABI(0x180051120ull, kFunc, 0x0u, "NetPlayers::FromEnginePtr", &NetPlayers::FromEnginePtr)
 T2R_ABI(0x18005DA70ull, kFunc, 0x0u, "net::session::IsConnected", &net::session::IsConnected)
+T2R_ABI(0x1800A0DA4ull, kData, 0xCu, "t2r::abi::kWeaponCounts", &t2r::abi::kWeaponCounts)
 T2R_ABI(0x180135388ull, kData, 0x2CC8u, "net::match::g_theMatch", &net::match::Get())
 #endif
 

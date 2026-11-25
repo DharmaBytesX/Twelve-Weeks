@@ -4,6 +4,7 @@
 #include <windows.h>
 
 #include "engine/script.hpp"
+#include "gameplay/loadout/weapons.hpp"
 #include "match.hpp"
 #include "net-player.hpp"
 #include "net-session.hpp"
@@ -81,6 +82,12 @@ namespace t2r::abi {
             return e ? OldVma(reinterpret_cast<const void*>(e->addr + (oldVma - e->oldVma))) : 0;
         }
     }
+
+    // The v1.08 image kept the three weapon table sizes as a u32[3] in front of kPrimary (0x1800A0DA4 = {4, 3, 5});
+    // the ext reads it (gearup13.c, gunlimit.c, loadjson.c, skills.c). The source has them only as constexpr counts.
+    extern const uint32_t kWeaponCounts[3];
+    const uint32_t kWeaponCounts[3] = { uint32_t(gameplay::weapons::kPrimaryCount), uint32_t(gameplay::weapons::kSecondaryCount),
+                                        uint32_t(gameplay::weapons::kPurchasableCount) };
 
     void Register(Part& part)
     {

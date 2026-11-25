@@ -33,6 +33,7 @@
 0 | 0x180051120 | FUNC | 0 | NetPlayers::FromEnginePtr | &NetPlayers::FromEnginePtr | tools/features/slots8_players.py: FromEnginePtr(ptr) = record whose engine object is ptr (S8_fromptr)
 0 | 0x18005DA70 | FUNC | 0 | net::session::IsConnected | &net::session::IsConnected | disassembly: role byte 0x180177f40 == 1 -> OR of peers[1..3].active (0x18016bd60 / 0x18016fe00 / 0x180173ea0), == 2 -> byte 0x180177f41, else 0 (net-session.cpp IsConnected)
 0 | 0x180135388 | DATA | 0x2CC8 | net::match::g_theMatch | &net::match::Get() | Get() returns it; field offsets = MatchAbi static_asserts (match.hpp); next .data object at 0x180138050 = +0x2CC8 (rip references)
+0 | 0x1800A0DA4 | DATA | 0xC | t2r::abi::kWeaponCounts | &t2r::abi::kWeaponCounts | v1.08 u32[3] {4, 3, 5} in front of the primary weapon table = kPrimaryCount / kSecondaryCount / kPurchasableCount (constexpr in the source; t2r-abi.cpp keeps the array for the ext)
 1 | 0x18005DB30 | FUNC | 0 | net::session::BroadcastRoster | &net::session::BroadcastRoster | tools/features/slots8_peers.py: BroadcastRoster FUN_18005DB30 (hook_entry S8_bcastroster)
 1 | 0x180167CC0 | DATA | 0x10280 | net::session::g_peers | &net::session::g_peers | 4 x 0x40A0: IsConnected reads +0x40A0 / +0x8140 / +0xC1E0 (.active of peers 1..3); slots8.py peer table; the next object g_role is at +0x10280
 1 | 0x180177F40 | DATA | 1 | net::session::g_role | &net::session::g_role | IsConnected: movzx eax, byte [0x180177f40]; cmp 2 (Client) / 1 (Host); NetRole is uint8_t
@@ -170,16 +171,21 @@
 - | 0x18007F430 | FUNC | 0 | strcpy | pdb:strcpy | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
 - | 0x18009DBF0 | FUNC | 0 | memcpy | pdb:memcpy | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
 - | 0x18009F000 | DATA | 0x1 | .text end | sect:.text:end | v1.08 .rdata start = first byte behind .text (t2r-ext.c caller range check, upper bound)
-- | 0x1800A0DA4 | DATA | 0x1 | gameplay::weapons::kPurchasable | pdb:gameplay::weapons::kPurchasable | map_ext: 1 aligned rip operands -> gameplay::weapons::kPurchasable+0x0 (+0 other)
-- | 0x1800A0DB0 | DATA | 0x1 | gameplay::weapons::kPurchasable+0xc | pdb:gameplay::weapons::kPurchasable+0xc | map_ext: field +0xc of 0x1800a0da4 (mapped by aligned rip operands) -> gameplay::weapons::kPurchasable+0xc
-- | 0x1800A0E90 | DATA | 0x1 | gameplay::weapons::kSecondary | pdb:gameplay::weapons::kSecondary | map_ext: 1 aligned rip operands -> gameplay::weapons::kSecondary+0x0 (+0 other)
-- | 0x1800A0F40 | DATA | 0x1 | gameplay::weapons::kPurchasable | pdb:gameplay::weapons::kPurchasable | map_ext: 1 aligned rip operands -> gameplay::weapons::kPurchasable+0x0 (+0 other)
-- | 0x1800A1100 | DATA | 0x1 | gameplay::melee::tuning::kMeleeLethalHitSfx+0x8 | pdb:gameplay::melee::tuning::kMeleeLethalHitSfx+0x8 | map_ext: field +0x10 of 0x1800a10f0 (mapped by aligned rip operands) -> gameplay::melee::tuning::kMeleeLethalHitSfx+0x8
+- | 0x1800A0DB0 | DATA | 0xE0 | gameplay::weapons::kPrimary | pdb:gameplay::weapons::kPrimary | 4 x 0x38 Weapon rows; content check: every entry equal in v1.08 and the source build (names VEPR RIFLE .. BOW); v1.08 counts table +0xC
+- | 0x1800A0E90 | DATA | 0xA8 | gameplay::weapons::kSecondary | pdb:gameplay::weapons::kSecondary | 3 x 0x38 Weapon rows behind kPrimary; content check: every entry equal in v1.08 and the source build (BERETTA .. GLOCK)
+- | 0x1800A0F40 | DATA | 0x140 | gameplay::weapons::kPurchasable | pdb:gameplay::weapons::kPurchasable | 5 x 0x40 WeaponPurchasable rows; content check: every entry equal in v1.08 and the source build (PUMP SHOTGUN ..)
+- | 0x1800A1100 | DATA | 0x20 | gameplay::melee::tuning::kMeleeLethalHitSfx | pdb:gameplay::melee::tuning::kMeleeLethalHitSfx | 4 SIDs sfx-unarmed-finisher/breaker-*; content check: every entry equal in v1.08 and the source build
 - | 0x1800A1140 | DATA | 0x1 | gameplay::melee::tuning::kMeleeHitSfx+0x20 | pdb:gameplay::melee::tuning::kMeleeHitSfx+0x20 | map_ext: 1 aligned rip operands -> gameplay::melee::tuning::kMeleeHitSfx+0x20 (+0 other)
 - | 0x1800A1158 | DATA | 0x1 | gameplay::melee::tuning::kMeleeHitSfx+0x38 | pdb:gameplay::melee::tuning::kMeleeHitSfx+0x38 | map_ext: 2 aligned rip operands -> gameplay::melee::tuning::kMeleeHitSfx+0x38 (+0 other)
 - | 0x1800A1F04 | DATA | 0x1 | kTo1WinmmNames+0x6b4 | pdb:kTo1WinmmNames+0x6b4 | map_ext: field +0x24 of 0x1800a1ee0 (mapped by aligned rip operands) -> kTo1WinmmNames+0x6b4
-- | 0x1800A7660 | DATA | 0x1 | net::vox::kSeraphIntro | pdb:net::vox::kSeraphIntro | map_ext: 1 aligned rip operands -> net::vox::kSeraphIntro+0x0 (+0 other)
-- | 0x1800A76A0 | DATA | 0x1 | net::vox::kWlfIntro | pdb:net::vox::kWlfIntro | map_ext: 1 aligned rip operands -> net::vox::kWlfIntro+0x0 (+0 other)
+- | 0x1800A7660 | DATA | 0x38 | net::vox::kSeraphIntro | pdb:net::vox::kSeraphIntro | 7 vox line pointers (t2r-ext.c VOX_TAB intro scr); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A76A0 | DATA | 0x60 | net::vox::kWlfIntro | pdb:net::vox::kWlfIntro | 12 vox line pointers (VOX_TAB intro mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7700 | DATA | 0x80 | net::vox::kSeraphMarked | pdb:net::vox::kSeraphMarked | 16 vox line pointers (VOX_TAB marked scr, used as 0x180000000 + rva); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7780 | DATA | 0x78 | net::vox::kWlfMarked | pdb:net::vox::kWlfMarked | 15 vox line pointers (VOX_TAB marked mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7800 | DATA | 0x30 | net::vox::kSeraphHealFinish | pdb:net::vox::kSeraphHealFinish | 6 vox line pointers (VOX_TAB heal scr); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7830 | DATA | 0x30 | net::vox::kWlfHealFinish | pdb:net::vox::kWlfHealFinish | 6 vox line pointers (VOX_TAB heal mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7860 | DATA | 0x48 | net::vox::kSeraphKill | pdb:net::vox::kSeraphKill | 9 vox line pointers (VOX_TAB kill scr); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A78B0 | DATA | 0x38 | net::vox::kWlfKill | pdb:net::vox::kWlfKill | 7 vox line pointers (VOX_TAB kill mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
 - | 0x1800A79C0 | DATA | 0x1 | net::vox::kWlfKill+0x180 | pdb:net::vox::kWlfKill+0x180 | map_ext: 2 aligned rip operands -> net::vox::kWlfKill+0x180 (+0 other)
 - | 0x1800A79D0 | DATA | 0x1 | net::vox::kWlfKill+0x190 | pdb:net::vox::kWlfKill+0x190 | map_ext: field +0x10 of 0x1800a79c0 (mapped by aligned rip operands) -> net::vox::kWlfKill+0x190
 - | 0x1800A79E8 | DATA | 0x1 | net::vox::kWlfKill+0x1a8 | pdb:net::vox::kWlfKill+0x1a8 | map_ext: 2 aligned rip operands -> net::vox::kWlfKill+0x1a8 (+0 other)
