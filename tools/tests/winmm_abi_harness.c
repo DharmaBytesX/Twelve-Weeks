@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
     CHECK(t2r_abi_misses == 0, "no misses for mapped addresses");
 
     uint8_t *t1 = (uint8_t *)VMA(0x180135388ULL + sizeof fake_match);
-    CHECK(t1 == t2r_abi_trap && t1 && t1[0] == 0xCC && t1[T2R_ABI_TRAP_BYTES - 1] == 0xCC, "one past a DATA object: the 0xCC trap page");
+    CHECK(t1 == t2r_abi_trap && t1 && t1[0] == 0xCC && t1[-T2R_ABI_TRAP_BYTES / 2] == 0xCC && t1[T2R_ABI_TRAP_BYTES / 2 - 1] == 0xCC, "one past a DATA object: the 0xCC trap page");
     CHECK((uint8_t *)VMA(0x18000A191ULL) == t2r_abi_trap, "inside a FUNC (not its entry): trap (code sites need source hooks)");
     CHECK((uint8_t *)VMA(0x180001000ULL) == t2r_abi_trap, "below every entry: trap");
     CHECK(t2r_abi_misses == 3 && t2r_abi_miss[0] == 0x180135388ULL + sizeof fake_match && t2r_abi_miss[2] == 0x180001000ULL, "misses recorded in order");

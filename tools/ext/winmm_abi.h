@@ -5,7 +5,7 @@
 // old address; with T2R_WINMM_ABI, VMA() looks every address up there, so the same ext source runs on both DLLs:
 //   * legacy winmm (no `t2r_abi` export): VMA() = the old fixed-offset formula, nothing changes;
 //   * source winmm: a mapped address gives the symbol's address in that image (offsets inside a DATA object kept);
-//     an unmapped address gives a read-only page of 0xCC bytes (t2r_abi_trap), so a byte check fails (the ext's
+//     an unmapped address gives the middle of a read-only 64 KiB run of 0xCC bytes (t2r_abi_trap), so a byte check fails (the ext's
 //     hook_fail path turns that feature off), a call traps (int3) and a write faults, instead of acting on whatever
 //     code happens to sit at the old offset. t2r_abi_misses / t2r_abi_miss[] list them for the log.
 #ifndef T2R_WINMM_ABI_H
@@ -45,7 +45,7 @@ static void t2r_abi_init(uintptr_t winmm) {
         uint8_t *p = (uint8_t *)VirtualAlloc(NULL, T2R_ABI_TRAP_BYTES, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         DWORD old;
         if (p) { memset(p, 0xCC, T2R_ABI_TRAP_BYTES); VirtualProtect(p, T2R_ABI_TRAP_BYTES, PAGE_READONLY, &old); }
-        t2r_abi_trap = p;
+        t2r_abi_trap = p ? p + T2R_ABI_TRAP_BYTES / 2 : NULL;   // the middle: byte checks also read in front of a site (c - 5, cmp[-2])
     }
     g_abi = t;
     InterlockedExchange(&g_abi_state, 1);
