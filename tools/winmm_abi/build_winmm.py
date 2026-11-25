@@ -8,7 +8,8 @@ Toolchain (nothing on PATH, no installer): T2R_TOOLS (default C:/t2r-tools) hold
                                                        splat --use-winsysroot-style --preserve-ms-arch-notation)
 cmake + ninja come from the repo's msys64 (tools/win/ext/msys64/ucrt64/bin).
 
-Always TO1_EXTERNAL_PACK=ON, TO1_DEPLOY=OFF (never copies into a game install), TO1Release (the shipped v1.08 is a
+Always TO1_EXTERNAL_PACK=ON, TO1_DEPLOY=OFF (never copies into a game install), T2R_PACK_FILE=ON (data in
+t2r-maps/main/t2r-data.bin; stamp the DLL with tools/winmm_abi/stamp_pack.py), T2R_LEVEL_HEAP=ON, TO1Release (the shipped v1.08 is a
 release build: no TO1_LOG strings), the T2ME keys of tools/t2r_pack.py. --debug-info adds /Z7 + a PDB with
 /OPT:REF,ICF kept (code identical to the plain build) for the function compare (compare_winmm.py).
 
@@ -43,6 +44,8 @@ def main():
     ap.add_argument("--configure-only", action="store_true")
     ap.add_argument("--debug-info", action="store_true")
     ap.add_argument("-j", type=int, default=4)
+    ap.add_argument("--embedded-pack", action="store_true", help="payload inside the DLL (t2r_pack write_dll_stub) instead of t2r-data.bin")
+    ap.add_argument("--no-level-heap", action="store_true", help="stock level heap / render buffer sizes")
     a = ap.parse_args()
     for need in (os.path.join(LLVM, "clang-cl.exe"), os.path.join(SYSROOT, "VC", "Tools", "MSVC")):
         if not os.path.exists(need):
@@ -67,6 +70,7 @@ def main():
            f"-DCMAKE_AR={tool('llvm-lib.exe')}", f"-DCMAKE_MAKE_PROGRAM={os.path.join(MSYS, 'ninja.exe')}",
            f"-DPython3_EXECUTABLE={sys.executable}",
            "-DTO1_EXTERNAL_PACK=ON", "-DTO1_DEPLOY=OFF", "-DTO1_STRIP_ASI=OFF", f"-DT2R_NET_SLOTS={a.slots}",
+           f"-DT2R_PACK_FILE={'OFF' if a.embedded_pack else 'ON'}", f"-DT2R_LEVEL_HEAP={'OFF' if a.no_level_heap else 'ON'}",
            f"-DTO1_PSARC_KEY={PSARC_KEY}", f"-DTO1_PSARC_NONCE={PSARC_NONCE}"]
     print(" ".join(cfg), flush=True)
     r = subprocess.run(cfg, env=env, creationflags=BELOW_NORMAL)

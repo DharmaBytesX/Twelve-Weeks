@@ -108,20 +108,34 @@ def use_of(sec, line, start, end, window):
     return "other"
 
 
+REV = None        # --rev: read tools/ext from this commit of ROOT instead of the working tree
+
+
 def ext_files(all_files):
     if all_files:
         return sorted(f for f in os.listdir(EXT) if f.endswith((".c", ".h")))
-    out = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "tools/ext"], capture_output=True, check=True).stdout.decode()
+    cmd = (["git", "-C", ROOT, "ls-tree", "-r", "-z", "--name-only", REV, "tools/ext"] if REV else
+           ["git", "-C", ROOT, "ls-files", "-z", "tools/ext"])
+    out = subprocess.run(cmd, capture_output=True, check=True).stdout.decode()
     return sorted(os.path.basename(p) for p in out.split("\0") if p.endswith((".c", ".h")) and os.path.dirname(p) == "tools/ext")
+
+
+def ext_text(f):
+    """-> source text of tools/ext/<f> (working tree, or the --rev commit), None when absent"""
+    if REV:
+        r = subprocess.run(["git", "-C", ROOT, "show", f"{REV}:tools/ext/{f}"], capture_output=True)
+        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
+    path = os.path.join(EXT, f)
+    return open(path, encoding="utf-8", errors="replace").read() if os.path.exists(path) else None
 
 
 def scan(files, secs):
     addrs, ctx = {}, {}
     for f in files:
-        path = os.path.join(EXT, f)
-        if not os.path.exists(path):
+        text = ext_text(f)
+        if text is None:
             continue
-        lines = strip_comments(open(path, encoding="utf-8", errors="replace").read()).split("\n")
+        lines = strip_comments(text).split("\n")
         for ln, line in enumerate(lines, 1):
             window = " ".join(lines[max(0, ln - 2):ln + 1])
             for m in ADDR.finditer(line):
@@ -151,16 +165,23 @@ def summary(addrs):
 
 
 def main():
+    global ROOT, EXT, REV
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "ext_uses.json"))
     ap.add_argument("--all-files", action="store_true", help="also scan untracked ext files (do NOT commit that output)")
     ap.add_argument("--base", default=os.path.join(ROOT, "tools", "local", "winmm-nocave-127.0.0.1-7001.dll"))
+    ap.add_argument("--root", help="scan the ext of another checkout (default: this one)")
+    ap.add_argument("--rev", help="scan tools/ext as of this commit of --root (git show; no working tree needed)")
     a = ap.parse_args()
-    secs = base_sections(a.base) if a.base and os.path.exists(a.base) else V108_SECTIONS
+    if a.root:
+        ROOT = os.path.abspath(a.root)
+        EXT = os.path.join(ROOT, "tools", "ext")
+    REV = a.rev
+    secs =base_sections(a.base) if a.base and os.path.exists(a.base) else V108_SECTIONS
     files = ext_files(a.all_files)
     addrs, ctx = scan(files, secs)
     by_sec, by_use = summary(addrs)
-    vp = [f for f in files if "VirtualProtect" in strip_comments(open(os.path.join(EXT, f), encoding="utf-8", errors="replace").read())]
+    vp = [f for f in files if "VirtualProtect" in strip_comments(ext_text(f) or "")]
     doc = {
         "about": "tools/winmm_abi/scan_ext.py output: winmm addresses and match-context offsets used by tools/ext (comments excluded)",
         "files_scanned": len(files),

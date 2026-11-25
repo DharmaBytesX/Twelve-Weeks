@@ -1,6 +1,7 @@
 #include "engine/archive.hpp"
 #include "engine/gameinfo.hpp"
 #include "engine/memory.hpp"
+#include "engine/pack-file.hpp"
 #include "engine/patterns.hpp"
 #include "engine/psarc-cipher.hpp"
 #include "engine/psarc-verify.hpp"
@@ -106,6 +107,7 @@ namespace engine::archive {
 		constexpr WORD kRtRcData = 10;
 		constexpr uint64_t kKey = TO1_PSARC_KEY;
 		constexpr uint64_t kNonce = TO1_PSARC_NONCE;
+		constexpr uint64_t kPackFileOffset = 0x10000;   // T2R_PACK_FILE: bias of the chunk offsets (any value; see Init)
 
 		using MountArchiveSync_t = FsResult* (__fastcall*)(void* pFileSys, FsResult* pOutResult, const char* indexPath,
 			const char* mountPrefix, ArchiveMount* pMount, bool preferForeground);
@@ -403,11 +405,22 @@ namespace engine::archive {
 		s_MountArchiveSync = reinterpret_cast<MountArchiveSync_t>(mount);
 		s_StorageCoreOpenFile = reinterpret_cast<StorageCoreOpenFile_t>(open);
 
+#if T2R_PACK_FILE
+		// the payload lives in t2r-maps/main/t2r-data.bin (+ part1.dat), mapped and checked by packfile::Map. The
+		// engine still mounts this DLL's path as the archive: every chunk read is served from the mapped views by the
+		// chunk hooks below, so the file offset only has to be consistent (FillChunk subtracts what the index adds).
+		if (!ResolveOwnPath(selfModule))
+			return false;
+		if (!packfile::Map(selfModule, &s_psarc, &s_psarcSize))
+			return false;
+		s_psarcFileOffset = kPackFileOffset;
+#else
 		if (!LocateEmbeddedPsarc(selfModule) || !ResolveOwnPath(selfModule))
 			return false;
 
 		if (!VerifyChecksum())
 			return false;
+#endif
 
 		const auto chunkWin32 = Utility::FindAndPrintPattern(gameModule, Patterns::StorageCore_ReadChunk_Win32);
 		const auto chunkDs = Utility::FindAndPrintPattern(gameModule, Patterns::StorageCore_ReadChunk_DS);

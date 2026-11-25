@@ -9,6 +9,10 @@
 #include <windows.h>
 #include <cstdio>
 
+#if T2R_LEVEL_HEAP
+namespace levelheap { void Apply(); }
+#endif
+
 static void OpenConsole() {
 #ifdef TO1_DEBUG
 	if (!AllocConsole()) return;
@@ -44,6 +48,9 @@ static BOOL Initialize(HMODULE self) {
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
 	if (reason == DLL_PROCESS_ATTACH) {
 		DisableThreadLibraryCalls(hModule);
+#if T2R_LEVEL_HEAP
+		levelheap::Apply();         // before anything of the engine runs (memory map rows; checks the exe itself)
+#endif
 		winmm_proxy::ResolveReal();
 		Initialize(hModule);
 	}

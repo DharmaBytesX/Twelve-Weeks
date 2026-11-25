@@ -61,9 +61,14 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 #                      tools/t2r_pack.py writes the real payload (or the pack-file stub) into the built DLL.
 #   TO1_DEPLOY         copy winmm.dll into TO1_GAME_INSTALLS after the build (OFF: build only, no install needed).
 #   T2R_NET_SLOTS      net player slots (kMaxNetPlayers, net-protocol.hpp).
+#   T2R_PACK_FILE      the payload is t2r-maps/main/t2r-data.bin (+ part1/part1.dat) beside winmm.dll, mapped at boot
+#                      (src/engine/pack-file.cpp); tools/winmm_abi/stamp_pack.py writes the data build's values in.
+#   T2R_LEVEL_HEAP     grow the game's main level heap and render buffer heap at DLL attach (src/loader/level-heap.cpp).
 option(TO1_EXTERNAL_PACK "Placeholder RCDATA 1001, payload written by tools/t2r_pack.py (no gui2 / ndarc)" OFF)
 option(TO1_DEPLOY "Copy the built winmm.dll into TO1_GAME_INSTALLS" ON)
 set(T2R_NET_SLOTS "8" CACHE STRING "Net player slots (4..9)")
+option(T2R_PACK_FILE "Mod data in t2r-maps/main/t2r-data.bin beside winmm.dll (stamped after the build)" OFF)
+option(T2R_LEVEL_HEAP "Main level heap +512 MB, render buffer +1024 MB at DLL attach" OFF)
 set(TO1_PACK_PLACEHOLDER_BYTES "65560" CACHE STRING
     "TO1_EXTERNAL_PACK: placeholder size; tools/t2r_pack.py write_dll_stub needs 24 + 0x10000")
 
@@ -274,6 +279,8 @@ target_compile_definitions(tlou-ii-mp PRIVATE
     TO1_PSARC_NONCE=${TO1_PSARC_NONCE}ull
     TO1_VERIFY_KEY=${TO1_VERIFY_KEY}ull
     T2R_NET_SLOTS=${T2R_NET_SLOTS}
+    T2R_PACK_FILE=$<BOOL:${T2R_PACK_FILE}>
+    T2R_LEVEL_HEAP=$<BOOL:${T2R_LEVEL_HEAP}>
     $<$<CONFIG:TO1Debug>:TO1_DEBUG>
     $<$<CONFIG:TO1Release>:TO1_RELEASE>)
 
