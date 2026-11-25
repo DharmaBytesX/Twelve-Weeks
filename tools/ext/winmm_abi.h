@@ -84,15 +84,22 @@ __attribute__((noinline)) static uintptr_t t2r_vma(uintptr_t winmm, uint64_t old
 // 1 = hooked; 0 = no slot (legacy winmm, or no SLOT row for `old`): the caller goes on with its byte-patch path.
 #define T2R_ABI_SLOT_KEY 0x8000000000000000ULL
 #define T2R_ABI_KIND_SLOT 3u
-static int t2r_abi_hook_at(uintptr_t winmm, uint64_t old, void *hook, void **orig) {
+// The hook slot of `old`, or NULL (legacy winmm, or no SLOT row). A caller that checks a prologue before hooking
+// skips that check when this is not NULL: a source winmm's entry bytes are not v1.08's.
+static void *volatile *t2r_abi_slot_at(uintptr_t winmm, uint64_t old) {
     if (!g_abi_state) t2r_abi_init(winmm);
     const t2r_abi_table *t = g_abi;
-    if (!t || !hook) return 0;
+    if (!t) return NULL;
     uint64_t key = old | T2R_ABI_SLOT_KEY;
     uint32_t lo = 0, hi = t->count;
     while (lo < hi) { uint32_t mid = (lo + hi) / 2; if (t->entries[mid].old_vma < key) lo = mid + 1; else hi = mid; }
-    if (lo >= t->count || t->entries[lo].old_vma != key || t->entries[lo].kind != T2R_ABI_KIND_SLOT) return 0;
-    void *volatile *slot = (void *volatile *)(uintptr_t)t->entries[lo].addr;
+    if (lo >= t->count || t->entries[lo].old_vma != key || t->entries[lo].kind != T2R_ABI_KIND_SLOT) return NULL;
+    return (void *volatile *)(uintptr_t)t->entries[lo].addr;
+}
+#define t2r_abi_has_slot(old) (t2r_abi_slot_at((uintptr_t)g_winmm, (old)) != NULL)
+static int t2r_abi_hook_at(uintptr_t winmm, uint64_t old, void *hook, void **orig) {
+    void *volatile *slot = hook ? t2r_abi_slot_at(winmm, old) : NULL;
+    if (!slot) return 0;
     if (orig) *orig = *slot;                       // published before the swap: the hook may run at once on another thread
     InterlockedExchangePointer((PVOID volatile *)slot, hook);
     return 1;
@@ -104,5 +111,6 @@ static int t2r_abi_hook_at(uintptr_t winmm, uint64_t old, void *hook, void **ori
 
 #else
 #define t2r_abi_hook(old, hook, orig) ((void)(old), (void)(hook), (void)(orig), 0)   // legacy-only build: always the byte-patch path
+#define t2r_abi_has_slot(old) ((void)(old), 0)
 #endif
 #endif

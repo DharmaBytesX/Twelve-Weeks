@@ -66532,8 +66532,10 @@ static void install_bow_options(void) {
     static const uint8_t P_VAL[19] = {0x55, 0x56, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x6c, 0x24, 0x20, 0x48, 0xc7, 0x45, 0x00, 0xfe, 0xff, 0xff, 0xff};
     static const uint8_t P_ENS[14] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xf0, 0x00, 0x00, 0x00};
     if (g_bds_hooked) return;
-    if (memcmp((void *)VMA(0x180068E80), P_ITEM, sizeof P_ITEM) || memcmp((void *)VMA(0x180069050), P_RANGE, sizeof P_RANGE) ||
-        memcmp((void *)VMA(0x180069170), P_VAL, sizeof P_VAL) || memcmp((void *)VMA(0x180065070), P_ENS, sizeof P_ENS)) {
+    // a source winmm has hook slots for all four (other entry bytes): faction_hook_at takes the slot path
+    int slots = t2r_abi_has_slot(0x180068E80) && t2r_abi_has_slot(0x180069050) && t2r_abi_has_slot(0x180069170) && t2r_abi_has_slot(0x180065070);
+    if (!slots && (memcmp((void *)VMA(0x180068E80), P_ITEM, sizeof P_ITEM) || memcmp((void *)VMA(0x180069050), P_RANGE, sizeof P_RANGE) ||
+        memcmp((void *)VMA(0x180069170), P_VAL, sizeof P_VAL) || memcmp((void *)VMA(0x180065070), P_ENS, sizeof P_ENS))) {
         hook_fail("settings: BOW AIM ARC row not hooked (winmm data-source detours differ - other winmm build)");
         return;
     }

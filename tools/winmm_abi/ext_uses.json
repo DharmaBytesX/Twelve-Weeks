@@ -2,7 +2,7 @@
  "about": "tools/winmm_abi/scan_ext.py output: winmm addresses and match-context offsets used by tools/ext (comments excluded)",
  "files_scanned": 240,
  "addresses": 329,
- "address_uses": 1642,
+ "address_uses": 1646,
  "by_section": {
   ".data": 60,
   ".rdata": 26,
@@ -3164,13 +3164,13 @@
   },
   "0x180065070": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 1,
+    "code": 2,
     "hook": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
    "primary": "code"
@@ -3337,39 +3337,39 @@
   },
   "0x180068e80": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 1,
+    "code": 2,
     "hook": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
    "primary": "code"
   },
   "0x180069050": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 1,
+    "code": 2,
     "hook": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
    "primary": "code"
   },
   "0x180069170": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 1,
+    "code": 2,
     "hook": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
    "primary": "code"
