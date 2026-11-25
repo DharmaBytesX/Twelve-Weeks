@@ -1,21 +1,21 @@
 {
  "about": "tools/winmm_abi/scan_ext.py output: winmm addresses and match-context offsets used by tools/ext (comments excluded)",
- "files_scanned": 235,
- "addresses": 326,
- "address_uses": 1605,
+ "files_scanned": 240,
+ "addresses": 329,
+ "address_uses": 1629,
  "by_section": {
   ".data": 60,
   ".rdata": 26,
-  ".text": 239,
+  ".text": 242,
   "header": 1
  },
  "by_primary_use": {
-  "code": 96,
+  "code": 98,
   "data": 86,
   "call": 76,
   "table": 23,
   "other": 16,
-  "hook": 14,
+  "hook": 15,
   "calltarget": 10,
   "retaddr": 4,
   "base": 1
@@ -32,6 +32,7 @@
   "gearup13.c",
   "holster_trace.c",
   "killfeed.c",
+  "loadheap.c",
   "melee_dodge.c",
   "melee_pace.c",
   "melee_pullout.c",
@@ -49,7 +50,8 @@
   "sub_diag.c",
   "supplybox.c",
   "t2r-ext.c",
-  "voxchar.c"
+  "voxchar.c",
+  "winmm_abi.h"
  ],
  "match_ctx": "0x180135388",
  "match_ctx_offsets": {
@@ -69,7 +71,7 @@
    }
   },
   "0x2b8c": {
-   "uses": 18,
+   "uses": 20,
    "files": {
     "interrogation.c": 1,
     "lms.c": 2,
@@ -77,7 +79,7 @@
     "overtime.c": 2,
     "privlobby.c": 1,
     "rpcstate.c": 2,
-    "t2r-ext.c": 9
+    "t2r-ext.c": 11
    }
   },
   "0x2b90": {
@@ -89,13 +91,13 @@
    }
   },
   "0x2b94": {
-   "uses": 8,
+   "uses": 9,
    "files": {
     "interrogation.c": 1,
     "overtime.c": 1,
     "privlobby.c": 1,
     "rpcstate.c": 2,
-    "t2r-ext.c": 3
+    "t2r-ext.c": 4
    }
   },
   "0x2b95": {
@@ -266,7 +268,7 @@
    }
   },
   "0x2ca4": {
-   "uses": 56,
+   "uses": 59,
    "files": {
     "afk.c": 2,
     "death_ui.c": 2,
@@ -277,7 +279,7 @@
     "rankbadge.c": 2,
     "requeue.c": 2,
     "rpcstate.c": 2,
-    "t2r-ext.c": 37
+    "t2r-ext.c": 40
    }
   },
   "0x2ca8": {
@@ -303,12 +305,13 @@
  "winmm": {
   "0x180000000": {
    "section": "header",
-   "uses": 18,
+   "uses": 19,
    "use": {
-    "base": 18
+    "base": 19
    },
    "files": {
-    "t2r-ext.c": 18
+    "t2r-ext.c": 18,
+    "winmm_abi.h": 1
    },
    "first": "t2r-ext.c",
    "primary": "base"
@@ -418,9 +421,9 @@
   },
   "0x18000a200": {
    "section": ".text",
-   "uses": 204,
+   "uses": 205,
    "use": {
-    "call": 204
+    "call": 205
    },
    "files": {
     "backpack.c": 2,
@@ -451,7 +454,7 @@
     "sp_parity.c": 3,
     "stockpickup.c": 2,
     "supplybox.c": 1,
-    "t2r-ext.c": 138,
+    "t2r-ext.c": 139,
     "visdiag.c": 4
    },
    "first": "backpack.c",
@@ -496,15 +499,15 @@
   },
   "0x18000a6f0": {
    "section": ".text",
-   "uses": 10,
+   "uses": 11,
    "use": {
-    "call": 10
+    "call": 11
    },
    "files": {
     "medkits.c": 1,
     "nrbox.c": 2,
     "supplybox.c": 1,
-    "t2r-ext.c": 6
+    "t2r-ext.c": 7
    },
    "first": "medkits.c",
    "primary": "call"
@@ -537,16 +540,16 @@
   },
   "0x18000adb0": {
    "section": ".text",
-   "uses": 12,
+   "uses": 13,
    "use": {
-    "call": 12
+    "call": 13
    },
    "files": {
     "medkits.c": 1,
     "nrbox.c": 2,
     "sendoff.c": 1,
     "supplybox.c": 1,
-    "t2r-ext.c": 7
+    "t2r-ext.c": 8
    },
    "first": "medkits.c",
    "primary": "call"
@@ -743,15 +746,16 @@
   },
   "0x18000de90": {
    "section": ".text",
-   "uses": 3,
+   "uses": 4,
    "use": {
-    "call": 2,
+    "call": 3,
     "code": 1
    },
    "files": {
+    "chat.c": 1,
     "t2r-ext.c": 3
    },
-   "first": "t2r-ext.c",
+   "first": "chat.c",
    "primary": "code"
   },
   "0x18000df60": {
@@ -1793,6 +1797,18 @@
    "first": "t2r-ext.c",
    "primary": "hook"
   },
+  "0x1800374f0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
   "0x180037690": {
    "section": ".text",
    "uses": 1,
@@ -1990,13 +2006,14 @@
   },
   "0x18004c1a0": {
    "section": ".text",
-   "uses": 2,
+   "uses": 4,
    "use": {
-    "call": 1,
+    "call": 2,
+    "calltarget": 1,
     "code": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 4
    },
    "first": "t2r-ext.c",
    "primary": "code"
@@ -2187,9 +2204,9 @@
   },
   "0x180050390": {
    "section": ".text",
-   "uses": 156,
+   "uses": 157,
    "use": {
-    "call": 154,
+    "call": 155,
     "other": 2
    },
    "files": {
@@ -2207,7 +2224,7 @@
     "placedbomb2013.c": 2,
     "scopeglint.c": 1,
     "supplybox.c": 1,
-    "t2r-ext.c": 132,
+    "t2r-ext.c": 133,
     "visdiag.c": 5
    },
    "first": "ctxdown.c",
@@ -2565,26 +2582,28 @@
   },
   "0x180059321": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 2
+    "code": 3
    },
    "files": {
+    "netdiag.c": 1,
     "t2r-ext.c": 2
    },
-   "first": "t2r-ext.c",
+   "first": "netdiag.c",
    "primary": "code"
   },
   "0x180059340": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 2
+    "code": 3
    },
    "files": {
+    "netdiag.c": 1,
     "t2r-ext.c": 2
    },
-   "first": "t2r-ext.c",
+   "first": "netdiag.c",
    "primary": "code"
   },
   "0x18005a9f0": {
@@ -2709,12 +2728,12 @@
   },
   "0x18005da60": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "call": 1
+    "call": 2
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 2
    },
    "first": "t2r-ext.c",
    "primary": "call"
@@ -2953,14 +2972,15 @@
   },
   "0x180064450": {
    "section": ".text",
-   "uses": 31,
+   "uses": 32,
    "use": {
-    "call": 29,
+    "call": 30,
     "code": 1,
     "other": 1
    },
    "files": {
     "achieve_ui.c": 1,
+    "chat.c": 1,
     "clancard.c": 2,
     "death_ui.c": 1,
     "denynote.c": 1,
@@ -3106,6 +3126,30 @@
    "first": "t2r-ext.c",
    "primary": "call"
   },
+  "0x180064eaf": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180064ef6": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
   "0x180065070": {
    "section": ".text",
    "uses": 2,
@@ -3193,9 +3237,9 @@
   },
   "0x180068260": {
    "section": ".text",
-   "uses": 21,
+   "uses": 22,
    "use": {
-    "call": 19,
+    "call": 20,
     "code": 1,
     "other": 1
    },
@@ -3204,6 +3248,7 @@
     "clancard.c": 3,
     "death_ui.c": 1,
     "denynote.c": 1,
+    "friends13.c": 1,
     "killfeed.c": 6,
     "notify.c": 3,
     "t2r-ext.c": 6
@@ -3249,15 +3294,15 @@
   },
   "0x180068af0": {
    "section": ".text",
-   "uses": 9,
+   "uses": 10,
    "use": {
-    "call": 8,
+    "call": 9,
     "code": 1
    },
    "files": {
     "gearup13.c": 1,
     "skills.c": 1,
-    "t2r-ext.c": 7
+    "t2r-ext.c": 8
    },
    "first": "gearup13.c",
    "primary": "code"
@@ -3809,14 +3854,14 @@
   },
   "0x180135388": {
    "section": ".data",
-   "uses": 25,
+   "uses": 26,
    "use": {
-    "data": 25
+    "data": 26
    },
    "files": {
     "netdirect.c": 2,
     "skills.c": 1,
-    "t2r-ext.c": 22
+    "t2r-ext.c": 23
    },
    "first": "netdirect.c",
    "primary": "data"
@@ -3835,13 +3880,14 @@
   },
   "0x180138090": {
    "section": ".data",
-   "uses": 280,
+   "uses": 282,
    "use": {
-    "data": 280
+    "data": 282
    },
    "files": {
     "backpack.c": 4,
     "bot.c": 1,
+    "chat.c": 1,
     "clipfx.c": 1,
     "containers.c": 1,
     "death_ui.c": 4,
@@ -3881,7 +3927,7 @@
     "skills.c": 1,
     "sp_parity.c": 2,
     "supplybox.c": 3,
-    "t2r-ext.c": 174,
+    "t2r-ext.c": 175,
     "throwtest.c": 3,
     "visdiag.c": 4,
     "wpnbreak.c": 1
@@ -4247,18 +4293,19 @@
   },
   "0x180167968": {
    "section": ".data",
-   "uses": 22,
+   "uses": 24,
    "use": {
-    "data": 22
+    "data": 24
    },
    "files": {
-    "friends13.c": 6,
+    "chat.c": 1,
+    "friends13.c": 7,
     "modepick.c": 1,
     "requeue.c": 1,
     "rpcstate.c": 1,
     "t2r-ext.c": 13
    },
-   "first": "friends13.c",
+   "first": "chat.c",
    "primary": "data"
   },
   "0x180167978": {
@@ -4409,11 +4456,12 @@
   },
   "0x180189ba0": {
    "section": ".data",
-   "uses": 18,
+   "uses": 19,
    "use": {
-    "data": 18
+    "data": 19
    },
    "files": {
+    "chat.c": 1,
     "clancard.c": 2,
     "death_ui.c": 1,
     "interrogation_hud.c": 1,
@@ -4422,7 +4470,7 @@
     "skills.c": 1,
     "t2r-ext.c": 11
    },
-   "first": "clancard.c",
+   "first": "chat.c",
    "primary": "data"
   },
   "0x180189ba8": {

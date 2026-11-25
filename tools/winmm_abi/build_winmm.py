@@ -11,7 +11,9 @@ cmake + ninja come from the repo's msys64 (tools/win/ext/msys64/ucrt64/bin).
 Always TO1_EXTERNAL_PACK=ON, TO1_DEPLOY=OFF (never copies into a game install), T2R_PACK_FILE=ON (data in
 t2r-maps/main/t2r-data.bin; stamp the DLL with tools/winmm_abi/stamp_pack.py), T2R_LEVEL_HEAP=ON, TO1Release (the shipped v1.08 is a
 release build: no TO1_LOG strings), the T2ME keys of tools/t2r_pack.py. --debug-info adds /Z7 + a PDB with
-/OPT:REF,ICF kept (code identical to the plain build) for the function compare (compare_winmm.py).
+/OPT:REF,ICF kept (code identical to the plain build) for the function compare (compare_winmm.py) and for
+tools/winmm_abi/link_abi.py, which then writes the link-time rows of abi_map.txt into section .t2rab (without
+--debug-info those rows stay empty and the ext finds none of them).
 
 The build runs at below-normal priority and refuses to start while another session builds (C:/t2r-wt/BUILDING*.txt).
 """
@@ -82,6 +84,9 @@ def main():
     dll = os.path.join(out, "bin", "winmm.dll")
     if r.returncode == 0 and os.path.exists(dll):
         print(f"built {dll} ({os.path.getsize(dll)} bytes)")
+        pdb = os.path.join(out, "bin", "winmm.pdb")
+        if a.debug_info and os.path.exists(pdb):
+            r = subprocess.run([sys.executable, os.path.join(HERE, "link_abi.py"), dll, pdb])
     return r.returncode
 
 

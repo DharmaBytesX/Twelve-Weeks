@@ -109,15 +109,17 @@ def use_of(sec, line, start, end, window):
 
 
 REV = None        # --rev: read tools/ext from this commit of ROOT instead of the working tree
+PRIVATE = ("anticheat",)   # private modules (the public tree has only their stub): never in the inventory
 
 
 def ext_files(all_files):
     if all_files:
-        return sorted(f for f in os.listdir(EXT) if f.endswith((".c", ".h")))
+        return sorted(f for f in os.listdir(EXT) if f.endswith((".c", ".h")) and not f.startswith(PRIVATE))
     cmd = (["git", "-C", ROOT, "ls-tree", "-r", "-z", "--name-only", REV, "tools/ext"] if REV else
            ["git", "-C", ROOT, "ls-files", "-z", "tools/ext"])
     out = subprocess.run(cmd, capture_output=True, check=True).stdout.decode()
-    return sorted(os.path.basename(p) for p in out.split("\0") if p.endswith((".c", ".h")) and os.path.dirname(p) == "tools/ext")
+    return sorted(os.path.basename(p) for p in out.split("\0") if p.endswith((".c", ".h")) and os.path.dirname(p) == "tools/ext"
+                  and not os.path.basename(p).startswith(PRIVATE))
 
 
 def ext_text(f):

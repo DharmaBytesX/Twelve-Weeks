@@ -23,6 +23,7 @@ sys.path.insert(0, HERE)
 from scan_ext import V108_SECTIONS, section_of  # noqa: E402
 
 KINDS = {"FUNC": "kFunc", "DATA": "kData"}
+LINK_FORMS = ("pdb:", "str:", "imp:", "sect:")   # resolved after linking: tools/winmm_abi/link_abi.py -> section .t2rab
 CODE_USES = ("code", "hook", "calltarget", "retaddr")
 
 
@@ -48,7 +49,10 @@ def parse(text):
             raise MapError(f"line {ln}: {len(cols)} columns, need 7 (tu | old_vma | kind | old_size | name | expr | evidence)")
         tu, vma, kind, size, name, expr = cols[:6]
         evidence = "|".join(cols[6:]).strip()
-        if not tu.isdigit() or int(tu) not in tus:
+        link = expr.startswith(LINK_FORMS)
+        if link and tu != "-":
+            raise MapError(f"line {ln}: link-time rows ({expr.split(':')[0]}:) take tu '-' (tools/winmm_abi/link_abi.py)")
+        if not link and (not tu.isdigit() or int(tu) not in tus):
             raise MapError(f"line {ln}: tu {tu} not declared with @tu")
         if not re.fullmatch(r"0x18[0-9A-Fa-f]{7}", vma):
             raise MapError(f"line {ln}: old_vma {vma} is not a 0x18xxxxxxx address")
@@ -63,7 +67,7 @@ def parse(text):
         sec = section_of(a, V108_SECTIONS)
         if (kind == "FUNC") != (sec == ".text"):
             raise MapError(f"line {ln}: {kind} {vma} lies in {sec} of the v1.08 image")
-        entries.append(dict(tu=int(tu), vma=a, kind=kind, size=n, name=name, expr=expr, evidence=evidence, line=ln))
+        entries.append(dict(tu=-1 if link else int(tu), vma=a, kind=kind, size=n, name=name, expr=expr, evidence=evidence, line=ln))
     seen = {}
     for e in sorted(entries, key=lambda e: e["vma"]):
         if e["vma"] in seen:
@@ -126,7 +130,7 @@ def main():
             tot = [x + y for x, y in zip(tot, (n, u, cn, cu))]
         print(f"{'total':28s} {tot[2]:4d} / {tot[0]:4d} addresses   {tot[3]:5d} / {tot[1]:5d} uses")
         return 0
-    text = render(tus, entries)
+    text = render(tus, [e for e in entries if e["tu"] >= 0])
     if a.check:
         cur = open(OUT, newline="").read() if os.path.exists(OUT) else ""
         if cur != text:

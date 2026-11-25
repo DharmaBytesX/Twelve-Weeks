@@ -16,7 +16,7 @@ namespace t2r::abi {
 
     namespace {
         constinit Part* s_head = nullptr;              // constant-initialized: safe from any TU's static init
-        constexpr size_t kMaxEntries = 1024;
+        constexpr size_t kMaxEntries = 2048;
         Entry s_sorted[kMaxEntries];
         constinit Table s_table{};
 
@@ -51,6 +51,25 @@ namespace t2r::abi {
 #pragma section(".t2rstub", read, write, execute)
         __declspec(allocate(".t2rstub")) uint8_t s_t2rStub[kStubPoolBytes] = {};
 
+        // ---- .t2rab: the link-time rows of abi_map.txt (pdb: / str: / imp: / sect: exprs), written into the linked
+        // DLL by tools/winmm_abi/link_abi.py: symbols no TU can name (anonymous-namespace functions, file-local
+        // statics of other TUs, string literals, import slots). Entries carry RVAs; Publish() makes them absolute.
+        constexpr uint32_t kLinkMagic = 0x42523254;    // 'T2RB'
+        constexpr size_t kLinkCap = 1024;
+        struct LinkTable {
+            uint32_t magic;           // kLinkMagic
+            uint32_t version;         // 1
+            uint32_t count;           // rows written by link_abi.py (0 = not linked: those addresses trap in the ext)
+            uint32_t capacity;        // kLinkCap
+            uint8_t  reserved[16];
+            Entry    entries[kLinkCap];   // addr = RVA
+        };
+        static_assert(offsetof(LinkTable, entries) == 0x20, ".t2rab layout = tools/winmm_abi/link_abi.py");
+
+#pragma section(".t2rab", read, write)
+        // volatile: the linker leaves the count 0; link_abi.py fills the file, so the compiler must not fold the reads
+        __declspec(allocate(".t2rab")) volatile LinkTable s_t2rab = { kLinkMagic, 1, 0, kLinkCap, {}, {} };
+
         uint64_t OldVma(const void* p)
         {
             return kOldBase + (reinterpret_cast<uint64_t>(p) - reinterpret_cast<uint64_t>(&__ImageBase));
@@ -77,6 +96,12 @@ namespace t2r::abi {
         for (const Part* p = s_head; p; p = p->next)
             for (size_t i = 0; i < p->count && n < kMaxEntries; i++)
                 s_sorted[n++] = p->entries[i];
+        const uint64_t base = reinterpret_cast<uint64_t>(&__ImageBase);
+        const uint32_t linked = s_t2rab.count < kLinkCap ? s_t2rab.count : static_cast<uint32_t>(kLinkCap);
+        for (uint32_t i = 0; i < linked && n < kMaxEntries; i++) {
+            const volatile Entry& l = s_t2rab.entries[i];
+            s_sorted[n++] = Entry{ l.oldVma, base + l.addr, l.oldSize, l.kind };
+        }
         for (size_t i = 1; i < n; i++) {               // insertion sort by old address (a few hundred entries, once)
             Entry e = s_sorted[i];
             size_t j = i;

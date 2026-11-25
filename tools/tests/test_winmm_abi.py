@@ -40,7 +40,7 @@ class MapTests(unittest.TestCase):
     def test_rows(self):
         self.assertGreaterEqual(len(self.entries), 17)
         for e in self.entries:
-            self.assertTrue(e["evidence"] and e["expr"].startswith("&"), e["name"])
+            self.assertTrue(e["evidence"] and (e["expr"].startswith("&") if e["tu"] >= 0 else e["expr"].startswith(gen_abi.LINK_FORMS)), e["name"])
 
     def test_mapped_addresses_are_used(self):
         used = {int(k, 16) for k in json.load(open(gen_abi.USES))["winmm"]}
@@ -67,6 +67,9 @@ class MapTests(unittest.TestCase):
         self.bad("0 | 0x18004BF70 | FUNC | 0 | a | &a | \n")                         # no evidence
         self.bad("1 | 0x18004BF70 | FUNC | 0 | a | &a | x\n")                        # undeclared TU
         self.bad("0 | 0x18004BF70 | FUNC | 4 | a | &a | x\n")                        # FUNC with a size
+        gen_abi.parse(HEAD + "- | 0x18004BF70 | FUNC | 0 | a | pdb:a | votes\n")       # link-time row
+        self.bad("0 | 0x18004BF70 | FUNC | 0 | a | pdb:a | votes\n")                  # link-time row with a TU
+        self.bad("- | 0x18004BF70 | FUNC | 0 | a | &a | votes\n")                     # C++ row without a TU
 
 
 class ScanTests(unittest.TestCase):
