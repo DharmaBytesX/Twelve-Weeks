@@ -209,7 +209,8 @@ impl Api {
                             };
                             json!({"online": now - ts < 30.0, "server_version": get("server_version", json!("")), "matches": get("matches", Value::Null),
                                    "players_online": get("players_online", Value::Null), "queue": get("queue", Value::Null), "notices": or_empty("notices"),
-                                   "target_version": get("target_version", json!("")), "roster": or_empty("roster")})
+                                   "target_version": get("target_version", json!("")), "roster": or_empty("roster"),
+                                   "map_pool": or_empty("map_pool")})
                         }
                         None => off,
                     }
