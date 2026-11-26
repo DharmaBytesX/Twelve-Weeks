@@ -65,6 +65,9 @@ namespace net::replication {
     // t2r-ext dodge window: on v1.08 it re-aimed the joypad-disable-commands call at 0x180032dd2 (lea r8,[rsp+0x28];
     // mov edx,4 -> [rsp+0x38], 2) so dodge and evade-start stay enabled; here a flag it sets (abi_map.txt IMM row)
     T2R_TUNABLE uint8_t g_dodgeLockOpen = 0;
+    // v1.08 0x180036bc0 (test bpl,bpl; jne: respawn grants from slot 0 only): t2r-ext's host migration sets this after a migration, so a
+    // grant from the new host (any slot) is taken (abi IMM row)
+    T2R_TUNABLE uint8_t g_grantFromAnySlot = 0;
 
     // the winner as decided (0 / 1 team, 2 draw, -1 unknown); the ext's tie-break replaces it at a draw
     static int MatchOverWinner(int winner) { return winner; }
@@ -1763,7 +1766,7 @@ namespace net::replication {
         case NEVT_RESPAWN_GRANT: {
             RespawnGrantEvent g;
             if (!ReadPod(data, size, g)) break;
-            if (senderSlot != 0) { // the host is always slot 0
+            if (senderSlot != 0 && !g_grantFromAnySlot) { // the host is slot 0 (t2r-ext's host migration: any slot after a migration)
                 TO1_LOG("[NET] ignoring respawn grant from non-host slot%u\n", senderSlot);
                 break;
             }

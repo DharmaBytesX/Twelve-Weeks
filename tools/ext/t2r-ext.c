@@ -69816,7 +69816,13 @@ static void hm_ask(int silent, int epoch) {
     if (!h) { InterlockedExchange(&g_hm_busy, 0); return; }
     CloseHandle(h);
 }
+static const uint8_t HM_BYE_NEW[6], HM_GRANT_NEW[9];
 static int hm_patch(uint64_t va, const uint8_t *from, const uint8_t *to, int n) {   // 1 = bytes are 'to' now
+    if (t2r_abi_source()) {             // source winmm: both checks are byte flags (abi IMM rows at the same addresses), 1 = the patched behaviour
+        (void)from; (void)n;
+        *(volatile uint8_t *)VMA(va) = (to == HM_BYE_NEW || to == HM_GRANT_NEW) ? 1 : 0;
+        return 1;
+    }
     uint8_t *p = (uint8_t *)VMA(va);
     if (!memcmp(p, to, n)) return 1;
     if (memcmp(p, from, n)) return 0;

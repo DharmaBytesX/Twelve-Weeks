@@ -353,6 +353,9 @@
 2 | 0x180064EB4 | FUNC | 0 | net::gui2::LeaveMatchTail | &net::gui2::LeaveMatchTail | leave confirm; v1.08 0x180064eb4..0x180064ef6 (4 HUD globals = 0, call Cancel, a byte and a dword = 0) = LeaveMatchTail; the ext runs it after the box lets a held leave through
 1 | 0x18005BF6C | SLOT | 0 | RecvAnimCmds @ HandleAnimCmd | T2R_SITE_SLOT(0x18005BF6C, &net::session::RecvAnimCmds) | puppet anim receive; v1.08 bytes at 0x18005bf6c (FUN_18005b5b0, msg 7): call 0x1800293a0 (NetSetRemoteAnimCmds) with the header seq in r14d, which the ext's stub stored. Here the seq is a 7th argument
 
+# step 5, batch 5: host migration's two winmm checks (runtime toggles in the ext, IMM rows here)
+1 | 0x18005BC9A | IMM | 1 | net::session::g_hostByeIgnored | &net::session::g_hostByeIgnored | host Goodbye; v1.08 bytes at 0x18005bc9a: je (6 B) -> jmp while host migration is armed
+6 | 0x180036BC0 | IMM | 1 | net::replication::g_grantFromAnySlot | &net::replication::g_grantFromAnySlot | respawn grant sender; v1.08 bytes at 0x180036bc0: test bpl,bpl; jne (9 B) -> nops after a migration
 # step 5, batch 4
 3 | 0x18002941D | SLOT | 0 | LocalSkelFor @ anim read | T2R_SITE_SLOT(0x18002941D, &LocalSkelFor) | per-puppet anim tables; receiver gen check: v1.08 0x18002941d mov rax,[g_localSkel] (slot = r12d), then [rax+0x34] vs the msg 7 generation. Here the read is a call (slot) -> pointer; the ext answers the puppet's own table when its body differs from ours
 3 | 0x18002949C | SLOT | 0 | LocalFgAnimDataFor @ anim read | T2R_SITE_SLOT(0x18002949C, &LocalFgAnimDataFor) | per-puppet anim tables; receiver: v1.08 0x18002949c mov rax,[g_localFgAnimData], kept for the feather sid -> index resolve. Here the read is a call (slot) -> pointer; the ext answers the puppet's own table when its body differs from ours

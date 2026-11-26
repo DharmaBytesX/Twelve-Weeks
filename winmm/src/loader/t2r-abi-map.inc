@@ -24,6 +24,7 @@ T2R_ABI(0x180135388ull, kData, 0x2CC8u, "net::match::g_theMatch", &net::match::G
 
 #if T2R_ABI_TU == 1   // winmm/src/net/online/net-session.cpp
 T2R_ABI(0x18005A9F0ull, kSlot, 0x0u, "net::session::SendRaw", T2R_SLOT(&net::session::SendRawImpl))
+T2R_ABI(0x18005BC9Aull, kData, 0x1u, "net::session::g_hostByeIgnored", &net::session::g_hostByeIgnored)
 T2R_ABI(0x18005BD97ull, kSlot, 0x0u, "PushStateAt @ HandleState", T2R_SITE_SLOT(0x18005BD97, &net::session::PushStateAt))
 T2R_ABI(0x18005BF6Cull, kSlot, 0x0u, "RecvAnimCmds @ HandleAnimCmd", T2R_SITE_SLOT(0x18005BF6C, &net::session::RecvAnimCmds))
 T2R_ABI(0x18005D09Bull, kSlot, 0x0u, "SendStateThisFrame @ SendPhase", T2R_SITE_SLOT(0x18005D09B, &net::session::SendStateThisFrame))
@@ -100,6 +101,7 @@ T2R_ABI(0x180034A63ull, kSlot, 0x0u, "NetTimer::Start @ StartRespawnCountdown", 
 T2R_ABI(0x180034B8Bull, kSlot, 0x0u, "AUDIO::PLAY_SOUND @ UpdateRespawnCountdown", T2R_SITE_SLOT(0x180034B8B, &AUDIO::PLAY_SOUND))
 T2R_ABI(0x1800358D5ull, kSlot, 0x0u, "HUD::SHOW_NOTIFICATION @ AutoSpawnRemote", T2R_SITE_SLOT(0x1800358D5, &HUD::SHOW_NOTIFICATION))
 T2R_ABI(0x180035DDFull, kSlot, 0x0u, "LOCATOR::SET_OBJECT_LOCATOR @ ApplyRemote", T2R_SITE_SLOT(0x180035DDF, &LOCATOR::SET_OBJECT_LOCATOR))
+T2R_ABI(0x180036BC0ull, kData, 0x1u, "net::replication::g_grantFromAnySlot", &net::replication::g_grantFromAnySlot)
 T2R_ABI(0x1800374F0ull, kSlot, 0x0u, "net::replication::ApplyRespawnGrant", T2R_SLOT(&net::replication::ApplyRespawnGrantImpl))
 T2R_ABI(0x180037690ull, kSlot, 0x0u, "RespawnLocal @ DoRespawn", T2R_SITE_SLOT(0x180037690, &NetPlayers::RespawnLocal))
 T2R_ABI(0x180037A6Bull, kSlot, 0x0u, "SpawnItemFromKill @ ApplyConfirmedDeath", T2R_SITE_SLOT(0x180037A6B, &net::replication::SpawnItemFromKill))

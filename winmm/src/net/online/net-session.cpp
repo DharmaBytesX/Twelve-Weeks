@@ -419,6 +419,10 @@ namespace net::session {
         net::match::Get().Reset(net::match::ResetReason::SessionLost);
     }
 
+    // v1.08 0x18005bc9a (je: a client ends the match on the host's Goodbye): t2r-ext's host migration sets this while armed, so the
+    // silence path hands the match to a new host instead (abi IMM row)
+    T2R_TUNABLE uint8_t g_hostByeIgnored = 0;
+
     static void HandleGoodbye(const sockaddr_in& from)
     {
         if (g_role == NetRole::Host) {
@@ -426,7 +430,7 @@ namespace net::session {
                 DropPeer(peer->slot, "goodbye");
         }
         else if (g_role == NetRole::Client) {
-            if (transport::SameAddr(from, g_hostAddr)) {
+            if (transport::SameAddr(from, g_hostAddr) && !g_hostByeIgnored) {
                 HUD::SHOW_NOTIFICATION("Host ended the session", 5.0f);
                 net::match::Get().Reset(net::match::ResetReason::SessionLost);
             }
