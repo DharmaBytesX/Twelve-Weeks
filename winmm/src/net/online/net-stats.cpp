@@ -58,6 +58,7 @@ namespace netstats {
             uint64_t animRx[kSlots][R_COUNT];
 
             uint64_t stateFrames, stateDirty[SG_COUNT], posOutOfRange;
+            uint64_t s2Packs, s2Bytes, s2Raw, s2Fail, s2Max;
             double   posErrMaxMm, rotErrMaxDeg, spineErrMaxDeg;
             uint64_t updates;
         };
@@ -293,6 +294,8 @@ namespace netstats {
             }
             for (int s2 = 0; s2 < kSlots; s2++) for (int r = 0; r < R_COUNT; r++) t.animRx[s2][r] += w.animRx[s2][r];
             t.stateFrames += w.stateFrames; t.posOutOfRange += w.posOutOfRange;
+            t.s2Packs += w.s2Packs; t.s2Bytes += w.s2Bytes; t.s2Raw += w.s2Raw; t.s2Fail += w.s2Fail;
+            if (w.s2Max > t.s2Max) t.s2Max = w.s2Max;
             for (int i = 0; i < SG_COUNT; i++) t.stateDirty[i] += w.stateDirty[i];
             if (w.posErrMaxMm > t.posErrMaxMm) t.posErrMaxMm = w.posErrMaxMm;
             if (w.rotErrMaxDeg > t.rotErrMaxDeg) t.rotErrMaxDeg = w.rotErrMaxDeg;
@@ -364,6 +367,11 @@ namespace netstats {
                     Pct(c.stateDirty[SG_SPINE], f));
                 Out("  State packed error: pos max %.3f mm (%llu out of 24-bit range), rot max %.4f deg, spine max %.4f deg\n",
                     c.posErrMaxMm, (unsigned long long)c.posOutOfRange, c.rotErrMaxDeg, c.spineErrMaxDeg);
+            }
+            if (c.s2Packs) {
+                Out("  State2 packed: %llu packets, body avg %.1f B max %llu B (incl. events), all-raw fallbacks %llu, did not fit %llu\n",
+                    (unsigned long long)c.s2Packs, (double)c.s2Bytes / c.s2Packs, (unsigned long long)c.s2Max,
+                    (unsigned long long)c.s2Raw, (unsigned long long)c.s2Fail);
             }
             fflush(g_file);
         }
@@ -459,6 +467,16 @@ namespace netstats {
             const double e = QuatAngleDeg(&s.animSpine[k * 4], q);
             if (e > g_win.spineErrMaxDeg) g_win.spineErrMaxDeg = e;
         }
+    }
+
+    void StatePack(size_t bytes, bool rawFallback)
+    {
+        if (!g_on) return;
+        if (!bytes) { g_win.s2Fail++; return; }
+        g_win.s2Packs++;
+        g_win.s2Bytes += bytes;
+        if (bytes > g_win.s2Max) g_win.s2Max = bytes;
+        if (rawFallback) g_win.s2Raw++;
     }
 
     void Tick(int role, int mySlot, int peers)

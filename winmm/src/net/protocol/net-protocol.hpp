@@ -20,7 +20,11 @@ static_assert(T2R_NET_SLOTS >= 4 && T2R_NET_SLOTS <= 9,
 constexpr uint32_t kNetMagic = 0x4F523254;   // 'T2RO'
 // Peer wire protocol: 41 = the original 4-slot client, 42 = 8 slots, 42 + (n - 8) for other counts, so builds
 // with different slot counts never parse each other's roster (the same numbers as the byte-patched build).
-constexpr uint16_t kProtocolVersion = T2R_NET_SLOTS == 4 ? 41 : 42 + (T2R_NET_SLOTS - 8);
+// T2R_NET_STATE2 (packed State, net-state2.hpp) adds 10: 52 for 8 slots.
+#ifndef T2R_NET_STATE2
+#define T2R_NET_STATE2 0
+#endif
+constexpr uint16_t kProtocolVersion = (T2R_NET_SLOTS == 4 ? 41 : 42 + (T2R_NET_SLOTS - 8)) + (T2R_NET_STATE2 ? 10 : 0);
 constexpr uint16_t kNetDefaultPort = 7777;
 constexpr int      kMaxAnimCmdDwords = 1280;
 constexpr int      kMaxNetPlayers = T2R_NET_SLOTS;

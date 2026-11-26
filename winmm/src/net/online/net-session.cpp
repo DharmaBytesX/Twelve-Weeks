@@ -15,6 +15,9 @@
 #include "net-debug.hpp"
 #include "loader/t2r-hook.hpp"
 #include "net-stats.hpp"      // packet counters (T2R_NETSTATS=1 / t2r-netstats.on), measurement only
+#if T2R_NET_STATE2
+#include "net-state2.hpp"     // packed State on the wire
+#endif
 
 namespace net::session {
 
@@ -438,7 +441,11 @@ namespace net::session {
         const sockaddr_in& from)
     {
         constexpr size_t kFixedPart = offsetof(PlayerNetState, eventBuf);
+#if T2R_NET_STATE2
+        if (bodyLen < state2::kHeadBytes) return;
+#else
         if (bodyLen < kFixedPart) return;
+#endif
 
         float now = Now();
         NetEventChannel* linkChan = nullptr;
@@ -460,12 +467,17 @@ namespace net::session {
         }
 
         static PlayerNetState st;
+#if T2R_NET_STATE2
+        (void)kFixedPart;
+        if (!state2::Unpack(body, bodyLen, st)) return;          // malformed: drop (the next packet carries everything again)
+#else
         memset(&st, 0, kFixedPart);
         size_t copyLen = (std::min)(bodyLen, sizeof(PlayerNetState));
         memcpy(&st, body, copyLen);
 
         if (kFixedPart + st.eventBytes != bodyLen)
             st.eventBytes = 0;
+#endif
 
         NetPlayer& p = NetPlayers::BySlot(hdr.senderSlot);
         if (!p.active && !p.isLocal)
@@ -651,6 +663,17 @@ namespace net::session {
         SendRaw(g_peers[0], NetPacketType::Hello, kInvalidSlot, 0, &hello, sizeof(hello));
         g_lastHelloTime = Now();
     }
+#if T2R_NET_STATE2
+    // packed State (net-state2.hpp): every field absolute, so the same packing serves our own state and the host's re-forward
+    static void SendState2(NetPeer& peer, uint8_t author, uint32_t seq, const PlayerNetState& s, const uint8_t* events, uint16_t eventBytes)
+    {
+        static uint8_t buf[state2::kMaxBody];
+        bool rawFallback = false;
+        const size_t n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback);
+        netstats::StatePack(n, rawFallback);
+        if (n) SendRaw(peer, NetPacketType::State, author, seq, buf, n);
+    }
+#endif
     static PlayerNetState s_lastGood;
     static bool           s_haveLastGood = false;
 
@@ -695,8 +718,12 @@ namespace net::session {
             if (canSend) {
                 myState.eventBytes = static_cast<uint16_t>(
                     peer.chan.WriteBlock(myState.eventBuf, sizeof(myState.eventBuf), now));
+#if T2R_NET_STATE2
+                SendState2(peer, static_cast<uint8_t>(g_mySlot), g_myStateSeq, myState, myState.eventBuf, myState.eventBytes);
+#else
                 SendRaw(peer, NetPacketType::State, static_cast<uint8_t>(g_mySlot), g_myStateSeq,
                     &myState, NetStateWireSize(myState.eventBytes));
+#endif
 
                 if (s_anim.bits)
                     SendRaw(peer, NetPacketType::AnimCmd, static_cast<uint8_t>(g_mySlot),
@@ -719,8 +746,12 @@ namespace net::session {
                     NetPlayer& rp = NetPlayers::BySlot(r);
                     if (!rp.active || !rp.hasState) continue;
                     rp.stateNew.eventBytes = 0;
+#if T2R_NET_STATE2
+                    SendState2(peer, static_cast<uint8_t>(r), rp.lastSequence, rp.stateNew, nullptr, 0);
+#else
                     SendRaw(peer, NetPacketType::State, static_cast<uint8_t>(r), rp.lastSequence,
                         &rp.stateNew, NetStateWireSize(0));
+#endif
                 }
             }
         }

@@ -49,6 +49,7 @@ def main():
     ap.add_argument("--embedded-pack", action="store_true", help="payload inside the DLL (t2r_pack write_dll_stub) instead of t2r-data.bin")
     ap.add_argument("--no-level-heap", action="store_true", help="stock level heap / render buffer sizes")
     ap.add_argument("--mm-port", type=int, default=7001, help="matchmaker helper port (7101 = A/B test instances)")
+    ap.add_argument("--state2", action="store_true", help="packed State on the wire, protocol + 10 (peers and matchd must match)")
     a = ap.parse_args()
     for need in (os.path.join(LLVM, "clang-cl.exe"), os.path.join(SYSROOT, "VC", "Tools", "MSVC")):
         if not os.path.exists(need):
@@ -72,7 +73,7 @@ def main():
            f"-DCMAKE_MT={tool('llvm-mt.exe')}", f"-DCMAKE_ASM_MASM_COMPILER={tool('llvm-ml.exe')}",
            f"-DCMAKE_AR={tool('llvm-lib.exe')}", f"-DCMAKE_MAKE_PROGRAM={os.path.join(MSYS, 'ninja.exe')}",
            f"-DPython3_EXECUTABLE={sys.executable}",
-           "-DTO1_EXTERNAL_PACK=ON", "-DTO1_DEPLOY=OFF", "-DTO1_STRIP_ASI=OFF", f"-DT2R_NET_SLOTS={a.slots}",
+           "-DTO1_EXTERNAL_PACK=ON", "-DTO1_DEPLOY=OFF", "-DTO1_STRIP_ASI=OFF", f"-DT2R_NET_SLOTS={a.slots}", f"-DT2R_NET_STATE2={'ON' if a.state2 else 'OFF'}",
            f"-DT2R_PACK_FILE={'OFF' if a.embedded_pack else 'ON'}", f"-DT2R_LEVEL_HEAP={'OFF' if a.no_level_heap else 'ON'}", f"-DT2R_MM_PORT={a.mm_port}",
            f"-DTO1_PSARC_KEY={PSARC_KEY}", f"-DTO1_PSARC_NONCE={PSARC_NONCE}"]
     print(" ".join(cfg), flush=True)
