@@ -14,6 +14,7 @@
 #include <intrin.h>            // _InterlockedExchange (publish received lists)
 #include <malloc.h>            // _aligned_malloc (pose-snapshot node buffers)
 #include "loader/t2r-hook.hpp"
+#include "net-stats.hpp"      // counters only (receive rejects)
 
 // ===========================================================================
 //  THE per-slot state. One struct per ORIGINAL author's net slot
@@ -903,7 +904,7 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // last good pose -- spatially coherent beats temporally fresh.
     static uint32_t s_decoded[kMaxAnimCmdDwords];
     const uint32_t len = NetAnimDecode(senderSlot, data, bits, epoch, s_decoded, kMaxAnimCmdDwords);
-    if (len == 0) return;
+    if (len == 0) { netstats::AnimRx(senderSlot, netstats::R_DECODE); return; }
     const uint32_t* cmd = s_decoded;
     if (len > (uint32_t)kMaxAnimCmdDwords) return;
 
@@ -911,8 +912,8 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // skeleton. If the sender animated a different rig, the engine would soft-fail
     // each clip to an empty pose -- the exact input that poisons a one-sided blend.
     uintptr_t skel = T2R_SITE(0x18002941D, &LocalSkelFor)(senderSlot);
-    if (!San(skel) || skelId == 0 || Rd<uint32_t>(skel + 52) != skelId) return;
-    if (!AnimListValid(cmd, len)) return;
+    if (!San(skel) || skelId == 0 || Rd<uint32_t>(skel + 52) != skelId) { netstats::AnimRx(senderSlot, netstats::R_RIG); return; }
+    if (!AnimListValid(cmd, len)) { netstats::AnimRx(senderSlot, netstats::R_INVALID); return; }
 
     // Translate each feather blend's transmitted StringId64 into a LOCAL heap index,
     // HERE on the game thread: LoginFeatherBlend takes the table lock and allocates
@@ -957,7 +958,8 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // Re-validate the FINAL form. The feather->blend rewrite above happens after the
     // first AnimListValid, and it changes an opcode and a slot field, so nothing may
     // reach the anim thread that the validator has not seen exactly as it will execute.
-    if (!AnimListValid(s_x, xlen)) return;
+    if (!AnimListValid(s_x, xlen)) { netstats::AnimRx(senderSlot, netstats::R_INVALID); return; }
+    netstats::AnimRx(senderSlot, netstats::R_OK);
 
     // Publish into the INACTIVE bank, then flip. A single shared buffer was torn: the
     // anim thread could read rxCmd part-way through this 4KB copy while the old

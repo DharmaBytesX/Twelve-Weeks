@@ -14,6 +14,7 @@
 #include "net-account.hpp"
 #include "net-debug.hpp"
 #include "loader/t2r-hook.hpp"
+#include "net-stats.hpp"      // packet counters (T2R_NETSTATS=1 / t2r-netstats.on), measurement only
 
 namespace net::session {
 
@@ -196,6 +197,9 @@ namespace net::session {
         if (transport::Send(peer.addr, g_sendBuf, static_cast<int>(total)) >= 0) {
             peer.lastSend = Now();
             g_pktOut++;
+            if (netstats::g_on)
+                netstats::Tx(hdr.type, (type == NetPacketType::State || type == NetPacketType::AnimCmd) && senderSlot != static_cast<uint8_t>(g_mySlot),
+                             total + static_cast<size_t>(transport::DatagramOverhead()) + 28u);
         }
         else {
             TO1_LOG("[NET] send error: %d\n", transport::LastError());
@@ -271,6 +275,7 @@ namespace net::session {
         }
         ReportMtuWarnings();
         ResetMtuWarnings();
+        netstats::SessionEnd();
         TO1_LOG("[NET] session closed\n");
     }
 
@@ -467,6 +472,7 @@ namespace net::session {
             p.active = true;
 
         T2R_SITE(0x18005BD97, &PushStateAt)(&p, st, hdr.sequence, now);
+        netstats::RxSeq(0, hdr.senderSlot, hdr.sequence);
 
         if (st.eventBytes > 0 && linkChan) {
             linkChan->ReadBlock(st.eventBuf, st.eventBytes,
@@ -521,6 +527,7 @@ namespace net::session {
         }
 
         if (!NetAnimRxIngest(hdr.senderSlot, hdr.sequence)) return;
+        netstats::RxSeq(1, hdr.senderSlot, hdr.sequence);
 
         uint16_t bits;  uint32_t skelId;  uint8_t epoch;
         memcpy(&bits,   body + offsetof(AnimCmdPayload, bits),      sizeof(bits));
@@ -551,6 +558,7 @@ namespace net::session {
         memcpy(&hdr, buf, sizeof(hdr));
         if (hdr.magic != kNetMagic) return;
         g_pktIn++;
+        if (netstats::g_on) netstats::Rx(hdr.type, static_cast<size_t>(len) + static_cast<size_t>(transport::DatagramOverhead()) + 28u);
 
         const uint8_t* body = buf + sizeof(hdr);
         size_t bodyLen = static_cast<size_t>(len) - sizeof(hdr);
@@ -653,6 +661,11 @@ namespace net::session {
     static void SendPhase()
     {
         float now = Now();
+        {
+            int peers = 0;
+            for (const NetPeer& pr : g_peers) if (pr.active) peers++;
+            netstats::Tick(g_role == NetRole::Host ? 1 : g_role == NetRole::Client ? 2 : 0, g_mySlot, peers);
+        }
 
         static PlayerNetState myState;
         const bool captured = replication::CaptureLocalState(myState);
@@ -665,6 +678,7 @@ namespace net::session {
             canSend = false;
         if (canSend)
             g_myStateSeq++;
+        if (canSend) netstats::StateTx(myState);
 
         static AnimCmdPayload s_anim;
         if (canSend && captured) {

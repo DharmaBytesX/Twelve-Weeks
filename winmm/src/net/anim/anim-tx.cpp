@@ -9,6 +9,7 @@
 // ============================================================================
 #include "anim.hpp"
 #include "anim-internal.hpp"
+#include "net-stats.hpp"      // counters only
 
 static const uint64_t SID_base = 0x9A7CE19BAA54C278ull; // SID("base")
 static uint64_t GetLayer(uint64_t obj, uint64_t nameSID) {
@@ -462,6 +463,7 @@ uint16_t NetGetLocalAnimCmds(uint8_t* out, uint16_t maxBytes,
     uint32_t bits = NetAnimEncode(txSnap, (uint32_t)n, out, maxBytes, &epoch);
     // txSnap is a stable private copy, so there is no mid-encode race to abort on.
 
+    const bool nsRawFallback = (bits == 0);
     if (bits == 0) {
         // Packer refused (or ran out of room): ship the raw dwords instead. Same data,
         // old size. Correctness first -- the codec must never cost us a frame. NOTE the
@@ -485,6 +487,7 @@ uint16_t NetGetLocalAnimCmds(uint8_t* out, uint16_t maxBytes,
     // transmission. Stamping it earlier would let a frame that bailed (packer refused,
     // no rig, oversized list) reset the timer without any definitions reaching the wire.
     if (g_txForceDefs) g_txKeyframeMs = nowMs;
+    if (netstats::g_on) netstats::AnimTxList(txSnap, (uint32_t)n, out, bits, epoch, g_txForceDefs, nsRawFallback);
     g_txForceDefs = false;
 
     return (uint16_t)bits;
