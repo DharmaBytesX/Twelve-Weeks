@@ -9,7 +9,7 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, UNIX_EPOCH};
 
 const HOURS: f64 = 6.0;
@@ -61,7 +61,14 @@ fn gz_copy(src: &Path, dst: &Path) -> io::Result<()> {
     o.finish()?.sync_all()
 }
 
+// Another archiver on the same box (an older Python update server pointed at the same log folder) gzipped the same rotated log into the
+// same `daemon-<stamp>.log.gz.tmp`: File::create truncated the other writer's file and two different gzip streams went into one inode
+// (gzip "format violated"). The temp name carries our pid, so no other process shares it; the last complete rename wins. archive_loop and
+// snapshot_later also run one pass at a time.
+static ARCHIVE_LOCK: Mutex<()> = Mutex::new(());
+
 pub fn archive_rotated(log_dir: &Path, days: f64) -> usize {
+    let _pass = ARCHIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let ad = archive_dir(log_dir);
     if fs::create_dir_all(&ad).is_err() {
         return 0;
@@ -78,7 +85,7 @@ pub fn archive_rotated(log_dir: &Path, days: f64) -> usize {
         if out.exists() {
             continue;
         }
-        let tmp = out.with_extension("gz.tmp");
+        let tmp = out.with_extension(format!("gz.{}.tmp", std::process::id()));
         match gz_copy(&p, &tmp).and_then(|_| fs::rename(&tmp, &out)) {
             Ok(()) => {
                 let t = UNIX_EPOCH + Duration::from_secs_f64(mt);
@@ -321,6 +328,36 @@ mod tests {
         let t = fs::read_to_string(rep.join("files").join("daemon-lines.txt")).unwrap();
         assert!(t.starts_with("# daemon lines for 'Bob' (steam -), 1 file(s) from the last 6 h; 1 session address(es), match ids: 0badf00d\n"));
         assert!(t.contains("('IP', 5000)") && !t.contains("PING") && !t.contains("unrelated"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn parallel_archive_passes_write_one_clean_member() {
+        let d = std::env::temp_dir().join(format!("t2r-arch-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        let mut body = String::new();
+        for i in 0..200_000 {
+            body.push_str(&format!("[10:00:00] line {} {}
+", i, i * 7919 % 104729));
+        }
+        for n in 1..=3 {
+            fs::write(d.join(format!("daemon.log.{}", n)), &body).unwrap();
+        }
+        let hs: Vec<_> = (0..4).map(|_| { let d = d.clone(); std::thread::spawn(move || archive_rotated(&d, 7.0)) }).collect();
+        let made: usize = hs.into_iter().map(|h| h.join().unwrap()).sum();
+        assert!(made >= 1);
+        let ad = archive_dir(&d);
+        for p in list(&ad, |_| true) {
+            let name = p.file_name().unwrap().to_string_lossy().to_string();
+            assert!(name.ends_with(".log.gz"), "leftover {}", name);
+            let raw = fs::read(&p).unwrap();
+            let mut dec = flate2::bufread::GzDecoder::new(&raw[..]);
+            let mut out = String::new();
+            dec.read_to_string(&mut out).unwrap();
+            assert_eq!(out, body);
+            assert!(dec.into_inner().is_empty(), "trailing bytes after the gzip member in {}", name);
+        }
         let _ = fs::remove_dir_all(&d);
     }
 }
