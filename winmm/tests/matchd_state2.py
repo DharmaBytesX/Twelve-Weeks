@@ -5,15 +5,23 @@ for the packed layout. Body: u16 eventBytes, u16 mask, f32 health, pos (mask bit
 flags, ... ; the event block is the body's tail (eventBytes long). Every field is absolute: the hub may store and
 forward any packet as it is.
 
+Protocol 62 (winmm T2R_NET_PACK) adds mask bit 15 (A): after the spine, the frame's AnimCmd section (anim-codec2.hpp)
+as u8 len (< 128) or u8 0x80 | len & 0x7F, u8 len >> 7, then len bytes. It belongs to the fixed part: stripping the
+events keeps it. Forward every frame (never thin one sender's stream: a delta needs its keyframe); a carrier that
+re-sends a stored fixed part should drop the section (state_drop_anim), the receiver gates it by sequence anyway.
+
 Self test against the C++ encoder: python matchd_state2.py <vectors file from state2_test.exe --vectors>
 """
 import struct
 import sys
 
 PROTO_VERSION_STATE2 = 52        # 42 + 10 (8 slots)
+PROTO_VERSION_NETPACK = 62       # 42 + 20 (8 slots): State2 + the anim section, no msg 7
 HEAD = 8                         # eventBytes, mask, health
 P_RAW, R_RAW, R_ZERO, F_RAW = 1, 2, 4, 8
-KNOWN = 0x7FFF
+W, M, MEQW, C, C_RAW, S_RAW, S0 = 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400
+A = 0x8000                       # protocol 62: AnimCmd section present
+KNOWN = 0xFFFF                   # 62; a 52 hub would refuse bit 15 (0x7FFF)
 INMELEE_FLAG = 7                 # isAiming.. inMelee is the 8th flag byte / bit 7 of the packed flags
 
 
@@ -63,6 +71,61 @@ def state_info(body):
             return None
         melee = (struct.unpack_from("<H", body, o)[0] >> INMELEE_FLAG) & 1
     return (x, y, z), hp, melee
+
+
+def _anim_span(body):
+    """-> (start, end) of the length + section inside the fixed part ((flen, flen) when there is none), None if malformed."""
+    sp = _split(body)
+    if sp is None:
+        return None
+    _, flen = sp
+    mask = struct.unpack_from("<H", body, 2)[0]
+    if mask & ~KNOWN:
+        return None
+    o = HEAD + (12 if mask & P_RAW else 9)
+    o += 0 if mask & R_ZERO else 16 if mask & R_RAW else 5
+    o += 13 if mask & F_RAW else 3
+    o += 4                                              # shotCount
+    o += 8 if mask & W else 0
+    o += 8 if mask & M else 0
+    if mask & C:
+        o += 28 if mask & C_RAW else 11
+    if mask & S_RAW:
+        o += 80
+    else:
+        o += 5 * sum(1 for k in range(5) if mask & (S0 << k))
+    if not mask & A:
+        return (o, o) if o == flen else None
+    if o + 1 > flen:
+        return None
+    ln, hdr = body[o], 1
+    if ln & 0x80:
+        if o + 2 > flen:
+            return None
+        ln, hdr = (ln & 0x7F) | body[o + 1] << 7, 2
+    if ln == 0 or o + hdr + ln != flen:
+        return None
+    return o, flen
+
+
+def state_anim(body):
+    """The AnimCmd section bytes (b"" when none)."""
+    sp = _anim_span(body)
+    if not sp or sp[0] == sp[1]:
+        return b""
+    o, e = sp
+    return bytes(body[o + (2 if body[o] & 0x80 else 1):e])
+
+
+def state_drop_anim(body):
+    """The body without its AnimCmd section (mask bit 15 cleared); unchanged if it has none or is malformed."""
+    sp = _anim_span(body)
+    if not sp or sp[0] == sp[1]:
+        return bytes(body)
+    o, e = sp
+    out = bytearray(body[:o]) + body[e:]
+    struct.pack_into("<H", out, 2, struct.unpack_from("<H", out, 2)[0] & ~A)
+    return bytes(out)
 
 
 def state_events(body):
@@ -123,6 +186,20 @@ def _selftest(path):
         ev = state_events(body)
         strip = state_strip_events(body)
         ok = ok and state_with_block(strip, ev) == bytes(body) and state_events(strip) == b""
+        # the field walk lands exactly on the fixed part's end; with a section spliced in (protocol 62 form) every
+        # helper still holds and state_drop_anim gives the original back
+        ok = ok and _anim_span(body) is not None and state_anim(body) == b""
+        for sec in (b"\x05" * 3, bytes(range(200))):
+            if not ok:
+                break
+            flen = len(body) - len(ev)
+            hdr = bytes([len(sec)]) if len(sec) < 128 else bytes([0x80 | len(sec) & 0x7F, len(sec) >> 7])
+            pk = bytearray(body[:flen]) + hdr + sec + body[flen:]
+            struct.pack_into("<H", pk, 2, struct.unpack_from("<H", pk, 2)[0] | A)
+            pk = bytes(pk)
+            pi = state_info(pk)
+            ok = pi is not None and pi[0] == info[0] and pi[2] == info[2] and struct.pack("<f", pi[1]) == struct.pack("<f", info[1]) and state_anim(pk) == sec and state_drop_anim(pk) == bytes(body) and \
+                state_events(pk) == ev and state_anim(state_strip_events(pk)) == sec
         if not ok:
             bad += 1
             if bad < 5:
