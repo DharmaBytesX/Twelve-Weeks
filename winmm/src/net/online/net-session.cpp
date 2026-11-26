@@ -102,6 +102,7 @@ namespace net::session {
         case NetPacketType::State:   return "State";
         case NetPacketType::Goodbye: return "Goodbye";
         case NetPacketType::AnimCmd: return "AnimCmd";
+        case NetPacketType::Bundle:  return "Bundle";
         default:                     return "?";
         }
     }
@@ -445,6 +446,101 @@ namespace net::session {
     static bool PushStateAt(NetPlayer* p, const PlayerNetState& s, uint32_t sequence, float now) { return p->PushState(s, sequence, now); }
 
 #if T2R_NET_PACK
+    // ---- Bundle (msg 8, protocol 62): the host's State traffic to one peer in one tick as one datagram ----
+    // Each datagram costs ~47 B before its payload (12 B game header, relay framing, 28 B IP/UDP) and in a 4v4 a peer gets
+    // 7 States a tick. An entry is [u8 slot][u32 seq][u8 len, or u8 0x80 | len & 0x7F + u8 len >> 7][State2 body]; entries
+    // run to the payload's end. One entry alone goes as a plain State (msg 5). An entry that does not fit flushes the
+    // bundle first, and a body too big for any bundle goes plain after the flush, so each sender's frames keep their order.
+    // Filled while packets are received in Update, flushed at the end of SendPhase in the same Update: no added delay.
+    // Next to the exe: t2r-no-bundle.txt = off; t2r-test-bundle1.txt = single entries go as bundles too (receive path A/B).
+    struct BundleBuf {
+        uint8_t  data[kPathMtuPayload];
+        uint16_t len;
+        uint8_t  n;
+        uint8_t  slot0;                      // the first entry, for the plain single-entry send
+        uint32_t seq0;
+        uint16_t off0, len0;
+    };
+    static BundleBuf g_bundle[kMaxNetPlayers];
+    static int       g_bundleMode = -1;      // -1 = not read this session, 0 = off, 1 = on, 2 = single entries as bundles
+
+    static bool FlagNextToExe(const char* name)
+    {
+        char path[MAX_PATH];
+        const DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+        if (n == 0 || n >= MAX_PATH) return false;
+        char* slash = nullptr;
+        for (char* p = path; *p; ++p)
+            if (*p == '\\' || *p == '/') slash = p;
+        if (!slash) return false;
+        slash[1] = 0;
+        if (strcat_s(path, name) != 0) return false;
+        return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+    }
+
+    static int BundleMode()
+    {
+        if (g_bundleMode < 0) {
+            g_bundleMode = FlagNextToExe("t2r-no-bundle.txt") ? 0 : FlagNextToExe("t2r-test-bundle1.txt") ? 2 : 1;
+            TO1_LOG("[NET] state bundles %s\n", g_bundleMode == 0 ? "off" : g_bundleMode == 2 ? "on (test: single entries too)" : "on");
+        }
+        return g_bundleMode;
+    }
+
+    static size_t BundleCap()                // payload bytes that keep the whole datagram within kPathMtuPayload
+    {
+        const size_t over = sizeof(NetPacketHeader) + static_cast<size_t>(transport::DatagramOverhead());
+        const size_t cap = kPathMtuPayload > over ? kPathMtuPayload - over : 0;
+        return (std::min)(cap, sizeof(BundleBuf::data));
+    }
+
+    static void BundleFlush(int s)
+    {
+        BundleBuf& b = g_bundle[s];
+        if (!b.n) return;
+        if (g_peers[s].active) {
+            if (b.n == 1 && BundleMode() != 2)
+                SendRaw(g_peers[s], NetPacketType::State, b.slot0, b.seq0, b.data + b.off0, b.len0);
+            else {
+                SendRaw(g_peers[s], NetPacketType::Bundle, static_cast<uint8_t>(g_mySlot), b.n, b.data, b.len);
+                netstats::BundleTx(b.n);
+            }
+        }
+        b.len = 0;
+        b.n = 0;
+    }
+
+    static void BundleReset()
+    {
+        for (BundleBuf& b : g_bundle) { b.len = 0; b.n = 0; }
+        g_bundleMode = -1;
+    }
+
+    // host: one State body for peer s (its own or a forward); goes out at the next BundleFlush
+    static void BundleState(int s, uint8_t slot, uint32_t seq, const uint8_t* body, size_t n)
+    {
+        if (s < 0 || s >= kMaxNetPlayers) return;
+        if (BundleMode() == 0) { SendRaw(g_peers[s], NetPacketType::State, slot, seq, body, n); return; }
+        BundleBuf& b = g_bundle[s];
+        const size_t need = 5 + (n < 128 ? 1 : 2) + n;
+        const size_t cap = BundleCap();
+        if (need > cap) {
+            BundleFlush(s);
+            SendRaw(g_peers[s], NetPacketType::State, slot, seq, body, n);
+            return;
+        }
+        if (b.len + need > cap) BundleFlush(s);
+        uint8_t* p = b.data + b.len;
+        *p++ = slot;
+        memcpy(p, &seq, 4); p += 4;
+        if (n < 128) *p++ = static_cast<uint8_t>(n);
+        else { *p++ = static_cast<uint8_t>(0x80 | (n & 0x7F)); *p++ = static_cast<uint8_t>(n >> 7); }
+        if (!b.n) { b.slot0 = slot; b.seq0 = seq; b.off0 = static_cast<uint16_t>(p - b.data); b.len0 = static_cast<uint16_t>(n); }
+        memcpy(p, body, n);
+        b.len = static_cast<uint16_t>(p + n - b.data);
+        b.n++;
+    }
+
     static void RecvAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, uint32_t skelId, uint8_t epoch, uint32_t sendMs, uint32_t seq);
 
     // Host (P2P): every received frame goes on to the other peers at once, events cut (the host relays those itself, per
@@ -459,7 +555,7 @@ namespace net::session {
         fwd[0] = 0; fwd[1] = 0;                                   // eventBytes 0: the fixed part (with the anim section) only
         for (int s = 1; s < kMaxNetPlayers; ++s) {
             if (s == hdr.senderSlot || !g_peers[s].active) continue;
-            SendRaw(g_peers[s], NetPacketType::State, hdr.senderSlot, hdr.sequence, fwd, n);
+            BundleState(s, hdr.senderSlot, hdr.sequence, fwd, n);
         }
     }
 
@@ -619,6 +715,36 @@ namespace net::session {
         }
     }
 
+#if T2R_NET_PACK
+    // client: a host / hub Bundle -> one HandleState per entry, as if each had come as its own msg 5 (same origin checks)
+    static void HandleBundle(const uint8_t* body, size_t bodyLen, const sockaddr_in& from)
+    {
+        if (g_role != NetRole::Client || !g_welcomed || !transport::SameAddr(from, g_hostAddr)) return;
+        uint32_t entries = 0;
+        size_t o = 0;
+        while (o < bodyLen) {
+            if (bodyLen - o < 6) break;                           // malformed tail: the entries before it stand
+            NetPacketHeader eh{};
+            eh.magic = kNetMagic;
+            eh.version = kProtocolVersion;
+            eh.type = static_cast<uint8_t>(NetPacketType::State);
+            eh.senderSlot = body[o];
+            memcpy(&eh.sequence, body + o + 1, 4);
+            o += 5;
+            size_t n = body[o++];
+            if (n & 0x80) {
+                if (o >= bodyLen) break;
+                n = (n & 0x7F) | (static_cast<size_t>(body[o++]) << 7);
+            }
+            if (n > bodyLen - o) break;
+            HandleState(eh, body + o, n, from);
+            o += n;
+            entries++;
+        }
+        netstats::BundleRx(entries);
+    }
+#endif
+
     static void HandlePacket(const uint8_t* buf, int len, const sockaddr_in& from)
     {
         if (len < static_cast<int>(sizeof(NetPacketHeader))) return;
@@ -639,6 +765,9 @@ namespace net::session {
         case NetPacketType::State:   HandleState(hdr, body, bodyLen, from); break;
         case NetPacketType::AnimCmd: if (!T2R_NET_PACK) HandleAnimCmd(hdr, body, bodyLen, from); break;   // 62: inside State
         case NetPacketType::Goodbye: HandleGoodbye(from); break;
+#if T2R_NET_PACK
+        case NetPacketType::Bundle:  HandleBundle(body, bodyLen, from); break;
+#endif
         default: break;
         }
     }
@@ -730,7 +859,11 @@ namespace net::session {
         size_t n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback, &why, anim, animLen);
         if (!n && animLen) n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback, &why);   // the State goes out regardless
         netstats::StatePack(s, buf, n, rawFallback, why);
-        if (n) SendRaw(peer, NetPacketType::State, author, seq, buf, n);
+        if (!n) return;
+#if T2R_NET_PACK
+        if (g_role == NetRole::Host) { BundleState(static_cast<int>(&peer - g_peers), author, seq, buf, n); return; }
+#endif
+        SendRaw(peer, NetPacketType::State, author, seq, buf, n);
     }
 #endif
     static PlayerNetState s_lastGood;
@@ -822,6 +955,9 @@ namespace net::session {
                 }
             }
         }
+#if T2R_NET_PACK
+        for (int s = 0; s < kMaxNetPlayers; s++) BundleFlush(s);   // this Update's forwards + our own State, one datagram a peer
+#endif
     }
 
 
@@ -833,6 +969,9 @@ namespace net::session {
         g_pktIn  = 0;
         g_pktOut = 0;
         g_evtGen.fetch_add(1, std::memory_order_relaxed);
+#if T2R_NET_PACK
+        BundleReset();
+#endif
     }
 
     void HostGame()

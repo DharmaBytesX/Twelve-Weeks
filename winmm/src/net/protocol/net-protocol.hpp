@@ -55,6 +55,9 @@ enum class NetPacketType : uint8_t {
     State = 5,   // both ways      : PlayerNetState (+ embedded reliable events)
     Goodbye = 6,   // either way     : clean disconnect
     AnimCmd = 7,   // both ways      : AnimCmdPayload -- the sender's captured AnimCmdList
+    Bundle = 8,    // host -> client : protocol 62 only. Several State bodies in one datagram, each entry
+                   //                  [u8 slot][u32 seq][u8 len, or u8 0x80 | len & 0x7F + u8 len >> 7][body]
+                   //                  to the payload's end; header sequence = entry count (diagnostics only)
 };
 
 enum class NetRejectReason : uint8_t {

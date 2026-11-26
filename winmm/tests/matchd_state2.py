@@ -10,6 +10,12 @@ as u8 len (< 128) or u8 0x80 | len & 0x7F, u8 len >> 7, then len bytes. It belon
 events keeps it. Forward every frame (never thin one sender's stream: a delta needs its keyframe); a carrier that
 re-sends a stored fixed part should drop the section (state_drop_anim), the receiver gates it by sequence anyway.
 
+Bundle (msg 8, protocol 62 clients only): several State bodies for one receiver in one datagram. Payload = entries
+[u8 slot][u32 seq][u8 len, or u8 0x80 | len & 0x7F + u8 len >> 7][State body] to the payload's end; the header's
+senderSlot is the sender's own slot (the hub: SERVER_SLOT), its sequence the entry count. The client handles each
+entry exactly like a msg 5 with that slot and seq. bundle_pack splits at BUNDLE_CAP (whole datagram <= 1472 B UDP
+payload); an entry alone may go as a plain msg 5 (bundle_pack returns those as (slot, seq, body) tuples).
+
 Self test against the C++ encoder: python matchd_state2.py <vectors file from state2_test.exe --vectors>
 """
 import struct
@@ -22,6 +28,8 @@ P_RAW, R_RAW, R_ZERO, F_RAW = 1, 2, 4, 8
 W, M, MEQW, C, C_RAW, S_RAW, S0 = 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400
 A = 0x8000                       # protocol 62: AnimCmd section present
 KNOWN = 0xFFFF                   # 62; a 52 hub would refuse bit 15 (0x7FFF)
+BUNDLE = 8                       # msg type 8
+BUNDLE_CAP = 1472 - 12           # payload bytes: UDP payload limit minus the game header (no relay framing on the hub)
 INMELEE_FLAG = 7                 # isAiming.. inMelee is the 8th flag byte / bit 7 of the packed flags
 
 
@@ -165,6 +173,83 @@ def server_state(events):
     return bytes(out) + events
 
 
+def _bundle_entry(slot, seq, body):
+    n = len(body)
+    ln = bytes([n]) if n < 128 else bytes([0x80 | n & 0x7F, n >> 7])
+    return struct.pack("<BI", slot, seq & 0xFFFFFFFF) + ln + bytes(body)
+
+
+def bundle_pack(entries, cap=BUNDLE_CAP, single_plain=True):
+    """entries: [(slot, seq, body)] for one receiver, in send order. -> list of ("bundle", payload, count) or
+    ("state", slot, seq, body), in order. A body too big for any bundle goes plain (after a flush, so order holds)."""
+    out, cur, cnt, first = [], bytearray(), 0, None
+
+    def flush():
+        nonlocal cur, cnt, first
+        if cnt == 1 and single_plain:
+            out.append(("state",) + first)
+        elif cnt:
+            out.append(("bundle", bytes(cur), cnt))
+        cur, cnt, first = bytearray(), 0, None
+
+    for slot, seq, body in entries:
+        e = _bundle_entry(slot, seq, body)
+        if len(e) > cap:
+            flush()
+            out.append(("state", slot, seq, bytes(body)))
+            continue
+        if len(cur) + len(e) > cap:
+            flush()
+        if not cnt:
+            first = (slot, seq, bytes(body))
+        cur += e
+        cnt += 1
+    flush()
+    return out
+
+
+def bundle_parse(payload):
+    """-> [(slot, seq, body)]; a malformed tail ends the list (the entries before it stand, as on the client)."""
+    out, o, n = [], 0, len(payload)
+    while n - o >= 6:
+        slot, seq = struct.unpack_from("<BI", payload, o)
+        o += 5
+        ln = payload[o]
+        o += 1
+        if ln & 0x80:
+            if o >= n:
+                break
+            ln = (ln & 0x7F) | payload[o] << 7
+            o += 1
+        if ln > n - o:
+            break
+        out.append((slot, seq, bytes(payload[o:o + ln])))
+        o += ln
+    return out
+
+
+def _bundle_selftest(bodies):
+    bad = 0
+    ents = [(i % 8, 1000 + i, b) for i, b in enumerate(bodies)]
+    for cap in (BUNDLE_CAP, 300, 60):
+        got = []
+        for item in bundle_pack(ents, cap):
+            if item[0] == "bundle":
+                if len(item[1]) > cap:
+                    bad += 1
+                got += bundle_parse(item[1])
+            else:
+                got.append(item[1:])
+        if got != ents:
+            bad += 1
+            print("bundle round trip mismatch at cap", cap)
+    big = bytes(range(256)) * 2
+    if bundle_parse(_bundle_entry(3, 7, big) + b"\x01\x02") != [(3, 7, big)]:
+        bad += 1
+        print("bundle tail / 2-byte length mismatch")
+    return bad
+
+
 def _selftest(path):
     data = open(path, "rb").read()
     o = n = bad = 0
@@ -209,6 +294,13 @@ def _selftest(path):
     if not ci or ci[0] != (0.0, -10000.0, 0.0) or ci[1] != 100.0 or state_events(carrier) != b"\x01\x02\x03":
         bad += 1
         print("carrier mismatch", ci)
+    bodies = []
+    o = 0
+    while o < len(data) and len(bodies) < 2000:
+        ln = struct.unpack_from("<I", data, o)[0]
+        bodies.append(data[o + 4:o + 4 + ln])
+        o += 4 + ln + 17
+    bad += _bundle_selftest(bodies)
     print(f"{n} vectors, {bad} bad")
     return bad
 

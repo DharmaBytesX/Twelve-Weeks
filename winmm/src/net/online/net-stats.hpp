@@ -54,6 +54,9 @@ namespace netstats {
     // T2R_NET_PACK: one anim-codec2 section sent (kind 1 K, 2 D, 3 raw K); editTotal = the encoder's edit-delta count so far
     void Anim2Tx(const uint32_t* list, uint32_t n, uint8_t kind, uint32_t bytes, uint64_t editTotal);
     void AnimRx(int slot, int result);
+    // T2R_NET_PACK: one Bundle (msg 8) sent / received with this many State entries
+    void BundleTx(uint32_t entries);
+    void BundleRx(uint32_t entries);
 }
 
 // encoder helper: bits one field call wrote (BitW `w` in scope)

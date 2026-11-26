@@ -28,7 +28,7 @@ namespace netstats {
 
     namespace {
 
-        constexpr int kTypes = 8;                     // NetPacketType 1..7
+        constexpr int kTypes = 9;                     // NetPacketType 1..8
         constexpr int kSlots = kMaxNetPlayers;
         constexpr uint64_t kWindowMs = 10000;
 
@@ -61,6 +61,7 @@ namespace netstats {
             uint64_t animRx[kSlots][R_COUNT];
 
             uint64_t a2N[4], a2Bytes[4], a2Edit, a2Dwords;   // anim-codec2 sections by kind (1 K, 2 D, 3 raw K)
+            uint64_t bTx, bTxEntries, bRx, bRxEntries;        // Bundle datagrams and the State entries in them
             uint64_t stateFrames, stateDirty[SG_COUNT], posOutOfRange;
             uint64_t s2Packs, s2Bytes, s2Raw, s2Fail, s2Max;
             uint64_t s2Bad, s2Exact;           // unpack failed / exact fields (flags, ids, shots, health, events) differ
@@ -158,7 +159,7 @@ namespace netstats {
 
         const char* TypeName(int t)
         {
-            static const char* k[kTypes] = { "?", "Hello", "Welcome", "Reject", "Roster", "State", "Goodbye", "AnimCmd" };
+            static const char* k[kTypes] = { "?", "Hello", "Welcome", "Reject", "Roster", "State", "Goodbye", "AnimCmd", "Bundle" };
             return (t >= 0 && t < kTypes) ? k[t] : "?";
         }
 
@@ -313,6 +314,7 @@ namespace netstats {
             for (int s2 = 0; s2 < kSlots; s2++) for (int r = 0; r < R_COUNT; r++) t.animRx[s2][r] += w.animRx[s2][r];
             for (int i = 0; i < 4; i++) { t.a2N[i] += w.a2N[i]; t.a2Bytes[i] += w.a2Bytes[i]; }
             t.a2Edit += w.a2Edit; t.a2Dwords += w.a2Dwords;
+            t.bTx += w.bTx; t.bTxEntries += w.bTxEntries; t.bRx += w.bRx; t.bRxEntries += w.bRxEntries;
             t.stateFrames += w.stateFrames; t.posOutOfRange += w.posOutOfRange;
             t.s2Packs += w.s2Packs; t.s2Bytes += w.s2Bytes; t.s2Raw += w.s2Raw; t.s2Fail += w.s2Fail;
             if (w.s2Max > t.s2Max) t.s2Max = w.s2Max;
@@ -383,6 +385,10 @@ namespace netstats {
                     (unsigned long long)c.a2N[1], avg(1), (unsigned long long)c.a2N[2], avg(2), (unsigned long long)c.a2Edit,
                     (unsigned long long)c.a2N[3], avg(3));
             }
+            if (c.bTx || c.bRx)
+                Out("  bundle   tx %llu (%.2f entries each), rx %llu (%.2f entries each)\n",
+                    (unsigned long long)c.bTx, c.bTx ? (double)c.bTxEntries / c.bTx : 0.0,
+                    (unsigned long long)c.bRx, c.bRx ? (double)c.bRxEntries / c.bRx : 0.0);
             for (int s = 0; s < kSlots; s++) {
                 if (!c.rxCount[0][s] && !c.rxCount[1][s]) continue;
                 Out("  rx slot %d: State %llu lost %llu max gap %u ms held %llu (run max %u) | AnimCmd %llu lost %llu max gap %u ms held %llu (run max %u) | anim rejects decode %llu rig %llu invalid %llu no keyframe %llu\n",
@@ -699,6 +705,9 @@ namespace netstats {
             g_win.selfFail++;
         }
     }
+
+    void BundleTx(uint32_t entries) { if (g_on) { g_win.bTx++; g_win.bTxEntries += entries; } }
+    void BundleRx(uint32_t entries) { if (g_on) { g_win.bRx++; g_win.bRxEntries += entries; } }
 
     void Anim2Tx(const uint32_t* list, uint32_t n, uint8_t kind, uint32_t bytes, uint64_t editTotal)
     {
