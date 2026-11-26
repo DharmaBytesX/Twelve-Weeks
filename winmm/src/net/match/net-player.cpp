@@ -820,6 +820,10 @@ void NetPlayer::TickDeath()
     }
 }
 
+// v1.08 0x18005084c (the puppet re-spawn's Spawn call): through a site slot (loader/t2r-hook.hpp), so t2r-ext's faction look
+// knows this puppet spawn is a new life (v1.08: the return address 0x180050851). Spawn itself stays behind its entry slot.
+static void NetPlayerSpawnAt(NetPlayer* p, Vector3 position, Quaternion rotation) { p->Spawn(position, rotation); }
+
 void NetPlayer::Respawn(Vector3 position, Quaternion rotation)
 {
     if (isLocal) {
@@ -841,7 +845,7 @@ void NetPlayer::Respawn(Vector3 position, Quaternion rotation)
     npcSid = 0;
     spawned = false;
     dead = false;
-    Spawn(position, rotation);
+    T2R_SITE(0x18005084C, &NetPlayerSpawnAt)(this, position, rotation);
 }
 
 void NetPlayer::Reanchor(Vector3 position, Quaternion rotation)
@@ -1125,9 +1129,13 @@ namespace NetPlayers {
     }
 
     // v1.08 FUN_180050870 (t2r-ext faction look, own respawn): through a slot, loader/t2r-hook.hpp
+    // the look of an own spawn with no own record yet (the intro). v1.08 0x1800508ac picked one of two team literals; here
+    // the pick is the argument of a filter call through a site slot. t2r-ext's faction look answers the look it chose.
+    static const char* IntroFallbackLook(const char* look) { return look; }
+
     static void RespawnLocalImpl(Vector3 position, Quaternion rotation)
     {
-        const char* look = Local() ? Local()->LookOrDefault() : DefaultLook(0);
+        const char* look = Local() ? Local()->LookOrDefault() : T2R_SITE(0x1800508AC, &IntroFallbackLook)(DefaultLook(0));
         SetupModelChangerSpawner(position, rotation, look);
 
         uintptr_t deadPlayerPtr = LocalPtr();

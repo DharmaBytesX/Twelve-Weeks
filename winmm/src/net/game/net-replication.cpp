@@ -518,7 +518,9 @@ namespace net::replication {
                 Quaternion{ rs.rotX, rs.rotY, rs.rotZ, rs.rotW });
         }
 
-        NetPlayers::RespawnLocal(pos, rot);
+        // v1.08 0x180037690 (the respawn grant's own spawn): through a site slot (loader/t2r-hook.hpp), so t2r-ext's faction
+        // look knows this own spawn is a new life (v1.08: the return address 0x180037695)
+        T2R_SITE(0x180037690, &NetPlayers::RespawnLocal)(pos, rot);
 
         // Stop spectating: we're alive again. We deliberately do NOT restore the camera
         // ourselves -- simply ceasing to call SET_CAMERA_POSITION hands it back to the engine,
@@ -606,7 +608,9 @@ namespace net::replication {
         Vector3    pos = LOCATOR::GET_LOCATOR_POSITION(loc);
         Quaternion rot = LOCATOR::GET_LOCATOR_ROTATION(loc);
 
-        NetPlayers::RespawnLocal(pos, rot);
+        // v1.08 0x1800338d7 (the intro spawn): through a site slot, so t2r-ext's faction look knows it belongs to the match
+        // start (v1.08: the return address 0x1800338dc)
+        T2R_SITE(0x1800338D7, &NetPlayers::RespawnLocal)(pos, rot);
 
         TO1_LOG("[SPAWN] placed local player at %s (team %d, #%d on that team)\n",
             name, myTeam, teamIndex);

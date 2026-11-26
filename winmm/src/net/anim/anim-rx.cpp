@@ -436,12 +436,16 @@ static constexpr float kInterpBufferMs = 25.0f;
 // CAPTURE, so turning it OFF stops both.
 volatile long g_animInterp = 1;
 
+// v1.08 0x180027e10 (movss xmm4, [-25.0]; addss xmm4, xmm1 = newest list time - 25 ms): a filter call through a site slot
+// (loader/t2r-hook.hpp). t2r-ext's net smooth answers its own playout time for a slot it has one for.
+static float PlayClockTarget(int slot, float target) { (void)slot; return target; }
+
 static void UpdatePlayClock(int slot, float dtMs) {
     AnimReplay& rep = s_replay[slot];
     const long n = rep.ringCount;
     if (n <= 0) return;
     const uint32_t newestMs = rep.ringMeta[rep.ringNewest].sendMs;
-    const float    target = (float)newestMs - kInterpBufferMs;
+    const float    target = T2R_SITE(0x180027E10, &PlayClockTarget)(slot, (float)newestMs - kInterpBufferMs);
 
     if (!rep.playInit) { rep.playClock = target; rep.playInit = 1; return; }
 
@@ -499,6 +503,14 @@ static int EmitBlendTail(uint32_t* out, SnapNode& n, int slot) {
     return k;
 }
 
+// The local player's skeleton / base-layer anim table / FgAnimData, as the receiver and the replay read them for one
+// puppet (v1.08 0x18015BA50 / 0x18015BA48 / 0x18015BA58 = g_localSkel / g_localAnimTable / g_localFgAnimData). Each
+// read goes through a site slot keyed by its v1.08 address (loader/t2r-hook.hpp). t2r-ext's per-puppet anim tables answer
+// the puppet's own when its body has another anim table than ours (a male / female pair); the default is ours.
+static uintptr_t LocalSkelFor(int slot) { (void)slot; return (uintptr_t)g_localSkel; }
+static uintptr_t LocalAnimTableFor(int slot) { (void)slot; return (uintptr_t)g_localAnimTable; }
+static uintptr_t LocalFgAnimDataFor(int slot) { (void)slot; return (uintptr_t)g_localFgAnimData; }
+
 // RECEIVER, ANIM THREAD: rebuild the remote template into the NPC's command buffer.
 // Builds into a scratch buffer and only commits if the WHOLE list translates, so a3
 // is never left malformed. Returns the header-slot ptr (CreateAnimCmds' contract) on
@@ -512,7 +524,7 @@ uintptr_t ReplayOntoNpc(uintptr_t ac, uintptr_t ctx, uintptr_t a3,
     // feather table is skeleton-keyed) -- our own local player is that same rig.
     // Fall back to the puppet's own skeleton (*ctx) only if we haven't seen the
     // player's yet; that at worst reproduces the all-fail behaviour of the wrong rig.
-    uintptr_t skel = (uintptr_t)g_localSkel;
+    uintptr_t skel = T2R_SITE(0x180027C8F, &LocalSkelFor)(rxSlot);
     if (!San(skel)) skel = Rd<uintptr_t>(ctx);                 // *a2 = the PUPPET's ArtItemSkeleton*
 
     // +32, not +16: the terminator site appends the snapshot capture and blend tail
@@ -583,7 +595,7 @@ uintptr_t ReplayOntoNpc(uintptr_t ac, uintptr_t ctx, uintptr_t a3,
     // Resolve clips against the LOCAL PLAYER's table, not the puppet's: the AnimTable
     // hash key includes the skeleton id, so the sender's clips only exist under the
     // sender's skeleton. Our own local player shares that skeleton; the puppet does not.
-    const uintptr_t table = (uintptr_t)g_localAnimTable;
+    const uintptr_t table = T2R_SITE(0x180027EBE, &LocalAnimTableFor)(rxSlot);
 
     for (int i = 0; i < len; ) {
         uint32_t sz = CmdSize(in[i]);
@@ -898,7 +910,7 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // Rig gate: clips and feather masks are both resolved against OUR local player's
     // skeleton. If the sender animated a different rig, the engine would soft-fail
     // each clip to an empty pose -- the exact input that poisons a one-sided blend.
-    uintptr_t skel = (uintptr_t)g_localSkel;
+    uintptr_t skel = T2R_SITE(0x18002941D, &LocalSkelFor)(senderSlot);
     if (!San(skel) || skelId == 0 || Rd<uint32_t>(skel + 52) != skelId) return;
     if (!AnimListValid(cmd, len)) return;
 
@@ -908,7 +920,7 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // the anim thread only ever sees an index valid in THIS process for THIS rig.
     static uint32_t s_x[kMaxAnimCmdDwords];
     memcpy(s_x, cmd, (size_t)len * 4);
-    const uintptr_t fad = (uintptr_t)g_localFgAnimData;
+    const uintptr_t fad = T2R_SITE(0x18002949C, &LocalFgAnimDataFor)(senderSlot);
     uint32_t xlen = len;
 
     for (uint32_t i = 0; i < xlen; ) {
@@ -922,7 +934,7 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
             // DIFFERENT feather blend. That collision returned a perfectly-formed mask
             // over the WRONG joints -- every layer scoped to an arbitrary joint subset,
             // which is exactly "all parts of the body doing their own thing".
-            if (FeatherEntryMatches(idx, fbSid, (uintptr_t)g_localSkel)) {
+            if (FeatherEntryMatches(idx, fbSid, T2R_SITE(0x1800295DE, &LocalSkelFor)(senderSlot))) {
                 s_x[i + 10] = idx;                            // local index for the anim job
                 s_x[i + 11] = 0;
             }

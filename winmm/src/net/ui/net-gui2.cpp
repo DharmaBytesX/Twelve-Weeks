@@ -24,6 +24,23 @@
 #include "gameplay/loadout/purchase.hpp"
 #include "loader/t2r-hook.hpp"
 
+// Values t2r-ext rewrote inside v1.08 instructions or .rdata, here variables the code reads each time (abi_map.txt IMM / DATA
+// rows, loader/t2r-hook.hpp T2R_TUNABLE):
+// - the menu world's task pair at the boot load (v1.08 0x18006536c / 0x180065376) and at the menu lock's check
+//   (0x180064554 / 0x180064563): t2r-ext's faction menu scene;
+T2R_TUNABLE uint64_t g_menuTaskNodeBoot = SID("to1-levels");
+T2R_TUNABLE uint64_t g_menuTaskSubBoot = SID("to1-main-menu");
+T2R_TUNABLE uint64_t g_menuTaskNodeCheck = SID("to1-levels");
+T2R_TUNABLE uint64_t g_menuTaskSubCheck = SID("to1-main-menu");
+// - the menu lock's camera: quat, x y, (pad), fov at v1.08 .rdata 0x1800a7be0 / 0x1800a7bf0 / 0x1800a7c00 (one object, the ext
+//   writes x y at quat + 16), z = the imm32 at 0x1800647e9: t2r-ext's faction menu scene puts the scene's shot here;
+T2R_TUNABLE float g_menuCam[9] = { -0.0533f, 0.8940f, 0.1107f, 0.4309f, 165.728f, 52.138f, 0.0f, 0.0f, 75.0f };
+T2R_TUNABLE float g_menuCamZ = -65.630f;
+// - the coin counters' formats (v1.08 0x180068364 / 0x1800687c9: lea rdx, the string): t2r-ext's coin icon points them at
+//   the Trading Post coin image.
+const char* T2R_TUNABLE g_coinFmtBalance = "|coins_small| %d";
+const char* T2R_TUNABLE g_coinFmtCost = "|coins_small| %u";
+
 #define TO1_HUD(name) SID("canvas.hudRoot.hudMenuStack.to1/" name)
 
 namespace {
@@ -443,7 +460,7 @@ namespace {
         using namespace gameplay;
 
         char b[128];
-        sprintf_s(b, "|coins_small| %d", purchase::PartsBalance());
+        sprintf_s(b, g_coinFmtBalance, purchase::PartsBalance());
         setTxt(node("anim-group.partsCount"), b);
 
         weapons::Slot rows[kBackpackRows];
@@ -476,7 +493,7 @@ namespace {
             setImg(nodef("anim-group.rowDeco.icon%d", i), w.icon);
             setTxt(nodef("anim-group.bpList.Item%d.label0", i), label);
 
-            sprintf_s(b, "|coins_small| %u", cost);
+            sprintf_s(b, g_coinFmtCost, cost);
             setTxt(nodef("anim-group.rowDeco.cost%d", i), b);
 
             const int carried = buyWeapon ? -1 : purchase::CurrentAmmo(s);
@@ -774,7 +791,7 @@ namespace {
         {
             if (net::connect::GetPhase() == net::connect::Phase::Complete)
             {
-                DEBUG::PLAY_TASK(SID("to1-levels"), SID("to1-main-menu"), 0);
+                DEBUG::PLAY_TASK(g_menuTaskNodeBoot, g_menuTaskSubBoot, 0);
                 SetPhase(Phase::FrontEndLoading);
                 g_connectDone = true;
             }
@@ -788,7 +805,7 @@ namespace {
 
     void lockToMenu()
     {
-        uint64_t taskFind = DC::Call<"task-find">(SID("to1-levels"), SID("to1-main-menu"));
+        uint64_t taskFind = DC::Call<"task-find">(g_menuTaskNodeCheck, g_menuTaskSubCheck);
         if (!DC::Call<"task-subnode-active?">(taskFind)) return;
 
         DC::Call<"disable-pause-menu/f">();
@@ -797,8 +814,8 @@ namespace {
             SID("debug-script-press-x"), SID("menu-select-vc"), 0, 0, 0);
         // CAMERA::SET_CAMERA_POSITION({ -1.066, 1.174, -3.950 }, { -0.0044, 0.0689, -0.0003, -0.9976 });
         //CAMERA::OVERRIDE_FOV(67);
-        CAMERA::SET_CAMERA_POSITION({ 165.728, 52.138, -65.630 }, { -0.0533, 0.8940, 0.1107, 0.4309 });
-        CAMERA::OVERRIDE_FOV(75);
+        CAMERA::SET_CAMERA_POSITION({ g_menuCam[4], g_menuCam[5], g_menuCamZ }, { g_menuCam[0], g_menuCam[1], g_menuCam[2], g_menuCam[3] });
+        CAMERA::OVERRIDE_FOV(g_menuCam[8]);
         DC::Call<"override-render-settings">(SID("*med-rs-med-015-ascent-inside*"), 0, 0, 0, 1000, 0, 1, 0, 1.00f);
     }
 

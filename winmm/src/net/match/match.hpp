@@ -219,6 +219,10 @@ namespace net::match {
         static_assert(offsetof(Match, local) == 0x2BF8, "Match::local (v1.08 +0x2BF8)");
         static_assert(offsetof(Match, perkIds) == 0x2C70, "Match::perkIds (v1.08 +0x2C70)");
         static_assert(offsetof(Match, playersInit) == 0x2CC0, "Match::playersInit (v1.08 +0x2CC0)");
+        // t2r-ext dedicated.c reads the relay handoff at g_theMatch + these offsets (v1.08 0x180135388 + 0x10 / 0x14 / 0x19)
+        static_assert(offsetof(Match, info) == 0, "Match::info (v1.08 +0)");
+        static_assert(offsetof(MatchInfo, relayPort) == 0x10 && offsetof(MatchInfo, sessionId) == 0x14 && offsetof(MatchInfo, yourSlot) == 0x19,
+                      "MatchInfo relay port / session id / slot (v1.08 +0x10 / +0x14 / +0x19)");
         static_assert(sizeof(Match) == 0x2CC8, "Match: 0x2CC8 bytes (v1.08: the next .data object is at 0x180138050 = 0x180135388 + 0x2CC8)");
 #if defined(__clang__)
 #pragma clang diagnostic pop

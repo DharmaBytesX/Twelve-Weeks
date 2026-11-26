@@ -4527,6 +4527,21 @@ static const char *fl_winmm_default(uint32_t slot) {
 }
 typedef uint64_t (*fn_spawn4)(uint64_t, uint64_t, uint64_t, uint64_t);
 static fn_spawn4 g_puppet_spawn_tramp, g_own_respawn_tramp;
+// Who called the spawn routine. v1.08: the hooks compare their return address with the three call sites. Source winmm: those
+// three calls go through site slots of their own, and the site hooks below set the tag around the call (install_faction_looks).
+enum { SC_OTHER, SC_INTRO, SC_GRANT, SC_PUPRESP };
+static int g_spawn_caller_src;                 // 1 = the tags below are the caller (source winmm site slots)
+static volatile int g_spawn_caller;
+static fn_spawn4 g_sc_intro_orig, g_sc_grant_orig, g_sc_pupresp_orig;
+static uint64_t sc_call(fn_spawn4 f, int tag, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
+    int o = g_spawn_caller; g_spawn_caller = tag;
+    uint64_t r = f(a1, a2, a3, a4);
+    g_spawn_caller = o;
+    return r;
+}
+static uint64_t sc_intro_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_intro_orig, SC_INTRO, a1, a2, a3, a4); }
+static uint64_t sc_grant_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_grant_orig, SC_GRANT, a1, a2, a3, a4); }
+static uint64_t sc_pupresp_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_pupresp_orig, SC_PUPRESP, a1, a2, a3, a4); }
 // sidearm points (pist_map, below): the look of a body being spawned is known here, before the body exists - the engine's spawn gives the weapons
 // (and holsters them through the attach-point resolver) INSIDE the spawn call, up to 10 frames before the armour pass registers the body
 // (all secondaries must spawn in their appropriate holsters). While a spawn call runs, pist_map answers a table that is not
@@ -4569,7 +4584,8 @@ static void pw_check(const char *where);
 // puppet recovery = a new life), the per-peer tick and FUN_180050a00 (first sight / re-creation)
 static uint64_t puppet_spawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
     uint8_t *peer = (uint8_t *)a1;
-    int kind = (uintptr_t)__builtin_return_address(0) == VMA(0x180050851) && !g_fl_healing ? FL_PUP_RESPAWN : FL_PUP_CREATE;
+    int resp = g_spawn_caller_src ? g_spawn_caller == SC_PUPRESP : (uintptr_t)__builtin_return_address(0) == VMA(0x180050851);
+    int kind = resp && !g_fl_healing ? FL_PUP_RESPAWN : FL_PUP_CREATE;
     if (peer && !faction_looks_off()) {
         fl_init();
         fl_track_state();
@@ -4635,8 +4651,9 @@ static uint64_t puppet_spawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_
 // (0x180037695) is a new life
 static uint64_t own_respawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
     uintptr_t ra = (uintptr_t)__builtin_return_address(0);
-    if (ra == VMA(0x1800338DC)) faction_own_spawn(FL_SPAWN_START, "intro spawn");
-    else faction_own_spawn(FL_SPAWN_RESPAWN, ra == VMA(0x180037695) ? "respawn" : "own spawn, other caller");
+    int sc = g_spawn_caller_src ? g_spawn_caller : ra == VMA(0x180037695) ? SC_GRANT : ra == VMA(0x1800338DC) ? SC_INTRO : SC_OTHER;
+    if (sc == SC_INTRO) faction_own_spawn(FL_SPAWN_START, "intro spawn");
+    else faction_own_spawn(FL_SPAWN_RESPAWN, sc == SC_GRANT ? "respawn" : "own spawn, other caller");
     if (g_intro_look_on) {              // the look winmm's fallback path (no own peer record: the intro) spawns with: ours, else winmm's team default
         static char twin[0x28];
         const char *want = faction_looks_off() ? "-" : fl_name(g_fl.team, g_fl.seq ? g_fl.cur : g_fl.next);
@@ -4683,6 +4700,8 @@ static uint64_t own_first_spawn_hook(void) {
     if (orow >= 0) pist_spawned(T2R_US, ((uint8_t *(*)(void))VMA(0x180050390))(), orow, "own spawn (match start)");
     return r;
 }
+// source winmm: the look of an own spawn with no own record (the intro) is a filter call; ours (filled by own_respawn_hook)
+static const char *fl_intro_look_src(const char *def) { return g_intro_look_on && g_intro_look[0] ? g_intro_look : def; }
 static int faction_hook_at(uint64_t va, const uint8_t *expect, int n, void *hook, fn_spawn4 *tramp, const char *what) {
     if (t2r_abi_hook(va, hook, (void **)tramp)) { xlog("faction look: %s hooked (source winmm hook slot)", what); return 1; }
     uint8_t *f = (uint8_t *)VMA(va);
@@ -4717,6 +4736,26 @@ static void install_faction_looks(void) {
     // puppet_spawn_hook: call FUN_18004f2d0 at 0x18005084c (in FUN_1800507a0, the puppet re-spawn)
     static const uint8_t CALL_INTRO[5] = {0xE8, 0x94, 0xCF, 0x01, 0x00}, CALL_RESP[5] = {0xE8, 0xDB, 0x91, 0x01, 0x00};
     static const uint8_t CALL_PUPRESP[5] = {0xE8, 0x7F, 0xEA, 0xFF, 0xFF};
+    if (t2r_abi_has_slot(0x180050870)) {           // source winmm: the callers are site slots, the intro look a filter call
+        if (!t2r_abi_has_slot(0x1800338D7) || !t2r_abi_has_slot(0x180037690) || !t2r_abi_has_slot(0x18005084C) || !t2r_abi_has_slot(0x1800508AC)) {
+            hook_fail("faction look: a spawn caller slot is missing (other winmm build), not hooked - feature off");
+            g_faction_looks_off = 1;
+            return;
+        }
+        int t = t2r_abi_hook(0x1800338D7, (void *)sc_intro_site, (void **)&g_sc_intro_orig) &&
+                t2r_abi_hook(0x180037690, (void *)sc_grant_site, (void **)&g_sc_grant_orig) &&
+                t2r_abi_hook(0x18005084C, (void *)sc_pupresp_site, (void **)&g_sc_pupresp_orig);
+        g_spawn_caller_src = t;
+        int a = faction_hook_at(0x18004F2D0, P_PUPPET, 15, (void *)puppet_spawn_hook, &g_puppet_spawn_tramp, "puppet spawn");
+        int b = faction_hook_at(0x180050870, P_OWN, 16, (void *)own_respawn_hook, &g_own_respawn_tramp, "own respawn");
+        int c = faction_hook_at(0x1800235F0, P_FIRST, 14, (void *)own_first_spawn_hook, NULL, "match-start spawn");
+        xlog("faction look: hooks puppet spawn %d, own spawn %d, match-start spawn %d, caller tags %d (source winmm hook slots)", a, b, c, t);
+        if (b && !faction_looks_off() && t2r_abi_hook(0x1800508AC, (void *)fl_intro_look_src, NULL)) {
+            g_intro_look_on = 1;
+            xlog("faction look: intro-spawn fallback look answered from our buffer (source winmm hook slot)");
+        }
+        return;
+    }
     if (memcmp((void *)VMA(0x1800338D7), CALL_INTRO, 5) || memcmp((void *)VMA(0x180037690), CALL_RESP, 5) ||
         memcmp((void *)VMA(0x18005084C), CALL_PUPRESP, 5)) {
         hook_fail("faction look: winmm call sites differ (other winmm build), not hooked - feature off");
@@ -39251,6 +39290,13 @@ static void install_coin_icon(void) {
     if (!mem) { xlog("coin icon: no memory near winmm"); return; }
     size_t off = 0;
     for (size_t i = 0; i < sizeof SITES / sizeof *SITES; i++) {
+        if (t2r_abi_source()) {           // source winmm: the format is a pointer variable (abi IMM row at the lea)
+            char *str = mem + off;
+            strcpy(str, SITES[i].text);
+            off += strlen(SITES[i].text) + 16;
+            *(const char *volatile *)VMA(SITES[i].lea) = str;
+            continue;
+        }
         uint8_t *ins = (uint8_t *)VMA(SITES[i].lea);
         if (ins[0] != 0x48 || ins[1] != 0x8D || ins[2] != 0x15 ||
             ins + 7 + *(int32_t *)(ins + 3) != (uint8_t *)VMA(SITES[i].old_target)) {
@@ -39264,8 +39310,8 @@ static void install_coin_icon(void) {
         *(int32_t *)(ins + 3) = (int32_t)(str - (char *)(ins + 7));
         VirtualProtect(ins + 3, 4, old, &old);
     }
-    FlushInstructionCache(GetCurrentProcess(), (void *)VMA(0x180068330), 0x600);
-    xlog("coin icon: counters use the Trading Post coin image");
+    if (!t2r_abi_source()) FlushInstructionCache(GetCurrentProcess(), (void *)VMA(0x180068330), 0x600);
+    xlog("coin icon: counters use the Trading Post coin image%s", t2r_abi_source() ? " (source winmm variables)" : "");
 }
 
 // ---------------------------------------------------------------- score banner vs backpack
@@ -46806,9 +46852,33 @@ static int pa_ovr_site(uint32_t site_va, int dst, int slot_reg, int slot_rbp, ui
     FlushInstructionCache(GetCurrentProcess(), c, 7);
     return 1;
 }
+// source winmm: each read of g_localSkel / g_localAnimTable / g_localFgAnimData in the receiver and the replay is a call
+// through a site slot keyed by its v1.08 address, with the puppet's slot as the argument (no caves, no byte checks)
+static uint64_t pa_src_pick(volatile uint64_t *tbl, int slot, uint64_t glob) {
+    uint64_t v = (unsigned)slot < T2R_MAX_PEERS ? tbl[slot] : 0;
+    return v ? v : (uint64_t)*(uint8_t *const volatile *)VMA(glob);
+}
+static uint64_t pa_src_skel(int slot) { return pa_src_pick(pa_ovr50, slot, 0x18015BA50); }
+static uint64_t pa_src_table(int slot) { return pa_src_pick(pa_ovr48, slot, 0x18015BA48); }
+static uint64_t pa_src_fad(int slot) { return pa_src_pick(pa_ovr58, slot, 0x18015BA58); }
 static void install_puppet_tables(void) {
     FILE *f = exe_side_open("t2r-no-puppet-tables.txt", "r");
     if (f) { fclose(f); xlog("puppet anim: per-puppet anim tables OFF (t2r-no-puppet-tables.txt)"); return; }
+    if (t2r_abi_has_slot(0x18002941D)) {
+        if (!t2r_abi_has_slot(0x18002949C) || !t2r_abi_has_slot(0x1800295DE) || !t2r_abi_has_slot(0x180027C8F) || !t2r_abi_has_slot(0x180027EBE)) {
+            hook_fail("puppet anim: a per-puppet anim table slot is missing - per-puppet anim tables not installed");
+            return;
+        }
+        int ok =t2r_abi_hook(0x18002941D, (void *)pa_src_skel, NULL) &&      // receiver: gen check
+                 t2r_abi_hook(0x18002949C, (void *)pa_src_fad, NULL) &&       // receiver: FgAnimData for the feather resolve
+                 t2r_abi_hook(0x1800295DE, (void *)pa_src_skel, NULL) &&      // receiver: the feather entry check's skeleton
+                 t2r_abi_hook(0x180027C8F, (void *)pa_src_skel, NULL) &&      // replay: the feather masks' rig
+                 t2r_abi_hook(0x180027EBE, (void *)pa_src_table, NULL);       // replay: the clip resolve table
+        g_pa_ovr_ok = ok;
+        if (!ok) hook_fail("puppet anim: a per-puppet anim table slot is missing - per-puppet anim tables not installed");
+        else xlog("puppet anim: per-puppet anim tables installed (a puppet whose body has another anim table than ours keeps its own: male/female pairs) (source winmm hook slots)");
+        return;
+    }
     static const uint8_t m_rax[3] = {0x48, 0x8B, 0x05}, m_r8[3] = {0x4C, 0x8B, 0x05}, m_r14[3] = {0x4C, 0x8B, 0x35};
     // (0x2949C reads 0x15BA58, not 0x15BA50 - the first install refused; 0x29532 is a sixth read of 0x15BA50)
     if (!pa_ovr_site_ok(0x2941D, m_rax, 0x15BA50) || !pa_ovr_site_ok(0x2949C, m_rax, 0x15BA58) || !pa_ovr_site_ok(0x295DE, m_r8, 0x15BA50) ||
@@ -51411,6 +51481,9 @@ static void feature_clan(void) {
 // Seattle day 1 forest ride; the mod's original was the med-hidden-ascent shrine).
 static const uint64_t MS_NODE_AT[3] = {0x18004C2AEULL, 0x180064554ULL, 0x18006536CULL};
 static const uint64_t MS_SUB_AT[3] = {0x18004C2B8ULL, 0x180064563ULL, 0x180065376ULL};
+// their imm64 operands (site + 2): a source winmm has a variable at each (abi IMM rows)
+static const uint64_t MS_NODE_OP[3] = {0x18004C2B0ULL, 0x180064556ULL, 0x18006536EULL};
+static const uint64_t MS_SUB_OP[3] = {0x18004C2BAULL, 0x180064565ULL, 0x180065378ULL};
 static const struct { uint64_t node, sub; const char *name, *first; } MS_SCENE[3] = {
     {0x69e1bd6853680065ULL /* to1-levels */, 0xcf395444ec12ccf9ULL /* to1-main-menu */, "Seattle forest (default)", NULL},
     {0x1e719e95915d5df9ULL /* starlight-levels */, 0xf591897dc505b455ULL /* starlight-main-menu */, "WLF stadium", "to1-menu-wlf"},
@@ -51442,6 +51515,14 @@ static int ms_switching(void);                    // task-subnode-active? per sc
 // shrine pose = sky + void, and took the controls.
 static int ms_on_menu(void) { uint8_t s = match_substate(); return s == 1 || s == 2; }
 static int ms_patch(int i, int chk) {
+    if (t2r_abi_source()) {             // source winmm: the six imm64 operands are variables (abi IMM rows at each operand, site + 2)
+        for (int k = 0; k < 3; k++) {
+            int sc = MS_NODE_AT[k] == 0x180064554ULL ? chk : i;
+            *(volatile uint64_t *)VMA(MS_NODE_OP[k]) = MS_SCENE[sc].node;
+            *(volatile uint64_t *)VMA(MS_SUB_OP[k]) = MS_SCENE[sc].sub;
+        }
+        return 1;
+    }
     for (int k = 0; k < 3; k++) {
         uint8_t *n = (uint8_t *)VMA(MS_NODE_AT[k]), *s = (uint8_t *)VMA(MS_SUB_AT[k]);
         if (n[0] != 0x48 || (n[1] & 0xf8) != 0xb8 || s[0] != 0x48 || (s[1] & 0xf8) != 0xb8) return 0;
@@ -60117,7 +60198,12 @@ static void install_radar_fade(void) {
     memcpy(t, f, 12);
     t[12] = 0xff; t[13] = 0x25; *(uint32_t *)(t + 14) = 0; *(uint64_t *)(t + 18) = (uint64_t)(f + 12);
     g_text_tramp = (uint64_t)t;
-    g_radar_lo = VMA(0x180060e60); g_radar_hi = VMA(0x180061858);
+    g_radar_lo = VMA(0x180060e60);
+    if (t2r_abi_source()) {             // source winmm: DrawRadar's end from its unwind entry (v1.08: 0x180061858)
+        DWORD64 b = 0;
+        PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry((DWORD64)g_radar_lo, &b, NULL);
+        g_radar_hi = rf ? b + rf->EndAddress : g_radar_lo;
+    } else g_radar_hi = VMA(0x180061858);
     DWORD old; VirtualProtect(f, 12, PAGE_EXECUTE_READWRITE, &old);
     f[0] = 0x48; f[1] = 0xb8; *(uint64_t *)(f + 2) = (uint64_t)radar_text_stub; f[10] = 0xff; f[11] = 0xe0;   // mov rax, stub; jmp rax
     VirtualProtect(f, 12, old, &old);
@@ -64947,6 +65033,10 @@ static void feature_escb_match(void) {
 static void feature_menu_lock(void) {
     static int ok = -1;
     static float last[7];
+    if (ok < 0 && t2r_abi_source()) {     // source winmm: the camera constants are variables (abi DATA / IMM rows), written the same way
+        ok = 1;
+        xlog("menu lock: winmm menu camera variables found (source winmm)");
+    }
     if (ok < 0) {                              // the lock's code as expected: movaps / movsd / movss rip loads, mov [rsp+28h], imm32
         const uint8_t *a = (const uint8_t *)VMA(0x1800647CBULL), *b = (const uint8_t *)VMA(0x1800647D7ULL),
                       *c = (const uint8_t *)VMA(0x1800647E5ULL), *d = (const uint8_t *)VMA(0x1800647FCULL);
@@ -69668,11 +69758,17 @@ static float hm_now(void) {           // winmm's clock: steady_clock seconds (QP
     return (float)((double)c.QuadPart / (double)f.QuadPart);
 }
 static int hm_server(t2r_sin *a) {    // the server address patched into winmm (as clan_worker)
-    const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
-    if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
+    uint16_t port;
     a->family = 2;
-    a->addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
-    uint16_t port = *(const uint16_t *)(pp + 2);
+    if (t2r_abi_source()) {             // source winmm: ServerAddr() / ServerPort() (v1.08 0x180059320 / 0x180059340)
+        a->addr = ((uint32_t (*)(void))VMA(0x180059320))();
+        port = ((uint16_t (*)(void))VMA(0x180059340))();
+    } else {
+        const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
+        if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
+        a->addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
+        port = *(const uint16_t *)(pp + 2);
+    }
     a->port = (uint16_t)((port >> 8) | (port << 8));
     memset(a->zero, 0, sizeof a->zero);
     return 1;

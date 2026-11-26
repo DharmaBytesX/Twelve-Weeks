@@ -23,7 +23,10 @@ T2R_ABI(0x180135388ull, kData, 0x2CC8u, "net::match::g_theMatch", &net::match::G
 #endif
 
 #if T2R_ABI_TU == 1   // winmm/src/net/online/net-session.cpp
+T2R_ABI(0x18005A9F0ull, kSlot, 0x0u, "net::session::SendRaw", T2R_SLOT(&net::session::SendRawImpl))
+T2R_ABI(0x18005BD97ull, kSlot, 0x0u, "PushStateAt @ HandleState", T2R_SITE_SLOT(0x18005BD97, &net::session::PushStateAt))
 T2R_ABI(0x18005BF6Cull, kSlot, 0x0u, "RecvAnimCmds @ HandleAnimCmd", T2R_SITE_SLOT(0x18005BF6C, &net::session::RecvAnimCmds))
+T2R_ABI(0x18005D09Bull, kSlot, 0x0u, "SendStateThisFrame @ SendPhase", T2R_SITE_SLOT(0x18005D09B, &net::session::SendStateThisFrame))
 T2R_ABI(0x18005DB30ull, kFunc, 0x0u, "net::session::BroadcastRoster", &net::session::BroadcastRoster)
 T2R_ABI(0x18005DC60ull, kSlot, 0x0u, "net::session::SendEventRaw", T2R_SLOT(&net::session::SendEventRawImpl))
 T2R_ABI(0x180167CC0ull, kData, 0x10280u, "net::session::g_peers", &net::session::g_peers)
@@ -40,23 +43,37 @@ T2R_ABI(0x1800640E0ull, kSlot, 0x0u, "updatePauseMenu @ UpdateMenu", T2R_SITE_SL
 T2R_ABI(0x1800641A8ull, kSlot, 0x0u, "showMatchMap @ UpdateMenu (Countdown)", T2R_SITE_SLOT(0x1800641A8, &showMatchMap))
 T2R_ABI(0x1800641B9ull, kSlot, 0x0u, "fillLobby @ UpdateMenu (Countdown)", T2R_SITE_SLOT(0x1800641B9, &fillLobby))
 T2R_ABI(0x180064450ull, kFunc, 0x0u, "setTxt (net-gui2.cpp)", &setTxt)
+T2R_ABI(0x180064556ull, kData, 0x8u, "g_menuTaskNodeCheck", &g_menuTaskNodeCheck)
+T2R_ABI(0x180064565ull, kData, 0x8u, "g_menuTaskSubCheck", &g_menuTaskSubCheck)
+T2R_ABI(0x1800647E9ull, kData, 0x4u, "g_menuCamZ", &g_menuCamZ)
 T2R_ABI(0x180064EAFull, kSlot, 0x0u, "LeaveMatchLeave @ LeaveMatch", T2R_SITE_SLOT(0x180064EAF, &net::gui2::LeaveMatchLeave))
 T2R_ABI(0x180064EB4ull, kFunc, 0x0u, "net::gui2::LeaveMatchTail", &net::gui2::LeaveMatchTail)
 T2R_ABI(0x180065070ull, kSlot, 0x0u, "EnsureReticleDataSource (net-gui2.cpp)", T2R_SLOT(&EnsureReticleDataSourceImpl))
+T2R_ABI(0x18006536Eull, kData, 0x8u, "g_menuTaskNodeBoot", &g_menuTaskNodeBoot)
+T2R_ABI(0x180065378ull, kData, 0x8u, "g_menuTaskSubBoot", &g_menuTaskSubBoot)
 T2R_ABI(0x180066840ull, kSlot, 0x0u, "skillPicker (net-gui2.cpp)", T2R_SLOT(&skillPickerImpl))
 T2R_ABI(0x180067CADull, kSlot, 0x0u, "ScoreExecutions @ FillScoreboardTeam", T2R_SITE_SLOT(0x180067CAD, &net::gui2::ScoreExecutions))
 T2R_ABI(0x180067D86ull, kSlot, 0x0u, "ScoreRevives @ FillScoreboardTeam", T2R_SITE_SLOT(0x180067D86, &net::gui2::ScoreRevives))
 T2R_ABI(0x180068260ull, kFunc, 0x0u, "setImg (net-gui2.cpp)", &setImg)
+T2R_ABI(0x180068364ull, kData, 0x7u, "g_coinFmtBalance", &g_coinFmtBalance)
+T2R_ABI(0x1800687C9ull, kData, 0x7u, "g_coinFmtCost", &g_coinFmtCost)
 T2R_ABI(0x180068AF0ull, kSlot, 0x0u, "pressed (net-gui2.cpp)", T2R_SLOT(&pressedImpl))
 T2R_ABI(0x180068E80ull, kSlot, 0x0u, "hk_DsGetItemData (net-gui2.cpp)", T2R_SLOT(&hk_DsGetItemDataImpl))
 T2R_ABI(0x180069050ull, kSlot, 0x0u, "hk_DsGetRange (net-gui2.cpp)", T2R_SLOT(&hk_DsGetRangeImpl))
 T2R_ABI(0x180069170ull, kSlot, 0x0u, "hk_DsGetValuePtr (net-gui2.cpp)", T2R_SLOT(&hk_DsGetValuePtrImpl))
+T2R_ABI(0x1800A7BE0ull, kData, 0x24u, "g_menuCam", &g_menuCam)
 T2R_ABI(0x180138228ull, kData, 0x4u, "g_reticleValue", &g_reticleValue)
 T2R_ABI(0x18013822Cull, kData, 0x4u, "g_menuFpsCapValue", &g_menuFpsCapValue)
 T2R_ABI(0x180189BC4ull, kData, 0x4u, "g_radarValue", &g_radarValue)
 #endif
 
 #if T2R_ABI_TU == 3   // winmm/src/net/anim/anim-rx.cpp
+T2R_ABI(0x180027C8Full, kSlot, 0x0u, "LocalSkelFor @ anim read", T2R_SITE_SLOT(0x180027C8F, &LocalSkelFor))
+T2R_ABI(0x180027E10ull, kSlot, 0x0u, "PlayClockTarget @ UpdatePlayClock", T2R_SITE_SLOT(0x180027E10, &PlayClockTarget))
+T2R_ABI(0x180027EBEull, kSlot, 0x0u, "LocalAnimTableFor @ anim read", T2R_SITE_SLOT(0x180027EBE, &LocalAnimTableFor))
+T2R_ABI(0x18002941Dull, kSlot, 0x0u, "LocalSkelFor @ anim read", T2R_SITE_SLOT(0x18002941D, &LocalSkelFor))
+T2R_ABI(0x18002949Cull, kSlot, 0x0u, "LocalFgAnimDataFor @ anim read", T2R_SITE_SLOT(0x18002949C, &LocalFgAnimDataFor))
+T2R_ABI(0x1800295DEull, kSlot, 0x0u, "LocalSkelFor @ anim read", T2R_SITE_SLOT(0x1800295DE, &LocalSkelFor))
 T2R_ABI(0x1800297B0ull, kSlot, 0x0u, "NetApplyRemoteAnim", T2R_SLOT(&NetApplyRemoteAnimImpl))
 T2R_ABI(0x18013B2A0ull, kData, 0x1DFA0u, "s_replay", &s_replay)
 #endif
@@ -75,6 +92,7 @@ T2R_ABI(0x18002CE70ull, kSlot, 0x0u, "net::hooks::ReportLocalHitOnPuppet", T2R_S
 #if T2R_ABI_TU == 6   // winmm/src/net/game/net-replication.cpp
 T2R_ABI(0x180032DD2ull, kData, 0x1u, "net::replication::g_dodgeLockOpen", &net::replication::g_dodgeLockOpen)
 T2R_ABI(0x1800334D0ull, kSlot, 0x0u, "net::replication::HostGrantRespawn", T2R_SLOT(&net::replication::HostGrantRespawnImpl))
+T2R_ABI(0x1800338D7ull, kSlot, 0x0u, "RespawnLocal @ PlaceLocalAtSpawn", T2R_SITE_SLOT(0x1800338D7, &NetPlayers::RespawnLocal))
 T2R_ABI(0x180033B80ull, kSlot, 0x0u, "net::replication::AwardParts", T2R_SLOT(&net::replication::AwardPartsImpl))
 T2R_ABI(0x180034314ull, kSlot, 0x0u, "MatchOverWinner @ match over", T2R_SITE_SLOT(0x180034314, &net::replication::MatchOverWinner))
 T2R_ABI(0x18003482Aull, kSlot, 0x0u, "PLAYER::IS_IN_STATE @ Tick (dead)", T2R_SITE_SLOT(0x18003482A, &PLAYER::IS_IN_STATE))
@@ -83,6 +101,7 @@ T2R_ABI(0x180034B8Bull, kSlot, 0x0u, "AUDIO::PLAY_SOUND @ UpdateRespawnCountdown
 T2R_ABI(0x1800358D5ull, kSlot, 0x0u, "HUD::SHOW_NOTIFICATION @ AutoSpawnRemote", T2R_SITE_SLOT(0x1800358D5, &HUD::SHOW_NOTIFICATION))
 T2R_ABI(0x180035DDFull, kSlot, 0x0u, "LOCATOR::SET_OBJECT_LOCATOR @ ApplyRemote", T2R_SITE_SLOT(0x180035DDF, &LOCATOR::SET_OBJECT_LOCATOR))
 T2R_ABI(0x1800374F0ull, kSlot, 0x0u, "net::replication::ApplyRespawnGrant", T2R_SLOT(&net::replication::ApplyRespawnGrantImpl))
+T2R_ABI(0x180037690ull, kSlot, 0x0u, "RespawnLocal @ DoRespawn", T2R_SITE_SLOT(0x180037690, &NetPlayers::RespawnLocal))
 T2R_ABI(0x180037A6Bull, kSlot, 0x0u, "SpawnItemFromKill @ ApplyConfirmedDeath", T2R_SITE_SLOT(0x180037A6B, &net::replication::SpawnItemFromKill))
 T2R_ABI(0x180038300ull, kSlot, 0x0u, "net::replication::PickRespawnPoint", T2R_SLOT(&net::replication::PickRespawnPointImpl))
 T2R_ABI(0x1800A1158ull, kData, 0x4u, "net::replication::kDamageCreditWindowSec", &net::replication::kDamageCreditWindowSec)
@@ -95,7 +114,9 @@ T2R_ABI(0x18004D6BFull, kData, 0x1u, "g_boxMedkitHealthMax", &g_boxMedkitHealthM
 T2R_ABI(0x18004E0CAull, kSlot, 0x0u, "NetPlayers::OpenSupplyBox @ UpdateSupplyBoxesInteractBridge", T2R_SITE_SLOT(0x18004E0CA, &NetPlayers::OpenSupplyBox))
 T2R_ABI(0x18004F2D0ull, kSlot, 0x0u, "NetPlayer::Spawn", T2R_SLOT(&NetPlayerSpawnImpl))
 T2R_ABI(0x1800500B0ull, kSlot, 0x0u, "NetPlayer::ReclaimFromEngine", T2R_SLOT(&ReclaimFromEngineImpl))
+T2R_ABI(0x18005084Cull, kSlot, 0x0u, "NetPlayerSpawnAt @ NetPlayer::Respawn", T2R_SITE_SLOT(0x18005084C, &NetPlayerSpawnAt))
 T2R_ABI(0x180050870ull, kSlot, 0x0u, "NetPlayers::RespawnLocal", T2R_SLOT(&NetPlayers::RespawnLocalImpl))
+T2R_ABI(0x1800508ACull, kSlot, 0x0u, "IntroFallbackLook @ RespawnLocalImpl", T2R_SITE_SLOT(0x1800508AC, &NetPlayers::IntroFallbackLook))
 T2R_ABI(0x180050F61ull, kSlot, 0x0u, "net::engine::ForceMeleeAction @ NetPlayer::ForceMelee", T2R_SITE_SLOT(0x180050F61, &net::engine::ForceMeleeAction))
 T2R_ABI(0x180051954ull, kSlot, 0x0u, "HUD::SHOW_NOTIFICATION @ ApplyRoster", T2R_SITE_SLOT(0x180051954, &HUD::SHOW_NOTIFICATION))
 T2R_ABI(0x180051C4Eull, kSlot, 0x0u, "HUD::SHOW_NOTIFICATION @ OnPeerDropped", T2R_SITE_SLOT(0x180051C4E, &HUD::SHOW_NOTIFICATION))
@@ -152,4 +173,6 @@ T2R_ABI(0x1800A1140ull, kData, 0x4u, "gameplay::kClimbMult", &gameplay::kClimbMu
 
 #if T2R_ABI_TU == 16   // winmm/src/net/match/match.cpp
 T2R_ABI(0x18004C1A0ull, kSlot, 0x0u, "net::match::Match::Reset", T2R_SLOT(&net::match::MatchResetImpl))
+T2R_ABI(0x18004C2B0ull, kData, 0x8u, "g_menuTaskNodeAfterMatch", &g_menuTaskNodeAfterMatch)
+T2R_ABI(0x18004C2BAull, kData, 0x8u, "g_menuTaskSubAfterMatch", &g_menuTaskSubAfterMatch)
 #endif

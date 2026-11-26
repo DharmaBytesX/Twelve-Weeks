@@ -14,6 +14,11 @@
 #include "net-debug.hpp"
 #include "loader/t2r-hook.hpp"
 
+// The menu world's task pair loaded after a match (v1.08 0x18004c2ae / 0x18004c2b8: mov rcx / rdx, imm64). Variables the code
+// reads each time: t2r-ext's faction menu scene writes another scene's pair here (abi_map.txt IMM rows).
+T2R_TUNABLE uint64_t g_menuTaskNodeAfterMatch = SID("to1-levels");
+T2R_TUNABLE uint64_t g_menuTaskSubAfterMatch = SID("to1-main-menu");
+
 bool multiplayer = false;
 
 namespace net::match {
@@ -176,7 +181,7 @@ namespace net::match {
         net::gui2::ResetHudLatches();
         ResetKillFeed();
 
-        DEBUG::PLAY_TASK(SID("to1-levels"), SID("to1-main-menu"), 0);
+        DEBUG::PLAY_TASK(g_menuTaskNodeAfterMatch, g_menuTaskSubAfterMatch, 0);
         SetPhase(Phase::FrontEndLoading);
     }
 

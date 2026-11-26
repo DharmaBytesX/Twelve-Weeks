@@ -161,7 +161,18 @@ namespace net::session {
         for (MtuWarnState& w : g_mtuWarn) w = MtuWarnState{};
     }
 
-    static void SendRaw(NetPeer& peer, NetPacketType type, uint8_t senderSlot, uint32_t sequence,
+    static void SendRawImpl(NetPeer& peer, NetPacketType type, uint8_t senderSlot, uint32_t sequence,
+        const void* payload, size_t payloadLen);
+
+    // v1.08 FUN_18005a9f0 (t2r-ext net smooth: the tx counter and the far-peer anim list halving): through a slot,
+    // loader/t2r-hook.hpp
+    T2R_HOOK_ENTRY static void SendRaw(NetPeer& peer, NetPacketType type, uint8_t senderSlot, uint32_t sequence,
+        const void* payload, size_t payloadLen)
+    {
+        T2R_HOOKABLE(&SendRawImpl)(peer, type, senderSlot, sequence, payload, payloadLen);
+    }
+
+    static void SendRawImpl(NetPeer& peer, NetPacketType type, uint8_t senderSlot, uint32_t sequence,
         const void* payload, size_t payloadLen)
     {
         NetPacketHeader hdr{};
@@ -414,6 +425,10 @@ namespace net::session {
         }
     }
 
+    // v1.08 0x18005bd97 (call FUN_18004c490 = NetPlayer::PushState): t2r-ext's net smooth (jitter buffer) and dedicated match
+    // filter hook this call, through a site slot (loader/t2r-hook.hpp); PushState itself stays direct for its other callers
+    static bool PushStateAt(NetPlayer* p, const PlayerNetState& s, uint32_t sequence, float now) { return p->PushState(s, sequence, now); }
+
     static void HandleState(const NetPacketHeader& hdr, const uint8_t* body, size_t bodyLen,
         const sockaddr_in& from)
     {
@@ -451,7 +466,7 @@ namespace net::session {
         if (!p.active && !p.isLocal)
             p.active = true;
 
-        p.PushState(st, hdr.sequence, now);
+        T2R_SITE(0x18005BD97, &PushStateAt)(&p, st, hdr.sequence, now);
 
         if (st.eventBytes > 0 && linkChan) {
             linkChan->ReadBlock(st.eventBuf, st.eventBytes,
@@ -631,6 +646,10 @@ namespace net::session {
     static PlayerNetState s_lastGood;
     static bool           s_haveLastGood = false;
 
+    // v1.08 0x18005d09b (inc the state seq; mov r15b, 1 = this frame sends msg 5 / 7): t2r-ext's send cap may skip the frame,
+    // through a site slot (loader/t2r-hook.hpp)
+    static bool SendStateThisFrame() { return true; }
+
     static void SendPhase()
     {
         float now = Now();
@@ -642,6 +661,8 @@ namespace net::session {
         else if (s_haveLastGood) myState = s_lastGood;
 
         bool canSend = IsConnected() && (captured || s_haveLastGood);
+        if (canSend && !T2R_SITE(0x18005D09B, &SendStateThisFrame)())
+            canSend = false;
         if (canSend)
             g_myStateSeq++;
 

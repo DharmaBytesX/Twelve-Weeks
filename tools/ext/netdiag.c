@@ -51,10 +51,17 @@ static int ncc_inet_redirect(const void *sa, int len, uint8_t out[16]) {
     const uint8_t *a = (const uint8_t *)sa;
     if (off || !a || len < 16 || IsBadReadPtr(a, 16) || *(const uint16_t *)a != 2) return 0;
     if (a[2] != 0x01 || a[3] != 0xBB || a[4] != 1 || a[5] != 1 || a[6] != 1 || a[7] != 1) return 0;     // 1.1.1.1:443 only
-    const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
-    if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
-    uint32_t ip = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
-    uint16_t port = *(const uint16_t *)(pp + 2);
+    uint32_t ip;
+    uint16_t port;
+    if (t2r_abi_source()) {             // source winmm: net::matchmaking::ServerAddr() / ServerPort() (v1.08 0x180059320 / 0x180059340)
+        ip = ((uint32_t (*)(void))VMA(0x180059320))();
+        port = ((uint16_t (*)(void))VMA(0x180059340))();
+    } else {                            // v1.08: the encoded address and the port are immediates in those two functions
+        const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
+        if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
+        ip = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
+        port = *(const uint16_t *)(pp + 2);
+    }
     if (!ip || !port) return 0;
     memcpy(out, a, 16);
     memcpy(out + 4, &ip, 4);

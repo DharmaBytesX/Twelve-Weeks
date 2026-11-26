@@ -1,21 +1,21 @@
 {
  "about": "tools/winmm_abi/scan_ext.py output: winmm addresses and match-context offsets used by tools/ext (comments excluded)",
  "files_scanned": 240,
- "addresses": 332,
- "address_uses": 1689,
+ "addresses": 345,
+ "address_uses": 1732,
  "by_section": {
-  ".data": 60,
+  ".data": 62,
   ".rdata": 26,
-  ".text": 245,
+  ".text": 256,
   "header": 1
  },
  "by_primary_use": {
-  "data": 86,
+  "data": 88,
   "call": 77,
-  "code": 63,
-  "hook": 50,
-  "table": 23,
-  "other": 18,
+  "code": 59,
+  "hook": 59,
+  "table": 28,
+  "other": 19,
   "calltarget": 10,
   "retaddr": 4,
   "base": 1
@@ -1277,12 +1277,12 @@
   },
   "0x1800235f0": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "hook": 1
+    "hook": 2
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 2
    },
    "first": "t2r-ext.c",
    "primary": "hook"
@@ -1348,17 +1348,45 @@
    "first": "t2r-ext.c",
    "primary": "other"
   },
-  "0x180027e10": {
+  "0x180027c8f": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "code": 1
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "netsmooth.c": 1
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180027e10": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "netsmooth.c": 3
    },
    "first": "netsmooth.c",
    "primary": "code"
+  },
+  "0x180027ebe": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
   },
   "0x180029000": {
    "section": ".text",
@@ -1397,6 +1425,45 @@
    },
    "first": "netsmooth.c",
    "primary": "calltarget"
+  },
+  "0x18002941d": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18002949c": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800295de": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
   },
   "0x1800297b0": {
    "section": ".text",
@@ -1607,15 +1674,17 @@
   },
   "0x1800338d7": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x1800338dc": {
    "section": ".text",
@@ -1844,15 +1913,17 @@
   },
   "0x180037690": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x180037695": {
    "section": ".text",
@@ -2066,7 +2137,31 @@
    "first": "t2r-ext.c",
    "primary": "table"
   },
+  "0x18004c2b0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
   "0x18004c2b8": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18004c2ba": {
    "section": ".text",
    "uses": 1,
    "use": {
@@ -2219,12 +2314,12 @@
   },
   "0x18004f2d0": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "hook": 1
+    "hook": 2
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 2
    },
    "first": "t2r-ext.c",
    "primary": "hook"
@@ -2284,15 +2379,17 @@
   },
   "0x18005084c": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x180050851": {
    "section": ".text",
@@ -2308,28 +2405,30 @@
   },
   "0x180050870": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "hook": 1
+    "hook": 2,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
    "primary": "hook"
   },
   "0x1800508ac": {
    "section": ".text",
-   "uses": 3,
+   "uses": 5,
    "use": {
     "code": 2,
-    "hook": 1
+    "hook": 2,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 3
+    "t2r-ext.c": 5
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x180050f61": {
    "section": ".text",
@@ -2628,14 +2727,15 @@
   },
   "0x180059320": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "call": 1
+    "call": 3
    },
    "files": {
-    "t2r-ext.c": 1
+    "netdiag.c": 1,
+    "t2r-ext.c": 2
    },
-   "first": "t2r-ext.c",
+   "first": "netdiag.c",
    "primary": "call"
   },
   "0x180059321": {
@@ -2653,26 +2753,27 @@
   },
   "0x180059340": {
    "section": ".text",
-   "uses": 4,
+   "uses": 6,
    "use": {
-    "call": 1,
+    "call": 3,
     "code": 3
    },
    "files": {
-    "netdiag.c": 1,
-    "t2r-ext.c": 3
+    "netdiag.c": 2,
+    "t2r-ext.c": 4
    },
    "first": "netdiag.c",
    "primary": "code"
   },
   "0x18005a9f0": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1
    },
    "files": {
-    "netsmooth.c": 1
+    "netsmooth.c": 2
    },
    "first": "netsmooth.c",
    "primary": "code"
@@ -2715,12 +2816,13 @@
   },
   "0x18005bd97": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "hook": 1
+    "hook": 2,
+    "other": 1
    },
    "files": {
-    "netsmooth.c": 1
+    "netsmooth.c": 3
    },
    "first": "netsmooth.c",
    "primary": "hook"
@@ -2741,12 +2843,14 @@
   },
   "0x18005d09b": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "netsmooth.c": 1
+    "netsmooth.c": 3
    },
    "first": "netsmooth.c",
    "primary": "code"
@@ -3059,18 +3163,42 @@
   },
   "0x180064554": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "other": 1,
+    "other": 2,
     "table": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180064556": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
    },
    "first": "t2r-ext.c",
    "primary": "table"
   },
   "0x180064563": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180064565": {
    "section": ".text",
    "uses": 1,
    "use": {
@@ -3254,7 +3382,31 @@
    "first": "t2r-ext.c",
    "primary": "table"
   },
+  "0x18006536e": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
   "0x180065376": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180065378": {
    "section": ".text",
    "uses": 1,
    "use": {
@@ -4254,17 +4406,41 @@
    "first": "t2r-ext.c",
    "primary": "data"
   },
+  "0x18015ba48": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
   "0x18015ba50": {
    "section": ".data",
-   "uses": 4,
+   "uses": 5,
    "use": {
-    "data": 4
+    "data": 5
    },
    "files": {
     "paired.c": 1,
-    "t2r-ext.c": 3
+    "t2r-ext.c": 4
    },
    "first": "paired.c",
+   "primary": "data"
+  },
+  "0x18015ba58": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
    "primary": "data"
   },
   "0x18015d290": {
