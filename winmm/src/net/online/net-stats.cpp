@@ -14,6 +14,9 @@
 #include "net-protocol.hpp"
 #if T2R_NET_STATE2
 #include "net-state2.hpp"
+#if T2R_NET_PACK
+#include "net-state3.hpp"
+#endif
 #endif
 
 // the AnimCmd decoder (anim-codec.cpp), for the sender self-check
@@ -65,6 +68,7 @@ namespace netstats {
             uint64_t stateFrames, stateDirty[SG_COUNT], posOutOfRange;
             uint64_t s2Packs, s2Bytes, s2Raw, s2Fail, s2Max;
             uint64_t s2Bad, s2Exact;           // unpack failed / exact fields (flags, ids, shots, health, events) differ
+            uint64_t s3Stale;                  // received States with an unconfirmed weapon / melee "same"
             uint64_t s2Why[8];                 // all-raw causes: pos rot flags exact cam spine - unpack
             double   s2PosMm, s2RotDeg, s2CamMm, s2CamDeg, s2SpineDeg;
             double   posErrMaxMm, rotErrMaxDeg, spineErrMaxDeg;
@@ -318,7 +322,7 @@ namespace netstats {
             t.stateFrames += w.stateFrames; t.posOutOfRange += w.posOutOfRange;
             t.s2Packs += w.s2Packs; t.s2Bytes += w.s2Bytes; t.s2Raw += w.s2Raw; t.s2Fail += w.s2Fail;
             if (w.s2Max > t.s2Max) t.s2Max = w.s2Max;
-            t.s2Bad += w.s2Bad; t.s2Exact += w.s2Exact;
+            t.s2Bad += w.s2Bad; t.s2Exact += w.s2Exact; t.s3Stale += w.s3Stale;
             for (int i = 0; i < 8; i++) t.s2Why[i] += w.s2Why[i];
             if (w.s2PosMm > t.s2PosMm) t.s2PosMm = w.s2PosMm;
             if (w.s2RotDeg > t.s2RotDeg) t.s2RotDeg = w.s2RotDeg;
@@ -414,6 +418,7 @@ namespace netstats {
                     (unsigned long long)c.s2Raw, (unsigned long long)c.s2Fail);
                 Out("  State2 wire error (sent vs unpacked): pos max %.3f mm, rot max %.4f deg, cam pos max %.3f mm, cam rot max %.4f deg, spine max %.4f deg, exact fields differ %llu, unpack failed %llu\n",
                     c.s2PosMm, c.s2RotDeg, c.s2CamMm, c.s2CamDeg, c.s2SpineDeg, (unsigned long long)c.s2Exact, (unsigned long long)c.s2Bad);
+                if (c.s3Stale) Out("  State rx: weapon / melee kept (unconfirmed same) %llu\n", (unsigned long long)c.s3Stale);
                 if (c.s2Raw)
                     Out("  State2 all-raw causes: pos %llu, rot %llu, flags %llu, exact %llu, cam %llu, spine %llu, unpack %llu\n",
                         (unsigned long long)c.s2Why[0], (unsigned long long)c.s2Why[1], (unsigned long long)c.s2Why[2],
@@ -534,6 +539,8 @@ namespace netstats {
         }
     }
 
+    void StateStale() { if (g_on) g_win.s3Stale++; }
+
     void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback, uint8_t why)
     {
         if (!g_on) return;
@@ -547,7 +554,12 @@ namespace netstats {
         }
 #if T2R_NET_STATE2
         static PlayerNetState d;
+#if T2R_NET_PACK
+        state3::SlowRx hint = state3::SlowRx::From(s, 0);
+        if (!state3::Unpack(body, bytes, d, nullptr, nullptr, &hint, 0)) { g_win.s2Bad++; return; }
+#else
         if (!state2::Unpack(body, bytes, d)) { g_win.s2Bad++; return; }
+#endif
         auto mm = [](const float* a, const float* b) {
             double m = 0;
             for (int i = 0; i < 3; i++) { const double e = std::fabs((double)a[i] - b[i]) * 1000.0; if (e > m) m = e; }

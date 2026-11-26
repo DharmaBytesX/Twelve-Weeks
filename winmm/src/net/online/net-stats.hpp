@@ -36,6 +36,8 @@ namespace netstats {
     // with the state it came from, so the log shows the real wire error
     // why: state2 CloseEnoughWhy bits of the compact form that was refused (0x80 = it did not unpack)
     void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback, uint8_t why);
+    // T2R_NET_PACK: a received State whose weapon / melee "same" could not be confirmed (the old copy was kept)
+    void StateStale();
     void Tick(int role, int mySlot, int peers);     // once per send phase (one game update)
     void SessionEnd();
 

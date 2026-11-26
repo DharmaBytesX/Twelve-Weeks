@@ -17,6 +17,9 @@
 #include "net-stats.hpp"      // packet counters (T2R_NETSTATS=1 / t2r-netstats.on), measurement only
 #if T2R_NET_STATE2
 #include "net-state2.hpp"     // packed State on the wire
+#if T2R_NET_PACK
+#include "net-state3.hpp"     // protocol 72: the State bitstream
+#endif
 #endif
 #if T2R_NET_PACK
 #include "anim-codec2.hpp"     // the AnimCmd section inside State (head peek only; anim-rx decodes)
@@ -463,6 +466,8 @@ namespace net::session {
     };
     static BundleBuf g_bundle[kMaxNetPlayers];
     static int       g_bundleMode = -1;      // -1 = not read this session, 0 = off, 1 = on, 2 = single entries as bundles
+    static state3::SlowTx g_slowTx;          // our own weapon / melee change tracker (net-state3.hpp "same")
+    static bool           g_slowRxReset = false;   // set per session: HandleState clears its per-sender copies
 
     static bool FlagNextToExe(const char* name)
     {
@@ -548,11 +553,12 @@ namespace net::session {
     // keeps every anim keyframe and delta in the stream; a dropped keyframe would hold the puppet until the next one.
     static void ForwardFrame(const NetPacketHeader& hdr, const uint8_t* body, size_t bodyLen, uint16_t eventBytes)
     {
-        static uint8_t fwd[state2::kMaxBody];
-        if (bodyLen < state2::kHeadBytes || eventBytes > bodyLen || bodyLen > sizeof fwd) return;
-        const size_t n = bodyLen - eventBytes;
-        memcpy(fwd, body, n);
-        fwd[0] = 0; fwd[1] = 0;                                   // eventBytes 0: the fixed part (with the anim section) only
+        static uint8_t fwd[state3::kMaxBody];
+        const size_t head = eventBytes < 128 ? 1 : 2;             // the eventBytes length field (Unpack checked the body)
+        if (bodyLen < state3::kHeadBytes || eventBytes + head > bodyLen || bodyLen > sizeof fwd) return;
+        const size_t n = 1 + bodyLen - eventBytes - head;
+        fwd[0] = 0;                                               // eventBytes 0: the fixed part (with the anim section) only
+        memcpy(fwd + 1, body + head, n - 1);
         for (int s = 1; s < kMaxNetPlayers; ++s) {
             if (s == hdr.senderSlot || !g_peers[s].active) continue;
             BundleState(s, hdr.senderSlot, hdr.sequence, fwd, n);
@@ -614,7 +620,12 @@ namespace net::session {
         (void)kFixedPart;
         const uint8_t* anim = nullptr;
         uint16_t animLen = 0;
-        if (!state2::Unpack(body, bodyLen, st, &anim, &animLen)) return;   // malformed: drop, never relayed
+        static state3::SlowRx s_slowRx[kMaxNetPlayers];
+        if (g_slowRxReset) { for (state3::SlowRx& r : s_slowRx) r = state3::SlowRx{}; g_slowRxReset = false; }
+        bool stale = false;
+        if (!state3::Unpack(body, bodyLen, st, &anim, &animLen, &s_slowRx[hdr.senderSlot], hdr.sequence, &stale))
+            return;                                               // malformed: drop, never relayed
+        if (stale) netstats::StateStale();
         if (g_role == NetRole::Host) ForwardFrame(hdr, body, bodyLen, st.eventBytes);
 #elif T2R_NET_STATE2
         (void)kFixedPart;
@@ -853,11 +864,18 @@ namespace net::session {
     static void SendState2(NetPeer& peer, uint8_t author, uint32_t seq, const PlayerNetState& s, const uint8_t* events, uint16_t eventBytes,
                            const uint8_t* anim = nullptr, uint16_t animLen = 0)
     {
-        static uint8_t buf[state2::kMaxBody];
         bool rawFallback = false;
         uint8_t why = 0;
+#if T2R_NET_PACK
+        static uint8_t buf[state3::kMaxBody];
+        const state3::SlowTx* tx = (author == static_cast<uint8_t>(g_mySlot)) ? &g_slowTx : nullptr;
+        size_t n = state3::Pack(s, tx, seq, events, eventBytes, buf, sizeof buf, &rawFallback, &why, anim, animLen);
+        if (!n && animLen) n = state3::Pack(s, tx, seq, events, eventBytes, buf, sizeof buf, &rawFallback, &why);   // the State goes out regardless
+#else
+        static uint8_t buf[state2::kMaxBody];
         size_t n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback, &why, anim, animLen);
         if (!n && animLen) n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback, &why);   // the State goes out regardless
+#endif
         netstats::StatePack(s, buf, n, rawFallback, why);
         if (!n) return;
 #if T2R_NET_PACK
@@ -894,6 +912,9 @@ namespace net::session {
         if (canSend)
             g_myStateSeq++;
         if (canSend) netstats::StateTx(myState);
+#if T2R_NET_PACK
+        if (canSend) g_slowTx.Note(myState, g_myStateSeq);        // once per sequence: which slow fields go in full
+#endif
 
 #if T2R_NET_PACK
         static uint8_t s_anim2[state2::kMaxAnimSection];
@@ -971,6 +992,8 @@ namespace net::session {
         g_evtGen.fetch_add(1, std::memory_order_relaxed);
 #if T2R_NET_PACK
         BundleReset();
+        g_slowTx = state3::SlowTx{};
+        g_slowRxReset = true;
 #endif
     }
 
