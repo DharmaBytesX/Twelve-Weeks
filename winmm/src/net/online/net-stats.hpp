@@ -34,7 +34,8 @@ namespace netstats {
     void StateTx(const PlayerNetState& s);
     // T2R_NET_STATE2: one packed State (bytes 0 = did not fit, not sent); the body is unpacked again here and compared
     // with the state it came from, so the log shows the real wire error
-    void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback);
+    // why: state2 CloseEnoughWhy bits of the compact form that was refused (0x80 = it did not unpack)
+    void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback, uint8_t why);
     void Tick(int role, int mySlot, int peers);     // once per send phase (one game update)
     void SessionEnd();
 

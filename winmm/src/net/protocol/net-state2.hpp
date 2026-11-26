@@ -128,9 +128,14 @@ namespace state2 {
         for (int i = 0; i < 4; i++) q[i] = (float)(neg ? -r[i] : r[i]);
     }
 
+    // angle between the two rotations: both are normalised first (the game's quats are up to 2e-3 off unit length, see
+    // UnitQuat; without this a 0.999-long quat read as ~3.6 degrees and every such packet went all raw)
     inline double QuatErrDeg(const float* a, const float* b)
     {
-        double d = (double)a[0] * b[0] + (double)a[1] * b[1] + (double)a[2] * b[2] + (double)a[3] * b[3];
+        const double na = std::sqrt((double)a[0] * a[0] + (double)a[1] * a[1] + (double)a[2] * a[2] + (double)a[3] * a[3]);
+        const double nb = std::sqrt((double)b[0] * b[0] + (double)b[1] * b[1] + (double)b[2] * b[2] + (double)b[3] * b[3]);
+        if (!(na > 0.0) || !(nb > 0.0)) return 180.0;
+        double d = ((double)a[0] * b[0] + (double)a[1] * b[1] + (double)a[2] * b[2] + (double)a[3] * b[3]) / (na * nb);
         if (d < 0.0) return 180.0;                                // a hemisphere flip is an error here
         if (d > 1.0) d = 1.0;
         return 2.0 * std::acos(d) * (180.0 / 3.14159265358979323846);
@@ -258,6 +263,23 @@ namespace state2 {
         return true;
     }
 
+    // which field groups of a decoded state are out of tolerance (0 = close enough)
+    enum : uint8_t { S2_BAD_POS = 1, S2_BAD_ROT = 2, S2_BAD_FLAGS = 4, S2_BAD_EXACT = 8, S2_BAD_CAM = 16, S2_BAD_SPINE = 32 };
+    inline uint8_t CloseEnoughWhy(const PlayerNetState& a, const PlayerNetState& b)
+    {
+        auto mm = [](float x, float y) { return memcmp(&x, &y, 4) == 0 || std::fabs((double)x - (double)y) <= 0.0011; };
+        auto q = [](const float* x, const float* y) { return memcmp(x, y, 16) == 0 || QuatErrDeg(x, y) < 0.1; };
+        uint8_t r = 0;
+        if (!mm(a.posX, b.posX) || !mm(a.posY, b.posY) || !mm(a.posZ, b.posZ)) r |= S2_BAD_POS;
+        if (!q(&a.rotX, &b.rotX)) r |= S2_BAD_ROT;
+        if (memcmp(&a.isAiming, &b.isAiming, kFlagBytes)) r |= S2_BAD_FLAGS;
+        if (a.weaponId != b.weaponId || a.meleeAction != b.meleeAction || a.shotCount != b.shotCount || memcmp(&a.health, &b.health, 4))
+            r |= S2_BAD_EXACT;
+        if (!mm(a.camPosX, b.camPosX) || !mm(a.camPosY, b.camPosY) || !mm(a.camPosZ, b.camPosZ) || !q(&a.camRotX, &b.camRotX)) r |= S2_BAD_CAM;
+        for (int k = 0; k < 5; k++) if (!q(&a.animSpine[k * 4], &b.animSpine[k * 4])) r |= S2_BAD_SPINE;
+        return r;
+    }
+
     // Tolerance check of a decoded state against the original (pos / cam 1 mm, quats 0.1 deg, everything else exact).
     inline bool CloseEnough(const PlayerNetState& a, const PlayerNetState& b)
     {
@@ -277,9 +299,10 @@ namespace state2 {
     // Pack `s` with an event block. Returns the body length, 0 if it does not fit. `rawFallback` reports that the
     // compact form failed its own decode check and the all-raw form was sent.
     inline size_t Pack(const PlayerNetState& s, const uint8_t* events, uint16_t eventBytes, uint8_t* out, size_t cap,
-                       bool* rawFallback = nullptr)
+                       bool* rawFallback = nullptr, uint8_t* why = nullptr)
     {
         if (rawFallback) *rawFallback = false;
+        if (why) *why = 0;
         for (int pass = 0; pass < 2; pass++) {
             uint16_t m = MaskFor(s);
             if (pass == 1) {                                           // all raw: exact by construction
@@ -293,10 +316,13 @@ namespace state2 {
             if (eventBytes) w.bytes(events, eventBytes);
             if (!w.ok) return 0;
             static PlayerNetState chk;                                  // game thread only
-            if (Unpack(out, w.n, chk) && CloseEnough(s, chk)) {
+            if (!Unpack(out, w.n, chk)) { if (why && pass == 0) *why = 0x80; continue; }
+            const uint8_t bad = CloseEnoughWhy(s, chk);
+            if (!bad) {
                 if (rawFallback) *rawFallback = (pass == 1);
                 return w.n;
             }
+            if (why && pass == 0) *why = bad;                         // what sent this one all raw
         }
         return 0;
     }

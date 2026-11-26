@@ -41,6 +41,10 @@ static PlayerNetState RandState(int kind)
     case 5: s.animSpine[2] = 5.0f; break;                      // spine not unit -> raw spine
     case 6: s.health = std::nanf(""); break;                   // NaN health stays exact (raw bits)
     case 7: memset(&s.rotX, 0, 16); break;                     // zero rotation
+    case 8:                                                    // the game's quats: up to 2e-3 off unit length (UnitQuat accepts)
+        for (float* q : { &s.rotX, &s.camRotX, &s.animSpine[0], &s.animSpine[8], &s.animSpine[16] })
+            for (int i = 0; i < 4; i++) q[i] *= 0.9992f;
+        break;
     default: break;
     }
     return s;
@@ -74,7 +78,7 @@ int main(int argc, char** argv)
     double qmax = 0, pmax = 0;
     static uint8_t buf[state2::kMaxBody];
     for (int it = 0; it < 200000; it++) {
-        const int kind = it < 160000 ? 0 : 1 + it % 7;
+        const int kind = it < 160000 ? 0 : 1 + it % 8;
         PlayerNetState s = RandState(kind);
         uint8_t ev[64];
         const uint16_t evn = (uint16_t)(g_rng() % 3 == 0 ? g_rng() % 64 : 0);
@@ -83,6 +87,7 @@ int main(int argc, char** argv)
         const size_t len = state2::Pack(s, ev, evn, buf, sizeof buf, &rf);
         if (!len) { printf("pack failed kind %d\n", kind); fails++; continue; }
         raw += rf;
+        if (rf && (kind == 0 || kind == 8)) { printf("compact form refused, kind %d\n", kind); fails++; }
         static PlayerNetState d;
         if (!state2::Unpack(buf, len, d) || !state2::CloseEnough(s, d) || d.eventBytes != evn || memcmp(d.eventBuf, ev, evn)) {
             printf("round trip failed kind %d\n", kind); fails++; continue;

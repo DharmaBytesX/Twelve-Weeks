@@ -63,6 +63,7 @@ namespace netstats {
             uint64_t stateFrames, stateDirty[SG_COUNT], posOutOfRange;
             uint64_t s2Packs, s2Bytes, s2Raw, s2Fail, s2Max;
             uint64_t s2Bad, s2Exact;           // unpack failed / exact fields (flags, ids, shots, health, events) differ
+            uint64_t s2Why[8];                 // all-raw causes: pos rot flags exact cam spine - unpack
             double   s2PosMm, s2RotDeg, s2CamMm, s2CamDeg, s2SpineDeg;
             double   posErrMaxMm, rotErrMaxDeg, spineErrMaxDeg;
             uint64_t updates;
@@ -309,6 +310,7 @@ namespace netstats {
             t.s2Packs += w.s2Packs; t.s2Bytes += w.s2Bytes; t.s2Raw += w.s2Raw; t.s2Fail += w.s2Fail;
             if (w.s2Max > t.s2Max) t.s2Max = w.s2Max;
             t.s2Bad += w.s2Bad; t.s2Exact += w.s2Exact;
+            for (int i = 0; i < 8; i++) t.s2Why[i] += w.s2Why[i];
             if (w.s2PosMm > t.s2PosMm) t.s2PosMm = w.s2PosMm;
             if (w.s2RotDeg > t.s2RotDeg) t.s2RotDeg = w.s2RotDeg;
             if (w.s2CamMm > t.s2CamMm) t.s2CamMm = w.s2CamMm;
@@ -392,6 +394,11 @@ namespace netstats {
                     (unsigned long long)c.s2Raw, (unsigned long long)c.s2Fail);
                 Out("  State2 wire error (sent vs unpacked): pos max %.3f mm, rot max %.4f deg, cam pos max %.3f mm, cam rot max %.4f deg, spine max %.4f deg, exact fields differ %llu, unpack failed %llu\n",
                     c.s2PosMm, c.s2RotDeg, c.s2CamMm, c.s2CamDeg, c.s2SpineDeg, (unsigned long long)c.s2Exact, (unsigned long long)c.s2Bad);
+                if (c.s2Raw)
+                    Out("  State2 all-raw causes: pos %llu, rot %llu, flags %llu, exact %llu, cam %llu, spine %llu, unpack %llu\n",
+                        (unsigned long long)c.s2Why[0], (unsigned long long)c.s2Why[1], (unsigned long long)c.s2Why[2],
+                        (unsigned long long)c.s2Why[3], (unsigned long long)c.s2Why[4], (unsigned long long)c.s2Why[5],
+                        (unsigned long long)c.s2Why[7]);
             }
             fflush(g_file);
         }
@@ -496,14 +503,17 @@ namespace netstats {
         }
     }
 
-    void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback)
+    void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback, uint8_t why)
     {
         if (!g_on) return;
         if (!bytes) { g_win.s2Fail++; return; }
         g_win.s2Packs++;
         g_win.s2Bytes += bytes;
         if (bytes > g_win.s2Max) g_win.s2Max = bytes;
-        if (rawFallback) g_win.s2Raw++;
+        if (rawFallback) {
+            g_win.s2Raw++;
+            for (int i = 0; i < 8; i++) if (why & (1u << i)) g_win.s2Why[i]++;
+        }
 #if T2R_NET_STATE2
         static PlayerNetState d;
         if (!state2::Unpack(body, bytes, d)) { g_win.s2Bad++; return; }
@@ -524,7 +534,7 @@ namespace netstats {
             memcmp(&s.health, &d.health, 4))
             g_win.s2Exact++;
 #else
-        (void)s; (void)body;
+        (void)s; (void)body; (void)why;
 #endif
     }
 
