@@ -32,7 +32,9 @@ namespace netstats {
     void Rx(uint8_t type, size_t datagramBytes);
     void RxSeq(int kind, int slot, uint32_t seq);   // kind 0 = State, 1 = AnimCmd (accepted by the seq gate)
     void StateTx(const PlayerNetState& s);
-    void StatePack(size_t bytes, bool rawFallback);  // T2R_NET_STATE2: one packed State (0 = did not fit, not sent)
+    // T2R_NET_STATE2: one packed State (bytes 0 = did not fit, not sent); the body is unpacked again here and compared
+    // with the state it came from, so the log shows the real wire error
+    void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback);
     void Tick(int role, int mySlot, int peers);     // once per send phase (one game update)
     void SessionEnd();
 

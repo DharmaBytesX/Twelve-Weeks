@@ -674,7 +674,7 @@ namespace net::session {
         static uint8_t buf[state2::kMaxBody];
         bool rawFallback = false;
         const size_t n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback);
-        netstats::StatePack(n, rawFallback);
+        netstats::StatePack(s, buf, n, rawFallback);
         if (n) SendRaw(peer, NetPacketType::State, author, seq, buf, n);
     }
 #endif

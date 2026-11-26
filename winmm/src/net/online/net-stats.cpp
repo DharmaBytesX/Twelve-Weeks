@@ -12,6 +12,9 @@
 
 #include "net-stats.hpp"
 #include "net-protocol.hpp"
+#if T2R_NET_STATE2
+#include "net-state2.hpp"
+#endif
 
 // the AnimCmd decoder (anim-codec.cpp), for the sender self-check
 uint32_t NetAnimDecode(int senderSlot, const uint8_t* data, uint32_t nBits, uint8_t epoch,
@@ -59,6 +62,8 @@ namespace netstats {
 
             uint64_t stateFrames, stateDirty[SG_COUNT], posOutOfRange;
             uint64_t s2Packs, s2Bytes, s2Raw, s2Fail, s2Max;
+            uint64_t s2Bad, s2Exact;           // unpack failed / exact fields (flags, ids, shots, health, events) differ
+            double   s2PosMm, s2RotDeg, s2CamMm, s2CamDeg, s2SpineDeg;
             double   posErrMaxMm, rotErrMaxDeg, spineErrMaxDeg;
             uint64_t updates;
         };
@@ -303,6 +308,12 @@ namespace netstats {
             t.stateFrames += w.stateFrames; t.posOutOfRange += w.posOutOfRange;
             t.s2Packs += w.s2Packs; t.s2Bytes += w.s2Bytes; t.s2Raw += w.s2Raw; t.s2Fail += w.s2Fail;
             if (w.s2Max > t.s2Max) t.s2Max = w.s2Max;
+            t.s2Bad += w.s2Bad; t.s2Exact += w.s2Exact;
+            if (w.s2PosMm > t.s2PosMm) t.s2PosMm = w.s2PosMm;
+            if (w.s2RotDeg > t.s2RotDeg) t.s2RotDeg = w.s2RotDeg;
+            if (w.s2CamMm > t.s2CamMm) t.s2CamMm = w.s2CamMm;
+            if (w.s2CamDeg > t.s2CamDeg) t.s2CamDeg = w.s2CamDeg;
+            if (w.s2SpineDeg > t.s2SpineDeg) t.s2SpineDeg = w.s2SpineDeg;
             for (int i = 0; i < SG_COUNT; i++) t.stateDirty[i] += w.stateDirty[i];
             if (w.posErrMaxMm > t.posErrMaxMm) t.posErrMaxMm = w.posErrMaxMm;
             if (w.rotErrMaxDeg > t.rotErrMaxDeg) t.rotErrMaxDeg = w.rotErrMaxDeg;
@@ -379,6 +390,8 @@ namespace netstats {
                 Out("  State2 packed: %llu packets, body avg %.1f B max %llu B (incl. events), all-raw fallbacks %llu, did not fit %llu\n",
                     (unsigned long long)c.s2Packs, (double)c.s2Bytes / c.s2Packs, (unsigned long long)c.s2Max,
                     (unsigned long long)c.s2Raw, (unsigned long long)c.s2Fail);
+                Out("  State2 wire error (sent vs unpacked): pos max %.3f mm, rot max %.4f deg, cam pos max %.3f mm, cam rot max %.4f deg, spine max %.4f deg, exact fields differ %llu, unpack failed %llu\n",
+                    c.s2PosMm, c.s2RotDeg, c.s2CamMm, c.s2CamDeg, c.s2SpineDeg, (unsigned long long)c.s2Exact, (unsigned long long)c.s2Bad);
             }
             fflush(g_file);
         }
@@ -483,7 +496,7 @@ namespace netstats {
         }
     }
 
-    void StatePack(size_t bytes, bool rawFallback)
+    void StatePack(const PlayerNetState& s, const uint8_t* body, size_t bytes, bool rawFallback)
     {
         if (!g_on) return;
         if (!bytes) { g_win.s2Fail++; return; }
@@ -491,6 +504,28 @@ namespace netstats {
         g_win.s2Bytes += bytes;
         if (bytes > g_win.s2Max) g_win.s2Max = bytes;
         if (rawFallback) g_win.s2Raw++;
+#if T2R_NET_STATE2
+        static PlayerNetState d;
+        if (!state2::Unpack(body, bytes, d)) { g_win.s2Bad++; return; }
+        auto mm = [](const float* a, const float* b) {
+            double m = 0;
+            for (int i = 0; i < 3; i++) { const double e = std::fabs((double)a[i] - b[i]) * 1000.0; if (e > m) m = e; }
+            return m;
+        };
+        auto deg = [](const float* a, const float* b) { return memcmp(a, b, 16) ? state2::QuatErrDeg(a, b) : 0.0; };
+        double e = mm(&s.posX, &d.posX);         if (e > g_win.s2PosMm) g_win.s2PosMm = e;
+        e = deg(&s.rotX, &d.rotX);               if (e > g_win.s2RotDeg) g_win.s2RotDeg = e;
+        e = mm(&s.camPosX, &d.camPosX);          if (e > g_win.s2CamMm) g_win.s2CamMm = e;
+        e = deg(&s.camRotX, &d.camRotX);         if (e > g_win.s2CamDeg) g_win.s2CamDeg = e;
+        for (int k = 0; k < 5; k++) { e = deg(&s.animSpine[k * 4], &d.animSpine[k * 4]); if (e > g_win.s2SpineDeg) g_win.s2SpineDeg = e; }
+        const size_t fl0 = offsetof(PlayerNetState, isAiming), fl1 = offsetof(PlayerNetState, aimSideLeft) + 1;
+        if (memcmp(reinterpret_cast<const uint8_t*>(&s) + fl0, reinterpret_cast<const uint8_t*>(&d) + fl0, fl1 - fl0) ||
+            s.weaponId != d.weaponId || s.meleeAction != d.meleeAction || s.shotCount != d.shotCount ||
+            memcmp(&s.health, &d.health, 4))
+            g_win.s2Exact++;
+#else
+        (void)s; (void)body;
+#endif
     }
 
     void Tick(int role, int mySlot, int peers)
