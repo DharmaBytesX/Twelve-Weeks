@@ -15,6 +15,9 @@
 #include <malloc.h>            // _aligned_malloc (pose-snapshot node buffers)
 #include "loader/t2r-hook.hpp"
 #include "net-stats.hpp"      // counters only (receive rejects)
+#if T2R_NET_PACK
+#include "anim-codec2.hpp"     // protocol 62: keyframe / delta sections
+#endif
 
 // ===========================================================================
 //  THE per-slot state. One struct per ORIGINAL author's net slot
@@ -74,6 +77,10 @@
 //    puppet.
 // ===========================================================================
 AnimReplay s_replay[kMaxNetPlayers];
+#if T2R_NET_PACK
+// per sender: the keyframe its deltas refer to (game thread: the decode path)
+static anim2::Rx s_rx2[kMaxNetPlayers];
+#endif
 
 // ---------------------------------------------------------------------------
 //  Reset tiers. Public entry points (NetAnim*) keep their names and forward.
@@ -109,6 +116,10 @@ void AnimReplay::ClearDict()
 {
     memset(rxHave, 0, sizeof(rxHave));
     rxEpochSet = false;
+#if T2R_NET_PACK
+    const ptrdiff_t s = this - s_replay;
+    if (s >= 0 && s < kMaxNetPlayers) s_rx2[s].Reset();   // its deltas wait for the next keyframe
+#endif
 }
 
 // Drop this puppet's drive pointers -- hk_CreateAnimCmds / hk_PostAnim compare
@@ -413,6 +424,28 @@ namespace animcodec {
         key = rep.rxKey[idx];
         return true;
     }
+
+#if T2R_NET_PACK
+    // anim2's dictionary interface over this sender's rx dictionary (same rules as GetRef)
+    struct Rx2Dict {
+        int s;
+        bool getRef(anim2::R& r, uint64_t& key) {
+            AnimReplay& rep = s_replay[s];
+            const uint32_t hasDef = (uint32_t)r.get(1);
+            const uint32_t idx = (uint32_t)r.get(10);
+            if (!r.ok) return false;
+            if (hasDef) {
+                key = r.get(64);
+                if (!r.ok) return false;
+                if (idx < DICT_CAP) { rep.rxKey[idx] = key; rep.rxHave[idx] = true; }
+                return true;
+            }
+            if (idx >= DICT_CAP || !rep.rxHave[idx]) return false;
+            key = rep.rxKey[idx];
+            return true;
+        }
+    };
+#endif
 
 } // namespace animcodec
 
@@ -903,8 +936,23 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // dictionary index we never learned) rejects the packet, leaving the puppet on its
     // last good pose -- spatially coherent beats temporally fresh.
     static uint32_t s_decoded[kMaxAnimCmdDwords];
+#if T2R_NET_PACK
+    // protocol 62: `data` is an anim-codec2 section, `bits` its bytes * 8. A keyframe carries the dictionary epoch
+    // (its definitions belong to it); a delta resolves against the sender's last keyframe.
+    (void)epoch;
+    uint32_t len = 0;
+    {
+        const anim2::Head h = anim2::Peek(data, bits / 8u);
+        if (h.ok && h.isK) animcodec::RxDictEpoch(senderSlot, h.epoch);
+        animcodec::Rx2Dict dict{ senderSlot };
+        int why = 0;
+        len = h.ok ? s_rx2[senderSlot].Decode(data, bits / 8u, s_decoded, kMaxAnimCmdDwords, dict, &why) : 0;
+        if (len == 0) { netstats::AnimRx(senderSlot, why == 2 ? netstats::R_NOBASE : netstats::R_DECODE); return; }
+    }
+#else
     const uint32_t len = NetAnimDecode(senderSlot, data, bits, epoch, s_decoded, kMaxAnimCmdDwords);
     if (len == 0) { netstats::AnimRx(senderSlot, netstats::R_DECODE); return; }
+#endif
     const uint32_t* cmd = s_decoded;
     if (len > (uint32_t)kMaxAnimCmdDwords) return;
 

@@ -67,6 +67,8 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
 #   T2R_MM_PORT        local matchmaker helper port the client dials (7001 release, 7101 test instances).
 #   T2R_NET_STATE2     packed State on the wire (src/net/protocol/net-state2.hpp), protocol + 10: every peer and the
 #                      matchd hub must run the same layout.
+#   T2R_NET_PACK       (with T2R_NET_STATE2) the AnimCmd list rides inside the State packet as keyframes + deltas
+#                      (src/net/anim/anim-codec2.hpp), no msg 7: protocol + 20 instead of + 10.
 option(TO1_EXTERNAL_PACK "Placeholder RCDATA 1001, payload written by tools/t2r_pack.py (no gui2 / ndarc)" OFF)
 option(TO1_DEPLOY "Copy the built winmm.dll into TO1_GAME_INSTALLS" ON)
 set(T2R_NET_SLOTS "8" CACHE STRING "Net player slots (4..9)")
@@ -74,6 +76,7 @@ option(T2R_PACK_FILE "Mod data in t2r-maps/main/t2r-data.bin beside winmm.dll (s
 option(T2R_LEVEL_HEAP "Main level heap +512 MB, render buffer +1024 MB at DLL attach" OFF)
 set(T2R_MM_PORT "7001" CACHE STRING "Matchmaker helper port on 127.0.0.1 (7001 release, 7101 test instances)")
 option(T2R_NET_STATE2 "Packed State on the wire, protocol + 10 (peers and matchd must match)" OFF)
+option(T2R_NET_PACK "AnimCmd inside the State packet as keyframes + deltas, protocol + 20 (needs T2R_NET_STATE2)" OFF)
 set(TO1_PACK_PLACEHOLDER_BYTES "65560" CACHE STRING
     "TO1_EXTERNAL_PACK: placeholder size; tools/t2r_pack.py write_dll_stub needs 24 + 0x10000")
 
@@ -288,6 +291,7 @@ target_compile_definitions(tlou-ii-mp PRIVATE
     T2R_LEVEL_HEAP=$<BOOL:${T2R_LEVEL_HEAP}>
     T2R_MM_PORT=${T2R_MM_PORT}
     T2R_NET_STATE2=$<BOOL:${T2R_NET_STATE2}>
+    T2R_NET_PACK=$<BOOL:${T2R_NET_PACK}>
     $<$<CONFIG:TO1Debug>:TO1_DEBUG>
     $<$<CONFIG:TO1Release>:TO1_RELEASE>)
 

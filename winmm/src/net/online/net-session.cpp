@@ -18,6 +18,9 @@
 #if T2R_NET_STATE2
 #include "net-state2.hpp"     // packed State on the wire
 #endif
+#if T2R_NET_PACK
+#include "anim-codec2.hpp"     // the AnimCmd section inside State (head peek only; anim-rx decodes)
+#endif
 
 namespace net::session {
 
@@ -441,6 +444,46 @@ namespace net::session {
     // filter hook this call, through a site slot (loader/t2r-hook.hpp); PushState itself stays direct for its other callers
     static bool PushStateAt(NetPlayer* p, const PlayerNetState& s, uint32_t sequence, float now) { return p->PushState(s, sequence, now); }
 
+#if T2R_NET_PACK
+    static void RecvAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, uint32_t skelId, uint8_t epoch, uint32_t sendMs, uint32_t seq);
+
+    // Host (P2P): every received frame goes on to the other peers at once, events cut (the host relays those itself, per
+    // target, inside its own State). Forwarding each frame -- not the latest state at the host's tick, as before --
+    // keeps every anim keyframe and delta in the stream; a dropped keyframe would hold the puppet until the next one.
+    static void ForwardFrame(const NetPacketHeader& hdr, const uint8_t* body, size_t bodyLen, uint16_t eventBytes)
+    {
+        static uint8_t fwd[state2::kMaxBody];
+        if (bodyLen < state2::kHeadBytes || eventBytes > bodyLen || bodyLen > sizeof fwd) return;
+        const size_t n = bodyLen - eventBytes;
+        memcpy(fwd, body, n);
+        fwd[0] = 0; fwd[1] = 0;                                   // eventBytes 0: the fixed part (with the anim section) only
+        for (int s = 1; s < kMaxNetPlayers; ++s) {
+            if (s == hdr.senderSlot || !g_peers[s].active) continue;
+            SendRaw(g_peers[s], NetPacketType::State, hdr.senderSlot, hdr.sequence, fwd, n);
+        }
+    }
+
+    // The AnimCmd section of a received State: the same sequence gate and receive site msg 7 used. A delta's skelId /
+    // epoch are its keyframe's and its sendMs is unwrapped from the low 16 bits against the sender's last full one.
+    static void RecvAnimSection(const NetPacketHeader& hdr, const uint8_t* sec, uint16_t len)
+    {
+        static uint32_t s_skel[kMaxNetPlayers], s_ms[kMaxNetPlayers];
+        static uint8_t  s_epoch[kMaxNetPlayers];
+        static bool     s_have[kMaxNetPlayers];
+        const int slot = hdr.senderSlot;
+        if (slot < 0 || slot >= kMaxNetPlayers) return;
+        const anim2::Head h = anim2::Peek(sec, len);
+        if (!h.ok) return;
+        if (!NetAnimRxIngest(slot, hdr.sequence)) return;        // reordered / duplicate
+        netstats::RxSeq(1, slot, hdr.sequence);
+        if (h.isK) { s_skel[slot] = h.skelId; s_epoch[slot] = h.epoch; s_ms[slot] = h.sendMs; s_have[slot] = true; }
+        else if (s_have[slot]) s_ms[slot] = anim2::UnwrapMs(s_ms[slot], h.msLo);
+        // a D before any K still goes in: anim-rx refuses it (no keyframe) and counts it
+        T2R_SITE(0x18005BF6C, &RecvAnimCmds)(slot, sec, (uint16_t)(len * 8u), s_have[slot] ? s_skel[slot] : 0u,
+                                             s_epoch[slot], s_ms[slot], hdr.sequence);
+    }
+#endif
+
     static void HandleState(const NetPacketHeader& hdr, const uint8_t* body, size_t bodyLen,
         const sockaddr_in& from)
     {
@@ -471,7 +514,13 @@ namespace net::session {
         }
 
         static PlayerNetState st;
-#if T2R_NET_STATE2
+#if T2R_NET_PACK
+        (void)kFixedPart;
+        const uint8_t* anim = nullptr;
+        uint16_t animLen = 0;
+        if (!state2::Unpack(body, bodyLen, st, &anim, &animLen)) return;   // malformed: drop, never relayed
+        if (g_role == NetRole::Host) ForwardFrame(hdr, body, bodyLen, st.eventBytes);
+#elif T2R_NET_STATE2
         (void)kFixedPart;
         if (!state2::Unpack(body, bodyLen, st)) return;          // malformed: drop (the next packet carries everything again)
 #else
@@ -489,6 +538,9 @@ namespace net::session {
 
         T2R_SITE(0x18005BD97, &PushStateAt)(&p, st, hdr.sequence, now);
         netstats::RxSeq(0, hdr.senderSlot, hdr.sequence);
+#if T2R_NET_PACK
+        if (animLen) RecvAnimSection(hdr, anim, animLen);
+#endif
 
         if (st.eventBytes > 0 && linkChan) {
             linkChan->ReadBlock(st.eventBuf, st.eventBytes,
@@ -585,7 +637,7 @@ namespace net::session {
         case NetPacketType::Roster:  HandleRoster(body, bodyLen); break;
         case NetPacketType::Reject:  HandleReject(body, bodyLen); break;
         case NetPacketType::State:   HandleState(hdr, body, bodyLen, from); break;
-        case NetPacketType::AnimCmd: HandleAnimCmd(hdr, body, bodyLen, from); break;
+        case NetPacketType::AnimCmd: if (!T2R_NET_PACK) HandleAnimCmd(hdr, body, bodyLen, from); break;   // 62: inside State
         case NetPacketType::Goodbye: HandleGoodbye(from); break;
         default: break;
         }
@@ -669,12 +721,14 @@ namespace net::session {
     }
 #if T2R_NET_STATE2
     // packed State (net-state2.hpp): every field absolute, so the same packing serves our own state and the host's re-forward
-    static void SendState2(NetPeer& peer, uint8_t author, uint32_t seq, const PlayerNetState& s, const uint8_t* events, uint16_t eventBytes)
+    static void SendState2(NetPeer& peer, uint8_t author, uint32_t seq, const PlayerNetState& s, const uint8_t* events, uint16_t eventBytes,
+                           const uint8_t* anim = nullptr, uint16_t animLen = 0)
     {
         static uint8_t buf[state2::kMaxBody];
         bool rawFallback = false;
         uint8_t why = 0;
-        const size_t n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback, &why);
+        size_t n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback, &why, anim, animLen);
+        if (!n && animLen) n = state2::Pack(s, events, eventBytes, buf, sizeof buf, &rawFallback, &why);   // the State goes out regardless
         netstats::StatePack(s, buf, n, rawFallback, why);
         if (n) SendRaw(peer, NetPacketType::State, author, seq, buf, n);
     }
@@ -708,8 +762,13 @@ namespace net::session {
             g_myStateSeq++;
         if (canSend) netstats::StateTx(myState);
 
+#if T2R_NET_PACK
+        static uint8_t s_anim2[state2::kMaxAnimSection];
+        const uint16_t anim2Len = (canSend && captured) ? NetGetLocalAnim2(s_anim2, (uint16_t)sizeof s_anim2) : 0;
+#endif
         static AnimCmdPayload s_anim;
-        if (canSend && captured) {
+        if (T2R_NET_PACK) s_anim.bits = 0;                        // no msg 7 under protocol 62
+        else if (canSend && captured) {
             s_anim.bits = NetGetLocalAnimCmds(s_anim.data, static_cast<uint16_t>(kMaxAnimCmdBytes), &s_anim.skelId, &s_anim.dictEpoch);
             s_anim.sendMs = static_cast<uint32_t>(GetTickCount64() & 0xFFFFFFFFull);
         }
@@ -723,7 +782,10 @@ namespace net::session {
             if (canSend) {
                 myState.eventBytes = static_cast<uint16_t>(
                     peer.chan.WriteBlock(myState.eventBuf, sizeof(myState.eventBuf), now));
-#if T2R_NET_STATE2
+#if T2R_NET_PACK
+                SendState2(peer, static_cast<uint8_t>(g_mySlot), g_myStateSeq, myState, myState.eventBuf, myState.eventBytes,
+                           s_anim2, anim2Len);
+#elif T2R_NET_STATE2
                 SendState2(peer, static_cast<uint8_t>(g_mySlot), g_myStateSeq, myState, myState.eventBuf, myState.eventBytes);
 #else
                 SendRaw(peer, NetPacketType::State, static_cast<uint8_t>(g_mySlot), g_myStateSeq,
@@ -745,7 +807,7 @@ namespace net::session {
                 }
             }
 
-            if (g_role == NetRole::Host) {
+            if (g_role == NetRole::Host && !T2R_NET_PACK) {               // protocol 62: forwarded on receipt (ForwardFrame)
                 for (int r = 0; r < kMaxNetPlayers; r++) {
                     if (r == g_mySlot || r == peer.slot) continue;
                     NetPlayer& rp = NetPlayers::BySlot(r);

@@ -43,11 +43,26 @@ namespace state2 {
         S2_P_RAW = 1u << 0, S2_R_RAW = 1u << 1, S2_R_ZERO = 1u << 2, S2_F_RAW = 1u << 3,
         S2_W = 1u << 4, S2_M = 1u << 5, S2_MEQW = 1u << 6, S2_C = 1u << 7, S2_C_RAW = 1u << 8,
         S2_S_RAW = 1u << 9, S2_S0 = 1u << 10,   // S0..S4 = bits 10..14
+#if T2R_NET_PACK
+        S2_A = 1u << 15,                        // the frame's AnimCmd section rides here (anim-codec2.hpp)
+        S2_KNOWN = 0xFFFFu,
+#else
         S2_KNOWN = 0x7FFFu,
+#endif
     };
     constexpr size_t kHeadBytes = 8;                                  // eventBytes, mask, health
     constexpr size_t kMaxFixed = kHeadBytes + 12 + 16 + 13 + 4 + 8 + 8 + 28 + 80;   // 177
+#if T2R_NET_PACK
+    // T2R_NET_PACK: after the spine, S2_A ? (u8 len < 128 | u8 0x80 + len low 7 bits, u8 len >> 7) + section : nothing.
+    // The section is part of the fixed part, so a forward without events (eventBytes 0, tail cut) keeps it.
+    // The whole datagram must fit the relay's 4096-byte payload with a full event block, so the section is capped
+    // (a packed keyframe is ~300 B; only a list the codec refuses goes raw, 10 + 2 + 4 bytes per dword).
+    constexpr size_t kMaxAnimSection = 2880;
+    constexpr size_t kMaxBody = kMaxFixed + 2 + kMaxAnimSection + sizeof(PlayerNetState::eventBuf);
+    static_assert(sizeof(NetPacketHeader) + kMaxBody <= 4096, "a State with its AnimCmd section must fit the relay's 4096 B payload");
+#else
     constexpr size_t kMaxBody = kMaxFixed + sizeof(PlayerNetState::eventBuf);
+#endif
     constexpr size_t kFlagBytes = offsetof(PlayerNetState, weaponId) - offsetof(PlayerNetState, isAiming);   // 13
     static_assert(kFlagBytes == 13, "isAiming..aimSideLeft");
     constexpr int kWeaponIkByte = 11;                                 // weaponIk inside the 13 flag bytes
@@ -181,7 +196,7 @@ namespace state2 {
         return m;
     }
 
-    inline void PackFixed(W& w, const PlayerNetState& s, uint16_t m)
+    inline void PackFixed(W& w, const PlayerNetState& s, uint16_t m, const uint8_t* anim = nullptr, uint16_t animLen = 0)
     {
         w.u16(m);
         w.f32(s.health);
@@ -214,11 +229,23 @@ namespace state2 {
         }
         if (m & S2_S_RAW) w.bytes(s.animSpine, sizeof s.animSpine);
         else for (int k = 0; k < 5; k++) if (m & (S2_S0 << k)) w.u40(QuatPack(&s.animSpine[k * 4]));
+#if T2R_NET_PACK
+        if (m & S2_A) {
+            if (animLen < 128) w.u8((uint8_t)animLen);
+            else { w.u8((uint8_t)(0x80u | (animLen & 0x7Fu))); w.u8((uint8_t)(animLen >> 7)); }
+            w.bytes(anim, animLen);
+        }
+#else
+        (void)anim; (void)animLen;
+#endif
     }
 
     // Unpack a body into `st` (fixed part + eventBytes + eventBuf). False = malformed: drop the packet.
-    inline bool Unpack(const uint8_t* body, size_t len, PlayerNetState& st)
+    // anim / animLen (T2R_NET_PACK): the AnimCmd section inside `body` (nullptr / 0 = none).
+    inline bool Unpack(const uint8_t* body, size_t len, PlayerNetState& st, const uint8_t** anim = nullptr, uint16_t* animLen = nullptr)
     {
+        if (anim) *anim = nullptr;
+        if (animLen) *animLen = 0;
         memset(&st, 0, offsetof(PlayerNetState, eventBuf));
         if (len < kHeadBytes) return false;
         R r{ body, len, 0, true };
@@ -257,6 +284,16 @@ namespace state2 {
         }
         if (m & S2_S_RAW) r.bytes(st.animSpine, sizeof st.animSpine);
         else for (int k = 0; k < 5; k++) if (m & (S2_S0 << k)) QuatUnpack(r.u40(), &st.animSpine[k * 4]);
+#if T2R_NET_PACK
+        if (m & S2_A) {
+            uint32_t al = r.u8();
+            if (al & 0x80u) al = (al & 0x7Fu) | ((uint32_t)r.u8() << 7);
+            if (!r.ok || al == 0 || al > kMaxAnimSection || r.n + al > r.len) return false;
+            if (anim) *anim = body + r.n;
+            if (animLen) *animLen = (uint16_t)al;
+            r.n += al;
+        }
+#endif
         if (!r.ok || r.n != r.len) return false;
         st.eventBytes = evBytes;
         if (evBytes) memcpy(st.eventBuf, body + (len - evBytes), evBytes);
@@ -299,10 +336,16 @@ namespace state2 {
     // Pack `s` with an event block. Returns the body length, 0 if it does not fit. `rawFallback` reports that the
     // compact form failed its own decode check and the all-raw form was sent.
     inline size_t Pack(const PlayerNetState& s, const uint8_t* events, uint16_t eventBytes, uint8_t* out, size_t cap,
-                       bool* rawFallback = nullptr, uint8_t* why = nullptr)
+                       bool* rawFallback = nullptr, uint8_t* why = nullptr, const uint8_t* anim = nullptr, uint16_t animLen = 0)
     {
         if (rawFallback) *rawFallback = false;
         if (why) *why = 0;
+#if T2R_NET_PACK
+        if (animLen > kMaxAnimSection) animLen = 0;                    // the codec never makes one (its cap is the same)
+        const uint16_t am = (anim && animLen) ? (uint16_t)S2_A : (uint16_t)0;
+#else
+        const uint16_t am = 0;
+#endif
         for (int pass = 0; pass < 2; pass++) {
             uint16_t m = MaskFor(s);
             if (pass == 1) {                                           // all raw: exact by construction
@@ -310,9 +353,10 @@ namespace state2 {
                 if (!(m & S2_R_ZERO)) m |= S2_R_RAW;
                 if (m & S2_C) m |= S2_C_RAW;
             }
+            m |= am;
             W w{ out, cap, 0, true };
             w.u16(eventBytes);
-            PackFixed(w, s, m);
+            PackFixed(w, s, m, anim, animLen);
             if (eventBytes) w.bytes(events, eventBytes);
             if (!w.ok) return 0;
             static PlayerNetState chk;                                  // game thread only

@@ -126,6 +126,13 @@ extern bool g_animSyncEnabled;
 uint16_t NetGetLocalAnimCmds(uint8_t* out, uint16_t maxBytes,
     uint32_t* outSkelId, uint8_t* outEpoch);
 bool     NetAnimRxIngest(int authorSlot, uint32_t seq);
+#if T2R_NET_PACK
+// Protocol 62 (T2R_NET_PACK): the list rides inside the State packet as an anim-codec2.hpp section (keyframe or delta).
+//   NetGetLocalAnim2  -- SENDER: this frame's section, bytes (0 = none). Once per frame; every peer gets the same bytes.
+//   NetSetRemoteAnimCmds then takes a SECTION (data, bits = bytes * 8) instead of a v1 bitstream; every section of a
+//   sender must reach it in arrival order (a delta needs its keyframe).
+uint16_t NetGetLocalAnim2(uint8_t* out, uint16_t maxBytes);
+#endif
 void     NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, uint32_t skelId, uint8_t epoch,
     uint32_t sendMs);   // sendMs: author's capture time (v29), the interp time base
 // FULL reset -- TX re-define + wipe EVERY sender's rx dictionary + replay banks + the rx

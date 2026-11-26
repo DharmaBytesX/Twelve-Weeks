@@ -21,10 +21,18 @@ constexpr uint32_t kNetMagic = 0x4F523254;   // 'T2RO'
 // Peer wire protocol: 41 = the original 4-slot client, 42 = 8 slots, 42 + (n - 8) for other counts, so builds
 // with different slot counts never parse each other's roster (the same numbers as the byte-patched build).
 // T2R_NET_STATE2 (packed State, net-state2.hpp) adds 10: 52 for 8 slots.
+// T2R_NET_PACK (requires T2R_NET_STATE2) adds 20 instead: the AnimCmd list rides inside the State packet as an
+// anim-codec2.hpp section (keyframes + deltas), no msg 7 is sent: 62 for 8 slots.
 #ifndef T2R_NET_STATE2
 #define T2R_NET_STATE2 0
 #endif
-constexpr uint16_t kProtocolVersion = (T2R_NET_SLOTS == 4 ? 41 : 42 + (T2R_NET_SLOTS - 8)) + (T2R_NET_STATE2 ? 10 : 0);
+#ifndef T2R_NET_PACK
+#define T2R_NET_PACK 0
+#endif
+#if T2R_NET_PACK && !T2R_NET_STATE2
+#error "T2R_NET_PACK needs T2R_NET_STATE2"
+#endif
+constexpr uint16_t kProtocolVersion = (T2R_NET_SLOTS == 4 ? 41 : 42 + (T2R_NET_SLOTS - 8)) + (T2R_NET_PACK ? 20 : T2R_NET_STATE2 ? 10 : 0);
 constexpr uint16_t kNetDefaultPort = 7777;
 constexpr int      kMaxAnimCmdDwords = 1280;
 constexpr int      kMaxNetPlayers = T2R_NET_SLOTS;

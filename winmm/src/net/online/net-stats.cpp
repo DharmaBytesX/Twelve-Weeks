@@ -60,6 +60,7 @@ namespace netstats {
             uint32_t rxMaxGapMs[2][kSlots], rxHeldRunMax[2][kSlots];
             uint64_t animRx[kSlots][R_COUNT];
 
+            uint64_t a2N[4], a2Bytes[4], a2Edit, a2Dwords;   // anim-codec2 sections by kind (1 K, 2 D, 3 raw K)
             uint64_t stateFrames, stateDirty[SG_COUNT], posOutOfRange;
             uint64_t s2Packs, s2Bytes, s2Raw, s2Fail, s2Max;
             uint64_t s2Bad, s2Exact;           // unpack failed / exact fields (flags, ids, shots, health, events) differ
@@ -127,6 +128,10 @@ namespace netstats {
         constexpr uint32_t kDumpFrames = 36000;
         FILE*    g_dump = nullptr;
         uint32_t g_dumpN = 0;
+        // same flag: our own State's fixed part per sent frame to t2r-statedump.bin as [u32 tick ms][175 bytes] (offline
+        // material for the State packing; test instances only)
+        FILE*    g_sdump = nullptr;
+        uint32_t g_sdumpN = 0;
 
         bool FlagFileNextToExe(const char* name = "t2r-netstats.on")
         {
@@ -306,6 +311,8 @@ namespace netstats {
                 if (w.rxHeldRunMax[k][s2] > t.rxHeldRunMax[k][s2]) t.rxHeldRunMax[k][s2] = w.rxHeldRunMax[k][s2];
             }
             for (int s2 = 0; s2 < kSlots; s2++) for (int r = 0; r < R_COUNT; r++) t.animRx[s2][r] += w.animRx[s2][r];
+            for (int i = 0; i < 4; i++) { t.a2N[i] += w.a2N[i]; t.a2Bytes[i] += w.a2Bytes[i]; }
+            t.a2Edit += w.a2Edit; t.a2Dwords += w.a2Dwords;
             t.stateFrames += w.stateFrames; t.posOutOfRange += w.posOutOfRange;
             t.s2Packs += w.s2Packs; t.s2Bytes += w.s2Bytes; t.s2Raw += w.s2Raw; t.s2Fail += w.s2Fail;
             if (w.s2Max > t.s2Max) t.s2Max = w.s2Max;
@@ -369,15 +376,22 @@ namespace netstats {
                     (unsigned long long)c.selfOk, (unsigned long long)c.selfFail, c.selfFirstBadDword,
                     (unsigned long long)c.selfDecodeFail);
             }
+            if (const uint64_t a2 = c.a2N[1] + c.a2N[2] + c.a2N[3]) {
+                auto avg = [&](int k) { return c.a2N[k] ? (double)c.a2Bytes[k] / c.a2N[k] : 0.0; };
+                Out("  anim2 tx sections %llu, avg %.1f B (list %.0f dwords): K %llu avg %.1f B, D %llu avg %.1f B (%llu edit), raw K %llu avg %.1f B\n",
+                    (unsigned long long)a2, (double)(c.a2Bytes[1] + c.a2Bytes[2] + c.a2Bytes[3]) / a2, (double)c.a2Dwords / a2,
+                    (unsigned long long)c.a2N[1], avg(1), (unsigned long long)c.a2N[2], avg(2), (unsigned long long)c.a2Edit,
+                    (unsigned long long)c.a2N[3], avg(3));
+            }
             for (int s = 0; s < kSlots; s++) {
                 if (!c.rxCount[0][s] && !c.rxCount[1][s]) continue;
-                Out("  rx slot %d: State %llu lost %llu max gap %u ms held %llu (run max %u) | AnimCmd %llu lost %llu max gap %u ms held %llu (run max %u) | anim rejects decode %llu rig %llu invalid %llu\n",
+                Out("  rx slot %d: State %llu lost %llu max gap %u ms held %llu (run max %u) | AnimCmd %llu lost %llu max gap %u ms held %llu (run max %u) | anim rejects decode %llu rig %llu invalid %llu no keyframe %llu\n",
                     s, (unsigned long long)c.rxCount[0][s], (unsigned long long)c.rxLost[0][s], c.rxMaxGapMs[0][s],
                     (unsigned long long)c.rxHeld[0][s], c.rxHeldRunMax[0][s],
                     (unsigned long long)c.rxCount[1][s], (unsigned long long)c.rxLost[1][s], c.rxMaxGapMs[1][s],
                     (unsigned long long)c.rxHeld[1][s], c.rxHeldRunMax[1][s],
                     (unsigned long long)c.animRx[s][R_DECODE], (unsigned long long)c.animRx[s][R_RIG],
-                    (unsigned long long)c.animRx[s][R_INVALID]);
+                    (unsigned long long)c.animRx[s][R_INVALID], (unsigned long long)c.animRx[s][R_NOBASE]);
             }
             if (c.stateFrames) {
                 const uint64_t f = c.stateFrames;
@@ -430,7 +444,12 @@ namespace netstats {
             const DWORD n2 = GetModuleFileNameA(nullptr, path, MAX_PATH);
             char* slash = nullptr;
             if (n2 && n2 < MAX_PATH) for (char* p = path; *p; ++p) if (*p == '\\' || *p == '/') slash = p;
-            if (slash) { slash[1] = 0; strcat_s(path, "t2r-animdump.bin"); g_dump = _fsopen(path, "wb", _SH_DENYWR); }
+            if (slash) {
+                slash[1] = 0;
+                char sp[MAX_PATH];
+                strcpy_s(sp, path); strcat_s(sp, "t2r-statedump.bin"); g_sdump = _fsopen(sp, "wb", _SH_DENYWR);
+                strcat_s(path, "t2r-animdump.bin"); g_dump = _fsopen(path, "wb", _SH_DENYWR);
+            }
         }
         Out("---- net counters on (protocol %u, %d slots) ----\n", (unsigned)kProtocolVersion, kMaxNetPlayers);
         fflush(g_file);
@@ -471,6 +490,12 @@ namespace netstats {
     {
         if (!g_on) return;
         g_win.stateFrames++;
+        if (g_sdump && g_sdumpN < kDumpFrames) {
+            const uint32_t ms = (uint32_t)NowMs();
+            fwrite(&ms, 4, 1, g_sdump);
+            fwrite(&s, 1, offsetof(PlayerNetState, eventBuf), g_sdump);
+            if (++g_sdumpN == kDumpFrames || (g_sdumpN % 600) == 0) fflush(g_sdump);
+        }
         if (g_haveLastState) {
             const PlayerNetState& p = g_lastState;
             if (memcmp(&s.posX, &p.posX, 12)) g_win.stateDirty[SG_POS]++;
@@ -672,6 +697,21 @@ namespace netstats {
         else {
             if (!g_win.selfFail) g_win.selfFirstBadDword = bad;
             g_win.selfFail++;
+        }
+    }
+
+    void Anim2Tx(const uint32_t* list, uint32_t n, uint8_t kind, uint32_t bytes, uint64_t editTotal)
+    {
+        static uint64_t lastEdit = 0;
+        if (!g_on || kind < 1 || kind > 3) return;
+        g_win.a2N[kind]++; g_win.a2Bytes[kind] += bytes; g_win.a2Dwords += n;
+        if (editTotal >= lastEdit) g_win.a2Edit += editTotal - lastEdit;
+        lastEdit = editTotal;
+        if (g_dump && g_dumpN < kDumpFrames && list && n && n <= (uint32_t)kMaxAnimCmdDwords) {   // same dump as v1: the pre-encode list
+            const uint32_t hdr[3] = { n, (uint32_t)kind << 16, (uint32_t)NowMs() };
+            fwrite(hdr, 4, 3, g_dump);
+            fwrite(list, 4, n, g_dump);
+            if (++g_dumpN == kDumpFrames || (g_dumpN % 600) == 0) fflush(g_dump);
         }
     }
 

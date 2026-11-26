@@ -50,7 +50,9 @@ namespace netstats {
                     bool keyframe, bool rawFallback);
 
     // AnimCmd receiver (anim-rx.cpp)
-    enum RxResult : int { R_OK, R_DECODE, R_RIG, R_INVALID, R_COUNT };
+    enum RxResult : int { R_OK, R_DECODE, R_RIG, R_INVALID, R_NOBASE, R_COUNT };   // R_NOBASE: a delta whose keyframe we lack
+    // T2R_NET_PACK: one anim-codec2 section sent (kind 1 K, 2 D, 3 raw K); editTotal = the encoder's edit-delta count so far
+    void Anim2Tx(const uint32_t* list, uint32_t n, uint8_t kind, uint32_t bytes, uint64_t editTotal);
     void AnimRx(int slot, int result);
 }
 
