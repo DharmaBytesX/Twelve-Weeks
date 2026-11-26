@@ -29,7 +29,7 @@ W, M, MEQW, C, C_RAW, S_RAW, S0 = 0x10, 0x20, 0x40, 0x80, 0x100, 0x200, 0x400
 A = 0x8000                       # protocol 62: AnimCmd section present
 KNOWN = 0xFFFF                   # 62; a 52 hub would refuse bit 15 (0x7FFF)
 BUNDLE = 8                       # msg type 8
-BUNDLE_CAP = 1472 - 12           # payload bytes: UDP payload limit minus the game header (no relay framing on the hub)
+BUNDLE_CAP = 1472 - 7 - 12       # payload bytes: UDP payload limit minus relay framing (7 B) and the game header
 INMELEE_FLAG = 7                 # isAiming.. inMelee is the 8th flag byte / bit 7 of the packed flags
 
 
