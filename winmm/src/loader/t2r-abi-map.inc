@@ -100,6 +100,7 @@ T2R_ABI(0x18003482Aull, kSlot, 0x0u, "PLAYER::IS_IN_STATE @ Tick (dead)", T2R_SI
 T2R_ABI(0x180034A63ull, kSlot, 0x0u, "NetTimer::Start @ StartRespawnCountdown", T2R_SITE_SLOT(0x180034A63, &net::replication::NetTimerStart))
 T2R_ABI(0x180034B8Bull, kSlot, 0x0u, "AUDIO::PLAY_SOUND @ UpdateRespawnCountdown", T2R_SITE_SLOT(0x180034B8B, &AUDIO::PLAY_SOUND))
 T2R_ABI(0x1800358D5ull, kSlot, 0x0u, "HUD::SHOW_NOTIFICATION @ AutoSpawnRemote", T2R_SITE_SLOT(0x1800358D5, &HUD::SHOW_NOTIFICATION))
+T2R_ABI(0x180035BACull, kSlot, 0x0u, "PuppetFrozenForExecution @ UpdateRemote", T2R_SITE_SLOT(0x180035BAC, &gameplay::melee::PuppetFrozenForExecution))
 T2R_ABI(0x180035DDFull, kSlot, 0x0u, "LOCATOR::SET_OBJECT_LOCATOR @ ApplyRemote", T2R_SITE_SLOT(0x180035DDF, &LOCATOR::SET_OBJECT_LOCATOR))
 T2R_ABI(0x180036BC0ull, kData, 0x1u, "net::replication::g_grantFromAnySlot", &net::replication::g_grantFromAnySlot)
 T2R_ABI(0x1800374F0ull, kSlot, 0x0u, "net::replication::ApplyRespawnGrant", T2R_SLOT(&net::replication::ApplyRespawnGrantImpl))

@@ -838,7 +838,8 @@ namespace net::replication {
 
         // While an execution involves this puppet, the LOCAL synced melee action owns its
         // body (locator + animation) -- replication writes would fight it every frame.
-        if (gameplay::melee::PuppetFrozenForExecution(p.netSlot)) {
+        // v1.08 0x180035bac: t2r-ext's melee pose fix and paired-move gate answer differently at this one call
+        if (T2R_SITE(0x180035BAC, &gameplay::melee::PuppetFrozenForExecution)(p.netSlot)) {
             p.ApplyTeamFaction();
             if (st.health > 0.0f && st.health < 1.0e6f)
                 p.ledger.OnStateReport(st.health, NowSec());
