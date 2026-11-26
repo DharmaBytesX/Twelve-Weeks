@@ -886,7 +886,18 @@ static void ns_call_to(uint8_t *c, uint8_t *st) {
 }
 // msg 7 receive call site 0x18005bf6c -> stub: mov r11, &g_ns_m7seq; mov [r11], r14d (the header seq);
 // mov rax, hook; jmp rax
+// source winmm: the call is RecvAnimCmds(slot, data, bits, skel, epoch, sendMs, seq) through a site slot
+typedef void (*ns_recv7_fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static ns_recv7_fn g_ns_recv7_hook;
+static void ns_recv7_src(uint64_t slot, uint64_t data, uint64_t bits, uint64_t skel, uint64_t epoch, uint64_t send_ms, uint64_t seq) {
+    g_ns_m7seq = (uint32_t)seq;
+    g_ns_recv7_hook(slot, data, bits, skel, epoch, send_ms);
+}
 static int ns_redirect_recv7(void *hook) {
+    if (t2r_abi_has_slot(0x18005BF6C)) {
+        g_ns_recv7_hook = (ns_recv7_fn)hook;               // (calls NetSetRemoteAnimCmds back by its old address)
+        return t2r_abi_hook(0x18005BF6C, (void *)ns_recv7_src, NULL);
+    }
     uint8_t *c = (uint8_t *)VMA(0x18005BF6C);
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x1800293A0)) return 0;
     uint8_t *st = alloc_near(c, 64); size_t o = 0;

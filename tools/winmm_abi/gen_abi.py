@@ -22,7 +22,10 @@ OUT = os.path.join(ROOT, "winmm", "src", "loader", "t2r-abi-map.inc")
 sys.path.insert(0, HERE)
 from scan_ext import V108_SECTIONS, section_of  # noqa: E402
 
-KINDS = {"FUNC": "kFunc", "DATA": "kData", "SLOT": "kSlot"}   # SLOT: a hooked function's call pointer (loader/t2r-hook.hpp)
+KINDS = {"FUNC": "kFunc", "DATA": "kData", "SLOT": "kSlot", "IMM": "kData"}   # SLOT: a hooked function's call pointer (loader/t2r-hook.hpp)
+# IMM: an operand the ext rewrote inside a v1.08 instruction (a compare limit, a call argument); a variable in the source
+# (loader/t2r-hook.hpp, T2R_TUNABLE), published under the operand's old address with its old size, so the ext writes it
+# where it wrote the byte
 LINK_FORMS = ("pdb:", "str:", "imp:", "sect:")   # resolved after linking: tools/winmm_abi/link_abi.py -> section .t2rab
 CODE_USES = ("code", "hook", "calltarget", "retaddr")
 
@@ -57,16 +60,18 @@ def parse(text):
         if not re.fullmatch(r"0x18[0-9A-Fa-f]{7}", vma):
             raise MapError(f"line {ln}: old_vma {vma} is not a 0x18xxxxxxx address")
         if kind not in KINDS:
-            raise MapError(f"line {ln}: kind {kind} (FUNC, DATA or SLOT)")
+            raise MapError(f"line {ln}: kind {kind} (FUNC, DATA, SLOT or IMM)")
         n = int(size, 0)
-        if (kind != "DATA") != (n == 0):
-            raise MapError(f"line {ln}: FUNC / SLOT rows have old_size 0, DATA rows a size")
+        if (kind not in ("DATA", "IMM")) != (n == 0):
+            raise MapError(f"line {ln}: FUNC / SLOT rows have old_size 0, DATA / IMM rows a size")
         if kind == "SLOT" and (link or not expr.startswith(("T2R_SLOT(", "T2R_SITE_SLOT("))):
             raise MapError(f"line {ln}: SLOT rows take a TU and expr T2R_SLOT(&impl) or T2R_SITE_SLOT(site, &callee) (loader/t2r-hook.hpp)")
         if kind == "SLOT" and expr.startswith("T2R_SITE_SLOT("):
             m = re.match(r"T2R_SITE_SLOT\((0x[0-9A-Fa-f]+),", expr)
             if not m or int(m.group(1), 16) != int(vma, 16):
                 raise MapError(f"line {ln}: T2R_SITE_SLOT names site {m.group(1) if m else '?'}, the row is {vma}")
+        if kind == "IMM" and (link or not expr.startswith("&")):
+            raise MapError(f"line {ln}: IMM rows take a TU and expr &variable")
         if not evidence:
             raise MapError(f"line {ln}: no evidence")
         a = int(vma, 16)

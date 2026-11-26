@@ -6,11 +6,13 @@
 #include "net-debug.hpp"
 
 #include <safetyhook.hpp>
+#include "loader/t2r-hook.hpp"
 
 namespace gameplay {
 
     static constexpr float kCrouchSpeedMult = 1.3f;
-    static constexpr float kClimbMult = 1.4f;
+    // v1.08 .rdata 0x1800a1140 (its only user: the mulss of the climb rate); t2r-ext skills writes 1.35 (2013 climb-speed)
+    static T2R_TUNABLE float kClimbMult = 1.4f;
     static constexpr long long kClimbWindowMs = 120;
 
     static SafetyHookInline s_hkPhaseUpdate, s_hkClamberPost, s_hkLedgePost;
@@ -67,3 +69,6 @@ namespace gameplay {
         TO1_LOG("[agility] climb hooks removed\n");
     }
 }
+
+#define T2R_ABI_TU 15
+#include "loader/t2r-abi-tu.inc"

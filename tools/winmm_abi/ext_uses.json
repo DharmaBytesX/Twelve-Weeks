@@ -1,21 +1,21 @@
 {
  "about": "tools/winmm_abi/scan_ext.py output: winmm addresses and match-context offsets used by tools/ext (comments excluded)",
  "files_scanned": 240,
- "addresses": 329,
- "address_uses": 1663,
+ "addresses": 332,
+ "address_uses": 1689,
  "by_section": {
   ".data": 60,
   ".rdata": 26,
-  ".text": 242,
+  ".text": 245,
   "header": 1
  },
  "by_primary_use": {
   "data": 86,
-  "call": 76,
-  "code": 71,
-  "hook": 42,
+  "call": 77,
+  "code": 63,
+  "hook": 50,
   "table": 23,
-  "other": 16,
+  "other": 18,
   "calltarget": 10,
   "retaddr": 4,
   "base": 1
@@ -330,12 +330,14 @@
   },
   "0x180002f70": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "p1side.h": 1
+    "p1side.h": 3
    },
    "first": "p1side.h",
    "primary": "code"
@@ -1311,12 +1313,13 @@
   },
   "0x1800271a0": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 2
+    "code": 2,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
    "primary": "code"
@@ -1332,6 +1335,18 @@
    },
    "first": "t2r-ext.c",
    "primary": "code"
+  },
+  "0x180027247": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
   },
   "0x180027e10": {
    "section": ".text",
@@ -1458,24 +1473,27 @@
   },
   "0x18002c414": {
    "section": ".text",
-   "uses": 1,
-   "use": {
-    "code": 1
-   },
-   "files": {
-    "t2r-ext.c": 1
-   },
-   "first": "t2r-ext.c",
-   "primary": "code"
-  },
-  "0x18002c748": {
-   "section": ".text",
    "uses": 2,
    "use": {
-    "code": 2
+    "code": 1,
+    "hook": 1
    },
    "files": {
     "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18002c748": {
+   "section": ".text",
+   "uses": 4,
+   "use": {
+    "code": 2,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 4
    },
    "first": "t2r-ext.c",
    "primary": "code"
@@ -1638,12 +1656,13 @@
   },
   "0x180034314": {
    "section": ".text",
-   "uses": 2,
+   "uses": 3,
    "use": {
-    "code": 2
+    "code": 2,
+    "hook": 1
    },
    "files": {
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
    "primary": "code"
@@ -2022,17 +2041,18 @@
   },
   "0x18004c1a0": {
    "section": ".text",
-   "uses": 4,
+   "uses": 5,
    "use": {
     "call": 2,
     "calltarget": 1,
-    "code": 1
+    "code": 1,
+    "hook": 1
    },
    "files": {
-    "t2r-ext.c": 4
+    "t2r-ext.c": 5
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x18004c2ae": {
    "section": ".text",
@@ -2146,12 +2166,13 @@
   },
   "0x18004d6bf": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "code": 1
+    "code": 1,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 2
    },
    "first": "t2r-ext.c",
    "primary": "code"
@@ -2409,15 +2430,16 @@
   },
   "0x180056c30": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 2
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x180056f82": {
    "section": ".text",
@@ -2506,15 +2528,17 @@
   },
   "0x180058810": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x1800589e0": {
    "section": ".text",
@@ -2602,6 +2626,18 @@
    "first": "t2r-ext.c",
    "primary": "hook"
   },
+  "0x180059320": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
   "0x180059321": {
    "section": ".text",
    "uses": 3,
@@ -2617,13 +2653,14 @@
   },
   "0x180059340": {
    "section": ".text",
-   "uses": 3,
+   "uses": 4,
    "use": {
+    "call": 1,
     "code": 3
    },
    "files": {
     "netdiag.c": 1,
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "netdiag.c",
    "primary": "code"
@@ -2690,15 +2727,17 @@
   },
   "0x18005bf6c": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "netsmooth.c": 1
+    "netsmooth.c": 3
    },
    "first": "netsmooth.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x18005d09b": {
    "section": ".text",
@@ -2861,12 +2900,13 @@
   },
   "0x180061099": {
    "section": ".text",
-   "uses": 1,
+   "uses": 2,
    "use": {
-    "code": 1
+    "code": 1,
+    "other": 1
    },
    "files": {
-    "radar_box.c": 1
+    "radar_box.c": 2
    },
    "first": "radar_box.c",
    "primary": "code"
@@ -3153,15 +3193,29 @@
   },
   "0x180064eaf": {
    "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180064eb4": {
+   "section": ".text",
    "uses": 1,
    "use": {
-    "code": 1
+    "other": 1
    },
    "files": {
     "t2r-ext.c": 1
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "other"
   },
   "0x180064ef6": {
    "section": ".text",
@@ -3239,27 +3293,31 @@
   },
   "0x180067cad": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x180067d86": {
    "section": ".text",
-   "uses": 1,
+   "uses": 3,
    "use": {
-    "code": 1
+    "code": 1,
+    "hook": 1,
+    "other": 1
    },
    "files": {
-    "t2r-ext.c": 1
+    "t2r-ext.c": 3
    },
    "first": "t2r-ext.c",
-   "primary": "code"
+   "primary": "hook"
   },
   "0x180068260": {
    "section": ".text",
@@ -3591,13 +3649,13 @@
   },
   "0x1800a79d0": {
    "section": ".rdata",
-   "uses": 3,
+   "uses": 4,
    "use": {
-    "data": 3
+    "data": 4
    },
    "files": {
     "itemspots.c": 1,
-    "t2r-ext.c": 2
+    "t2r-ext.c": 3
    },
    "first": "itemspots.c",
    "primary": "data"

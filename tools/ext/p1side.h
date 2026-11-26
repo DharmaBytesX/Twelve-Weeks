@@ -264,9 +264,10 @@ static void p1s_fileread_install(void) {
     { FILE *f = exe_side_open("t2r-p1-mmap.txt", "r"); if (f) { fclose(f); P1S_LOG("p1 read: t2r-p1-mmap.txt - mapped view reads kept"); return; } }
     p1s_desc d;
     if (!p1s_read_desc((const uint8_t *)GetModuleHandleA("winmm.dll"), &d) || d.status != 1 || d.layout != 3 || !d.ptr || !d.size2) { P1S_LOG("p1 read: no mapped side view - not installed"); return; }
-    uint8_t *call = (uint8_t *)VMA(0x180002F70);
-    uint8_t *mc = (uint8_t *)VMA(0x18009DBF0);
-    if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != mc || memcmp(call - 0x10, "\x48\x8b\x15", 3)) { hook_fail("p1 read: chunk reader call differs - not installed"); return; }
+    int slot = t2r_abi_has_slot(0x180002F70);           // source winmm: the chunk copy goes through a site slot (engine/archive.cpp ChunkCopy)
+    uint8_t *call = slot ? NULL : (uint8_t *)VMA(0x180002F70);
+    uint8_t *mc = slot ? NULL : (uint8_t *)VMA(0x18009DBF0);
+    if (!slot && (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != mc || memcmp(call - 0x10, "\x48\x8b\x15", 3))) { hook_fail("p1 read: chunk reader call differs - not installed"); return; }
     char path[MAX_PATH]; HMODULE wm = GetModuleHandleA("winmm.dll");
     DWORD pl = wm ? GetModuleFileNameA(wm, path, MAX_PATH) : 0;
     char *sl = pl ? strrchr(path, 92) : NULL;
@@ -280,6 +281,12 @@ static void p1s_fileread_install(void) {
         return;
     }
     g_p1r_file = h; g_p1r_lo = d.ptr + d.size1; g_p1r_hi = g_p1r_lo + d.size2; g_p1r_memcpy = (void *(*)(void *, const void *, size_t))(void *)mc;
+    if (slot) {                                          // g_p1r_memcpy = the slot's old value (ChunkCopy), set before the swap
+        InterlockedExchange(&g_p1r_open, 1);
+        if (!t2r_abi_hook(0x180002F70, (void *)p1s_copy, (void **)&g_p1r_memcpy)) { g_p1r_open = 0; CloseHandle(h); g_p1r_file = INVALID_HANDLE_VALUE; return; }
+        P1S_LOG("p1 read: chunk reads of part1.dat [%llx, %llx) are file reads now (ReadFile, %s) (source winmm hook slot)", (unsigned long long)g_p1r_lo, (unsigned long long)g_p1r_hi, path);
+        return;
+    }
     uint8_t *stub = alloc_near((uint8_t *)g_winmm, 0x1000);
     if (!stub) { CloseHandle(h); g_p1r_file = INVALID_HANDLE_VALUE; return; }
     stub[0] = 0x48; stub[1] = 0xB8; *(uint64_t *)(stub + 2) = (uint64_t)(uintptr_t)p1s_copy;   // mov rax, imm64

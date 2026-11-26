@@ -88,6 +88,12 @@ static void radar_box_install(void) {
 static void radar_box_disc(int on) {
     static int cur = -1;
     if (cur == on) return;
+    if (t2r_abi_source()) {                // source winmm: the disc colour is a variable (IMM rows at both old operands)
+        *(volatile uint32_t *)VMA(0x180061099) = on ? 0u : 0xA0000000u;
+        cur = on;
+        xlog("radar box: winmm glyph disc %s (the disc is the radarVig widget) (source winmm variable)", on ? "off" : "on");
+        return;
+    }
     uint8_t *a = (uint8_t *)VMA(0x180061099), *b = (uint8_t *)VMA(0x1800610A8);
     if (a[-2] != 0x41 || a[-1] != 0xB9 || *(uint32_t *)a != (on ? 0xA0000000u : 0x00000000u) ||
         b[-4] != 0xC7 || b[-3] != 0x44 || b[-2] != 0x24 || b[-1] != 0x20 || *(uint32_t *)b != (on ? 0xA0000000u : 0x00000000u)) {

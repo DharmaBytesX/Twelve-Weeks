@@ -12,6 +12,7 @@
 #include "menu/net-menu.hpp"
 #include "kill-feed.hpp"
 #include "net-debug.hpp"
+#include "loader/t2r-hook.hpp"
 
 bool multiplayer = false;
 
@@ -121,7 +122,12 @@ namespace net::match {
     }
 
 
-    void Match::Reset(ResetReason reason)
+    // v1.08 FUN_18004c1a0 (t2r-ext match end hold + leave confirm): through a slot, loader/t2r-hook.hpp; the free Impl takes
+    // the Match first (the x64 `this` register), the reason second (the ext's hook reads it as the mode byte, 0 = LeaveToMenu)
+    static void MatchResetImpl(Match* m, ResetReason reason) { m->ResetImpl(reason); }
+    T2R_HOOK_ENTRY void Match::Reset(ResetReason reason) { T2R_HOOKABLE(&MatchResetImpl)(this, reason); }
+
+    void Match::ResetImpl(ResetReason reason)
     {
         if (reason == ResetReason::Dissolved) {
             ClearMatchmade();
@@ -205,3 +211,6 @@ void NetTick()
 
     net::replication::Tick();
 }
+
+#define T2R_ABI_TU 16
+#include "loader/t2r-abi-tu.inc"

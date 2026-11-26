@@ -6,6 +6,7 @@
 #include "engine/psarc-cipher.hpp"
 #include "engine/psarc-verify.hpp"
 #include "loader/config.hpp"
+#include "loader/t2r-hook.hpp"
 #include "log.hpp"
 
 #include <safetyhook.hpp>
@@ -140,8 +141,11 @@ namespace engine::archive {
 		bool s_mounted = false;
 		bool s_inOwnMount = false;
 
+		// v1.08 call site 0x180002F70 (t2r-ext p1 read: Part I chunks as file reads): through a site slot, loader/t2r-hook.hpp
+		void* ChunkCopy(void* dst, const void* src, size_t len) { return memcpy(dst, src, len); }
+
 		void DecryptCopy(void* dst, uint64_t psarcOffset, size_t len) {
-			memcpy(dst, s_psarc + psarcOffset, len);
+			T2R_SITE(0x180002F70, &ChunkCopy)(dst, s_psarc + psarcOffset, len);
 			cipher::XorRange(static_cast<uint8_t*>(dst), len, psarcOffset, kKey, kNonce);
 		}
 
@@ -447,3 +451,6 @@ namespace engine::archive {
 		return true;
 	}
 }
+
+#define T2R_ABI_TU 13
+#include "loader/t2r-abi-tu.inc"

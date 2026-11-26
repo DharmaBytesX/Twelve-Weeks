@@ -50,3 +50,8 @@ namespace t2r::hook {
 // for 0x180012345 names T2R_SITE_SLOT(0x180012345, &Callee); the table keys it like an entry slot (old | kSlotKey).
 #define T2R_SITE(old, callee) (*::t2r::hook::SiteSlot<old##ull, callee>::fn)
 #define T2R_SITE_SLOT(old, callee) (&::t2r::hook::SiteSlot<old##ull, callee>::fn)
+
+// An operand the ext rewrote inside a v1.08 instruction (a compare limit, a jump it turned into a NOP): here a variable
+// the code reads each time, published as an IMM row under the operand's old address and with its old width, so the ext
+// writes the value where it wrote the byte. It stays volatile: the compiler must not fold it back into an immediate.
+#define T2R_TUNABLE volatile

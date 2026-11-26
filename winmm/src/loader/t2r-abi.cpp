@@ -85,12 +85,6 @@ namespace t2r::abi {
         }
     }
 
-    // The v1.08 image kept the three weapon table sizes as a u32[3] in front of kPrimary (0x1800A0DA4 = {4, 3, 5});
-    // the ext reads it (gearup13.c, gunlimit.c, loadjson.c, skills.c). The source has them only as constexpr counts.
-    extern const uint32_t kWeaponCounts[3];
-    const uint32_t kWeaponCounts[3] = { uint32_t(gameplay::weapons::kPrimaryCount), uint32_t(gameplay::weapons::kSecondaryCount),
-                                        uint32_t(gameplay::weapons::kPurchasableCount) };
-
     void Register(Part& part)
     {
         part.next = s_head;

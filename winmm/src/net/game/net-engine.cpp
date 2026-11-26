@@ -2,6 +2,7 @@
 #include "net-player.hpp"
 #include "net-patches.hpp"
 #include "net-debug.hpp"
+#include "loader/t2r-hook.hpp"
 
 namespace net::engine {
 
@@ -51,11 +52,15 @@ namespace net::engine {
         return *reinterpret_cast<uint64_t*>(result);
     }
 
+    // the process's NdPropControl set (+0x3020); the ext guards it for a corpse-class peer object (0 = no set)
+    static uintptr_t HeldPropSet(uintptr_t process) { return *reinterpret_cast<uintptr_t*>(process + 0x3020); }
+
     uintptr_t GetHeldFirearm(uintptr_t process)
     {
         if (!process) return 0;
 
-        const uintptr_t list = *reinterpret_cast<uintptr_t*>(process + 0x3020);
+        // v1.08 0x18002c414 (`mov rsi,[rcx+0x3020]`; t2r-ext hit event lookup guard): through a site slot
+        const uintptr_t list = T2R_SITE(0x18002C414, &HeldPropSet)(process);
         if (!list) return 0;
 
         const uint32_t count = *reinterpret_cast<uint32_t*>(list + 0xA0);
@@ -91,6 +96,9 @@ namespace net::engine {
         return true;
     }
 
+    // the skeleton ApplyWeaponSkeleton found for the held weapon (0 = default rig); the ext maps cloned guns to their base gun
+    static uint8_t WeaponSkeletonFor(uintptr_t player, StringId64 weapon, uint8_t skeleton) { (void)player; (void)weapon; return skeleton; }
+
     void ApplyWeaponSkeleton(uintptr_t player)
     {
         if (!player) return;
@@ -121,6 +129,8 @@ namespace net::engine {
             if (e.weaponSid == weapon) { skeleton = e.skeleton; break; }
         }
 
+        // v1.08 0x18002c748 (`mov [rsi+0x608], al`; t2r-ext weapon skeleton rewrote al there): a filter through a site slot
+        skeleton = T2R_SITE(0x18002C748, &WeaponSkeletonFor)(player, weapon, skeleton);
         *reinterpret_cast<uint8_t*>(player + 0x608) = skeleton; // NOTE: skel override hooks will probably interfere
     }
 
@@ -256,3 +266,6 @@ namespace net::engine {
         return ok;
     }
 }
+
+#define T2R_ABI_TU 14
+#include "loader/t2r-abi-tu.inc"

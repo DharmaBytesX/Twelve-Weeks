@@ -97,6 +97,10 @@ static void *volatile *t2r_abi_slot_at(uintptr_t winmm, uint64_t old) {
     return (void *volatile *)(uintptr_t)t->entries[lo].addr;
 }
 #define t2r_abi_has_slot(old) (t2r_abi_slot_at((uintptr_t)g_winmm, (old)) != NULL)
+// 1 = a winmm built from source (it has the table): code the ext used to read out of v1.08 instructions is a function or
+// a variable there, looked up by its old address like any other entry
+static int t2r_abi_source_at(uintptr_t winmm) { if (!g_abi_state) t2r_abi_init(winmm); return g_abi != NULL; }
+#define t2r_abi_source() t2r_abi_source_at((uintptr_t)g_winmm)
 static int t2r_abi_hook_at(uintptr_t winmm, uint64_t old, void *hook, void **orig) {
     void *volatile *slot = hook ? t2r_abi_slot_at(winmm, old) : NULL;
     if (!slot) return 0;
@@ -112,5 +116,6 @@ static int t2r_abi_hook_at(uintptr_t winmm, uint64_t old, void *hook, void **ori
 #else
 #define t2r_abi_hook(old, hook, orig) ((void)(old), (void)(hook), (void)(orig), 0)   // legacy-only build: always the byte-patch path
 #define t2r_abi_has_slot(old) ((void)(old), 0)
+#define t2r_abi_source() 0
 #endif
 #endif

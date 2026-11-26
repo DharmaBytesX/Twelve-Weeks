@@ -46,7 +46,8 @@ DWORD g_gameThreadId = 0;
 // native idle. A breathing idle at a replicated position is not "masking a failure" -- it is the
 // only non-broken thing to show, and the RELEASED log line makes it far louder than a silent
 // statue would be. Hold-vs-stale is this single threshold; there is no intermediate tier.
-static constexpr long kAnimStaleMs = 1500;
+// t2r-ext puppet smoothing raises it to 0x1FDC (abi_map.txt IMM row at the v1.08 cmp operand 0x180027247)
+static T2R_TUNABLE long kAnimStaleMs = 1500;
 
 // See NetSetSlotStreamAlive in anim.hpp. Plain volatile long: one game-thread writer, one
 // anim-thread reader, single machine word -- no barrier or interlock is required for a
@@ -65,7 +66,9 @@ static bool SlotStreamAlive(int slot)
 }
 // Consecutive accepted frames required before a released puppet is re-latched, so a stream
 // hovering at the boundary cannot flip between replay and native every frame.
-static constexpr long kAnimReacquireFrames = 3;
+// t2r-ext puppet smoothing sets it to 0 (no native frames while re-latching; v1.08: the jg at 0x1800271a1 made a jmp).
+// IMM row at the cmp imm8 0x1800271a0; the ext writes the source value, not the v1.08 operand.
+static T2R_TUNABLE long kAnimReacquireFrames = 3;
 
 // The ONLY thing the puppet ever gets besides a replayed list: a minimal, valid
 // bind-pose list ({header count=1} + {empty-pose -> slot 0} + {terminator}).

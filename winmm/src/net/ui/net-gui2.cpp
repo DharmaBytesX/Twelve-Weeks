@@ -564,7 +564,7 @@ namespace {
     void picker(gameplay::weapons::Slot slot, bool entered)
     {
         using namespace gameplay;
-        const int count = weapons::Count(slot);
+        const int count = weapons::PickerCount(slot);   // v1.08 FUN_180066390: the u32[3] at 0x1800a7bc4
 
         auto refreshRows = [&]() {
             const int sel = loadout::SelectedIndex(slot);
@@ -1085,6 +1085,10 @@ namespace net::gui2 {
         setVis(node(leaf), vis);
     }
 
+    // a scoreboard row's executions value / revives text for net slot `slot` (the ext's awards tables replace them)
+    static int ScoreExecutions(int slot, int value) { (void)slot; return value; }
+    static const char* ScoreRevives(int slot, const char* text) { (void)slot; return text; }
+
     static void FillScoreboardTeam(int displayTeam, int realTeam)
     {
         NetPlayer* members[kMaxNetPlayers];
@@ -1119,9 +1123,11 @@ namespace net::gui2 {
             sbSet(displayTeam, row, "name", pl.name);
             snprintf(buf, sizeof(buf), "%d", st.parts);  sbSet(displayTeam, row, "parts", buf);
             snprintf(buf, sizeof(buf), "%d", st.kills);  sbSet(displayTeam, row, "downs", buf);
-            snprintf(buf, sizeof(buf), "%d", st.kills);  sbSet(displayTeam, row, "executions", buf);
+            // v1.08 0x180067cad (mov r9d,[r12] = the executions value) / 0x180067d86 (lea rdx, "0" = the revives text):
+            // t2r-ext awards columns, through site slots (loader/t2r-hook.hpp)
+            snprintf(buf, sizeof(buf), "%d", T2R_SITE(0x180067CAD, &ScoreExecutions)(pl.netSlot, st.kills));  sbSet(displayTeam, row, "executions", buf);
             snprintf(buf, sizeof(buf), "%d", st.deaths); sbSet(displayTeam, row, "deaths", buf);
-            sbSet(displayTeam, row, "revives", "0");
+            sbSet(displayTeam, row, "revives", T2R_SITE(0x180067D86, &ScoreRevives)(pl.netSlot, "0"));
 
             const bool isLocal = (&pl == NetPlayers::Local());
             if (isLocal || pl.hasState) {
@@ -1305,13 +1311,28 @@ namespace net::gui2 {
         TheMatch().matchArmed = false;
     }
 
-    void LeaveMatch()
+    // v1.08 0x180064eaf: the leave call of the LEAVE GAME handler, through a site slot (loader/t2r-hook.hpp). t2r-ext leave
+    // confirm holds the leave behind its ARE YOU SURE box: it answers true (held) and the rest is skipped.
+    static bool LeaveMatchLeave()
     {
         net::match::Get().Reset(net::match::ResetReason::LeaveToMenu);
+        return false;
+    }
+
+    // the handler's tail after the leave call (v1.08 0x180064eb4: the HUD globals, the matchmaking cancel, two flags); the
+    // ext runs it after a leave it let through later
+    void LeaveMatchTail()
+    {
         Despawn();
         net::matchmaking::Cancel();
         g_searching = false;
         g_lobby = Lobby::Idle;
+    }
+
+    void LeaveMatch()
+    {
+        if (T2R_SITE(0x180064EAF, &LeaveMatchLeave)()) return;
+        LeaveMatchTail();
     }
 
     bool ScoreboardShowing() { return TheMatch().endSeq == EndSeq::Scoreboard; }

@@ -84,6 +84,10 @@ class MapTests(unittest.TestCase):
         self.bad("0 | 0x18004BF70 | SLOT | 8 | a | T2R_SLOT(&a) | x\n")              # SLOT with a size
         gen_abi.parse(HEAD + ok + "0 | 0x18004BF84 | SLOT | 0 | a | T2R_SITE_SLOT(0x18004BF84, &a) | call\n")   # a call-site slot
         self.bad("0 | 0x18004BF84 | SLOT | 0 | a | T2R_SITE_SLOT(0x18004BF88, &a) | x\n")    # names another site
+        gen_abi.parse(HEAD + ok + "0 | 0x18004BF86 | IMM | 1 | a | &a | cmp operand\n")       # an operand in .text
+        self.bad("0 | 0x18004BF86 | IMM | 0 | a | &a | x\n")                       # IMM without a size
+        self.bad("0 | 0x180135388 | IMM | 1 | a | &a | x\n")                       # IMM in .data
+        self.bad("- | 0x18004BF86 | IMM | 1 | a | pdb:a | x\n")                     # IMM rows are not link-time rows
 
 
 class ScanTests(unittest.TestCase):

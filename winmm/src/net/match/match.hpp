@@ -184,7 +184,8 @@ namespace net::match {
         void ClearMatchmade();
         int SpawnCount() const;
         void TickRelayHandoff();
-        void Reset(ResetReason reason);
+        void Reset(ResetReason reason);        // through a hook slot (match.cpp)
+        void ResetImpl(ResetReason reason);
         void FinishDeferredHookRemoval();
         void EnsurePlayersInit();
 

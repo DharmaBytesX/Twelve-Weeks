@@ -167,9 +167,13 @@ int NetPlayers::CalculateItemAmountToSpawn(net::replication::MatchState state)
     return (state == net::replication::MatchState::Losing) ? 3 : 0;
 }
 
+// v1.08 `cmp eax, 0x31; jg skip` at 0x18004D6BD (operand byte 0x18004D6BF): the health limit is a variable the ext can
+// raise (t2r-ext box medkit: 0x7F, any health). abi_map.txt IMM row, loader/t2r-hook.hpp T2R_TUNABLE.
+T2R_TUNABLE int8_t g_boxMedkitHealthMax = 49;
+
 bool ShouldSpawnHealthKitInBox(net::replication::MatchState matchState)
 {
-    return ((matchState == net::replication::MatchState::Losing) && (DC::Call_V2<"player-inventory-get-item-quantity">(SID("health-kit")) <= 0) && (PLAYER::GET_HEALTH() < 50));
+    return ((matchState == net::replication::MatchState::Losing) && (DC::Call_V2<"player-inventory-get-item-quantity">(SID("health-kit")) <= 0) && (PLAYER::GET_HEALTH() <= g_boxMedkitHealthMax));
 }
 
 bool ShouldSpawnSmokeBombInBox(net::replication::MatchState matchState)

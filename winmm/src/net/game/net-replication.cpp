@@ -62,6 +62,13 @@ namespace net::replication {
         }
     }
 
+    // t2r-ext dodge window: on v1.08 it re-aimed the joypad-disable-commands call at 0x180032dd2 (lea r8,[rsp+0x28];
+    // mov edx,4 -> [rsp+0x38], 2) so dodge and evade-start stay enabled; here a flag it sets (abi_map.txt IMM row)
+    T2R_TUNABLE uint8_t g_dodgeLockOpen = 0;
+
+    // the winner as decided (0 / 1 team, 2 draw, -1 unknown); the ext's tie-break replaces it at a draw
+    static int MatchOverWinner(int winner) { return winner; }
+
     // runs every frame whether networked or not
     void AlwaysRun()
     {
@@ -72,7 +79,10 @@ namespace net::replication {
         DC::Call<"disable-pause-menu/f">();
         DC::Call<"set-difficulty">(3);   // hard difficulty
 
-        DC::Call<"joypad-disable-commands">(SID("dodge"), SID("evade-start"), SID("flashlight-toggle"), SID("quick-turn"));
+        if (g_dodgeLockOpen)
+            DC::Call<"joypad-disable-commands">(SID("flashlight-toggle"), SID("quick-turn"));
+        else
+            DC::Call<"joypad-disable-commands">(SID("dodge"), SID("evade-start"), SID("flashlight-toggle"), SID("quick-turn"));
 
         // Debug fly while dead breaks the death/respawn flow.
         if (PLAYER::IS_IN_STATE(SID("Death")))
@@ -128,7 +138,8 @@ namespace net::replication {
     static constexpr float kRespawnSeconds = 10.0f;
     static constexpr float kSpectateAtSeconds = 7.0f; // start spectating killer at 7 seconds
     static constexpr float kSpectateSmoothing = 10.0f;   // exponential follow rate (higher = tighter)
-    static constexpr float kDamageCreditWindowSec = 6.0f; // who to credit for a kill: the last player to damage the victim within this window gets the kill credit.
+    // v1.08 .rdata 0x1800a1158 (a literal 6.0 shared with the mark lifetime); t2r-ext death_ui reads it
+    static T2R_TUNABLE float kDamageCreditWindowSec = 6.0f; // who to credit for a kill: the last player to damage the victim within this window gets the kill credit.
 
     // Spectate
     static bool       s_specActive = false;   // false until the first spectate frame -> snap, then smooth
@@ -1416,6 +1427,9 @@ namespace net::replication {
         TO1_LOG("[MATCH] OVER — timeUp=%d blueElim=%d redElim=%d winner=%d\n",
             timeUp ? 1 : 0, blueElim ? 1 : 0, redElim ? 1 : 0, winner);
 
+        // v1.08 0x180034314 (`mov [rsp+0x20], sil`, the winner into the match-over message; t2r-ext time-out tie-break
+        // rewrote esi there): a filter through a site slot, loader/t2r-hook.hpp
+        winner = T2R_SITE(0x180034314, &MatchOverWinner)(winner);
         MatchOverEvent mo{ static_cast<int8_t>(winner) };
         net::session::SendEvent(NEVT_MATCH_OVER, mo); // tell every client (carries the winner)
         net::gui2::BeginMatchOver(winner);

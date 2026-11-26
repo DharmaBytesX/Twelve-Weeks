@@ -104,8 +104,11 @@ namespace net::matchmaking {
         return id;
     }
 
-    static void reset()
+    // v1.08 FUN_180056c30 (t2r-ext session close diag + session reattach): through a slot, loader/t2r-hook.hpp. On v1.08 the ext
+    // read the Winsock error its callers' fail paths left in eax; here it is the argument (0 = a deliberate close).
+    static void resetImpl(int wsaError)
     {
+        (void)wsaError;
         if (g_sock != INVALID_SOCKET) { closesocket(g_sock); g_sock = INVALID_SOCKET; }
         g_tx.clear();
         g_rx.clear();
@@ -120,10 +123,14 @@ namespace net::matchmaking {
         g_authed = false;
     }
 
+    T2R_HOOK_ENTRY static void resetWith(int wsaError) { T2R_HOOKABLE(&resetImpl)(wsaError); }
+    static void reset() { resetWith(0); }
+
     static void fail(const char* why)
     {
-        TO1_LOG("[MM] %s (err %d)\n", why, WSAGetLastError());
-        reset();
+        const int err = WSAGetLastError();
+        TO1_LOG("[MM] %s (err %d)\n", why, err);
+        resetWith(err);
         g_state = State::Failed;
     }
 
@@ -510,7 +517,9 @@ namespace net::matchmaking {
         }
     }
 
-    State            GetState() { return g_state; }
+    // v1.08 FUN_180058810 (t2r-ext session reattach: a virtual Matched state while it reconnects): through a slot
+    static State GetStateImpl() { return g_state; }
+    T2R_HOOK_ENTRY State GetState() { return T2R_HOOKABLE(&GetStateImpl)(); }
 
     int         LobbyNameCount()      { return static_cast<int>(g_lobbyNames.size()); }
     const char* LobbyName(int i)

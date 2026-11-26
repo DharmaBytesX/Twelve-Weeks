@@ -481,6 +481,13 @@ namespace net::session {
     // state packet. Pure pose data -- unreliable and unordered on the wire, but
     // sequence-GATED on receive so a reorder cannot apply an older pose over a newer
     // one and a duplicate cannot be republished twice.
+    // msg 7 body -> the anim receiver (NetSetRemoteAnimCmds); `seq` = the message header's sequence, for the ext's hook
+    static void RecvAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, uint32_t skelId, uint8_t epoch, uint32_t sendMs, uint32_t seq)
+    {
+        (void)seq;
+        NetSetRemoteAnimCmds(senderSlot, data, bits, skelId, epoch, sendMs);
+    }
+
     static void HandleAnimCmd(const NetPacketHeader& hdr, const uint8_t* body, size_t bodyLen,
         const sockaddr_in& from)
     {
@@ -509,7 +516,9 @@ namespace net::session {
         if (bits == 0 || bits > (uint32_t)kMaxAnimCmdBytes * 8u) return;
         if (NetAnimCmdWireSize(bits) != bodyLen) return;        // truncated / malformed
 
-        NetSetRemoteAnimCmds(hdr.senderSlot, body + offsetof(AnimCmdPayload, data), bits, skelId, epoch, sendMs);
+        // v1.08 call site 0x18005BF6C (t2r-ext puppet anim receive; its stub also took the header seq from r14d): through a
+        // site slot, loader/t2r-hook.hpp; the seq is the last argument here
+        T2R_SITE(0x18005BF6C, &RecvAnimCmds)(hdr.senderSlot, body + offsetof(AnimCmdPayload, data), bits, skelId, epoch, sendMs, hdr.sequence);
 
         if (g_role == NetRole::Host) {
             for (int s = 1; s < kMaxNetPlayers; ++s) {
