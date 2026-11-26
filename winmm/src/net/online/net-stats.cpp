@@ -115,7 +115,14 @@ namespace netstats {
             g_file = _fsopen(path, "a", _SH_DENYWR);
         }
 
-        bool FlagFileNextToExe()
+        // t2r-netstats-dump.on next to the exe: the encoded AnimCmd lists go to t2r-animdump.bin as
+        // [u32 dwords][u8 keyframe][u8 raw fallback][u16 0][u32 tick ms][dwords...], up to kDumpFrames lists per process
+        // (offline material for the AnimCmd delta codec; the lists hold clip ids and poses, no player data)
+        constexpr uint32_t kDumpFrames = 36000;
+        FILE*    g_dump = nullptr;
+        uint32_t g_dumpN = 0;
+
+        bool FlagFileNextToExe(const char* name = "t2r-netstats.on")
         {
             char path[MAX_PATH];
             const DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
@@ -125,7 +132,7 @@ namespace netstats {
                 if (*p == '\\' || *p == '/') slash = p;
             if (!slash) return false;
             slash[1] = 0;
-            strcat_s(path, "t2r-netstats.on");
+            strcat_s(path, name);
             return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
         }
 
@@ -398,6 +405,13 @@ namespace netstats {
         if (!g_file) return;
         g_on = true;
         g_winStartMs = g_sessionStartMs = NowMs();
+        if (FlagFileNextToExe("t2r-netstats-dump.on")) {
+            char path[MAX_PATH];
+            const DWORD n2 = GetModuleFileNameA(nullptr, path, MAX_PATH);
+            char* slash = nullptr;
+            if (n2 && n2 < MAX_PATH) for (char* p = path; *p; ++p) if (*p == '\\' || *p == '/') slash = p;
+            if (slash) { slash[1] = 0; strcat_s(path, "t2r-animdump.bin"); g_dump = _fsopen(path, "wb", _SH_DENYWR); }
+        }
         Out("---- net counters on (protocol %u, %d slots) ----\n", (unsigned)kProtocolVersion, kMaxNetPlayers);
         fflush(g_file);
     }
@@ -550,6 +564,12 @@ namespace netstats {
     {
         if (!g_on || !list || !n || n > (uint32_t)kMaxAnimCmdDwords) return;
         g_win.animFrames++;
+        if (g_dump && g_dumpN < kDumpFrames) {
+            const uint32_t hdr[3] = { n, (uint32_t)(keyframe ? 1u : 0u) | (rawFallback ? 0x100u : 0u), (uint32_t)NowMs() };
+            fwrite(hdr, 4, 3, g_dump);
+            fwrite(list, 4, n, g_dump);
+            if (++g_dumpN == kDumpFrames || (g_dumpN % 600) == 0) fflush(g_dump);
+        }
         if (keyframe) g_win.animKey++;
         if (rawFallback) g_win.animRaw++;
         g_win.animBits += bits;
