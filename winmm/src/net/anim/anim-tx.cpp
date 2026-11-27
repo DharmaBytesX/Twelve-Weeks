@@ -12,6 +12,7 @@
 #include "net-stats.hpp"      // counters only
 #if T2R_NET_PACK
 #include "anim-codec2.hpp"     // protocol 62: keyframes + deltas inside the State packet
+#include "loader/exe-build.hpp"
 #endif
 
 static const uint64_t SID_base = 0x9A7CE19BAA54C278ull; // SID("base")
@@ -89,7 +90,7 @@ using OverlayRemap_t = uintptr_t(__fastcall*)(uintptr_t);
 
 static uintptr_t OverlayRemap(uintptr_t anim) {
     uintptr_t r = 0;
-    __try { r = reinterpret_cast<OverlayRemap_t>(g_base + 0x15BA320)(anim); }
+    __try { r = reinterpret_cast<OverlayRemap_t>(g_base + T2R_RVA(0x15BA320))(anim); }
     __except (EXCEPTION_EXECUTE_HANDLER) { r = 0; }
     return r;
 }

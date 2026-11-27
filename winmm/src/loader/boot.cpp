@@ -19,6 +19,7 @@
 #include <safetyhook.hpp>
 #include <cstdio>
 #include <net-common.hpp>
+#include "loader/exe-build.hpp"
 
 void NetTick();
 
@@ -197,20 +198,20 @@ namespace boot {
 #endif
 
 		gPrepareLogoutHook = safetyhook::create_inline(
-			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + 0x1B98130),
+			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x1B98130)),
 			reinterpret_cast<void*>(hk_PreparePackageForLogout));
 		if (!gPrepareLogoutHook)
 			TO1_LOG("[boot] WARNING: PreparePackageForLogout hook failed; vegetation slot leak fix inactive.\n");
 
 		gInteractiveLogoutLevel = reinterpret_cast<void(__fastcall*)(uintptr_t)>(
-			reinterpret_cast<uintptr_t>(gameModule) + 0x13D75B0);
+			reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x13D75B0));
 		gLevelResetHook = safetyhook::create_inline(
-			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + 0x1E99EA0),
+			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x1E99EA0)),
 			reinterpret_cast<void*>(hk_LevelReset));
 		if (!gLevelResetHook)
 			TO1_LOG("[boot] WARNING: Level reset hook failed; vegetation slot release on level free inactive.\n");
 		gFreeBackgroundHook = safetyhook::create_inline(
-			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + 0x1A50620),
+			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x1A50620)),
 			reinterpret_cast<void*>(hk_FreeBackground));
 		if (!gFreeBackgroundHook)
 			TO1_LOG("[boot] WARNING: Background release hook failed; vegetation slot release on content-layer drop inactive.\n");

@@ -23,6 +23,7 @@
 #include <gameplay/loadout/purchase.hpp>
 #include <gameplay/loadout/loadout.hpp>
 #include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
 
 #undef max
 
@@ -136,7 +137,7 @@ void NetPlayers::GiveLocalLoadout()
     DC::Call<"give-player-weapon">(SID("smoke-bomb"), 0, 0, 1);
     DC::Call<"set-total-ammo">(SID("smoke-bomb"), 0);
 
-    static auto GiveUpgrade = GameFn<void(__fastcall*)(uint64_t)>(0x0CB3060);
+    static auto GiveUpgrade = GameFn<void(__fastcall*)(uint64_t)>(T2R_RVA(0x0CB3060));
     GiveUpgrade(SID("long-gun-second-holster"));
     GiveUpgrade(SID("short-gun-second-holster"));
 
@@ -514,11 +515,11 @@ static void SetupModelChangerSpawner(Vector3 position, Quaternion rotation, cons
 
 // "spawn-player kill skip" byte: 0x75 while a remote spawn is in flight,
 // restored to 0x74 afterwards.
-static constexpr uint32_t kSpawnKillSkipRva = 0x0CADDD8; // deprecated
+static const uint32_t kSpawnKillSkipRva = T2R_RVA(0x0CADDD8); // deprecated
 
 static constexpr uintptr_t kPathfindRequestHandle = 0x74F8;
-static constexpr uint32_t kRvaPathfindManager = 0x93BD110;
-static constexpr uint32_t kRvaPathfindManagerRemoveRequest = 0x1CE2320;
+static const uint32_t kRvaPathfindManager = T2R_RVA(0x93BD110);
+static const uint32_t kRvaPathfindManagerRemoveRequest = T2R_RVA(0x1CE2320);
 
 static void InvalidatePathfindHandle(uintptr_t npc)
 {
@@ -611,8 +612,8 @@ static constexpr uintptr_t kOffRagdollAllowed = 0x9FD;    // bit0
 static constexpr uintptr_t kOffRagdollDelay = 0x1C2C;   // float, -1.0f by default
 static constexpr uint32_t  kMotionPhysicsDriven = 3;
 
-static constexpr uintptr_t kRvaPhysicalizeRagdoll = 0x1CEB020;
-static constexpr uintptr_t kRvaRagdollSetOn = 0x1E143C0;
+static const uintptr_t kRvaPhysicalizeRagdoll = T2R_RVA(0x1CEB020);
+static const uintptr_t kRvaRagdollSetOn = T2R_RVA(0x1E143C0);
 using PhysicalizeRagdollFn = char(__fastcall*)(uintptr_t npc, uint8_t full, uint64_t settings,
     uintptr_t unused, char noCollide);
 using RagdollSetOnFn = int64_t(__fastcall*)(uintptr_t ctrl, char on);

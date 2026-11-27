@@ -24,6 +24,7 @@
 #include <gameplay/loadout/purchase.hpp>
 #include <gameplay/melee.hpp>
 #include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
 
 namespace net::replication {
 
@@ -1598,9 +1599,9 @@ namespace net::replication {
             DC::Call<"joypad-disable-all-commands-except">(SID("menu-back"), SID("menu-select"), SID("menu-left"), SID("menu-up"), SID("menu-right"), SID("menu-down"), SID("menu-up-hold"), SID("menu-down-hold"), SID("menu-select-vc"));
     }
 
-    auto listGetAt = GameFn<uintptr_t(__fastcall*)(uintptr_t, int)>(0x1E236A0);
-    auto asWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0x1160970);
-    auto isFirearm = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0x11619F0);
+    auto listGetAt = GameFn<uintptr_t(__fastcall*)(uintptr_t, int)>(T2R_RVA(0x1E236A0));
+    auto asWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x1160970));
+    auto isFirearm = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x11619F0));
 
     template <typename T>
     static bool ReadPod(const uint8_t* data, uint8_t size, T& out)
@@ -1645,8 +1646,8 @@ namespace net::replication {
 
             uintptr_t projectile = DcManager::LookupObject(projectileSID);
             if (projectile) {
-                auto getPhysics = GameFn<uintptr_t(__fastcall*)(uint64_t)>(0x11C7070);
-                auto applyVel = GameFn<void(__fastcall*)(uintptr_t, float*)>(0x11C8B00);
+                auto getPhysics = GameFn<uintptr_t(__fastcall*)(uint64_t)>(T2R_RVA(0x11C7070));
+                auto applyVel = GameFn<void(__fastcall*)(uintptr_t, float*)>(T2R_RVA(0x11C8B00));
                 if (uintptr_t phys = getPhysics(projectile)) {
                     alignas(16) float vel[4] = { evt.vel[0], evt.vel[1], evt.vel[2], 0.0f };
                     applyVel(phys, vel);

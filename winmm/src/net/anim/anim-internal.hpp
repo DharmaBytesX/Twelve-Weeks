@@ -12,6 +12,7 @@
 #include "net-common.hpp"
 #include "net-protocol.hpp"    // kMaxNetPlayers / kMaxAnimCmdDwords
 #include <atomic>              // seqlock generations + the deferred-clear flag
+#include "loader/exe-build.hpp"
 
 static bool SafeRW(uintptr_t a, void* buf, size_t n, bool write) {
     __try { if (write) memcpy((void*)a, buf, n); else memcpy(buf, (const void*)a, n); return true; }
@@ -35,20 +36,20 @@ enum : uintptr_t {
 //  indices): clips and feather masks are both resolved against that rig.
 //  Aim cannot ride in an AnimCmdList, so it is a separate post-anim pass.
 // ============================================================================
-static const uintptr_t RVA_POSTANIM = 0x1CEB380;   // PostAnimBlending_Async body (receiver aim)
-static const uintptr_t RVA_CREATEANIMCMDS = 0x14427A0;   // AnimControl::CreateAnimCmds (sub_1414427A0)
-static const uintptr_t RVA_LOOKUPANIM = 0x167E1F0;   // AnimTable::LookupAnim   (sub_14167E1F0)
-static const uintptr_t RVA_FEATHER = 0x14F1110;   // FeatherBlendTable::CreateChannelFactorsForAnimCmd (sub_1414F1110)
-static const uintptr_t OFF_FEATHERTABLE = 0x84F8520;   // &g_featherBlendTable (sub_1414F1110 'this' arg)
+static const uintptr_t RVA_POSTANIM = T2R_RVA(0x1CEB380);   // PostAnimBlending_Async body (receiver aim)
+static const uintptr_t RVA_CREATEANIMCMDS = T2R_RVA(0x14427A0);   // AnimControl::CreateAnimCmds (sub_1414427A0)
+static const uintptr_t RVA_LOOKUPANIM = T2R_RVA(0x167E1F0);   // AnimTable::LookupAnim   (sub_14167E1F0)
+static const uintptr_t RVA_FEATHER = T2R_RVA(0x14F1110);   // FeatherBlendTable::CreateChannelFactorsForAnimCmd (sub_1414F1110)
+static const uintptr_t OFF_FEATHERTABLE = T2R_RVA(0x84F8520);   // &g_featherBlendTable (sub_1414F1110 'this' arg)
 // Feather-blend identity translation. d10 of a 0x09 command is a FixedSizeHeap SLOT
 // INDEX handed out by LoginFeatherBlend in login order -- a per-process handle, as
 // non-portable as a raw pointer. Shipping it made the receiver index its OWN heap and
 // silently pick a DIFFERENT feather blend that happened to be valid for the same rig,
 // producing a correct-looking mask over the WRONG joints. We translate index<->SID.
-static const uintptr_t RVA_FB_GETID = 0x14F1B40;   // GetFeatherBlendId(tbl,&outSid,idx)  index -> SID
-static const uintptr_t RVA_FB_LOGIN = 0x14F1FC0;   // LoginFeatherBlend(tbl,sid,fgAnimData) -> idx (idempotent)
-static const uintptr_t RVA_FB_GETENTRY = 0x14F1AC0;   // GetEntry(tbl,idx) -> Entry* (+0 u32 skelId, +8 u64 sid)
-static const uintptr_t RVA_LOOKUP_EXACT = 0x1351A30;   // LookupAnimExact(out24, u32 skelId, u64 nameId)
+static const uintptr_t RVA_FB_GETID = T2R_RVA(0x14F1B40);   // GetFeatherBlendId(tbl,&outSid,idx)  index -> SID
+static const uintptr_t RVA_FB_LOGIN = T2R_RVA(0x14F1FC0);   // LoginFeatherBlend(tbl,sid,fgAnimData) -> idx (idempotent)
+static const uintptr_t RVA_FB_GETENTRY = T2R_RVA(0x14F1AC0);   // GetEntry(tbl,idx) -> Entry* (+0 u32 skelId, +8 u64 sid)
+static const uintptr_t RVA_LOOKUP_EXACT = T2R_RVA(0x1351A30);   // LookupAnimExact(out24, u32 skelId, u64 nameId)
 enum : uintptr_t { FBE_SKELID = 0x00, FBE_SID = 0x08 };  // FeatherBlendTable::Entry fields
 enum : uintptr_t { SKEL_SKELID = 0x34 };                 // ArtItemSkeleton + 52 = SkeletonId
 // The ACTUAL gate the engine applies to every clip (ProcessAnimSegment op 0x07,

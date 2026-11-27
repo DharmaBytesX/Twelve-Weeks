@@ -1,0 +1,13 @@
+# hex literals of winmm/src from 1 MB up that are NOT tlou-ii.exe addresses (exe_l_rva.py), or that are tlou-ii.exe RVAs
+# mapped at run time through T2R_RVA from a constant / data row ("rt file:value": they need a row in exe_l_rva.tsv)
+engine/draw.cpp:ffffff               # colour mask
+engine/pack-file.cpp:4000000         # sample step (bytes)
+loader/exe-build.cpp:9a68000         # tlou-ii.exe SizeOfImage (the build check itself)
+net/game/net-hooks.cpp:7fffff        # float mantissa mask
+net/game/net-patches.cpp:481568      # offset into the ProcLink object (hook not installed)
+net/protocol/net-state2.hpp:800000   # 24-bit sign bit
+rt loader/level-heap.cpp:8b54df      # context-2 budget imm64 (kBudgetRva)
+rt loader/level-heap.cpp:2c3eaa0     # memory map rows (.t2rlh rows, kTabLo)
+rt loader/level-heap.cpp:2c3ece0
+rt loader/level-heap.cpp:2c3eb00
+rt loader/level-heap.cpp:2c401c0     # last row (kTabHiRow)

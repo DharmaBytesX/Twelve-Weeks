@@ -3,12 +3,13 @@
 #include "net-patches.hpp"
 #include "net-debug.hpp"
 #include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
 
 namespace net::engine {
 
     const char* KillProcess(uintptr_t process)
     {
-        static auto fn = GameFn<const char* (__fastcall*)(uintptr_t)>(0x1341470);
+        static auto fn = GameFn<const char* (__fastcall*)(uintptr_t)>(T2R_RVA(0x1341470));
         return fn(process);
     }
 
@@ -31,7 +32,7 @@ namespace net::engine {
 
     void RequestState(uintptr_t player, uintptr_t descriptor)
     {
-        auto fn = GameFn<__int64(*)(uintptr_t, uintptr_t)>(0x1342560);
+        auto fn = GameFn<__int64(*)(uintptr_t, uintptr_t)>(T2R_RVA(0x1342560));
         fn(player, descriptor);
     }
 
@@ -42,12 +43,12 @@ namespace net::engine {
         uintptr_t v3 = *reinterpret_cast<uintptr_t*>(playerPtr + 12128);
         if (v3 == 0) return 0;
 
-        auto GetWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0xBDC1F0);
+        auto GetWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0xBDC1F0));
         uintptr_t v4 = GetWeapon(v3);
         if (v4 == 0) return 0;
 
         char v7[24];
-        auto GetWeaponId = GameFn<uintptr_t(__fastcall*)(uintptr_t, char*)>(0x1163D80);
+        auto GetWeaponId = GameFn<uintptr_t(__fastcall*)(uintptr_t, char*)>(T2R_RVA(0x1163D80));
         uintptr_t result = GetWeaponId(v4, v7);
         return *reinterpret_cast<uint64_t*>(result);
     }
@@ -66,9 +67,9 @@ namespace net::engine {
         const uint32_t count = *reinterpret_cast<uint32_t*>(list + 0xA0);
         if (!count || count > 64) return 0;
 
-        auto listGetAt = GameFn<uintptr_t(__fastcall*)(uintptr_t, int)>(0x1E236A0);
-        auto asWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0x1160970);
-        auto isFirearm = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0x11619F0);
+        auto listGetAt = GameFn<uintptr_t(__fastcall*)(uintptr_t, int)>(T2R_RVA(0x1E236A0));
+        auto asWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x1160970));
+        auto isFirearm = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x11619F0));
 
         for (uint32_t i = 0; i < count; ++i) {
             const uintptr_t held = listGetAt(list, static_cast<int>(i));
@@ -143,7 +144,7 @@ namespace net::engine {
         uintptr_t result = getMeleeAction(playerPtr);
         if (!result) return 0;
 
-        auto getSymbol = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0xEDE220);
+        auto getSymbol = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0xEDE220));
         return *reinterpret_cast<uint64_t*>(getSymbol(result));
     }
 
@@ -151,8 +152,8 @@ namespace net::engine {
     {
         if (!target || !attacker) return false;
 
-        auto ctor = (uintptr_t(__fastcall*)(uintptr_t, int))(g_base + 0x394C10);
-        auto fire = (uint8_t(__fastcall*)(uintptr_t, uintptr_t))(g_base + 0x395360);
+        auto ctor = (uintptr_t(__fastcall*)(uintptr_t, int))(g_base + T2R_RVA(0x394C10));
+        auto fire = (uint8_t(__fastcall*)(uintptr_t, uintptr_t))(g_base + T2R_RVA(0x395360));
 
         uint8_t* ai = (uint8_t*)calloc(1, 2700);
         ctor((uintptr_t)ai, 0);  // 0 = bullet
@@ -204,7 +205,7 @@ namespace net::engine {
         StringId64 CurrentAttachPoint(uintptr_t obj)
         {
             if (!obj) return 0;
-            static auto getAp = GameFn<uint64_t * (__fastcall*)(uintptr_t, uint64_t*)>(0x1CD4870);
+            static auto getAp = GameFn<uint64_t * (__fastcall*)(uintptr_t, uint64_t*)>(T2R_RVA(0x1CD4870));
             uint64_t sid = 0;
             getAp(obj, &sid);
             return sid;
@@ -234,8 +235,8 @@ namespace net::engine {
         const uintptr_t weapon = GetNpcWeapon(character);
         if (!weapon) return false;
 
-        static auto getArmIndex = GameFn<bool(__fastcall*)(uint64_t, uintptr_t)>(0x1161390);
-        static auto weaponAnimType = GameFn<uint32_t(__fastcall*)(uintptr_t)>(0x1163A40);
+        static auto getArmIndex = GameFn<bool(__fastcall*)(uint64_t, uintptr_t)>(T2R_RVA(0x1161390));
+        static auto weaponAnimType = GameFn<uint32_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x1163A40));
 
         bool wantRight = getArmIndex(weaponSid, 0);
 
@@ -253,7 +254,7 @@ namespace net::engine {
 
         alignas(16) static const float kIdentityXform[8] = { 0, 0, 0, 0, 0, 0, 0, 1.0f };
 
-        static auto attach = GameFn<AttachFn>(0x1CD2140);
+        static auto attach = GameFn<AttachFn>(T2R_RVA(0x1CD2140));
         const bool ok = attach(weapon, "", 0, "", &owner,
             want, kIdentityXform) != 0;
         if (!ok) {
