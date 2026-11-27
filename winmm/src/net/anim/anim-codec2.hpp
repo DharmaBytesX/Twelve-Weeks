@@ -730,7 +730,8 @@ struct Tx {
     uint32_t sinceK = 0; uint32_t kMs = 0; uint32_t kBytes = 0;
     uint8_t nextKid = 0;
     bool forceK = true;
-    uint32_t keyMs = 200;                      // a K at least this often (bounds the hold after a lost K)
+    uint32_t keyMs = 700;                      // a K at least this often (bounds the hold after a lost K); 11-27: 200 -> 700,
+    // anim2_test sweep at the ~30 Hz send rate on the np62 A/B dumps: sections -20 % / -28 %, no-K refusals at 2 % loss ~same
     TxStats st{};
     Rx mirror;                                 // self-check decoder
 
