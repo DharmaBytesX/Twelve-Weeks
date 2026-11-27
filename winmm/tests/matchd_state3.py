@@ -24,17 +24,17 @@ BUNDLE_CAP = 1472 - 7 - 12       # payload bytes: UDP payload limit minus relay 
 
 
 class _Bits:
+    # The span is read as one big integer and fields are shifted out of it: about 100x faster than a per-bit loop in
+    # Python, same results (the hub's copy, matchd/wire_s3.py, reads it this way).
     def __init__(self, b, start, end):
-        self.b, self.bit, self.end = b, start * 8, end * 8
+        self.v = int.from_bytes(b[start:end], "big")
+        self.start, self.total, self.bit = start, (end - start) * 8, 0
 
     def get(self, n):
-        if self.bit + n > self.end:
+        if self.bit + n > self.total:
             raise ValueError("short")
-        v = 0
-        for _ in range(n):
-            v = (v << 1) | ((self.b[self.bit >> 3] >> (7 - (self.bit & 7))) & 1)
-            self.bit += 1
-        return v
+        self.bit += n
+        return (self.v >> (self.total - self.bit)) & ((1 << n) - 1)
 
     def sgn(self, n):
         v = self.get(n)
@@ -44,7 +44,7 @@ class _Bits:
         return struct.unpack("<f", struct.pack("<I", self.get(32)))[0]
 
     def byte_end(self):
-        return (self.bit + 7) >> 3
+        return self.start + ((self.bit + 7) >> 3)
 
 
 def _len(b, o, end):
