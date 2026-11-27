@@ -37,11 +37,19 @@ namespace t2r::abi {
             uint32_t n;               // +40  kMaxNetPlayers
             uint32_t protocol;        // +44  kProtocolVersion
             uint64_t stats;           // +48  net::match::Match::stats
+            uint32_t featMagic;       // +56  0x46523254 'T2RF' when features is valid (an older winmm leaves anything here)
+            uint32_t features;        // +60  kFeat* bits
         };
+        // features: bit 0 = every peer of this protocol has the pose ring (net/anim/anim-rx.cpp), which interpolates
+        // remote poses at any send rate, so the ext may cap State sends (t2r-net-sendcap.txt, default 30 Hz). Set only
+        // for the netpack protocol (72): a 42 / 52 match can hold v1.08 winmm peers, which blend two poses and step at
+        // a capped rate.
+        constexpr uint32_t kFeatCapOk = 1u << 0;
         static_assert(offsetof(T2r8Section, magic) == 0x40000 && offsetof(T2r8Section, peers) == 0x40008 &&
                       offsetof(T2r8Section, pa) == 0x40010 && offsetof(T2r8Section, players) == 0x40018 &&
                       offsetof(T2r8Section, slotState) == 0x40020 && offsetof(T2r8Section, n) == 0x40028 &&
-                      offsetof(T2r8Section, protocol) == 0x4002C && offsetof(T2r8Section, stats) == 0x40030,
+                      offsetof(T2r8Section, protocol) == 0x4002C && offsetof(T2r8Section, stats) == 0x40030 &&
+                      offsetof(T2r8Section, featMagic) == 0x40038 && offsetof(T2r8Section, features) == 0x4003C,
                       ".t2r8 descriptor layout = t2r-ext.c s8_init()");
 
 #pragma section(".t2r8", read, write)
@@ -130,6 +138,8 @@ namespace t2r::abi {
         s_t2r8.n         = static_cast<uint32_t>(kMaxNetPlayers);
         s_t2r8.protocol  = kProtocolVersion;
         s_t2r8.version   = 2;
+        s_t2r8.features  = T2R_NET_PACK ? kFeatCapOk : 0u;
+        s_t2r8.featMagic = 0x46523254;                 // 'T2RF'
         s_t2r8.magic     = 0x38523254;                 // 'T2R8', last: the descriptor is complete when it appears
 
         s_table.magic = kMagic;
