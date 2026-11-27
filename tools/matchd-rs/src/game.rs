@@ -162,7 +162,15 @@ pub struct Peer {
     down_ep: u8,
     down_ep_at: f64,
     own: Option<[i64; 4]>, // downs, parts, executions, revives
+    // AnimCmd budget (11-27, pre-mortem item 8): a token bucket of bytes per sender; every byte in goes out to N-1 peers
+    anim_tok: f64,
+    anim_t: f64,
+    pub anim_drop: u64,
 }
+
+/// AnimCmd bytes per second one sender may have forwarded (measured live ~22 KB/s per stream; 3x headroom), and its burst
+pub const ANIM_BPS: f64 = 64_000.0;
+pub const ANIM_BURST: f64 = 64_000.0;
 
 #[derive(Clone, Default)]
 pub struct SlotState {
@@ -407,6 +415,18 @@ impl Match {
         match ptype {
             W::STATE => self.state(slot, seq, body, now),
             W::ANIMCMD => {
+                p.anim_tok = (p.anim_tok + (now - p.anim_t).max(0.0) * ANIM_BPS).min(ANIM_BURST);
+                p.anim_t = now;
+                let n = data.len() as f64;
+                if p.anim_tok < n {
+                    p.anim_drop += 1;
+                    if p.anim_drop == 1 || p.anim_drop % 1000 == 0 {
+                        let d = p.anim_drop;
+                        self.log.line(&format!("slot {} AnimCmd over {} B/s: {} dropped so far", slot, ANIM_BPS as i64, d));
+                    }
+                    return;
+                }
+                p.anim_tok -= n;
                 let slots: Vec<u8> = self.peers.keys().copied().filter(|&s| s != slot).collect();
                 for s in slots {
                     self.send(s, data.to_vec());
@@ -465,6 +485,9 @@ impl Match {
             down_ep: 0,
             down_ep_at: 0.0,
             own: None,
+            anim_tok: ANIM_BURST,
+            anim_t: now,
+            anim_drop: 0,
         };
         self.peers.insert(slot, p);
         self.ss[slot as usize] = SlotState::default();

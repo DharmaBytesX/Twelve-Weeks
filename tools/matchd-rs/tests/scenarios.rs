@@ -1521,3 +1521,74 @@ fn jip_into_slot_zero() {
     assert_eq!(g.len(), 1, "the joiner in slot 0 gets its grant");
     assert_eq!(w.c[&0].bad_blocks, 0);
 }
+
+// 11-27 pre-mortem item 8: a HELLO from another address does not take over a slot that is still heard from its own address
+#[test]
+fn hello_rebind_guard() {
+    let mut w = World::std(2);
+    w.join(1);
+    w.join(2);
+    w.run(0.5);
+    let own = w.c[&1].addr;
+    let thief: SocketAddr = "6.6.6.6:1".parse().unwrap();
+    let mut h = vec![0x00];
+    h.extend_from_slice(&w.sid.to_le_bytes());
+    h.push(1);
+    let before = w.srv.counters.refused;
+    let t = w.t;
+    w.srv.datagram(&h, thief, t);
+    assert_eq!(w.srv.counters.refused, before + 1, "HELLO for a live slot from another address refused");
+    w.srv.udp_out.clear();
+    // the slot's own player goes on undisturbed
+    let t = w.t;
+    let mut a = w.c.remove(&1).unwrap();
+    a.raw(&mut w.srv, t, W::ANIMCMD, &[1u8; 30]);
+    w.c.insert(1, a);
+    w.pump();
+    assert_eq!(w.c[&2].anims.last().map(|x| x.0), Some(1), "the real slot 1 still relays");
+    // a real rebind (new NAT port) after REBIND_S of silence from the old address is taken
+    let t = w.t + 6.0;
+    let new: SocketAddr = "10.0.0.1:50001".parse().unwrap();
+    assert_ne!(new, own);
+    let before = w.srv.counters.refused;
+    w.srv.datagram(&h, new, t);
+    assert_eq!(w.srv.counters.refused, before, "HELLO from a new address after 5 s of silence is a rebind");
+}
+
+// 11-27 pre-mortem item 8: AnimCmd forwarding has a byte budget per sender (every byte goes out to N-1 peers)
+#[test]
+fn animcmd_budget() {
+    let mut w = World::std(3);
+    for s in 1..=3 {
+        w.join(s);
+    }
+    w.run(0.5);
+    for c in w.c.values_mut() {
+        c.anims.clear();
+    }
+    // a flood: 400 x 1000 B inside 0.1 s = ~4 MB/s
+    let t0 = w.t;
+    let mut a = w.c.remove(&1).unwrap();
+    for i in 0..400 {
+        a.raw(&mut w.srv, t0 + i as f64 * 0.00025, W::ANIMCMD, &[2u8; 1000]);
+    }
+    w.c.insert(1, a);
+    w.pump();
+    let got = w.c[&2].anims.len();
+    assert!(got >= 60 && got <= 75, "flood capped to the burst (~64 KB): {} forwarded", got);
+    assert!(w.m().peers[&1].anim_drop > 300, "the rest dropped");
+    assert!(w.log.lock().unwrap().iter().any(|l| l.contains("AnimCmd over")), "logged");
+    // a normal stream (60 x 300 B per second = 18 KB/s) passes whole
+    w.run(2.0);
+    for c in w.c.values_mut() {
+        c.anims.clear();
+    }
+    let t0 = w.t;
+    let mut a = w.c.remove(&1).unwrap();
+    for i in 0..120 {
+        a.raw(&mut w.srv, t0 + i as f64 / 60.0, W::ANIMCMD, &[3u8; 300]);
+    }
+    w.c.insert(1, a);
+    w.pump();
+    assert_eq!(w.c[&2].anims.len(), 120, "a normal AnimCmd stream is never cut");
+}

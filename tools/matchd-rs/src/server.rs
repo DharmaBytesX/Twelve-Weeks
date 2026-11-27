@@ -26,6 +26,7 @@ const REBIND_S: f64 = 5.0;
 const CLOSE_AFTER_OVER_S: f64 = 20.0;
 const CLOSE_EMPTY_S: f64 = 240.0; // since the last create / update from the daemon (vote + countdown + level load can take > 90 s)
 const PING_PPS: u32 = 50; // per source address
+const MATCH_PANICS_CLOSE: u32 = 3;
 
 #[derive(Default, Clone, Debug)]
 pub struct Counters {
@@ -49,6 +50,8 @@ pub struct Server {
     pub addr: HashMap<(u32, u8), SocketAddr>,
     addr_ts: HashMap<(u32, u8), f64>,
     ping_budget: HashMap<IpAddr, (f64, u32)>,
+    /// sid -> caught panics of its match tick
+    match_panics: HashMap<u32, u32>,
     pub counters: Counters,
     /// datagrams to send (drained by the socket layer)
     pub udp_out: Vec<(SocketAddr, Vec<u8>)>,
@@ -74,6 +77,7 @@ impl Server {
             addr: HashMap::new(),
             addr_ts: HashMap::new(),
             ping_budget: HashMap::new(),
+            match_panics: HashMap::new(),
             counters: Counters::default(),
             udp_out: Vec::new(),
             outbox: Vec::new(),
@@ -114,6 +118,12 @@ impl Server {
                 }
                 let cur = self.addr.get(&(sid, slot)).copied();
                 if cur != Some(addr) {
+                    // 11-27 (pre-mortem item 8): the same REBIND_S guard as DATA: a slot still heard from its own address is not taken over by
+                    // another address's HELLO (any player of the match knows the sid and every slot number)
+                    if cur.is_some() && now - self.addr_ts.get(&(sid, slot)).copied().unwrap_or(0.0) < REBIND_S {
+                        self.counters.refused += 1;
+                        return;
+                    }
                     self.log.line(&format!("[{:08x}] relay hello slot {} from {}{}", sid, slot, addr, if cur.is_some() { " (rebind)" } else { "" }));
                 }
                 self.addr.insert((sid, slot), addr);
@@ -337,7 +347,25 @@ impl Server {
         let sids: Vec<u32> = self.matches.keys().copied().collect();
         for sid in sids {
             let m = self.matches.get_mut(&sid).unwrap();
-            m.tick(now);
+            // 11-27 (pre-mortem item 5): a panic in one match's tick must not stop the ticks of the matches after it (main's guard wraps the
+            // whole tick); a match that panics MATCH_PANICS_CLOSE times is closed (the daemon creates it again on its next sync)
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| m.tick(now))).is_err() {
+                self.counters.panics += 1;
+                let n = {
+                    let c = self.match_panics.entry(sid).or_insert(0);
+                    *c += 1;
+                    *c
+                };
+                self.log.line(&format!("[{:08x}] PANIC in the match tick ({} so far, caught)", sid, n));
+                if n >= MATCH_PANICS_CLOSE {
+                    self.close(sid, "server error");
+                    self.match_panics.remove(&sid);
+                    continue;
+                }
+                self.drain_match(sid);
+                continue;
+            }
+            let m = self.matches.get_mut(&sid).unwrap();
             let over_close = m.over.is_some() && now - m.ended_at.unwrap_or(now) > CLOSE_AFTER_OVER_S;
             let empty_close = m.peers.is_empty() && {
                 let last = m.last_recv_any();
