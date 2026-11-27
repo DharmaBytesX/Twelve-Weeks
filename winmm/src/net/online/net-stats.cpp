@@ -65,6 +65,7 @@ namespace netstats {
 
             uint64_t a2N[4], a2Bytes[4], a2Edit, a2Dwords;   // anim-codec2 sections by kind (1 K, 2 D, 3 raw K)
             uint64_t bTx, bTxEntries, bRx, bRxEntries;        // Bundle datagrams and the State entries in them
+            uint64_t pose[3];                                 // rendered puppet poses: blended / newest alone / oldest alone
             uint64_t stateFrames, stateDirty[SG_COUNT], posOutOfRange;
             uint64_t s2Packs, s2Bytes, s2Raw, s2Fail, s2Max;
             uint64_t s2Bad, s2Exact;           // unpack failed / exact fields (flags, ids, shots, health, events) differ
@@ -76,6 +77,7 @@ namespace netstats {
         };
 
         Counters g_win, g_total;
+        volatile long g_poseN[3];                   // PoseFrame counts (the anim job increments them; moved into g_win per window)
         FILE*    g_file = nullptr;
         bool     g_initDone = false;
         uint64_t g_winStartMs = 0;
@@ -319,6 +321,7 @@ namespace netstats {
             for (int i = 0; i < 4; i++) { t.a2N[i] += w.a2N[i]; t.a2Bytes[i] += w.a2Bytes[i]; }
             t.a2Edit += w.a2Edit; t.a2Dwords += w.a2Dwords;
             t.bTx += w.bTx; t.bTxEntries += w.bTxEntries; t.bRx += w.bRx; t.bRxEntries += w.bRxEntries;
+            for (int i = 0; i < 3; i++) t.pose[i] += w.pose[i];
             t.stateFrames += w.stateFrames; t.posOutOfRange += w.posOutOfRange;
             t.s2Packs += w.s2Packs; t.s2Bytes += w.s2Bytes; t.s2Raw += w.s2Raw; t.s2Fail += w.s2Fail;
             if (w.s2Max > t.s2Max) t.s2Max = w.s2Max;
@@ -393,6 +396,11 @@ namespace netstats {
                 Out("  bundle   tx %llu (%.2f entries each), rx %llu (%.2f entries each)\n",
                     (unsigned long long)c.bTx, c.bTx ? (double)c.bTxEntries / c.bTx : 0.0,
                     (unsigned long long)c.bRx, c.bRx ? (double)c.bRxEntries / c.bRx : 0.0);
+            if (c.pose[0] + c.pose[1] + c.pose[2]) {
+                const double n = (double)(c.pose[0] + c.pose[1] + c.pose[2]);
+                Out("  anim pose frames %llu: blended %.1f%%, newest alone %.1f%%, behind every stored pose %.1f%%\n",
+                    (unsigned long long)n, 100.0 * c.pose[0] / n, 100.0 * c.pose[1] / n, 100.0 * c.pose[2] / n);
+            }
             for (int s = 0; s < kSlots; s++) {
                 if (!c.rxCount[0][s] && !c.rxCount[1][s]) continue;
                 Out("  rx slot %d: State %llu lost %llu max gap %u ms held %llu (run max %u) | AnimCmd %llu lost %llu max gap %u ms held %llu (run max %u) | anim rejects decode %llu rig %llu invalid %llu no keyframe %llu\n",
@@ -430,6 +438,7 @@ namespace netstats {
 
         void FlushWindow(uint64_t now)
         {
+            for (int i = 0; i < 3; i++) g_win.pose[i] = (uint64_t)_InterlockedExchange(&g_poseN[i], 0);
             if (g_win.updates || g_win.txPkt[5][0] || g_win.rxPkt[5])
                 Print(g_win, "window", (double)(now - g_winStartMs) / 1000.0);
             Add(g_total, g_win);
@@ -720,6 +729,7 @@ namespace netstats {
 
     void BundleTx(uint32_t entries) { if (g_on) { g_win.bTx++; g_win.bTxEntries += entries; } }
     void BundleRx(uint32_t entries) { if (g_on) { g_win.bRx++; g_win.bRxEntries += entries; } }
+    void PoseFrame(int kind) { if (g_on && kind >= 0 && kind < 3) _InterlockedIncrement(&g_poseN[kind]); }
 
     void Anim2Tx(const uint32_t* list, uint32_t n, uint8_t kind, uint32_t bytes, uint64_t editTotal)
     {

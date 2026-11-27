@@ -59,6 +59,9 @@ namespace netstats {
     // T2R_NET_PACK: one Bundle (msg 8) sent / received with this many State entries
     void BundleTx(uint32_t entries);
     void BundleRx(uint32_t entries);
+    // ANY THREAD (the anim job): one rendered puppet pose. kind 0 = blended between two received poses,
+    // 1 = the newest pose alone (the clock caught up), 2 = the oldest stored pose alone (the clock is behind all)
+    void PoseFrame(int kind);
 }
 
 // encoder helper: bits one field call wrote (BitW `w` in scope)
