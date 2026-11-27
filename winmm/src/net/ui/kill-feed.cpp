@@ -40,6 +40,13 @@ static constexpr float RADAR_EDGE = RADAR_SIZE * 0.5f - RADAR_DOT;
 // draws from (abi_map.txt DATA rows).
 T2R_TUNABLE float g_radarCenter[4] = { RADAR_TOP + RADAR_SIZE * 0.5f, RADAR_LEFT + RADAR_SIZE * 0.5f, 0.0f, 0.0f };
 T2R_TUNABLE float g_radarEdge[4] = { -RADAR_EDGE, -RADAR_EDGE, 0.0f, 0.0f };
+// v1.08 .rdata 0x1800a79b4 = 900.0f, the radar range squared of the clamp-to-edge test; the ext's sprint radar reads it (DATA row)
+T2R_TUNABLE float g_radarRangeSq = RADAR_RANGE * RADAR_RANGE;
+
+// Does an enemy's sprint show it on the radar? v1.08 call site 0x18006175D (`mov rcx, r15; call NetPlayer::IsSprinting`):
+// the ext's sprint radar redirects it (sprinters only inside the radar's range), so the call goes through a site slot
+// (loader/t2r-hook.hpp), which needs a free function taking the NetPlayer.
+bool RadarShowsSprinter(const NetPlayer* p) { return p->IsSprinting(); }
 static float RadarCY() { return g_radarCenter[0]; }
 static float RadarShiftY() { return g_radarCenter[0] - RADAR_CY; }
 static constexpr float UNITS_PER_PX = RADAR_RANGE / (RADAR_SIZE * 0.5f);
@@ -141,7 +148,7 @@ static Vector3 QuatGetForward(const Quaternion& q)
 std::pair<float, float> ClampPositionRadarIconToBorder(float dx, float dz, float relX, float relZ, float radarX, float radarY) {
 
     float distSq = dx * dx + dz * dz;
-    if (distSq > RADAR_RANGE * RADAR_RANGE) {
+    if (distSq > g_radarRangeSq) {
         if (net::gui2::GetRadarMode() == net::gui2::RadarMode::Square)
         {
             // Find how far we can travel along the direction before
@@ -291,7 +298,7 @@ void DrawRadar()
             // IsSlotMarked is only ever true for enemies, so it cannot reveal a teammate here.
             visible = ptr && (teammate || g_radarShowAll ||
                 T2R_SITE(0x1800615FD, &gameplay::IsSlotMarked)(slot) ||   // v1.08 call site 0x1800615FD (t2r-ext shot radar)
-                p.IsSprinting());
+                T2R_SITE(0x18006175D, &RadarShowsSprinter)(&p));           // v1.08 call site 0x18006175D (t2r-ext sprint radar)
         }
 
         if (visible) p.radarFade = fminf(1.0f, p.radarFade + dt / kRadarFadeIn);

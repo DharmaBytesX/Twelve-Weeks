@@ -103,6 +103,7 @@
 - | 0x18000A760 | FUNC | 0 | LOCATOR::GET_LOCATOR_ROTATION | pdb:LOCATOR::GET_LOCATOR_ROTATION | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
 - | 0x18000A860 | FUNC | 0 | MEMORY::ALLOC_STRING | pdb:MEMORY::ALLOC_STRING | map_ext: v1.08 function paired with the source function (callgraph); ext use: other
 - | 0x18000ADB0 | FUNC | 0 | LOCATOR::GET_SPAWNER_LOCATOR | pdb:LOCATOR::GET_SPAWNER_LOCATOR | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000B010 | FUNC | 0 | LOCATOR::GET_TRANSFORM | pdb:LOCATOR::GET_TRANSFORM | map_ext: v1.08 function paired with the source function (callgraph); ext use: call (sprint radar: positions by sid)
 - | 0x18000B0E0 | FUNC | 0 | LOCATOR::SET_OBJECT_LOCATOR | pdb:LOCATOR::SET_OBJECT_LOCATOR | map_ext: v1.08 function paired with the source function (aligned-call); ext use: calltarget
 - | 0x18000B2A0 | FUNC | 0 | ENTITY::GET_HEALTH | pdb:ENTITY::GET_HEALTH | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
 - | 0x18000B420 | FUNC | 0 | ENTITY::DOES_EXIST | pdb:ENTITY::DOES_EXIST | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
@@ -174,7 +175,9 @@
 - | 0x18004C150 | FUNC | 0 | net::match::Match::RedLives | pdb:net::match::Match::RedLives | map_ext: v1.08 function paired with the source function (code); ext use: call
 - | 0x18004C1A0 | FUNC | 0 | net::match::Match::Reset | pdb:net::match::Match::Reset | map_ext: v1.08 function paired with the source function (code); ext use: code
 - | 0x18004C420 | FUNC | 0 | NetPlayers::DefaultLook | pdb:NetPlayers::DefaultLook | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18004C400 | FUNC | 0 | NetPlayer::UserSid | pdb:NetPlayer::UserSid | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call (sprint radar: peer -> sid)
 - | 0x18004C450 | FUNC | 0 | NetPlayer::InterpAlpha | pdb:NetPlayer::InterpAlpha | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x18004C480 | FUNC | 0 | NetPlayer::IsSprinting | pdb:NetPlayer::IsSprinting | map_ext: v1.08 function paired with the source function (aligned-call, same code); ext use: call (sprint radar: peer+0x87 in v1.08)
 - | 0x18004C5D0 | FUNC | 0 | NetPlayers::GiveLocalLoadout | pdb:NetPlayers::GiveLocalLoadout | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
 - | 0x18004CE10 | FUNC | 0 | NetPlayers::SpawnItemsFromSupplyBox | pdb:NetPlayers::SpawnItemsFromSupplyBox | map_ext: v1.08 function paired with the source function (strings); ext use: code
 - | 0x18004EE40 | FUNC | 0 | NetPlayers::OpenSupplyBox | pdb:NetPlayers::OpenSupplyBox | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
@@ -235,6 +238,7 @@
 - | 0x1800A7830 | DATA | 0x30 | net::vox::kWlfHealFinish | pdb:net::vox::kWlfHealFinish | 6 vox line pointers (VOX_TAB heal mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
 - | 0x1800A7860 | DATA | 0x48 | net::vox::kSeraphKill | pdb:net::vox::kSeraphKill | 9 vox line pointers (VOX_TAB kill scr); content check: every entry equal in v1.08 and the source build (pointed strings)
 - | 0x1800A78B0 | DATA | 0x38 | net::vox::kWlfKill | pdb:net::vox::kWlfKill | 7 vox line pointers (VOX_TAB kill mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+11 | 0x1800A79B4 | DATA | 0x4 | g_radarRangeSq | &g_radarRangeSq | v1.08 .rdata float 900.0 = RADAR_RANGE squared (the radar's clamp-to-edge test in DrawRadar; the map_ext pairing with net-stats k+0xcc is a compiler literal); the ext reads it (sprint radar range)
 11 | 0x1800A79C0 | DATA | 0x10 | g_radarEdge | &g_radarEdge | v1.08 .rdata float4 {-72.5, -72.5, 0, 0} = -(radar half size - dot inset) {y, x} (the map_ext pairing with kWlfKill+0x180 was wrong: a compiler literal); the ext reads it (shot pulses, dropped supplies)
 11 | 0x1800A79D0 | DATA | 0x10 | g_radarCenter | &g_radarCenter | v1.08 .rdata float4 {105, 105, 0, 0} = the radar centre {y, x} (the map_ext pairing with kWlfKill+0x190 was wrong); the ext reads it and its HUD shift adds 72 to lane 0
 0 | 0x1800A7BC4 | DATA | 0xC | gameplay::weapons::g_pickerCounts | &gameplay::weapons::g_pickerCounts | v1.08 u32[3] {4, 3, 5} in .rdata, read once: FUN_180066390 (picker) lea rcx,[0x1800a7bc4]; mov eax,[rcx+rax*4] = PickerCount; the ext writes the base-gun counts (was paired by an aligned operand with kSkillSlots+0x40, wrong)
@@ -324,6 +328,7 @@
 8 | 0x180029B80 | FUNC | 0 | CaptureLocalList | &CaptureLocalList | target of the v1.08 call at 0x180027353 (hk_CreateAnimCmds); the ext calls it back
 11 | 0x1800611CF | SLOT | 0 | DebugDrawCommon::DrawTextPrintV @ DrawRadar (supply box blip) | T2R_SITE_SLOT(0x1800611CF, &DebugDrawCommon::DrawTextPrintV) | radar box; sitechk (v1.08 bytes): call 0x1800039d0 in FUN_180060e60+0x36f
 11 | 0x1800615FD | SLOT | 0 | gameplay::IsSlotMarked @ DrawRadar | T2R_SITE_SLOT(0x1800615FD, &gameplay::IsSlotMarked) | shot radar; sitechk (v1.08 bytes): call 0x18001d030 in FUN_180060e60+0x79d
+11 | 0x18006175D | SLOT | 0 | RadarShowsSprinter @ DrawRadar | T2R_SITE_SLOT(0x18006175D, &RadarShowsSprinter) | sprint radar; sitechk (v1.08 bytes): mov rcx, r15; call 0x18004c480 (NetPlayer::IsSprinting) in FUN_180060e60+0x8fd
 12 | 0x18001D030 | FUNC | 0 | gameplay::IsSlotMarked | &gameplay::IsSlotMarked | target of the v1.08 call at 0x1800615fd (DrawRadar); the ext calls it back
 12 | 0x18001C58F | SLOT | 0 | WaitRaycastGetObject @ Hawk Eyed tick | T2R_SITE_SLOT(0x18001C58F, &gameplay::WaitRaycastGetObject) | mark assist; sitechk (v1.08 bytes): call 0x18001cd40 in FUN_18001c370+0x21f
 12 | 0x18001CD40 | FUNC | 0 | gameplay::WaitRaycastGetObject | &gameplay::WaitRaycastGetObject | target of the v1.08 call at 0x18001c58f (wait-raycast-get-object); the ext calls it back

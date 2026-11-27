@@ -150,6 +150,8 @@ T2R_ABI(0x180061099ull, kData, 0x4u, "g_radarBgColor (square)", &g_radarBgColor)
 T2R_ABI(0x1800610A8ull, kData, 0x4u, "g_radarBgColor (circle)", &g_radarBgColor)
 T2R_ABI(0x1800611CFull, kSlot, 0x0u, "DebugDrawCommon::DrawTextPrintV @ DrawRadar (supply box blip)", T2R_SITE_SLOT(0x1800611CF, &DebugDrawCommon::DrawTextPrintV))
 T2R_ABI(0x1800615FDull, kSlot, 0x0u, "gameplay::IsSlotMarked @ DrawRadar", T2R_SITE_SLOT(0x1800615FD, &gameplay::IsSlotMarked))
+T2R_ABI(0x18006175Dull, kSlot, 0x0u, "RadarShowsSprinter @ DrawRadar", T2R_SITE_SLOT(0x18006175D, &RadarShowsSprinter))
+T2R_ABI(0x1800A79B4ull, kData, 0x4u, "g_radarRangeSq", &g_radarRangeSq)
 T2R_ABI(0x1800A79C0ull, kData, 0x10u, "g_radarEdge", &g_radarEdge)
 T2R_ABI(0x1800A79D0ull, kData, 0x10u, "g_radarCenter", &g_radarCenter)
 #endif
