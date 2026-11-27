@@ -271,10 +271,10 @@
 - | 0x18013A7E8 | DATA | 0x1 | gameplay::s_diagMarkSet | pdb:gameplay::s_diagMarkSet | map_ext: 3 aligned rip operands -> gameplay::s_diagMarkSet+0x0 (+0 other)
 - | 0x18013A818 | DATA | 0x1 | s_debugMenuOpen | pdb:s_debugMenuOpen | map_ext: 1 aligned rip operands -> s_debugMenuOpen+0x0 (+0 other)
 - | 0x18013A81C | DATA | 0x1 | g_forcePlayerSkel | pdb:g_forcePlayerSkel | map_ext: 4 aligned rip operands -> g_forcePlayerSkel+0x0 (+0 other)
-- | 0x18013B150 | DATA | 0x1 | g_hkCreateAnimCmds+0x20 | pdb:g_hkCreateAnimCmds+0x20 | map_ext: 1 aligned rip operands -> g_hkCreateAnimCmds+0x20 (+0 other)
+- | 0x18013B150 | DATA | 0x10 | g_hkCreateAnimCmds+0x20 | pdb:g_hkCreateAnimCmds+0x20 | map_ext: 1 aligned rip operands -> g_hkCreateAnimCmds+0x20 (+0 other); size 0x10 (11-27): paired.c psync_call_orig reads +8 = "hooked" (v1.08 trampoline size), source InlineHook +0x28 = m_trampoline.m_size
 - | 0x18013B180 | DATA | 0x1 | g_hkCreateAnimCmds+0x50 | pdb:g_hkCreateAnimCmds+0x50 | map_ext: 1 aligned rip operands -> g_hkCreateAnimCmds+0x50 (+0 other)
 - | 0x18013B1D0 | DATA | 0x1 | g_nowMs | pdb:g_nowMs | map_ext: 2 aligned rip operands -> g_nowMs+0x0 (+0 other)
-- | 0x18013B210 | DATA | 0x1 | g_hkPostAnim+0x20 | pdb:g_hkPostAnim+0x20 | map_ext: 1 aligned rip operands -> g_hkPostAnim+0x20 (+0 other)
+- | 0x18013B210 | DATA | 0x10 | g_hkPostAnim+0x20 | pdb:g_hkPostAnim+0x20 | map_ext: 1 aligned rip operands -> g_hkPostAnim+0x20 (+0 other); size 0x10 (11-27): paired.c psync_call_orig reads +8 = "hooked" (v1.08 trampoline size), source InlineHook +0x28 = m_trampoline.m_size
 - | 0x18013B240 | DATA | 0x1 | g_hkPostAnim+0x50 | pdb:g_hkPostAnim+0x50 | map_ext: 1 aligned rip operands -> g_hkPostAnim+0x50 (+0 other)
 - | 0x18015BA40 | DATA | 0x1 | g_localAC | pdb:g_localAC | map_ext: 3 aligned rip operands -> g_localAC+0x0 (+0 other)
 - | 0x18015BA50 | DATA | 0x1 | g_localSkel | pdb:g_localSkel | map_ext: 3 aligned rip operands -> g_localSkel+0x0 (+0 other)
@@ -336,6 +336,7 @@
 
 # step 5, batch 3: operands the ext rewrote (IMM rows, loader/t2r-hook.hpp T2R_TUNABLE) and values it read out of code
 7 | 0x18004D6BF | IMM | 1 | g_boxMedkitHealthMax | &g_boxMedkitHealthMax | box medkit; v1.08 bytes at 0x18004d6b8 (FUN_18004ce10): call GET_HEALTH; cmp eax, 0x31; jg = ShouldSpawnHealthKitInBox's health < 50, operand byte 0x18004d6bf
+7 | 0x18004CE9D | IMM | 1 | g_boxItemsBase | &g_boxItemsBase | box slot count; v1.08 bytes at 0x18004ce9a (FUN_18004ce10): lea ecx, [rdi + rax + 3] (8d 4c 07 03) = rand() % 4 + 3 items, clamped by the spawn point count; supplybox.c b13_slot_count wrote the operand byte 0x18004ce9d (0x7F every slot / 3 stock), here it writes the variable
 6 | 0x180032DD2 | IMM | 1 | net::replication::g_dodgeLockOpen | &net::replication::g_dodgeLockOpen | dodge window; v1.08 bytes at 0x180032dd2 (FUN_180032ad0 = AlwaysRun): lea r8,[rsp+0x28]; mov edx,4; call joypad-disable-commands (dodge, evade-start, flashlight-toggle, quick-turn). The ext re-aimed it at the last two; here it sets the flag
 11 | 0x180061099 | IMM | 4 | g_radarBgColor (square) | &g_radarBgColor | radar box disc; v1.08 bytes at 0x180061097 (FUN_180060e60 = DrawRadar): mov r9d, 0xA0000000 (colour of DrawRectangle); the ext zeroes it while its widget draws the disc
 11 | 0x1800610A8 | IMM | 4 | g_radarBgColor (circle) | &g_radarBgColor | radar box disc; v1.08 bytes at 0x1800610a4 (FUN_180060e60): mov dword [rsp+0x20], 0xA0000000 (colour of the disc glyph DrawTextPrintV); same variable as the row above

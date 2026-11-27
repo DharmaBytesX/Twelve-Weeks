@@ -113,6 +113,7 @@ T2R_ABI(0x1800A1158ull, kData, 0x4u, "net::replication::kDamageCreditWindowSec",
 #if T2R_ABI_TU == 7   // winmm/src/net/match/net-player.cpp
 T2R_ABI(0x18002C290ull, kFunc, 0x0u, "net::engine::ForceMeleeAction", &net::engine::ForceMeleeAction)
 T2R_ABI(0x18004CE10ull, kSlot, 0x0u, "NetPlayers::SpawnItemsFromSupplyBox", T2R_SLOT(&NetPlayers::SpawnItemsFromSupplyBoxImpl))
+T2R_ABI(0x18004CE9Dull, kData, 0x1u, "g_boxItemsBase", &g_boxItemsBase)
 T2R_ABI(0x18004D6BFull, kData, 0x1u, "g_boxMedkitHealthMax", &g_boxMedkitHealthMax)
 T2R_ABI(0x18004E0CAull, kSlot, 0x0u, "NetPlayers::OpenSupplyBox @ UpdateSupplyBoxesInteractBridge", T2R_SITE_SLOT(0x18004E0CA, &NetPlayers::OpenSupplyBox))
 T2R_ABI(0x18004F2D0ull, kSlot, 0x0u, "NetPlayer::Spawn", T2R_SLOT(&NetPlayerSpawnImpl))

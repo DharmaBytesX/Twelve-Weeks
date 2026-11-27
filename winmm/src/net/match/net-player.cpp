@@ -170,6 +170,9 @@ int NetPlayers::CalculateItemAmountToSpawn(net::replication::MatchState state)
 // v1.08 `cmp eax, 0x31; jg skip` at 0x18004D6BD (operand byte 0x18004D6BF): the health limit is a variable the ext can
 // raise (t2r-ext box medkit: 0x7F, any health). abi_map.txt IMM row, loader/t2r-hook.hpp T2R_TUNABLE.
 T2R_TUNABLE int8_t g_boxMedkitHealthMax = 49;
+// v1.08 0x18004ce9a (FUN_18004ce10): lea ecx, [rdi + rax + 3] = rand() % 4 + 3 (+ the comeback extra); the ext writes the add term
+// (abi IMM row at the operand byte 0x18004ce9d): 0x7F = every spawn point gets an item, 3 = stock
+T2R_TUNABLE int8_t g_boxItemsBase = 3;
 
 bool ShouldSpawnHealthKitInBox(net::replication::MatchState matchState)
 {
@@ -224,10 +227,7 @@ void NetPlayers::SpawnItemsFromSupplyBoxImpl(SupplyBox& box)
 
     TO1_LOG("[NetPlayer] Detected a total of %d possible spawn points for this box\n", box.itemSpawnPoints.size());
 
-    int itemsToSpawnMin = 3;
-    int itemsToSpawnMax = 6;
-    int randRange = itemsToSpawnMax - itemsToSpawnMin + 1;
-    int itemsToSpawn = rand() % (randRange)+itemsToSpawnMin;
+    int itemsToSpawn = rand() % 4 + g_boxItemsBase;   // 3..6 stock (v1.08 rand() % 4 + 3)
 
     const int myTeamSlot = net::matchmaking::MyTeam();
     const int enemyTeamSlot = (net::matchmaking::MyTeam() == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
