@@ -88,8 +88,10 @@ namespace {
     }
     void       sound(StringId64 sfx) { AUDIO::PLAY_SOUND(sfx); }
     void       setVis(StringId64 w, bool on) { DC::Call<"gui2-set-widget-visible">(w, on); }
-    void       setTxt(StringId64 w, const char* t) { DC::Call<"gui2-set-widget-text-devonly">(w, MEMORY::ALLOC_STRING(t)); }
-    void       setImg(StringId64 w, const char* p) { DC::Call<"gui2-set-widget-image">(w, MEMORY::ALLOC_STRING(p)); }
+    // T2R_HOOK_ENTRY (noinline): t2r-ext hooks the out-of-line setTxt / setImg (lobby tags, team tabs, name rims, rank badges, scoreboard rows,
+    // translations); inlined copies wrote the lobby rows past the hook
+    T2R_HOOK_ENTRY void setTxt(StringId64 w, const char* t) { DC::Call<"gui2-set-widget-text-devonly">(w, MEMORY::ALLOC_STRING(t)); }
+    T2R_HOOK_ENTRY void setImg(StringId64 w, const char* p) { DC::Call<"gui2-set-widget-image">(w, MEMORY::ALLOC_STRING(p)); }
     void       setPct(StringId64 w, float pct) { DC::Call<"gui2-set-progress-bar-percent">(w, pct, 0.0f, 12); }
 
 
