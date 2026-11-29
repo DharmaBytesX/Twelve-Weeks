@@ -912,6 +912,16 @@ pub fn best_host_order(players: &[String]) -> Vec<String> {
             }
         }
     }
+    if *HOST_UNREACH_MIN > 0 {
+        // hosts several players could not reach lately (e4309134, 88ec6fbd, 9d213009: most of the lobby timed out at the start)
+        let now = clock::now();
+        let ok: Vec<String> = pool.iter().filter(|h| host_unreach_n(h, now) < *HOST_UNREACH_MIN).cloned().collect();
+        if !ok.is_empty() && ok.len() < pool.len() {
+            let bad: Vec<String> = pool.iter().filter(|h| !ok.contains(h)).map(|h| format!("{} ({} could not reach)", tag(h), host_unreach_n(h, now))).collect();
+            dlog!("HOST-PICK", "skips unreachable host(s):", bad.join(", "));
+            pool = ok;
+        }
+    }
     let mut best: Option<((i64, i64), String)> = None;
     let mut cands: Vec<(String, i64, i64, Option<hostmig::PerfRep>, i64)> = Vec::new();
     for h in &pool {

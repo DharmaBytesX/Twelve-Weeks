@@ -417,7 +417,18 @@ impl OutConn {
         unsafe {
             libc::setsockopt(fd, libc::SOL_SOCKET, libc::SO_LINGER, &lg as *const _ as *const libc::c_void, std::mem::size_of::<libc::linger>() as u32);
         }
-        self.really_close();
+        // NOT really_close(): its shutdown(Both) sends a FIN, and a client that reads a clean close (recv 0) leaves the match - the
+        // ext re-attaches only on a Winsock error. Every restart (05:32: 130 resets, 17 re-attaches) sent the whole lobby to the menu. A read
+        // shutdown sends nothing and wakes the reader; the fd closes when the process exits (or the reader drops it) and SO_LINGER 0 makes
+        // that close an RST = WSAECONNRESET on the client = session re-attach.
+        {
+            let mut s = self.st.lock();
+            if s.closed {
+                return;
+            }
+            s.closed = true;
+        }
+        let _ = self.sock.shutdown(std::net::Shutdown::Read);
     }
     pub fn set_timeout(&self, s: f64) {
         let _ = self.sock.set_read_timeout(if s > 0.0 { Some(Duration::from_secs_f64(s)) } else { None });

@@ -62,7 +62,9 @@ pub struct Cfg {
 }
 
 pub const REGION_FALLBACK_UNKNOWN_FRAC: f64 = 0.5;
-pub const MM_REGIONS: [&str; 3] = ["EU", "NA-east", "NA-west"];
+// Asia-Pacific, South America and Middle East / Africa were one "other" region, so region lobbies grouped Tokyo with Sao Paulo
+// players and they got no same-region priority. "other" now only holds POPs of no group (mex, lax2).
+pub const MM_REGIONS: [&str; 6] = ["EU", "NA-east", "NA-west", "APAC", "SA", "ME-AF"];
 
 pub fn cfg() -> &'static Cfg {
     static C: LazyLock<Cfg> = LazyLock::new(|| Cfg {
@@ -317,11 +319,14 @@ pub fn host_key(pings: &[i64], penalty: i64) -> (i64, i64) {
 }
 
 // ------------------------------------------------------------ region
-const POPS: [(&str, &str); 4] = [
+const POPS: [(&str, &str); 7] = [
     ("EU", "ams fra lhr par sto sto2 vie waw mad hel lux mil ber prg arn cdg man dub osl cph sof buc lis"),
     ("NA-east", "iad atl ord mia ewr dfw yto tor bos cmh den hou dtw"),
     ("NA-west", "sea lax sjc pdx phx slc van yvr sfo"),
-    ("other", "sgp hkg tyo seo bom maa del dxb jnb gru scl lim eze syd mel bog mex bkk kul tpe osa fuk cpt lax2"),
+    ("APAC", "sgp hkg tyo tyo2 seo tpe osa fuk bkk kul gum bom bom2 maa maa2 del syd mel"),
+    ("SA", "gru scl lim eze bog"),
+    ("ME-AF", "dxb fjr jnb cpt"),
+    ("other", "mex lax2"),
 ];
 
 fn region_of_pop(pop: &str) -> Option<&'static str> {
@@ -334,7 +339,7 @@ fn region_of_pop(pop: &str) -> Option<&'static str> {
     r
 }
 
-/// py: hostmig.py:140 region_of  ('EU' / 'NA-east' / 'NA-west' / 'other', None when no known data centre)
+/// py: hostmig.py:140 region_of  ('EU' / 'NA-east' / 'NA-west' / 'APAC' / 'SA' / 'ME-AF' / 'other', None when no known data centre)
 pub fn region_of(loc: Option<&str>) -> Option<&'static str> {
     let loc = loc?;
     if loc.is_empty() {

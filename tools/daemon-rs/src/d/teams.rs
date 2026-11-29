@@ -1150,6 +1150,14 @@ impl SocialHost for SocialHostImpl {
             }
         }
     }
+    fn with_db_ro(&self, f: &mut dyn FnMut(&rusqlite::Connection) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
+        // pooled read-only connection, no DBLOCK (db_read falls back to the locked path on any sqlite error)
+        let cell = std::cell::RefCell::new(f);
+        db::db_read(|c| (cell.borrow_mut())(c)).map_err(|e| match e {
+            db::DbErr::Sql(e) => e,
+            _ => rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), Some("database lock wait abandoned".into())),
+        })
+    }
     fn steamid(&self, token: &str) -> u64 {
         let a = token_steamid(token);
         if a != 0 {
