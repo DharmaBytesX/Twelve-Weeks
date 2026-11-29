@@ -52,6 +52,15 @@ namespace net::matchmaking {
     static const uint16_t kMatchmakerPortDev     = 7003;
     static const uint16_t kMatchmakerPort = !T2R_MM_ORIGINAL_SERVER ? uint16_t(T2R_MM_PORT) :
         TO1_DEV_MATCHMAKER ? kMatchmakerPortDev : kMatchmakerPortRelease;
+    // Twelve Weeks 11-29: the address the client dials lives in ONE patch block, found by its magic. The launcher writes the
+    // server address into it (release/launcher/lib/game/dll.js, the binary winmm had fixed immediates at 0x56402 / 0x58725 /
+    // 0x563f1 / 0x58742 instead); the ext attest (tools/ext/attest.h) and the daemon (attest winmm_norm_sha) zero its 6 value bytes
+    // (ipEnc + port) before hashing winmm.dll. volatile: every read goes to the bytes in the image, never a folded constant.
+    struct SrvAddrBlock { char magic[16]; uint32_t ipEnc; uint16_t port; uint16_t pad; };
+    static_assert(sizeof(SrvAddrBlock) == 24, "the launcher and the attest read this layout");
+    static volatile const SrvAddrBlock g_srvAddr = {
+        { 'T', '2', 'R', '-', 'S', 'R', 'V', '-', 'A', 'D', 'D', 'R', '-', 'v', '1', 0 }, kMmAddrEnc, kMatchmakerPort, 0 };
+
     static const uint64_t kConnectTimeoutMs = 10000;   // give up if connect stalls
     static const uint64_t kPingIntervalMs = 3000;    // heartbeat cadence while live
     static const uint64_t kReconnectCooldownMs = 3000;   // back off menu-presence reconnects after a failure
@@ -378,7 +387,7 @@ namespace net::matchmaking {
 
         sockaddr_in addr{};
         addr.sin_family = AF_INET;
-        addr.sin_port = htons(kMatchmakerPort);
+        addr.sin_port = htons(ServerPort());
         addr.sin_addr.s_addr = ServerAddr();
 
         g_onConnect = onConnect;
@@ -421,7 +430,7 @@ namespace net::matchmaking {
         copyStr(h.name, sizeof(h.name), playerName);
         enqueue(MM_HELLO, &h, sizeof(h));
 
-        TO1_LOG("[MM] connecting %s:%u (menu presence)\n", ServerHost(), kMatchmakerPort);
+        TO1_LOG("[MM] connecting %s:%u (menu presence)\n", ServerHost(), ServerPort());
         beginConnect(State::Connected);
     }
 
@@ -472,7 +481,7 @@ namespace net::matchmaking {
         enqueue(MM_QUEUE, &q, sizeof(q));
 
         TO1_LOG("[MM] searching %s:%u (mode=%u map=%u)\n",
-            ServerHost(), kMatchmakerPort, mode, map);
+            ServerHost(), ServerPort(), mode, map);
         beginConnect(State::Searching);
     }
 
@@ -638,8 +647,7 @@ namespace net::matchmaking {
 
     uint32_t ServerAddr()
     {
-        volatile uint32_t enc = kMmAddrEnc;
-        return enc ^ kMmAddrMask;
+        return g_srvAddr.ipEnc ^ kMmAddrMask;
     }
 
     const char* ServerHost()
@@ -651,7 +659,7 @@ namespace net::matchmaking {
         return buf;
     }
 
-    uint16_t    ServerPort() { return kMatchmakerPort; }
+    uint16_t    ServerPort() { return g_srvAddr.port; }
 }
 
 #define T2R_ABI_TU 9
