@@ -472,6 +472,7 @@ static uint64_t ns_apply_body(uint8_t *peer, void *data, uint32_t seq, float t) 
     return r;
 }
 static uint64_t ns_apply_hook(uint8_t *peer, void *data, uint32_t seq, float t) {      // perf30b 'paths:' wrapper (cost incl. winmm's own apply)
+    if (ded_skip_state(peer)) return 1;                 // dedicated match: slot 0 is the match server (dedicated.c)
     PCB_BEGIN(PCB_APPLY5, 0);
     uint64_t r = ns_apply_body(peer, data, seq, t);
     PCB_END(PCB_APPLY5);

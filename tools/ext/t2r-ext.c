@@ -396,6 +396,8 @@ static int feature_int_hud(void);                                        // inte
 static const char *mf_mode_label(void);                                 // modepick.c: the mode of this match, upper case (loading / vote / title card)
 static int r13_int_mode(void);                                          // interrogation.c: an Interrogation match is running
 static void nt_tick(void);                                              // notice.c: server notices (update available / planned restart / free text)
+static int ded_skip_state(uint8_t *peer);                               // dedicated.c: slot 0 of a dedicated match is the match server, not a player
+static void ded_tick(void);
 static void gl_tick(void);                                              // gunlimit.c: per-team gun limits (server arbitrated)
 static void gl_spawn_fix(void);
 static int gl_row_blocked(int row, const char **name);
@@ -67778,6 +67780,7 @@ static int gl_life_has_tac(void);   // gunlimit.c
 #include "nrbox.c"             // No Return supply crate (rl-cache-crate-military) over every supply box, open / close mirrored (re/nr-supply-box.md; t2r-old-supplybox.txt = off)
 #include "overtime.c"          // overtime: the clock does not end a round while a team is out of lives - it goes on until elimination, cap 60 s (re/overtime-1028.md; t2r-no-overtime.txt)
 #include "lms.c"               // 2013 Last One Standing / Sudden Death: HUD states, award, enemy highlight, uber box, late join (lms-2013-spec.md; t2r-no-lms.txt)
+#include "dedicated.c"         // dedicated match servers: slot 0 = matchd (no puppet), spawn reports, region pings
 #include "notice.c"            // server notices: 0xBA poll, update / restart countdown / free text (tools/notices.py)
 #include "gunlimit.c"          // per-team gun limits (1 Tactical Shotgun per team), arbitrated by the daemon (tools/gunlimit.py)
 #if __has_include("anticheat.c")
@@ -69759,6 +69762,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(bp_net_tick());                            // backpack.c: own phase out, puppets in
     PF(feature_keybinds());
     PF(spawn_vis_tick());
+    PF(ded_tick());                                 // dedicated.c
     PF(own_spawn_report_tick());
     PF(feature_stun_lock());
     stunvox_tick();                         // 2013 stun voice lines (scheduled by stun_local / MSG_STUNNED)

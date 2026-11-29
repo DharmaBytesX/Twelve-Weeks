@@ -118,6 +118,7 @@ try:
 except Exception as _ex:                      # noqa: BLE001 - the clan itself must keep working without the feed
     clan_story = None
 import hostmig                                # host migration decisions (tools/hostmig.py)
+import dedicated                              # dedicated match servers (tools/dedicated.py + tools/matchd, T2R_DEDICATED)
 try:
     import clan_reset                         # admin "reset clan" + backup / restore (tools/clan_reset.py); optional
 except Exception as _ex:                      # noqa: BLE001
@@ -3187,6 +3188,11 @@ def match_start_frame(tok, players=None):
     # slot nobody plays - it is not a roster entry (the joiner's lobby / scoreboard showed it as 'PLAYER n')
     roster = [(i, get_name(t) or f"PLAYER {i + 1}") for i, t in enumerate(players) if not (isinstance(t, str) and t.startswith("f0" * 30))]
     relay = ("127.0.0.1", BRIDGES.port(tok)) if MATCH_P2P.get(frozenset(players)) else None
+    if DED.is_dedicated(players):                     # dedicated: the region's matchd is slot 0 (its placeholder has no roster entry: the ext's 'dedicated' test)
+        r = DED.region_of(match_sid(players))
+        if r:
+            relay = (r.ip, r.udp)
+        dedicated_sync(players)
     mid = MM.mid_of(tok) if tok in players else None
     tf = (lambda sl: roster_team_in(mid, sl, players[sl] if 0 <= sl < len(players) else None)) if mid is not None and TEAM_SWAP.get(mid) else None
     rec = build_player_record(slot=slot, sid=match_sid(players), map_idx=map_index(players),
@@ -3231,6 +3237,11 @@ def timing_summary(players):
     log("load timing: flow %.1f s, level load %.1f s, wait for others %.1f s (total %.1f s) | stages: %s | loaded after level start: %s"
         % (ls - t["start"], first - ls, gs - first, gs - t["start"], stages, loaded))
 
+def lookup_token(players):
+    """A token to find the match of this player list by (MM.mid_of / players_of skip departed tokens): players[0], or for a dedicated
+    match - whose players[0] is the matchd placeholder - the first player."""
+    return players[1] if len(players) > 1 and players[0] == dedicated.SERVER else players[0]
+
 def start_match(players):
     """Push the match-start to every player's held session conn (best-effort; the
     reliable delivery is on the live keepalive conn in handle_batch)."""
@@ -3240,7 +3251,7 @@ def start_match(players):
     # and the leader's press was refused until then). A member opts out with UNREADY or by backing out of the party's search.
     pings = {"%s<>%s" % (tag(a), tag(b)): pair_ping(a, b) for i, a in enumerate(players) for b in players[i + 1:]
              if pair_ping(a, b) is not None}
-    evt("match-formed", MM.mid_of(players[0]), "players", [tag(t) for t in players], "host", tag(players[0]),
+    evt("match-formed", MM.mid_of(lookup_token(players)), "players", [tag(t) for t in players], "host", tag(players[0]),
         "net", "steam-p2p" if MATCH_P2P.get(frozenset(players)) else "server-relay", "ping-ms", pings or "unknown",
         "client-versions", {tag(t): CLIENT_VERSIONS.get(t, "?") for t in players})
     log("load timing: START-MATCH sent", [tag(t) for t in players])
@@ -3288,7 +3299,7 @@ def _countdown_run(players):
     for t in players: CD_GOT.discard(t)
     in_vote = False
     for phase, n in steps:
-        if MM.players_of(players[0]) != players:
+        if MM.players_of(lookup_token(players)) != players:
             log("COUNTDOWN aborted (match cancelled)", [tag(t) for t in players])
             VOTES.pop(frozenset(players), None)
             return
@@ -3641,6 +3652,11 @@ def push_peers(players):
     it off). Each helper gets 0xF2 [u32 sid][u8 own slot][u8 n][n x (u8 slot, u64 id)];
     the game's 0x04 record then points its relay socket at 127.0.0.1:<helper port>."""
     key = frozenset(players)
+    if DED.is_dedicated(players):                      # dedicated match: every player talks to the region's matchd (slot 0), no Steam P2P
+        MATCH_P2P[key] = False
+        r = DED.region_of(match_sid(players))
+        log("MATCH-NET", "dedicated", r.name if r else "?", [tag(t) for t in players[1:]])
+        return
     ok = os.environ.get("T2R_P2P", "1") != "0" and all(
         BRIDGES.steamid(t) and BRIDGES.port(t) and BRIDGES.conn(t) for t in players)
     if ok and len({BRIDGES.steamid(t) for t in players}) < len(players):
@@ -3900,9 +3916,16 @@ class MatchMaker:
                 if len(players) > 2 and len(players) % 2 and os.environ.get("T2R_EVEN_ONLY"):   # (old rule: even teams only)
                     players = players[:-1]
                 players = team_order(players)
+                ded = DED.wants(players)                 # dedicated match server: slot 0 = the region's matchd (a gone placeholder here)
                 mid = secrets.token_hex(4)
                 self.qtime[mid] = {t: self.queue[t] for t in players}
                 for t in players: del self.queue[t]
+                if ded:
+                    players = [dedicated.SERVER] + players
+                    self.departed.setdefault(mid, set()).add(dedicated.SERVER)
+                    self.departed_t[dedicated.SERVER] = 0
+                    DED.assign(match_sid(players), ded)
+                    log("MATCH dedicated", mid, "region", ded.name, "sid %08x" % match_sid(players))
                 for t in players: self.rq.drop(t)
                 self.matches[mid] = players
                 self.formed[mid] = time.time()
@@ -3994,7 +4017,9 @@ class MatchMaker:
                 "| no ticket (old ext / party member without its leader):", [tag(t) for t in tk[1]])
     def _forget(self, mid):
         """Remove every record of a match (caller holds the lock)."""
-        self.matches.pop(mid, None)
+        pl = self.matches.pop(mid, None)
+        if pl and pl[0] == dedicated.SERVER:
+            DED.forget(match_sid(pl))
         self.qtime.pop(mid, None); self.formed.pop(mid, None); self.launched.discard(mid)
         self.departed.pop(mid, None); self.ended.discard(mid); self.ended_at.pop(mid, None)
         self.timed_out.discard(mid); self.started.discard(mid); self.started_t.pop(mid, None)
@@ -4015,6 +4040,7 @@ class MatchMaker:
             qt = self.qtime.get(mid, {})
             now = time.time()
             self._forget(mid)
+            players = [t for t in players if t != dedicated.SERVER]     # (a dedicated match's slot 0 is no player)
             if only is not None:
                 players = [t for t in players if t in only]
             for t in players:
@@ -4043,8 +4069,9 @@ class MatchMaker:
             mid = self._mid_locked(token)
             if mid is not None:
                 pl = self.matches[mid]
+                dep = self.departed.get(mid, ())
                 return (time.time() - self.formed.get(mid, 0) < grace
-                        and not all(p in LOADED for p in pl))
+                        and not all(p in LOADED for p in pl if p not in dep))
         return False
 
     def countdown_over(self, token):
@@ -4094,7 +4121,8 @@ class MatchMaker:
         with self.lock:
             mid = self._mid_locked(token)
             pl = self.matches[mid] if mid is not None else None
-        return bool(pl) and all(p in LOADED for p in pl)
+            dep = set(self.departed.get(mid, ())) if mid is not None else set()
+        return bool(pl) and all(p in LOADED for p in pl if p not in dep)
     def mark_launched(self, players):
         with self.lock:
             for mid, pl in self.matches.items():
@@ -4112,7 +4140,9 @@ class MatchMaker:
             qt = self.qtime.pop(mid, {})
             self.formed.pop(mid, None)
             now = time.time()
-            others = [t for t in players if t != token]
+            others = [t for t in players if t != token and t != dedicated.SERVER]
+            if players and players[0] == dedicated.SERVER:
+                DED.forget(match_sid(players))
             for t in others:
                 self.queue[t] = qt.get(t, now)
                 self.seen[t] = now - QUEUE_FRESH - 0.001  # NOT fresh: matchable only after its next searching-page poll proves it still searches
@@ -4270,7 +4300,7 @@ class MatchMaker:
                 why_not.append("%s: Interrogation match" % mid); continue
             if not back and len(active) <= 1 and now - self.formed.get(mid, 0) < countdown_seconds() + JIP_MIN_AGE_REMNANT:
                 why_not.append("%s: only %d player left and the match is young (a load-timeout remnant)" % (mid, len(active))); continue
-            if pl[hslot] in dep:
+            if pl[hslot] in dep and pl[hslot] != dedicated.SERVER:     # (a dedicated match's host is its matchd)
                 why_not.append("%s: host gone" % mid); continue
             ck = self.clock.get(mid)
             if not ck or now - ck[3] > JIP_CLOCK_TTL:
@@ -5488,6 +5518,73 @@ def repick_tick():
 # Interrogation mode (T2R_MODE): see tools/interrogation.py and re/interrogation.md
 INT = interrogation.Interrogation(log=log, now=time.time)
 
+# ---------------------------------------------------------------- dedicated match servers (tools/dedicated.py, tools/matchd)
+DED = dedicated.Dedicated(log=log)
+DED_MODE = {}            # sid -> game mode sent to its matchd ("" until GAME-START)
+
+def dedicated_players(sid):
+    """(mid, players) of the live dedicated match with this session id, else (None, None)."""
+    with MM.lock:
+        for mid, pl in MM.matches.items():
+            if pl and pl[0] == dedicated.SERVER and match_sid(pl) == sid:
+                return mid, list(pl)
+    return None, None
+
+def dedicated_sync(players, mode=None):
+    """Create / update the dedicated match on its matchd: roster (slots >= 1 still in the match), map, spawn count, mode."""
+    if not DED.is_dedicated(players):
+        return False
+    sid = match_sid(players)
+    if mode is not None:
+        DED_MODE[sid] = mode
+    with MM.lock:
+        mid = next((m for m, pl in MM.matches.items() if pl == players), None)
+        dep = set(MM.departed.get(mid, ())) if mid else set()
+    roster = {i: {"name": get_name(t) or "PLAYER %d" % (i + 1), "team": roster_team_in(mid, i, t) if mid else roster_team(i)}
+              for i, t in enumerate(players) if i >= 1 and t not in dep}
+    idx = map_index(players)
+    return DED.sync(sid, roster, idx, RESPAWNS.get(MAPS[idx][2], 8), DED_MODE.get(sid, ""))
+
+def dedicated_result(sid, winner, info):
+    """A matchd's result: booked like the host's op 0x12."""
+    mid, players = dedicated_players(sid)
+    if not mid:
+        log("DEDICATED result for unknown sid %08x (winner %s) ignored" % (sid, winner))
+        return
+    if winner not in (0, 1, 2):
+        log("DEDICATED result with bad winner", winner, "for", mid)
+        return
+    log("MATCH-END (dedicated)", mid, "winner team", winner, "why", info.get("why"), "players", [tag(p) for p in players[1:]])
+    evt("match-end", mid, "winner team", winner, "reported by matchd", "players", [tag(p) for p in players[1:]])
+    book_match_end(players, mid, winner)
+
+def dedicated_closed(sid, why):
+    log("DEDICATED matchd closed %08x (%s)" % (sid, why))
+
+def dedicated_loop():
+    """Keep every running dedicated match's roster / map current on its matchd (join in progress, team moves, leavers)."""
+    while True:
+        time.sleep(1.0)
+        with MM.lock:
+            lists = [list(pl) for m, pl in MM.matches.items() if pl and pl[0] == dedicated.SERVER and m not in MM.ended]
+        for pl in lists:
+            try:
+                dedicated_sync(pl)
+            except Exception as e:      # noqa: BLE001
+                log("DEDICATED sync error", repr(e))
+
+def dedicated_caps_op(pl):
+    """Op 0xC4 [64B token][flags][n][n x (region, u16 ms)] -> reply 0xC5 (dedicated.py)."""
+    if len(pl) < 64:
+        return None
+    token = pl[:64].decode("latin1", "ignore")
+    if not all(ch in "0123456789abcdefABCDEF" for ch in token):
+        return None
+    return msg(dedicated.OP_CAPS_REPLY, DED.caps_report(token, pl[64:]))
+
+DED.on_result = dedicated_result
+DED.on_closed = dedicated_closed
+
 # Per-team gun limits: the daemon arbitrates which teammate holds a limited gun - see tools/gunlimit.py. T2R_GUN_LIMITS=0 = off
 # (every claim granted, nothing ever 'full').
 GL = gunlimit.GunLimits(log=log, now=time.time)
@@ -5784,7 +5881,16 @@ def interrogation_op(pl):
         return None
     token, sub, seq, args = req
     readopt_claim(token)            # a poll right after a daemon restart must find the restored record (it answered on=0 and the HUD fell back to Supply Raid)
-    return msg(interrogation.OP_REPLY, INT.event(token, sub, seq, args).encode())
+    text = INT.event(token, sub, seq, args)
+    if DED.enabled and " win=" in text:
+        try:
+            win = int(text.split(" win=", 1)[1].split(" ", 1)[0])
+        except ValueError:
+            win = -1
+        players = MM.players_of(token) if win in (0, 1) else None
+        if players and DED.is_dedicated(players):       # the lockbox win: the match server ends the match (its result books it)
+            DED.end(match_sid(players), win, "interrogation")
+    return msg(interrogation.OP_REPLY, text.encode())
 
 ABORT_AWARDED = set()   # mids whose abort award ran
 
@@ -6257,48 +6363,51 @@ def handle_match_end(addr, st, batch):
             evt("match-end", MM.mid_of(st["token"]), "winner team", winner, "reported by", tag(st["token"]),
                 "after %.0f s" % MM.match_age(st["token"]), "players", [tag(p) for p in players or []])
             if players:
-                with MM.lock:
-                    left_early = set(MM.departed.get(MM._mid_locked(st["token"]), ()))
-                mid_r = MM.mid_of(st["token"])
-                if mid_r and mid_r in RESULT_BOOKED:
-                    log("MATCH-END repeated for", mid_r, "- already booked, ignored")
-                    continue
-                if mid_r: RESULT_BOOKED.add(mid_r)
-                record_result(players, winner, skip=left_early, mid=mid_r)
-                if mid_r and winner in (0, 1, 2):
-                    for i, t in enumerate(players):             # the clan chronicle: did this player's team win (read by clan_match_facts)
-                        if t not in left_early:
-                            CLAN_WIN[(t, mid_r)] = None if winner == 2 else (team_in(mid_r, i, t) == winner)
-                    if len(CLAN_WIN) > 600:
-                        CLAN_WIN.pop(next(iter(CLAN_WIN)))
-                    try:                                        # who played on which team and who won: the RAIDS page's MATCH STATS list (clan_ingame section 5)
-                        import clan_ingame
-                        ros = [(t, get_name(t) or token_name(t) or "?", team_in(mid_r, i, t), t in left_early) for i, t in enumerate(players)]   # (names outside _dblock: deadlock)
-                        with _dblock, dbc() as c:
-                            clan_ingame.stats_roster(c, mid_r, CLAN_MAP.get(mid_r, ""), ros, winner)
-                    except Exception as ex:                     # noqa: BLE001
-                        log("CLAN match roster failed", repr(ex))
-                if mid_r and mid_r in END_BY_REPORTS:       # the daemon closed the match from the clients' reports first: the late result still books the win,
-                    log("MATCH-END after the client-report close of", mid_r, "- winner booked, nothing closed twice")   # the closers already ran
-                    continue
-                clan_match_ended(players, MM.mid_of(st["token"]))
-                loaded_clear_match(MM.mid_of(st["token"]), players)
-                # free the match for requeue only after the scoreboard: dropping it at once
-                # made the clients quit to the menu right away (v1.11 notes; the base build
-                # held the scoreboard ~8 s, winmm's own hold is 10 s)
-                mid_end = MM.mid_of(st["token"])
-                if mid_end: MM.end(mid_end)
-                if mid_end: INT.end(mid_end, winner)
-                if mid_end: GL.end(mid_end)
-                try: live_save()                            # fuzz seed 243: a restart in the 9 s scoreboard hold re-adopted the ended match as running
-                except Exception as ex: log("live save after match end failed", ex)   # noqa: BLE001
-                def _free(p0=players[0], m=mid_end, pl=list(players)):
-                    if m: MM.drop(m)
-                    else: MM.leave(p0)
-                    if m: HM.end(m)
-                    forget_match_state(pl)
-                    evt("freed", m, [tag(p) for p in pl])
-                threading.Timer(9.0, _free).start()
+                book_match_end(players, MM.mid_of(st["token"]), winner)
+
+def book_match_end(players, mid_r, winner):
+    """Book a match result (the host's op 0x12, or a dedicated match server's result) and free the match after the scoreboard."""
+    with MM.lock:
+        left_early = set(MM.departed.get(mid_r, ())) if mid_r else set()
+    if mid_r and mid_r in RESULT_BOOKED:
+        log("MATCH-END repeated for", mid_r, "- already booked, ignored")
+        return
+    if mid_r: RESULT_BOOKED.add(mid_r)
+    record_result(players, winner, skip=left_early, mid=mid_r)
+    if mid_r and winner in (0, 1, 2):
+        for i, t in enumerate(players):             # the clan chronicle: did this player's team win (read by clan_match_facts)
+            if t not in left_early:
+                CLAN_WIN[(t, mid_r)] = None if winner == 2 else (team_in(mid_r, i, t) == winner)
+        if len(CLAN_WIN) > 600:
+            CLAN_WIN.pop(next(iter(CLAN_WIN)))
+        try:                                        # who played on which team and who won: the RAIDS page's MATCH STATS list (clan_ingame section 5)
+            import clan_ingame
+            ros = [(t, get_name(t) or token_name(t) or "?", team_in(mid_r, i, t), t in left_early) for i, t in enumerate(players)]   # (names outside _dblock: deadlock)
+            with _dblock, dbc() as c:
+                clan_ingame.stats_roster(c, mid_r, CLAN_MAP.get(mid_r, ""), ros, winner)
+        except Exception as ex:                     # noqa: BLE001
+            log("CLAN match roster failed", repr(ex))
+    if mid_r and mid_r in END_BY_REPORTS:       # the daemon closed the match from the clients' reports first: the late result still books the win,
+        log("MATCH-END after the client-report close of", mid_r, "- winner booked, nothing closed twice")   # the closers already ran
+        return
+    clan_match_ended(players, mid_r)
+    loaded_clear_match(mid_r, players)
+    # free the match for requeue only after the scoreboard: dropping it at once
+    # made the clients quit to the menu right away (v1.11 notes; the base build
+    # held the scoreboard ~8 s, winmm's own hold is 10 s)
+    mid_end = mid_r
+    if mid_end: MM.end(mid_end)
+    if mid_end: INT.end(mid_end, winner)
+    if mid_end: GL.end(mid_end)
+    try: live_save()                            # fuzz seed 243: a restart in the 9 s scoreboard hold re-adopted the ended match as running
+    except Exception as ex: log("live save after match end failed", ex)   # noqa: BLE001
+    def _free(p0=players[0], m=mid_end, pl=list(players)):
+        if m: MM.drop(m)
+        else: MM.leave(p0)
+        if m: HM.end(m)
+        forget_match_state(pl)
+        evt("freed", m, [tag(p) for p in pl])
+    threading.Timer(9.0, _free).start()
 
 def loaded_clear_match(mid, players):
     """Forget the LOADED mark of a finished / dropped match's players - but NOT of a player who already plays in ANOTHER live match.
@@ -6384,7 +6493,7 @@ def maybe_game_start(token):
         with MM.lock:
             pl_m = list(MM.matches.get(mid) or ())
             launched_m = mid in MM.launched
-        if launched_m and pl_m and pl_m[0] not in active and prestart_host_lost(mid, pl_m, active):
+        if launched_m and pl_m and pl_m[0] not in active and pl_m[0] != dedicated.SERVER and prestart_host_lost(mid, pl_m, active):   # (a dedicated match's host is its matchd)
             return False                                 # the host (slot 0) left during the load: nobody can start this match
     if not joiners and not all(p in LOADED for p in active):
         return False
@@ -6427,7 +6536,9 @@ def maybe_game_start(token):
         timing_summary(players)
         add_matches(active)
         clan_match_started(players, mid)
-        HM.start(mid, players)
+        ded = DED.is_dedicated(players)
+        if not ded:                                      # a dedicated match has no player host to migrate
+            HM.start(mid, players)
         with MM.lock:
             gone_already = mid not in MM.matches
         if gone_already:                                 # (fuzz seed 86: the last player left between the GAME-START and this line; its leave had already run HM.end)
@@ -6435,17 +6546,19 @@ def maybe_game_start(token):
         with MM.lock:
             left_before = [p for p in players if p in MM.departed.get(mid, ())]
         for p in left_before:                           # S4: left during the load: its slot is gone from the first frame (a lost host migrates at once)
-            if MM.mid_of(p) is None:
+            if MM.mid_of(p) is None and not ded:
                 HM.depart(p, "left before the start")
         mode = INT.start(mid, players, map_index(players), team_of, mode=MODEQ.match_mode(mid))
         log("MODE", mode, [tag(p) for p in players])
+        if ded:
+            dedicated_sync(players, mode)
         live_save()
     return True
 
 # Ext short-connection ops whose payload starts with the 64-hex-char token: each one is proof of life of a player that is already present (PRES).
 # (link hold): a player whose winmm link is down sends no 0x05 / 0x15; the ext's own requests keep the reaper's silence test honest.
 # Before this, only 0xE6 (every 2 s host / 10 s client) and 0xE3 (JIP on) / 0xBA touched PRES; any of these counts now. touch_known never creates a player.
-EXT_PRESENCE_OPS = frozenset({0xBC, 0xCC, 0xD6, 0xE0, 0xE2, 0xE3, 0xE4, 0xE6, 0xE8, 0xEE, 0xEF, 0xBA, 0xDE, 0xCA, 0xB4, 0xB6, 0xD0})
+EXT_PRESENCE_OPS = frozenset({0xBC, 0xCC, 0xD6, 0xE0, 0xE2, 0xE3, 0xE4, 0xE6, 0xE8, 0xEE, 0xEF, 0xBA, 0xDE, 0xCA, 0xB4, 0xB6, 0xD0, 0xC4})
 
 def handle_batch(conn, addr, st, batch):
     ops = [op for op, _ in batch]
@@ -6459,6 +6572,15 @@ def handle_batch(conn, addr, st, batch):
         handle_match_end(addr, st, batch); done_end = True
     if 0x02 in ops:
         handle_leave(addr, st)
+
+    # --- dedicated match servers: capability + region pings (t2r-ext's own short connection) ---
+    if dedicated.OP_CAPS in ops:
+        for op, pl in batch:
+            if op == dedicated.OP_CAPS:
+                rep = dedicated_caps_op(pl)
+                if rep:
+                    conn.sendall(rep)
+        return
 
     # --- custom name / clan tag from t2r-ext (its own short connection) ---
     if any(op in (0xD0, 0xD2) for op in ops):
@@ -7058,6 +7180,8 @@ UDP_RATE_BPS = float(os.environ.get("T2R_UDP_BPS", str(6 * 1024 * 1024)))   # ..
 UDP_BURST_S = 1.5                                              # bucket depth in seconds of the rate
 RELAY_REBIND_S = 5.0                                           # a slot bound to another address this recently is not stolen by DATA
 RELAY_STRICT = os.environ.get("T2R_RELAY_STRICT", "0") == "1"  # 1 = relay only sids of matches the server formed
+UDP_RELAY_EXTERNAL = os.environ.get("T2R_UDP_RELAY", "") == "external"   # tools/relay-rs (t2r-relay) owns the UDP port: no udp_server thread here
+RELAY_SIDS_PATH = os.environ.get("T2R_RELAY_SIDS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "relay-sids.txt")
 
 
 class Bucket:
@@ -7285,6 +7409,23 @@ class UdpRelay:
 
 
 UDP = None
+
+def relay_sids_loop():
+    """T2R_UDP_RELAY=external + T2R_RELAY_STRICT=1: the external relay cannot ask MM which sids are live, so they go to RELAY_SIDS_PATH
+    (one hex sid per line, written atomically when the set changes, checked every second like the in-process relay's 2 s cache)."""
+    last = None
+    while True:
+        try:
+            sids = sorted({match_sid(pl) for _, pl, *_ in MM.snapshot()})
+            if sids != last:
+                tmp = RELAY_SIDS_PATH + ".tmp"
+                with open(tmp, "w") as f:
+                    f.write("".join("%08x\n" % x for x in sids))
+                os.replace(tmp, RELAY_SIDS_PATH)
+                last = sids
+        except Exception as e:
+            log("RELAY-SIDS", "write failed", repr(e))
+        time.sleep(1.0)
 
 def udp_server():
     global UDP
@@ -8500,9 +8641,17 @@ if __name__ == "__main__":
     log("DB check:", db_guard())
     live_load()
     log("daemon version", SERVER_VERSION or "dev (no version check)", "| require client version:", REQUIRE_VERSION)
-    threading.Thread(target=supervised(udp_server, "udp"), daemon=True).start()
+    if UDP_RELAY_EXTERNAL:
+        log("UDP relay external (T2R_UDP_RELAY=external): t2r-relay owns UDP %s:%d" % (HOST, PORT) + (", sids in %s" % RELAY_SIDS_PATH if RELAY_STRICT else ""))
+        if RELAY_STRICT:
+            threading.Thread(target=supervised(relay_sids_loop, "relay-sids"), daemon=True).start()
+    else:
+        threading.Thread(target=supervised(udp_server, "udp"), daemon=True).start()
     threading.Thread(target=supervised(status_loop, "status"), daemon=True).start()
     threading.Thread(target=supervised(matchmaker_loop, "matchmaker"), daemon=True).start()
+    if DED.enabled:
+        DED.start_links()
+        threading.Thread(target=supervised(dedicated_loop, "dedicated"), daemon=True).start()
     _clan_sched[0] = True; threading.Thread(target=supervised(clan_scheduler, "clan-scheduler"), daemon=True).start()
     admin_start()
     install_exit_hooks()
