@@ -20,6 +20,28 @@ Files whose data lives in the Part I side file (`part1.dat`) are not touched.
 Build 197, measured: 681.8 MB instead of 2173.2 MB (patches 261.9 MB for 220 game files, xz 416.0 MB for 5395 files, 1.6 MB kept bytes);
 `make` 2 minutes, rebuild 43 seconds, byte-identical.
 
+## Rebuild speed
+
+The rebuild runs on one pool of worker threads (all logical CPUs, at most 64; `T2R_SLIM_THREADS=N` sets the number). A worker either
+loads one item (a game file with its patch, or one xz group of the pack, found by walking the stream footers from the end of the pack)
+or lz4-compresses one chunk of an item that is already loaded. At most 512 MB of loaded data waits for compression at a time. A pack
+that is one xz stream (the earlier format), or whose streams cannot be walked, is unpacked on one thread as before.
+
+When the output file already exists (an update), a file whose chunks in the earlier `t2r-data.bin` have the sizes the new build
+expects and unpack to the new build's hash is copied from there instead of being unpacked and compressed again. Everything else is
+rebuilt as usual, the checks above run on the whole result, and a result that fails them is rebuilt once more without the earlier file.
+
+Build 203 on 16 cores / 32 threads, files in the disk cache, every result byte-identical to the one-thread-per-file tool's:
+
+| | before | now |
+|---|---|---|
+| first install, 32 threads | 47 s | 12 s |
+| first install, 8 threads | 64 s | 30 s |
+| first install, 4 threads | 73 s | 59 s |
+| update from build 197, 32 threads | 47 s | 5 s |
+| update from build 197, 8 threads | 64 s | 5 s |
+| update from build 197, 4 threads | 73 s | 8 s |
+
 ## Commands
 
 ```
