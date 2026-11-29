@@ -202,7 +202,14 @@ pub fn match_start_frame(tok: &str, players: &[String]) -> Vec<u8> {
             (i as i64, if g.is_empty() { format!("PLAYER {}", i + 1) } else { g })
         })
         .collect();
-    let relay = if match_p2p_get(&key_of(players)).unwrap_or(false) { Some(("127.0.0.1".to_string(), BRIDGES.port(tok))) } else { None };
+    let mut relay = if match_p2p_get(&key_of(players)).unwrap_or(false) { Some(("127.0.0.1".to_string(), BRIDGES.port(tok))) } else { None };
+    if DED.is_dedicated(players) {
+        // dedicated: the relay is the region's (ip, udp), the pair 0xC5 listed - the ext's 'dedicated' test (the slot may be 0)
+        if let Some(r) = DED.region_of(match_sid(players)) {
+            relay = Some((r.ip.clone(), r.udp));
+        }
+        dedicated_sync(players, None);
+    }
     let mid = if players.iter().any(|t| t == tok) { MM.mid_of(tok) } else { None };
     let swapped = mid.as_ref().is_some_and(|m| TEAM_SWAP.lock().get(m).is_some_and(|s| !s.is_empty()));
     let rec = if swapped {
@@ -212,6 +219,14 @@ pub fn match_start_frame(tok: &str, players: &[String]) -> Vec<u8> {
     } else {
         build_player_record(slot, match_sid(players), map_index(players), &roster, relay, None)
     };
+    // the owner's slot carries 'K' at +0x30 of its roster entry (ext cz_slot_owner: owner-only CUSTOMIZE items are worn only there)
+    let mut rec = rec;
+    for (k, (rslot, _)) in roster.iter().enumerate() {
+        let e = 0x1b + k * 0x32 + 0x30;
+        if e < rec.len() && usize::try_from(*rslot).ok().and_then(|i| players.get(i)).is_some_and(|t| is_owner_token(t)) {
+            rec[e] = b'K';
+        }
+    }
     let mut frame = msg(0x04, &rec);
     // 0x11 = notification text (shown via FUN_18000bc00), NOT a level loader.
     let note = crate::env_str("T2R_NOTE", "");

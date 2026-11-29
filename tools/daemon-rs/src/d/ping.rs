@@ -1014,6 +1014,15 @@ pub fn best_host_order(players: &[String]) -> Vec<String> {
 // py: daemon.py:4803 push_peers: decide Steam P2P vs server relay for this match and tell the helpers
 pub fn push_peers(players: &[String]) {
     let key = key_of(players);
+    if DED.is_dedicated(players) {
+        // dedicated match: every player talks to the region's matchd, no Steam P2P
+        MATCH_P2P.lock().insert(key, false);
+        let r = DED.region_of(match_sid(players));
+        dlog!("MATCH-NET", "dedicated", r.as_ref().map(|r| r.name.as_str()).unwrap_or("?"), tag_list(players));
+        let live: Vec<(usize, String)> = players.iter().cloned().enumerate().collect();
+        ded_voice_push(players, &live, "match");
+        return;
+    }
     let has = |t: &str| BRIDGES.steamid(t) != 0 && BRIDGES.port(t) != 0 && BRIDGES.conn(t).is_some();
     let mut ok = crate::env_str("T2R_P2P", "1") != "0" && players.iter().all(|t| has(t));
     if ok && players.iter().map(|t| BRIDGES.steamid(t)).collect::<HashSet<u64>>().len() < players.len() {

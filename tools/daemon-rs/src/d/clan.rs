@@ -307,13 +307,13 @@ pub fn clan_read_key(c: &Connection, token: &str, sid_hint: i64) -> rusqlite::Re
 
 // py: daemon.py:1676 clan_state
 pub fn clan_state(token: &str, sid_hint: i64) -> DbR<Value> {
-    db::with_write(|c| {
+    db::db_read(|c| {
         if sid_hint != 0 {
             let k = clan_read_key(c, token, sid_hint)?;
-            return Ok(cl::load(c, &k)?);
+            return cl::load(c, &k);
         }
         let k = clan_key_r(c, token)?;
-        Ok(cl::load(c, &k)?)
+        cl::load(c, &k)
     })
 }
 

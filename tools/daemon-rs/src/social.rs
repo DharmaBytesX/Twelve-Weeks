@@ -1116,6 +1116,10 @@ pub trait SocialHost: Send + Sync {
     fn alive_tokens(&self) -> HashSet<String>;
     /// "match" | "search" | None
     fn mm_state(&self, token: &str) -> Option<&'static str>;
+    /// true while the token's match is formed but not started yet (the pre-start lobby: vote, loadout, load)
+    fn mm_prestart(&self, _token: &str) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
@@ -1370,6 +1374,11 @@ impl Social {
         for t in toks {
             let s = self.h.mm_state(t);
             if s == Some("match") {
+                // (R-MXEX): a formed match that has not started is still the lobby, not "in a match" (T2R_FRIEND_LOBBY=0: as before)
+                if crate::env_str("T2R_FRIEND_LOBBY", "1") != "0" && self.h.mm_prestart(t) {
+                    best = "search";
+                    continue;
+                }
                 return "match";
             }
             if s == Some("search") {

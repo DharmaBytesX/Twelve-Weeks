@@ -76,6 +76,15 @@ pub const FEED_LINES: usize = 6; // lines per op 0xB4 reply (t2r-ext FEED_MAX)
 // py: daemon.py:2416 feed_latest
 /// Clan feed lines for the main menu widget (op 0xB4): [(id, text), ...] <= limit, each one line. [] without a clan.
 pub fn feed_latest(token: &str, limit: usize, lang: &str) -> Vec<(String, String)> {
+    let ro = db::db_read_snapshot(|c| {
+        cl::ensure(c)?;
+        let tid = clan_key_r(c, token)?;
+        Ok(clan_story::live_for_widget_ro(c, &tid, limit, lang, None))
+    });
+    if let Some(Some(rows)) = ro {
+        FEED_SEEN.lock().entry(token.to_string()).or_default();
+        return rows.into_iter().map(|(id, t)| (cl::pystr(&id), t)).collect();
+    }
     let r = db::with_write(|c| {
         let tid = clan_key_r(c, token)?;
         FEED_SEEN.lock().entry(token.to_string()).or_default();
@@ -212,7 +221,7 @@ pub fn rank_table_op(pl: &[u8]) -> DbR<Option<Vec<u8>>> {
     rankbadge::set_table_ttl(30.0); // (11-21 hotfix: 3 s re-ran a name + rank lookup per listed player every 3 s)
     let mut err: Option<db::DbErr> = None;
     let fetch = || -> Vec<rankbadge::Row> {
-        let rows = db::with_write(|c| {
+        let rows = db::db_read(|c| {
             let mut st = c.prepare("SELECT token, steamid FROM players ORDER BY last_seen DESC LIMIT ?")?;
             let it = st.query_map([rankbadge::LIMIT], |r| Ok((r.get::<_, String>(0)?, cl::vref_to_json(r.get_ref(1)?))))?;
             let mut v = Vec::new();
@@ -372,10 +381,9 @@ pub fn clan_op(op: u8, pl: &[u8]) -> DbR<Option<Vec<u8>>> {
     let mut txt = cl::state_text(&st);
     // 11-18: the asker's own role for its own rank badge colour / nametag; k=v, before the name tails. EVERY 0xE1 reply carries it.
     if matches!(op, 0xE0 | 0xE2 | 0xE4) {
-        let r = db::with_write(|c| {
+        let r = db::db_read(|c| {
             use rusqlite::OptionalExtension;
-            let v = c.query_row("SELECT steamid FROM players WHERE token=?", [&token], |r| Ok(cl::vref_to_json(r.get_ref(0)?))).optional()?;
-            Ok(v)
+            c.query_row("SELECT steamid FROM players WHERE token=?", [&token], |r| Ok(cl::vref_to_json(r.get_ref(0)?))).optional()
         });
         match r {
             Ok(v) => {
@@ -391,11 +399,10 @@ pub fn clan_op(op: u8, pl: &[u8]) -> DbR<Option<Vec<u8>>> {
     }
     if matches!(op, 0xE0 | 0xE2) {
         // the active supply perks + the credited member ride at the END of the state text
-        let r = db::with_write(|c| {
-            let key = clan_read_key(c, &token, hint)?;
-            let story = clan_story::_load(c, &key);
+        let story = db::db_read(|c| Ok(clan_story::_load(c, &clan_read_key(c, &token, hint)?)));
+        let r = story.as_ref().map(|story| {
             let perks = clan_perks::active(&st, story.as_ref());
-            Ok(clan_perks::wire_text(&perks, clan_perks::loss_streak(story.as_ref())))
+            clan_perks::wire_text(&perks, clan_perks::loss_streak(story.as_ref()))
         });
         match r {
             Ok(tail) => {
@@ -410,10 +417,7 @@ pub fn clan_op(op: u8, pl: &[u8]) -> DbR<Option<Vec<u8>>> {
             Err(e) => dlog!("CLAN perks (state) failed", e),
         }
         // member status updates (hungry / sad / sick / dead since last seen), after the perk tail
-        let r = db::with_write(|c| {
-            let story = clan_story::_load(c, &clan_read_key(c, &token, hint)?);
-            Ok(clan_status::wire_text(story.as_ref().unwrap_or(&Value::Null)))
-        });
+        let r = story.as_ref().map(|story| clan_status::wire_text(story.as_ref().unwrap_or(&Value::Null)));
         match r {
             Ok(tail) => {
                 if !tail.is_empty() {

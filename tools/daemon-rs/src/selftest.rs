@@ -45,6 +45,7 @@ pub fn run(module: &str, input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         "clan_golden" => crate::clan::selftest_golden::selftest(input, out),
         "clan_base" => crate::clan::selftest_base::selftest(input, out),
         "clan_story" => crate::clan::selftest_story::selftest(input, out),
+        "ded" => crate::d::ded_selftest::selftest(input, out),
         "k1" => crate::d::k1_selftest::selftest(input, out),
         "clan_alife" | "clan_journal" => crate::clan::selftest_alife::selftest(input, out),
         "k4" => crate::d::k4_selftest::selftest(input, out),

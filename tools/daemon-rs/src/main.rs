@@ -3,6 +3,7 @@ mod c_util;
 mod clan;
 mod clock;
 mod d;
+mod ded_client;
 mod gen_modes;
 mod gunlimit;
 mod heap;

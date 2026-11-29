@@ -236,7 +236,13 @@ pub fn jip_ping_block(token: &str, mid: &str, host: &str, active: &[String], joi
     if world_only() {
         return None; // (selftest k4)
     }
-    if *PING_KICK_MS <= 0 || PRIV.rule(mid, "ping") == Some(0) || token == host {
+    if *PING_KICK_MS <= 0 || PRIV.rule(mid, "ping") == Some(0) {
+        return None;
+    }
+    if DED.is_flagged_any() && MM.lock.peek(|g| g.matches.get(mid).cloned()).is_some_and(|p| DED.is_dedicated(&p)) {
+        return dedicated_rtt_block(token, mid); // dedicated match: the joiner's RTT to the match server's region, no pair ping (no host)
+    }
+    if token == host {
         return None;
     }
     let ms = _ping_gate(token, host, now)?;
@@ -315,6 +321,9 @@ pub fn ping_check(now: Option<f64>) -> Vec<String> {
         let act: Vec<String> = players.iter().filter(|p| !dep.contains(*p)).cloned().collect();
         if act.len() < 2 || PRIV.rule(&mid, "ping") == Some(0) {
             continue; // (11-17: a private match with PING LIMIT off)
+        }
+        if DED.is_dedicated(&players) {
+            continue; // (no player host: the region's matchd; its RTT gate is the formation / join one)
         }
         let host: Option<String> = if HM.enabled && HM.has(&act[0]) { HM.host_token(&act[0]) } else { players.first().cloned() };
         let Some(host) = host.filter(|h| act.contains(h)) else { continue };
@@ -1757,6 +1766,10 @@ pub fn serve() -> i32 {
     let _ = std::thread::Builder::new().name("status".into()).stack_size(2 << 20).spawn(supervised(status_loop, "status"));
     let _ = std::thread::Builder::new().name("memwatch".into()).stack_size(256 << 10).spawn(crate::heap::watch);
     let _ = std::thread::Builder::new().name("matchmaker".into()).stack_size(2 << 20).spawn(supervised(matchmaker_loop, "matchmaker"));
+    if DED.enabled() {
+        DED.start_links();
+        let _ = std::thread::Builder::new().name("dedicated".into()).stack_size(1 << 20).spawn(supervised(dedicated_loop, "dedicated"));
+    }
     CLAN_SCHED.store(true, std::sync::atomic::Ordering::SeqCst);
     let _ = std::thread::Builder::new().name("voice-room".into()).stack_size(1 << 20).spawn(supervised(voice_room_loop, "voice-room"));
     let _ = std::thread::Builder::new().name("clan-scheduler".into()).stack_size(2 << 20).spawn(supervised(clan_scheduler, "clan-scheduler"));

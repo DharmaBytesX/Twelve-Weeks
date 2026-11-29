@@ -1,0 +1,12 @@
+[package]
+name = "ded-test"
+version = "0.1.0"
+edition = "2021"
+description = "Tests of src/ded_client.rs (dedicated.py's client) on its own: builds on any OS, runs against a fake matchd and a real matchd-rs on loopback"
+publish = false
+
+[workspace]
+
+[dependencies]
+parking_lot = { path = "shim_parking_lot" }
+serde_json = { version = "1", features = ["preserve_order"] }

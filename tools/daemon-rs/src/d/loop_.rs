@@ -154,7 +154,7 @@ pub fn reap_matches(now: Option<f64>) -> db::DbResult<Vec<(String, String)>> {
                 k_leave_running_match(p, "session lost");
                 if !MM.lock.peek(|s| s.started.contains(&mid)) {
                     // it was the one the others waited for: start them now
-                    let rest: Vec<String> = active.iter().filter(|q| *q != p && (lock_loaded().contains(*q) || *p == players[0])).cloned().collect();
+                    let rest: Vec<String> = active.iter().filter(|q| *q != p && (lock_loaded().contains(*q) || (*p == players[0] && !DED.is_dedicated(&players)))).cloned().collect();
                     if let Some(r0) = rest.first() {
                         k_maybe_game_start(r0)?;
                     }
@@ -486,6 +486,15 @@ pub fn live_export(now: Option<f64>) -> Value {
         r.insert("sid".into(), SID_KEEP.lock().get(&key).map(|v| json!(v)).unwrap_or(Value::Null));
         r.insert("hm".into(), if HM.enabled { HM.export_match(&mid).unwrap_or(Value::Null) } else { Value::Null });
         r.insert("gl".into(), GL.export_held(&mid));
+        if !players.is_empty() {
+            // match_sid = the kept non-zero sid, else the players' crc (a SID_KEEP guard held across it deadlocks: parking_lot is not reentrant)
+            let sid = match_sid(&players);
+            if let Some(dd) = DED.export(sid) {
+                // a dedicated match: the flag + its region + generation (the matchd keeps the running match)
+                r.insert("ded".into(), dd);
+                r.insert("ded_mode".into(), json!(DED_MODE.lock().get(&sid).cloned().unwrap_or_default()));
+            }
+        }
         r.insert("int".into(), INT.export(&mid).unwrap_or(Value::Null));
         let cm = CLAN_MATCH.lock();
         let mut o = Map::new();
@@ -899,6 +908,18 @@ fn readopt_apply_impl(mid: &str, r: &Value, claimant: &str, now: f64) -> Result<
             HM.depart(p, "left (back in the queue after the restart)");
         }
     }
+    if !pl.is_empty() && r.get("ded").is_some_and(|d| !d.is_null()) {
+        // a dedicated match: the flag comes back (no host migration - HM has no record of it), with its region + generation so the matchd's running
+        // match is updated by the next sync, not replaced; with no region (not saved / no longer configured) the players keep the matchd they were told
+        // match_sid = the kept non-zero sid, else the players' crc (a SID_KEEP guard held across it deadlocks: parking_lot is not reentrant)
+        let sid = match_sid(&pl);
+        let dd = r.get("ded").filter(|d| truthy(d)).cloned().unwrap_or_else(|| json!({}));
+        if DED.adopt(sid, dd.get("region").and_then(|v| v.as_str()), dd.get("gen").and_then(|v| v.as_i64())).is_some() {
+            DED_MODE.lock().insert(sid, r.get("ded_mode").and_then(|v| v.as_str()).unwrap_or("").to_string());
+        } else {
+            dlog!("LIVE-STATE: dedicated match", mid, format!("has no usable region ({}) - its match server is not told about changes", dd.get("region").map(py::pyrepr).unwrap_or_else(|| "None".into())));
+        }
+    }
     if r.get("gl").is_some_and(truthy) {
         GL.import_held(mid, &r["gl"]);
     }
@@ -1195,6 +1216,9 @@ pub fn live_snapshot() -> Value {
                 }
             }
         }
+        if DED.is_dedicated(pl) {
+            hostt = None; // (a dedicated match has no player host)
+        }
         let ck = clock_m.get(mid);
         let lv = lives.get(mid);
         let mut plist: Vec<Value> = Vec::new();
@@ -1229,7 +1253,20 @@ pub fn live_snapshot() -> Value {
         let queued = queue.contains_key(t);
         let ver = CLIENT_VERSIONS.lock().get(t).cloned().unwrap_or_default();
         let linux = LINUX_CLIENTS.lock().contains(t);
+        // admin ping: the player's RTT (its own op 0xC4 report, fresh only) to every match server region; "ping" = the region of its
+        // dedicated match when it is in one, else its best region
+        let rtts: Vec<(String, i64)> = DED.regions.iter().filter_map(|r| DED.rtt(t, r).map(|ms| (r.name.clone(), ms))).collect();
+        let in_region = mid.and_then(|m| matches.get(m)).and_then(|pl| DED.region_of(match_sid(pl))).map(|r| r.name.clone());
+        let (ping, ping_region) = match in_region.as_ref().and_then(|n| rtts.iter().find(|(rn, _)| rn == n)) {
+            Some((n, ms)) => (Some(*ms), Some(n.clone())),
+            None => match rtts.iter().min_by_key(|(_, ms)| *ms) {
+                Some((n, ms)) => (Some(*ms), Some(n.clone())),
+                None => (None, None),
+            },
+        };
+        let pings: Map<String, Value> = rtts.iter().map(|(n, ms)| (n.clone(), json!(ms))).collect();
         out_p.push(json!({
+            "ping": ping, "ping_region": ping_region, "ping_in_match": in_region.is_some(), "pings": pings,
             "name": nm(t), "pid": pid(t), "steamid": BRIDGES.steamid(t),
             "state": if mid.is_some() { "match" } else if queued { "queue" } else { "menu" },
             "match": mid, "idle_s": jf(py::round_n(now - last, 1)),
@@ -1599,6 +1636,9 @@ pub fn status_loop() {
             let tr = crate::heap::trim(); // (glibc: freed memory back to the kernel, once a minute)
             dlog!("MEM", format!("{}{}", crate::heap::line(), tr)); // (Rust only, once a minute: live heap vs RSS)
             dlog!("MEM-KINDS", crate::heap::kinds_line()); // (Rust only: net bytes per op / thread kind since start)
+            if let Some(s) = db::lock_stats_line() {
+                dlog!("DB-LOCK", s);
+            }
         }
         if n % 60 == 0 {
             dlog!("SIZES", py::dumps_compact(&state_sizes())); // (Rust only, every 10 min: the registry sizes of admin GET /sizes)
@@ -1647,6 +1687,7 @@ pub fn status_tick() {
             dlog!("LOSS-CHECK ERR", "panic");
         }
         db::db_maintenance_tick(clock::now());
+        db::clan_snap_prune_tick(clock::now());
         if HM.enabled {
             HM.tick();
             repick_tick();

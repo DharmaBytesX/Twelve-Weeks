@@ -576,6 +576,11 @@ pub static HOST_SWAP_SKILL: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T
 
 // py: daemon.py:6196 team_order
 pub fn team_order(players: &[String]) -> Vec<String> {
+    team_order_d(players, false)
+}
+
+// py: daemon.py:6895 team_order(players, ded): `ded` = the dedicated match's players (no host: ded_order, the same team_of(slot) rule)
+pub fn team_order_d(players: &[String], ded: bool) -> Vec<String> {
     let party_of: HashMap<String, String> = players.iter().filter_map(|t| PARTIES.pid(t).filter(|p| !p.is_empty()).map(|p| (t.clone(), p))).collect();
     let sk: Option<HashMap<String, f64>> = if team_balance_on() { Some(player_skill(players)).filter(|s| !s.is_empty()) } else { None };
     let top: HashSet<String> = if sk.is_some() { top_players(players) } else { HashSet::new() };
@@ -595,6 +600,9 @@ pub fn team_order(players: &[String]) -> Vec<String> {
         let s1: f64 = py_sum(&t1.iter().map(|x| sk[x]).collect::<Vec<_>>());
         let f = |team: &[String]| team.iter().map(|x| format!("{} {}{}", tag(x), py::fixed(sk[x], 2), if top.contains(x) { " TOP" } else { "" })).collect::<Vec<_>>().join(",");
         dlog!(format!("TEAMS balanced: {} v {} | {} v {}", py::fixed(s0, 2), py::fixed(s1, 2), f(&t0), f(&t1)));
+    }
+    if ded {
+        return ded_order(&t0, &t1);
     }
     let bo: Vec<String> = if players.len() >= 3 { best_host_order(players) } else { Vec::new() };
     let mut host: Option<String> = bo.first().cloned();
@@ -873,7 +881,7 @@ pub fn team_swap_now(mid: &str, slot: i64, tok: &str, want: i64, why: &str) -> O
     }
     let n = team_counts_in(mid, &pl, &dep);
     dlog!(format!("TEAMS swap ({}): {} (match {} slot {}) team {} -> {} IN THE MATCH (its ext applies it; teams now {} v {})", why, tag(tok), mid, slot, cur, want, n[0], n[1]));
-    evt!(if why == "admin" { "admin-move-team" } else { "auto-balance" }, tag(tok), mid, format!("team {} -> {} in match (slot {}{})", cur, want, slot, if slot == 0 { ", host" } else { "" }));
+    evt!(if why == "admin" { "admin-move-team" } else { "auto-balance" }, tag(tok), mid, format!("team {} -> {} in match (slot {}{})", cur, want, slot, if slot == 0 && !DED.is_dedicated(&pl) { ", host" } else { "" }));
     Some(n)
 }
 
@@ -882,6 +890,11 @@ pub static AUTO_BALANCE_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2
 pub const AUTO_BALANCE_MIN_LEFT: f64 = 30.0;
 /// daemon.py:7110 AUTO_BALANCE_INT_LATE (11-26): no move in an Interrogation match once either team has this much intel
 pub static AUTO_BALANCE_INT_LATE: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_AUTO_BALANCE_INT_LATE", 3i64));
+/// (R-5VAE, R-C7YP: "5 ppl in my team", 3 v 5 for 3 minutes): the auto balance waited while any joiner was loading, and join in progress keeps a
+/// joiner loading nearly all the time, so a party-made 5 v 3 stayed. After T2R_AB_JOINING_MAX_S (120, 0 = never override) of an uneven match the
+/// balance runs anyway (never moving a player that is still loading). Per match: when it first found the match uneven.
+pub static AB_JOINING_MAX_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_AB_JOINING_MAX_S", 120.0));
+static AB_UNEVEN_SINCE: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 pub static AB_NEXT: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 // py: daemon.py:6448 auto_balance_tick
@@ -925,10 +938,14 @@ pub fn auto_balance_tick() {
         AB_NEXT.lock().insert(mid.clone(), now + *AUTO_BALANCE_S);
         let mut n = team_counts_in(&mid, &pl, &dep);
         if (n[0] - n[1]).abs() < 2 {
+            AB_UNEVEN_SINCE.lock().remove(&mid);
             continue;
         }
+        let since = *AB_UNEVEN_SINCE.lock().entry(mid.clone()).or_insert(now);
+        let override_joining = joining && *AB_JOINING_MAX_S > 0.0 && now - since >= *AB_JOINING_MAX_S;
+        let loading: HashSet<String> = if override_joining { MM.lock.lock().joining.iter().filter(|(_, v)| v.0 == mid).map(|(k, _)| k.clone()).collect() } else { HashSet::new() };
         let mut why: Option<String> = None;
-        if joining {
+        if joining && !override_joining {
             why = Some("a joiner is loading into it".to_string());
         } else if ck.is_some_and(|c| c.2 || (c.1 > 0.0 && c.0 - (now - c.3) < AUTO_BALANCE_MIN_LEFT)) {
             why = Some("the match is ending".to_string());
@@ -945,17 +962,20 @@ pub fn auto_balance_tick() {
             dlog!(format!("TEAMS auto-balance: match {} is {} v {} - not now ({})", mid, n[0], n[1], w));
             continue;
         }
-        let hslot = if HM.enabled { HM.host_info(&mid).map(|h| h.host).unwrap_or(0) } else { 0 };
+        let mut hslot: i64 = if HM.enabled { HM.host_info(&mid).map(|h| h.host as i64).unwrap_or(0) } else { 0 };
+        if DED.is_dedicated(&pl) {
+            hslot = -1; // (a dedicated match has no host: slot 0 may move like any other)
+        }
         let mut moved_any = false;
         while (n[0] - n[1]).abs() >= 2 {
             let big = if n[0] > n[1] { 0 } else { 1 };
             let sw: HashMap<String, i64> = TEAM_SWAP.lock().get(&mid).cloned().unwrap_or_default();
             let mut cands: Vec<(bool, i64, usize, String)> = Vec::new();
             for (i, t) in pl.iter().enumerate() {
-                if dep.contains(t) || t.starts_with(&ph) || team_in(&mid, i as i64, Some(t)) != big {
+                if dep.contains(t) || t.starts_with(&ph) || loading.contains(t) || team_in(&mid, i as i64, Some(t)) != big {
                     continue;
                 }
-                if i == hslot || now - TS_CAP.lock().get(t).copied().unwrap_or(0.0) >= TS_CAP_S {
+                if i as i64 == hslot || now - TS_CAP.lock().get(t).copied().unwrap_or(0.0) >= TS_CAP_S {
                     continue;
                 }
                 let pid = PARTIES.pid(t).filter(|p| !p.is_empty());
@@ -1024,7 +1044,8 @@ pub fn admin_move_team(pid: &str) -> Value {
             Some(_) => json!({"ok": true, "name": nm, "to_team": want, "match": mid, "mode": "in-match", "note": "stays in the match on the other team (applied within ~3 s)"}),
         };
     }
-    if slot == 0 {
+    let ded_m = MM.lock.peek(|g| g.matches.get(&mid).cloned()).is_some_and(|p| DED.is_dedicated(&p));
+    if slot == 0 && !ded_m {
         return json!({"ok": false, "error": format!("{} hosts this match and its game is too old to switch teams in the match (no t2r-ext team swap seen in the last {} s) - a host cannot be kicked to rejoin", nm, TS_CAP_S as i64)});
     }
     MM.lock.lock().move_team.insert(tok.clone(), (mid.clone(), want, clock::now() + 900.0));
@@ -1079,7 +1100,8 @@ pub static PARTIES: LazyLock<Arc<Parties>> = LazyLock::new(|| {
     Arc::new(Parties::new(Some(std::cmp::max(1, *MATCH_SIZE / 2)), Some(Box::new(|name: &[u8]| token_by_name(name)))))
 });
 
-static TID_SID_CACHE: LazyLock<Mutex<HashMap<String, (f64, u64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static TID_SID_MAP: Mutex<Option<std::sync::Arc<(f64, HashMap<String, u64>)>>> = Mutex::new(None);
+static TID_SID_LOAD: Mutex<()> = Mutex::new(());
 const TID_SID_TTL: f64 = 30.0;
 
 // py: daemon.py:6580 install_steamid
@@ -1088,29 +1110,63 @@ pub fn install_steamid(token: &str) -> u64 {
     if tid.chars().count() != 24 {
         return 0;
     }
+    // live: one query per token scanned all of `players` (substr(lower(token)) has no index; ~25 ms idle, seconds under load) and
+    // Social::online_map asks this for every online player inside DBLOCK: 118 threads sat in this scan. Now one scan builds the whole
+    // token id -> steam id map, at most every TID_SID_TTL s, by one thread; the others use the map they have (or wait for the first one).
     let now = clock::now();
-    if let Some(h) = TID_SID_CACHE.lock().get(&tid) {
-        if now - h.0 < TID_SID_TTL {
-            return h.1;
+    let cur = TID_SID_MAP.lock().clone();
+    let fresh = cur.as_ref().is_some_and(|m| now - m.0 < TID_SID_TTL);
+    if !fresh {
+        // (try_lock: one refresher; the rest keep the old map, or wait for it when there is none yet)
+        let g = if cur.is_some() { TID_SID_LOAD.try_lock() } else { Some(TID_SID_LOAD.lock()) };
+        if let Some(_g) = g {
+            let again = TID_SID_MAP.lock().as_ref().is_some_and(|m| clock::now() - m.0 < TID_SID_TTL);
+            if !again {
+                let rows = db::db_read(|c| {
+                    let mut s = c.prepare("SELECT token, steamid FROM players WHERE steamid>0")?;
+                    let v = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
+                    Ok(v)
+                });
+                if let Ok(rows) = rows {
+                    let mut m: HashMap<String, u64> = HashMap::with_capacity(rows.len());
+                    for (t, sid) in rows {
+                        // (the SQL substr(lower(token),41,24): characters 41-64, 1-based)
+                        let k: String = t.to_lowercase().chars().skip(40).take(24).collect();
+                        if k.chars().count() != 24 {
+                            continue;
+                        }
+                        let e = m.entry(k).or_insert(sid as u64);
+                        if *e != sid as u64 {
+                            *e = 0; // two steam ids for one token id: unknown, like the LIMIT 2 check
+                        }
+                    }
+                    *TID_SID_MAP.lock() = Some(std::sync::Arc::new((clock::now(), m)));
+                }
+            }
         }
     }
-    let rows = db::db_read(|c| {
-        let mut s = c.prepare("SELECT DISTINCT steamid FROM players WHERE substr(lower(token),41,24)=? AND steamid>0 LIMIT 2")?;
-        let v = s.query_map([&tid], |r| r.get::<_, i64>(0))?.collect::<Result<Vec<_>, _>>()?;
-        Ok(v)
-    });
-    let Ok(rows) = rows else { return 0 };
-    let sid = if rows.len() == 1 { rows[0] as u64 } else { 0 };
-    let mut c = TID_SID_CACHE.lock();
-    if c.len() > 5000 {
-        c.clear();
-    }
-    c.insert(tid, (now, sid));
-    sid
+    let m = TID_SID_MAP.lock().clone();
+    m.and_then(|m| m.1.get(&tid).copied()).unwrap_or(0)
 }
 
 // py: daemon.py:6602 class _SocialHost
 pub struct SocialHostImpl;
+
+// live: a social op runs inside DBLOCK and asks MM's state per friend (mm_state / mm_prestart / alive_tokens). While try_form holds
+// MM.lock and waits for the database, every such call waited its full 50 ms: one op with a long friend list held DBLOCK for 84-536 s, every
+// request behind DBLOCK piled up and new connections failed (TCP-THREAD-ERR os error 11). Now one op waits at most once: after the first
+// miss, the rest of the op only tries the lock without waiting. with_db / with_db_ro reset the flag.
+thread_local! { static SOC_MM_MISS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+fn soc_mm() -> Option<MmGuard<'static>> {
+    if SOC_MM_MISS.with(|m| m.get()) {
+        return MM.lock.try_lock_for(std::time::Duration::ZERO);
+    }
+    let g = MM.lock.try_lock_for(std::time::Duration::from_millis(50));
+    if g.is_none() {
+        SOC_MM_MISS.with(|m| m.set(true));
+    }
+    g
+}
 
 impl SocialHost for SocialHostImpl {
     fn now(&self) -> f64 {
@@ -1121,6 +1177,7 @@ impl SocialHost for SocialHostImpl {
         crate::log::line(&v);
     }
     fn with_db(&self, f: &mut dyn FnMut(&rusqlite::Connection) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
+        SOC_MM_MISS.with(|m| m.set(false));
         // 11-27: through DBLOCK and its write connection, no connection of its own. The social ops (~25 a second live: launcher + in-game
         // friends polls) each held the SQLite write lock (BEGIN IMMEDIATE) on a separate connection; DBLOCK writers then failed their
         // read-to-write upgrade at once ("database is locked") or waited in SQLite's busy poll while holding DBLOCK, and every request behind
@@ -1151,6 +1208,7 @@ impl SocialHost for SocialHostImpl {
         }
     }
     fn with_db_ro(&self, f: &mut dyn FnMut(&rusqlite::Connection) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
+        SOC_MM_MISS.with(|m| m.set(false));
         // pooled read-only connection, no DBLOCK (db_read falls back to the locked path on any sqlite error)
         let cell = std::cell::RefCell::new(f);
         db::db_read(|c| (cell.borrow_mut())(c)).map_err(|e| match e {
@@ -1178,7 +1236,7 @@ impl SocialHost for SocialHostImpl {
     fn alive_tokens(&self) -> HashSet<String> {
         let mut alive: HashSet<String> = PRES_TOKENS().into_iter().collect();
         // (the Python reads MM's dicts without the lock: this runs inside a database transaction while try_form holds MM.lock and waits for the database)
-        if let Some(g) = MM.lock.try_lock_for(std::time::Duration::from_millis(50)) {
+        if let Some(g) = soc_mm() {
             alive.extend(g.queue.keys().cloned());
             for pl in g.matches.values() {
                 alive.extend(pl.iter().cloned());
@@ -1186,8 +1244,14 @@ impl SocialHost for SocialHostImpl {
         }
         alive
     }
+    fn mm_prestart(&self, token: &str) -> bool {
+        let Some(g) = soc_mm() else { return false };
+        g.matches.iter().any(|(mid, pl)| {
+            pl.iter().any(|x| x == token) && !g.departed.get(mid).is_some_and(|d| d.contains(token)) && !g.ended.contains(mid) && !g.started.contains(mid)
+        })
+    }
     fn mm_state(&self, token: &str) -> Option<&'static str> {
-        let g = MM.lock.try_lock_for(std::time::Duration::from_millis(50))?;
+        let g = soc_mm()?;
         for (mid, pl) in &g.matches {
             if pl.iter().any(|x| x == token) && !g.departed.get(mid).is_some_and(|d| d.contains(token)) && !g.ended.contains(mid) {
                 return Some("match");

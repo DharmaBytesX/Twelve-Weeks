@@ -390,6 +390,13 @@ impl Interrogation {
         Some(self.progress(r, 0).max(self.progress(r, 1)))
     }
 
+    /// daemon.py dedicated_intstate: ([stage team 0, stage team 1], [progress team 0, progress team 1]) of the match's record, None without one
+    pub fn stage_progress(&self, mid: &str) -> Option<([i64; 2], [i64; 2])> {
+        let g = self.inner.lock();
+        let r = g.matches.get(mid)?;
+        Some(([r.stage[0], r.stage[1]], [self.progress(r, 0), self.progress(r, 1)]))
+    }
+
     /// (JIP progress rule): how far the leading team is, 0..1 (intel progress / need; 1 once a team is full). None = not an
     /// Interrogation match / not recorded / ended.
     pub fn lead_frac(&self, mid: &str) -> Option<f64> {

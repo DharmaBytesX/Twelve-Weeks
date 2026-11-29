@@ -78,6 +78,11 @@ With `T2R_TEST_SEED_STREAMS=1` (the wire-level bot test, verify/bot/env.sh + ver
   (`join_progress`, `presence_tick`, `clan_fair_reason`, `boost_keep*`, `protect` in `clan_finalize`), `bk=1` in the booster reply, feed cache 60 s, join in
   progress "could not reach the host" memory (`JIP_UNREACH`), auto balance Interrogation guard, lobby voice room push (`voice_room_tick`), `public_map_pool`,
   the T2RFWD first line of a loopback connection (`_fwd_line`), social paths (automod / voice ban / peers).
-- Dedicated match servers are NOT ported: `DED.enabled()` is false (the T2R_DEDICATED=0 path). Every `DED.is_dedicated(..)` branch of daemon.py is its off branch.
-  Only the preference store and the 0xC4 reply (`region_list`) of dedicated.py exist.
-- Private hooks (acscan.py: `acscan_block`, `acscan_op` op 0xC2, `acscan_autoban`, `_bans_append`) are not ported: the public build behaves like `acscan is None`.
+- Dedicated match servers (branch dedrs-1127, srv202-1126 dedicated.py + the daemon.py call sites): `src/ded_client.rs` = dedicated.py (region links, reconnects,
+  region pick, plan, per-match flag, create / join / intstate / end / close, events), `src/d/dedicated.rs` = the daemon.py side (`DED`, dedicated_sync / join /
+  intstate / result / loop, `msize`, `ded_voice_push`, `ded_order`) and every `DED.is_dedicated(..)` branch of daemon.py. T2R_DEDICATED=0 (default): `enabled()`
+  is false, nothing is flagged, every new path is skipped. Tests: `verify/ded_test` (builds anywhere, fake matchd + a real matchd-rs) and `selftest ded` (Linux).
+  `book_match_end` was split out of `handle_match_end` (as in srv202) so a matchd result books like the host's op 0x12.
+- Private hooks (acscan.py: `acscan_block`, `acscan_op` op 0xC2, `acscan_autoban`, `_bans_append`) live in the private build only; the public build behaves like `acscan is None`
+  (op 0xC2 falls through). One deliberate difference: Python's auto-ban passes `ban_note`'s bytes to `kick_token`, whose str-only send raises before the
+  session goes back to the menu; the port passes the note as text (the private differential test gives Python the same text).

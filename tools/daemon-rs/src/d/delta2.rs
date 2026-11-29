@@ -9,125 +9,7 @@ use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
-// ---------------------------------------------------------------- dedicated.py: the part that runs with T2R_DEDICATED=0 (preference store)
-// (the dedicated match servers themselves are NOT ported: `enabled()` is false, every `DED.is_dedicated(..)` branch of daemon.py is its off branch)
-pub const OP_CAPS: u8 = 0xC4;
-pub const OP_CAPS_REPLY: u8 = 0xC5;
-
-/// py: dedicated.py:31 lock_on
-pub static REGION_LOCK_ON: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_REGION_LOCK", "1") != "0");
-
-/// py: dedicated.py:78 Region (name, ip, udp)
-pub struct Region {
-    pub name: String,
-    pub ip: String,
-    pub udp: i64,
-}
-
-// py: dedicated.py:49 region_collision
-pub fn region_collision(ip: &str, udp: i64) -> Option<String> {
-    let pub_ip = crate::env_str("T2R_PUB_IP", "209.25.141.16");
-    let pub_udp = crate::env_parse("T2R_PUB_UDP_PORT", 15389i64);
-    if ip == pub_ip && udp == pub_udp {
-        return Some(format!("equals the daemon's own P2P relay endpoint {}:{}", pub_ip, pub_udp));
-    }
-    if ip == "127.0.0.1" && crate::env_str("T2R_DED_ALLOW_LOOPBACK", "") != "1" {
-        return Some("is 127.0.0.1, the endpoint of a Steam helper".to_string());
-    }
-    None
-}
-
-// py: dedicated.py:61 parse_regions
-pub fn parse_regions(spec: &str) -> Vec<Region> {
-    let mut out = Vec::new();
-    for part in spec.split(',') {
-        let part = crate::py::strip(part);
-        if part.is_empty() || !part.contains('=') {
-            continue;
-        }
-        let (name, addr) = part.split_once('=').unwrap_or((part, ""));
-        let addr = addr.split_once('@').map(|x| x.0).unwrap_or(addr); // optional @host: where the control link connects
-        let bits: Vec<&str> = addr.split(':').collect();
-        let ip = bits[0].to_string();
-        let udp = if bits.len() > 1 { crate::py::strip(bits[1]).parse::<i64>().unwrap_or(7001) } else { 7001 };
-        out.push(Region { name: crate::py::strip(name).to_string(), ip, udp });
-    }
-    out
-}
-
-/// py: dedicated.py:154 Dedicated (the preference store, the region list; no matchd links)
-pub struct Dedicated {
-    pub mode: i64,
-    pub regions: Vec<Region>,
-    /// token -> region preference byte (1 NA / 2 EU) from its last op 0xC4; kept with T2R_DEDICATED=0 too
-    pub prefs: Mutex<HashMap<String, u8>>,
-}
-
-pub static DED: LazyLock<Dedicated> = LazyLock::new(|| {
-    let mode = crate::env_str("T2R_DEDICATED", "0").trim().parse::<i64>().unwrap_or(0);
-    let mut ok = Vec::new();
-    for r in parse_regions(&crate::env_str("T2R_REGIONS", "")) {
-        match region_collision(&r.ip, r.udp) {
-            Some(why) => dlog!("DEDICATED region", r.name, format!("{}:{}", r.ip, r.udp), "REFUSED:", why),
-            None => ok.push(r),
-        }
-    }
-    Dedicated { mode, regions: ok, prefs: Mutex::new(HashMap::new()) }
-});
-
-impl Dedicated {
-    /// py: dedicated.py:186 enabled. NOT ported: the matchd links, so always false (T2R_DEDICATED=0 path only).
-    pub fn enabled(&self) -> bool {
-        false
-    }
-
-    // py: dedicated.py:243 region_list
-    pub fn region_list(&self) -> Vec<u8> {
-        let mut out = vec![self.regions.len() as u8];
-        for r in &self.regions {
-            let ip = r.ip.as_bytes();
-            out.push(ip.len() as u8);
-            out.extend_from_slice(ip);
-            out.extend_from_slice(&(r.udp as u16).to_le_bytes());
-        }
-        out
-    }
-
-    // py: dedicated.py:201 caps_report: payload after the token: [flags][n][n x (region, u16 ms)][pref]. Returns the 0xC5 reply payload.
-    pub fn caps_report(&self, token: &str, payload: &[u8]) -> Vec<u8> {
-        let n = if payload.len() >= 2 { payload[1] as usize } else { 0 };
-        let pref = if payload.len() > 2 + 3 * n { payload[2 + 3 * n] } else { 0 };
-        {
-            let mut p = self.prefs.lock();
-            if p.len() > 20000 {
-                p.clear();
-            }
-            if pref == 1 || pref == 2 {
-                p.insert(token.to_string(), pref);
-            } else {
-                p.remove(token); // ANY is not stored: an empty map lets matchmaking skip every lock check
-            }
-        }
-        self.region_list()
-    }
-
-    // py: dedicated.py:230 pref_of: the area (EU / NA) the player is locked to, or None (ANY, no report, or T2R_REGION_LOCK=0)
-    pub fn pref_of(&self, token: &str) -> Option<&'static str> {
-        if !*REGION_LOCK_ON {
-            return None;
-        }
-        match self.prefs.lock().get(token).copied().unwrap_or(0) {
-            1 => Some("NA"),
-            2 => Some("EU"),
-            _ => None,
-        }
-    }
-
-    /// `DED.prefs` truthiness
-    pub fn has_prefs(&self) -> bool {
-        !self.prefs.lock().is_empty()
-    }
-}
+// (dedicated.py itself: dedicated.rs)
 
 // py: daemon.py:7915 dedicated_caps_op: Op 0xC4 [64B token][flags][n][n x (region, u16 ms)][pref] -> reply 0xC5
 pub fn dedicated_caps_op(pl: &[u8]) -> Option<Vec<u8>> {
@@ -146,6 +28,7 @@ pub fn dedicated_caps_op(pl: &[u8]) -> Option<Vec<u8>> {
             0 => "ANY".to_string(),
             1 => "NA".to_string(),
             2 => "EU".to_string(),
+            3 => "APAC".to_string(),
             n => n.to_string(),
         };
         dlog!("REGIONPREF", tag(&token), "pref", p, format!("(region {})", opt_str(&mm_region(&token))));
@@ -189,9 +72,10 @@ pub fn region_lock_ok(unit_a: &[String], unit_b: &[String], mut why: Option<&mut
     for (lock, other) in [(la, unit_b), (lb, unit_a)] {
         if let Some(lock) = lock {
             for t in other {
-                // (11-26 smoke) a player whose measured region is unknown counts in the area of their own pick
+                // (smoke) a player whose measured region is unknown counts in the area of their own pick;
+                // an explicit pick is the player's area, whatever was measured
                 let r = mm_region(t);
-                let area = r.as_deref().and_then(mm_region_group).or_else(|| DED.pref_of(t));
+                let area = DED.pref_of(t).or_else(|| r.as_deref().and_then(mm_region_group));
                 if area != Some(lock) {
                     if let Some(w) = why.as_mut() {
                         w.push(format!("locked to {}, {} is {}", lock, tag(t), r.as_deref().filter(|s| !s.is_empty()).unwrap_or("unknown")));
@@ -452,6 +336,58 @@ pub fn jip_unreach_note(token: &str, mid: &str, now: f64) {
     let mut u = JIP_UNREACH.lock();
     u.insert((token.to_string(), mid.to_string()), (now, h));
     u.retain(|_, v| !(now - v.0 > *JIP_UNREACH_S));
+}
+
+/// (R-EHME e4309134, R-7YQT, R-YHZ5, R-LAXE): a host nobody can reach (Steam P2P path) kept a match alive for 15 minutes and the join in
+/// progress fed it 50 players in a row, 47 of them gone 30 s after their start ("could not reach the host"). JIP_UNREACH is per leaver, so the
+/// next joiner went in. When this many players (main roster and joiners) could not reach the SAME host of a match within JIP_UNREACH_S, and they
+/// outnumber the players still in it, nobody is sent there any more. 0 = off (T2R_JIP_BADHOST_N=0).
+pub static JIP_BADHOST_N: LazyLock<usize> = LazyLock::new(|| crate::env_parse("T2R_JIP_BADHOST_N", 3usize));
+
+/// How many players could not reach `host` of `mid` lately (JIP_UNREACH entries of that host).
+pub fn jip_unreach_count(mid: &str, host: &str, now: f64) -> usize {
+    JIP_UNREACH.lock().iter().filter(|(k, v)| k.1 == mid && now - v.0 < *JIP_UNREACH_S && v.1.as_deref().is_none_or(|h| h == host)).count()
+}
+
+/// Some(n) = the match is a dead host: n players could not reach it and only `stayers` other players are in it.
+pub fn jip_badhost(mid: &str, host: &str, stayers: usize, now: f64) -> Option<usize> {
+    if *JIP_BADHOST_N == 0 || *JIP_UNREACH_S <= 0.0 {
+        return None;
+    }
+    let n = jip_unreach_count(mid, host, now);
+    (n >= *JIP_BADHOST_N && n > stayers).then_some(n)
+}
+
+/// (R-CD9D, R-EHME: "loaded into a match alone, it ended, it counts as a loss"): the leaderboard counts a played match at GAME-START
+/// (add_matches) and a loss is matches - wins, so a player whose match never worked (left within CLAN_START_GRACE_S, the excused "could not
+/// reach the host / bad start") got a loss. Remember who was counted per match and take that match back on the excused bad-start leave.
+/// T2R_REFUND_BADSTART=0 turns it off.
+pub static REFUND_BADSTART: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_REFUND_BADSTART", "1") != "0");
+static COUNTED_MATCH: LazyLock<Mutex<HashSet<(String, String)>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// add_matches + the memory of who was counted for which match
+pub fn count_match(tokens: &[String], mid: &str) -> db::DbResult<()> {
+    add_matches(tokens)?;
+    let mut c = COUNTED_MATCH.lock();
+    if c.len() > 8192 {
+        c.clear();
+    }
+    for t in tokens {
+        c.insert((t.clone(), mid.to_string()));
+    }
+    Ok(())
+}
+
+/// Takes the counted match of `token` back (once). True when a match was taken back.
+pub fn refund_match(token: &str, mid: &str) -> bool {
+    if !*REFUND_BADSTART || !COUNTED_MATCH.lock().remove(&(token.to_string(), mid.to_string())) {
+        return false;
+    }
+    db::with_write(|c| {
+        c.execute("UPDATE players SET matches=MAX(matches-1,0) WHERE token=?", rusqlite::params![token])?;
+        Ok(())
+    })
+    .is_ok()
 }
 
 // py: daemon.py:4072 public_map_pool

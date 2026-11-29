@@ -49,6 +49,12 @@ pub fn hms(t: f64) -> String {
     format!("{:02}:{:02}:{:02}", tm.hour, tm.min, tm.sec)
 }
 
+/// `time.strftime("%Y-%m-%d")` (local date, the real clock)
+pub fn ymd_now() -> String {
+    let tm = local(wall().floor() as i64);
+    format!("{:04}-{:02}-{:02}", tm.year + 1900, tm.mon + 1, tm.mday)
+}
+
 pub fn hms_now() -> String {
     hms(wall())
 }

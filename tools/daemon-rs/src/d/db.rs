@@ -7,8 +7,9 @@
 //!   writers never wait for it. Without WAL the backup holds `DBLOCK` for the page copy like Python (a rollback-journal reader
 //!   would block the writer's commit past the busy timeout otherwise).
 use parking_lot::{Mutex, MutexGuard};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -84,12 +85,22 @@ pub static ABANDONED: AtomicU64 = AtomicU64::new(0);
 /// py: RO_READS [lock-free reads, fallbacks]
 pub static RO_READS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
+#[derive(Default)]
+struct SiteStat {
+    n: u64,
+    hold_us: u64,
+    max_us: u64,
+    wait_us: u64,
+}
+
 struct Writer {
     conn: Option<Connection>,
     ident: Option<(u64, bool)>,
+    stats: HashMap<(&'static str, u32), SiteStat>,
+    stats_since: Instant,
 }
 
-static DBLOCK: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer { conn: None, ident: None }));
+static DBLOCK: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer { conn: None, ident: None, stats: HashMap::new(), stats_since: Instant::now() }));
 
 fn db_ident(path: &str) -> Option<(u64, bool)> {
     let md = std::fs::metadata(path).ok()?;
@@ -152,6 +163,7 @@ pub struct DbLock<'a> {
     g: MutexGuard<'a, Writer>,
     t0: Instant,
     at: &'static std::panic::Location<'static>,
+    wait_us: u64,
 }
 
 /// Diagnostic: T2R_DB_HOLD_LOG_MS = N logs every DB lock wait or hold of N ms or more with its call site (DB-WAIT / DB-HOLD); 0 = off.
@@ -161,6 +173,18 @@ static HOLD_LOG_MS: LazyLock<u64> = LazyLock::new(|| env_parse("T2R_DB_HOLD_LOG_
 impl Drop for DbLock<'_> {
     fn drop(&mut self) {
         HELD.with(|h| h.set(false));
+        if let Some(c) = self.g.conn.as_ref() {
+            if !c.is_autocommit() {
+                let _ = c.execute_batch("ROLLBACK");
+                dlog!("DB-ROLLBACK", "transaction left open", format!("{}:{}", self.at.file(), self.at.line()), std::thread::current().name().unwrap_or("-"));
+            }
+        }
+        let held_us = self.t0.elapsed().as_micros() as u64;
+        let st = self.g.stats.entry((self.at.file(), self.at.line())).or_default();
+        st.n += 1;
+        st.hold_us += held_us;
+        st.max_us = st.max_us.max(held_us);
+        st.wait_us += self.wait_us;
         if *HOLD_LOG_MS > 0 {
             let ms = self.t0.elapsed().as_millis() as u64;
             if ms >= *HOLD_LOG_MS {
@@ -173,6 +197,7 @@ impl Drop for DbLock<'_> {
 #[track_caller]
 fn locked(g: MutexGuard<'static, Writer>, w0: Instant) -> DbLock<'static> {
     let at = std::panic::Location::caller();
+    let wait_us = w0.elapsed().as_micros() as u64;
     if *HOLD_LOG_MS > 0 {
         let ms = w0.elapsed().as_millis() as u64;
         if ms >= *HOLD_LOG_MS {
@@ -180,7 +205,29 @@ fn locked(g: MutexGuard<'static, Writer>, w0: Instant) -> DbLock<'static> {
         }
     }
     HELD.with(|h| h.set(true));
-    DbLock { g, t0: Instant::now(), at }
+    DbLock { g, t0: Instant::now(), at, wait_us }
+}
+
+pub fn lock_stats_line() -> Option<String> {
+    let (stats, span) = {
+        let mut g = DBLOCK.try_lock_for(Duration::from_millis(200))?;
+        let span = g.stats_since.elapsed().as_secs_f64();
+        g.stats_since = Instant::now();
+        (std::mem::take(&mut g.stats), span)
+    };
+    let mut rows: Vec<((&'static str, u32), SiteStat)> = stats.into_iter().collect();
+    if rows.is_empty() {
+        return None;
+    }
+    rows.sort_by(|a, b| b.1.hold_us.cmp(&a.1.hold_us).then(a.0.cmp(&b.0)));
+    let n: u64 = rows.iter().map(|r| r.1.n).sum();
+    let hold: u64 = rows.iter().map(|r| r.1.hold_us).sum();
+    let wait: u64 = rows.iter().map(|r| r.1.wait_us).sum();
+    let mut out = format!("{:.0} s: {} locks held {} ms ({:.0}%) waited {} ms", span, n, hold / 1000, hold as f64 / 10_000.0 / span.max(0.001), wait / 1000);
+    for (k, v) in rows.iter().take(8) {
+        out.push_str(&format!(" | {}:{} n={} held {} ms max {} ms waited {} ms", k.0, k.1, v.n, v.hold_us / 1000, v.max_us / 1000, v.wait_us / 1000));
+    }
+    Some(out)
 }
 
 impl<'a> DbLock<'a> {
@@ -322,6 +369,21 @@ pub fn db_read<R>(f: impl Fn(&Connection) -> rusqlite::Result<R>) -> DbResult<R>
     with_write(|c| Ok(f(c)?))
 }
 
+pub fn db_read_snapshot<R>(f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Option<R> {
+    if !CFG.ro_reads {
+        return None;
+    }
+    let r = ro_get().and_then(|e| {
+        e.conn.execute_batch("BEGIN")?;
+        let v = f(&e.conn)?;
+        e.conn.execute_batch("COMMIT")?;
+        ro_put(e);
+        Ok(v)
+    });
+    RO_READS[usize::from(r.is_err())].fetch_add(1, Ordering::Relaxed);
+    r.ok()
+}
+
 // py: daemon.py:791 _db_ok
 fn db_ok(path: &str, quick: bool) -> bool {
     match std::fs::metadata(path) {
@@ -440,7 +502,9 @@ pub fn db_maintenance(force: bool) -> String {
         c.execute_batch("PRAGMA optimize")?;
         let pages: i64 = c.query_row("PRAGMA page_count", [], |r| r.get(0))?;
         let free: i64 = c.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
-        if pages != 0 && (force || (pages >= 256 && free * 4 > pages)) {
+        // no automatic VACUUM past 32768 pages (128 MB at 4 KB): it rewrites the whole file while DBLOCK is held (minutes at ~1 GB,
+        // every request waits). A big file is vacuumed offline, with the daemon stopped.
+        if pages != 0 && (force || (pages >= 256 && pages <= 32768 && free * 4 > pages)) {
             c.execute_batch("VACUUM")?;
             return Ok(format!("vacuumed ({} of {} pages were free)", free, pages));
         }
@@ -453,6 +517,46 @@ pub fn db_maintenance(force: bool) -> String {
 }
 
 static MAINT_LAST: Mutex<f64> = Mutex::new(0.0);
+
+// clan_snap keeps one match-start snapshot per player (its clan, story, feed and A-Life rows: ~90 KB of JSON, up to 335 KB) and
+// snap_get only uses it for the same match id. Rows of matches long over were never deleted: 4149 rows, 372 MB of a 947 MB t2r.db.
+// Every 60 s, delete up to SNAP_BATCH rows older than T2R_SNAP_KEEP_S (default 6 h; a match + its re-book window is well under that).
+// Small batches keep each DBLOCK hold short; the freed pages are reused by new rows (the file itself only shrinks with a VACUUM).
+static SNAP_PRUNE_LAST: Mutex<f64> = Mutex::new(0.0);
+const SNAP_BATCH: i64 = 100;
+static SNAP_KEEP_S: LazyLock<f64> = LazyLock::new(|| env_parse("T2R_SNAP_KEEP_S", 6.0 * 3600.0));
+
+pub fn clan_snap_prune_tick(now: f64) {
+    {
+        let mut last = SNAP_PRUNE_LAST.lock();
+        if now - *last < 60.0 {
+            return;
+        }
+        *last = now;
+    }
+    if *SNAP_KEEP_S <= 0.0 {
+        return;
+    }
+    let cut = now - *SNAP_KEEP_S;
+    let r = with_write(|c| {
+        let has: bool = c
+            .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='clan_snap'", [], |_| Ok(()))
+            .optional()?
+            .is_some();
+        if !has {
+            return Ok(0usize);
+        }
+        Ok(c.execute(
+            "DELETE FROM clan_snap WHERE rowid IN (SELECT rowid FROM clan_snap WHERE updated < ? LIMIT ?)",
+            rusqlite::params![cut, SNAP_BATCH],
+        )?)
+    });
+    match r {
+        Ok(0) => {}
+        Ok(n) => dlog!("CLAN-SNAP pruned", n, "old snapshots"),
+        Err(e) => dlog!("CLAN-SNAP prune failed", format!("{:?}", e)),
+    }
+}
 
 // py: daemon.py:873 db_maintenance_tick
 pub fn db_maintenance_tick(now: f64) -> Option<String> {

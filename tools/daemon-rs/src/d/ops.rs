@@ -455,7 +455,20 @@ pub fn interrogation_op(pl: &[u8]) -> Option<Vec<u8>> {
     let (token, sub, seq, args) = INT.parse_request(pl)?;
     readopt_claim(&token); // 11-03: a poll right after a daemon restart must find the restored record
     int_rebind(&token);
-    Some(msg(interrogation::OP_REPLY, INT.event(&token, sub, seq, &args).as_bytes()))
+    let text = INT.event(&token, sub, seq, &args);
+    if DED.enabled() && text.contains(" win=") {
+        let win: i64 = text.split_once(" win=").and_then(|(_, r)| r.split(' ').next()).and_then(|w| w.trim().parse::<i64>().ok()).unwrap_or(-1);
+        let players = if win == 0 || win == 1 { MM.players_of(&token) } else { None };
+        if let Some(p) = players.filter(|p| DED.is_dedicated(p)) {
+            DED.end(match_sid(&p), win, "interrogation"); // the lockbox win: the match server ends the match (its result books it)
+        }
+    }
+    if DED.enabled() {
+        if let Some(p) = MM.players_of(&token).filter(|p| DED.is_dedicated(p)) {
+            dedicated_intstate(&p); // every stage / intel change reaches the match server (its time-out decision)
+        }
+    }
+    Some(msg(interrogation::OP_REPLY, text.as_bytes()))
 }
 
 // py: daemon.py:7756 int_rebind
@@ -623,8 +636,8 @@ pub fn clan_leave_excuse(token: &str, mid: &str, why: &str, at: Option<f64>) -> 
     if let Some(st) = st_t.filter(|s| *s != 0.0) {
         if !restored_t_has(mid) && now - st < *CLAN_START_GRACE_S {
             // (a restored match has no true start time)
-            if *JIP_UNREACH_S > 0.0 {
-                jip_unreach_note(token, mid, now); // a bad start counts against the host too (T2R_JIP_UNREACH_MATCH)
+            if (*JIP_BADHOST_N > 0 || *JIP_UNREACH_MATCH > 0) && *JIP_UNREACH_S > 0.0 && match_host_token(mid).as_deref() != Some(token) && !MM.players_of_mid(mid).is_some_and(|p| DED.is_dedicated(&p)) {
+                jip_unreach_note(token, mid, now); // the main roster's bad starts count against a dead host too (not the host itself, not a dedicated match)
             }
             return Some(format!("left {} s after the match start (< {} s: could not reach the host / bad start)", py::fixed(now - st, 0), py::fixed(*CLAN_START_GRACE_S, 0)));
         }
@@ -658,7 +671,7 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
     let lost = SESS_LOST.lock().remove(token);
     let all_players = MM.players_of(token);
     let migrating = HM.enabled && HM.has(token);
-    let was_host = if migrating { HM.host_token(token).as_deref() == Some(token) } else { all_players.as_ref().is_some_and(|p| p.first().map(|s| s.as_str()) == Some(token)) };
+    let was_host = if migrating { HM.host_token(token).as_deref() == Some(token) } else { all_players.as_ref().is_some_and(|p| p.first().map(|s| s.as_str()) == Some(token) && !DED.is_dedicated(p)) };
     let pre_mid = MM.mid_of(token);
     if let Some(pre_mid) = &pre_mid {
         let lastd = CLAN_LAST_DEPART.lock().get(pre_mid).cloned();
@@ -698,6 +711,9 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
                 CLAN_EXCUSED.lock().insert(key.clone());
                 CLAN_EXCUSE_WHY.lock().insert(key, wx.clone());
                 dlog!("CLAN excuse", tag(token), "mid", pre_mid, format!("leaves ({}): {}", why, wx), "- no left-early penalty");
+                if wx.contains("could not reach the host / bad start") && !PRIV.is_private_mid(pre_mid) && refund_match(token, pre_mid) {
+                    dlog!("MATCH-REFUND", tag(token), "mid", pre_mid, "left within the bad-start window: the match is not counted (no loss on the leaderboard)");
+                }
             }
             None => {
                 CLAN_EXCUSED.lock().remove(&key);
