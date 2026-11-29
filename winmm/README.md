@@ -16,6 +16,18 @@ do not fit it. Use this folder to read how the client works and to port changes.
 
 To install the prebuilt binary, see `tools/fetch_base_dll.py` and [CONTRIBUTING.md](../CONTRIBUTING.md).
 
+## Two game exes
+
+Steam ships two builds of the game: `tlou-ii.exe` (AVX2) and `tlou-ii-l.exe` (no AVX2, started on older CPUs).
+They hold the same code at other addresses. The same `winmm.dll` runs on both:
+
+- every exe RVA in `src` is a `tlou-ii.exe` one written as `T2R_RVA(0x...)` (`src/loader/exe-build.hpp`). On
+  `tlou-ii-l.exe` the loader looks it up in `src/loader/exe-l-map.inc`;
+- `tools/winmm_abi/exe_l_rva.py` writes that file from `tools/winmm_abi/exe_l_rva.tsv`. It fails when an RVA has no
+  row, or when a hex literal that looks like an exe address is not wrapped. Run it after adding a hook;
+- scan patterns (`src/engine/patterns.hpp`) wildcard the bytes that differ. Check them on both exes with
+  `tools/winmm_abi/exe_l_pattern_probe.py --game <game folder>`.
+
 ## What is not here
 
 - `psarc/`, `widgets/`, `music/`: data taken from the game (archive contents, UI widgets, menu music).

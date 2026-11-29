@@ -6,11 +6,14 @@
 #include "net-debug.hpp"
 
 #include <safetyhook.hpp>
+#include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
 
 namespace gameplay {
 
     static constexpr float kCrouchSpeedMult = 1.3f;
-    static constexpr float kClimbMult = 1.4f;
+    // v1.08 .rdata 0x1800a1140 (its only user: the mulss of the climb rate); t2r-ext skills writes 1.35 (2013 climb-speed)
+    static T2R_TUNABLE float kClimbMult = 1.4f;
     static constexpr long long kClimbWindowMs = 120;
 
     static SafetyHookInline s_hkPhaseUpdate, s_hkClamberPost, s_hkLedgePost;
@@ -34,7 +37,7 @@ namespace gameplay {
         if (perks::IsActive(PerkId::AGILITY) && dt > 0.0f && inst > 0x10000 &&
             (static_cast<long long>(GetTickCount64()) - s_climbStampMs) <= kClimbWindowMs)
         {
-            static auto getBaseLayer = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0x14440D0);
+            static auto getBaseLayer = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x14440D0));
             const uintptr_t pl = DcManager::LookupObject(SID("player"));
             const uintptr_t ac = pl ? *reinterpret_cast<uintptr_t*>(pl + 0x1B8) : 0;
             const uintptr_t base = ac ? getBaseLayer(ac) : 0;
@@ -49,9 +52,9 @@ namespace gameplay {
         DC::Call<"player-set-motion-match-crouch-speed-multiplier/f">(kCrouchSpeedMult);
         
         if (s_installed) return;
-        s_hkPhaseUpdate = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x15FDCE0), reinterpret_cast<void*>(hk_PhaseUpdate));
-        s_hkClamberPost = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xDFBCE0), reinterpret_cast<void*>(hk_ClamberPost));
-        s_hkLedgePost = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xBF3270), reinterpret_cast<void*>(hk_LedgePost));
+        s_hkPhaseUpdate = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x15FDCE0)), reinterpret_cast<void*>(hk_PhaseUpdate));
+        s_hkClamberPost = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xDFBCE0)), reinterpret_cast<void*>(hk_ClamberPost));
+        s_hkLedgePost = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xBF3270)), reinterpret_cast<void*>(hk_LedgePost));
         s_installed = true;
         TO1_LOG("[agility] climb hooks installed\n");
     }
@@ -67,3 +70,6 @@ namespace gameplay {
         TO1_LOG("[agility] climb hooks removed\n");
     }
 }
+
+#define T2R_ABI_TU 15
+#include "loader/t2r-abi-tu.inc"

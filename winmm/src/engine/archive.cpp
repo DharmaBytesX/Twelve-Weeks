@@ -1,10 +1,12 @@
 #include "engine/archive.hpp"
 #include "engine/gameinfo.hpp"
 #include "engine/memory.hpp"
+#include "engine/pack-file.hpp"
 #include "engine/patterns.hpp"
 #include "engine/psarc-cipher.hpp"
 #include "engine/psarc-verify.hpp"
 #include "loader/config.hpp"
+#include "loader/t2r-hook.hpp"
 #include "log.hpp"
 
 #include <safetyhook.hpp>
@@ -106,6 +108,7 @@ namespace engine::archive {
 		constexpr WORD kRtRcData = 10;
 		constexpr uint64_t kKey = TO1_PSARC_KEY;
 		constexpr uint64_t kNonce = TO1_PSARC_NONCE;
+		constexpr uint64_t kPackFileOffset = 0x10000;   // T2R_PACK_FILE: bias of the chunk offsets (any value; see Init)
 
 		using MountArchiveSync_t = FsResult* (__fastcall*)(void* pFileSys, FsResult* pOutResult, const char* indexPath,
 			const char* mountPrefix, ArchiveMount* pMount, bool preferForeground);
@@ -138,8 +141,11 @@ namespace engine::archive {
 		bool s_mounted = false;
 		bool s_inOwnMount = false;
 
+		// v1.08 call site 0x180002F70 (t2r-ext p1 read: Part I chunks as file reads): through a site slot, loader/t2r-hook.hpp
+		void* ChunkCopy(void* dst, const void* src, size_t len) { return memcpy(dst, src, len); }
+
 		void DecryptCopy(void* dst, uint64_t psarcOffset, size_t len) {
-			memcpy(dst, s_psarc + psarcOffset, len);
+			T2R_SITE(0x180002F70, &ChunkCopy)(dst, s_psarc + psarcOffset, len);
 			cipher::XorRange(static_cast<uint8_t*>(dst), len, psarcOffset, kKey, kNonce);
 		}
 
@@ -403,11 +409,22 @@ namespace engine::archive {
 		s_MountArchiveSync = reinterpret_cast<MountArchiveSync_t>(mount);
 		s_StorageCoreOpenFile = reinterpret_cast<StorageCoreOpenFile_t>(open);
 
+#if T2R_PACK_FILE
+		// the payload lives in t2r-maps/main/t2r-data.bin (+ part1.dat), mapped and checked by packfile::Map. The
+		// engine still mounts this DLL's path as the archive: every chunk read is served from the mapped views by the
+		// chunk hooks below, so the file offset only has to be consistent (FillChunk subtracts what the index adds).
+		if (!ResolveOwnPath(selfModule))
+			return false;
+		if (!packfile::Map(selfModule, &s_psarc, &s_psarcSize))
+			return false;
+		s_psarcFileOffset = kPackFileOffset;
+#else
 		if (!LocateEmbeddedPsarc(selfModule) || !ResolveOwnPath(selfModule))
 			return false;
 
 		if (!VerifyChecksum())
 			return false;
+#endif
 
 		const auto chunkWin32 = Utility::FindAndPrintPattern(gameModule, Patterns::StorageCore_ReadChunk_Win32);
 		const auto chunkDs = Utility::FindAndPrintPattern(gameModule, Patterns::StorageCore_ReadChunk_DS);
@@ -434,3 +451,6 @@ namespace engine::archive {
 		return true;
 	}
 }
+
+#define T2R_ABI_TU 13
+#include "loader/t2r-abi-tu.inc"

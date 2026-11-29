@@ -66,6 +66,7 @@ static void radar_box_install(void) {
     static int done;
     if (done) return;
     done = 1;
+    if (t2r_abi_hook(0x1800611CF, (void *)radar_box_blip, NULL)) { xlog("radar box: supply box blips go through radar_box_blip (lootbox icon widgets when the pak has them) (source winmm hook slot)"); return; }
     uint8_t *call = (uint8_t *)VMA(0x1800611CF);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x1800039D0)) { hook_fail("radar box: call site differs, not installed"); return; }
     uint8_t *stub = alloc_near((uint8_t *)g_winmm, 0x1000);
@@ -87,6 +88,12 @@ static void radar_box_install(void) {
 static void radar_box_disc(int on) {
     static int cur = -1;
     if (cur == on) return;
+    if (t2r_abi_source()) {                // source winmm: the disc colour is a variable (IMM rows at both old operands)
+        *(volatile uint32_t *)VMA(0x180061099) = on ? 0u : 0xA0000000u;
+        cur = on;
+        xlog("radar box: winmm glyph disc %s (the disc is the radarVig widget) (source winmm variable)", on ? "off" : "on");
+        return;
+    }
     uint8_t *a = (uint8_t *)VMA(0x180061099), *b = (uint8_t *)VMA(0x1800610A8);
     if (a[-2] != 0x41 || a[-1] != 0xB9 || *(uint32_t *)a != (on ? 0xA0000000u : 0x00000000u) ||
         b[-4] != 0xC7 || b[-3] != 0x44 || b[-2] != 0x24 || b[-1] != 0x20 || *(uint32_t *)b != (on ? 0xA0000000u : 0x00000000u)) {

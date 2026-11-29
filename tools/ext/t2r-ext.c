@@ -44,6 +44,9 @@
 #endif
 
 #define VMA(x) ((uintptr_t)g_winmm + ((x) - 0x180000000ULL))
+#ifdef T2R_WINMM_ABI
+#include "winmm_abi.h"         // winmm built from source: VMA() through its t2r_abi address table (re/winmm-source-build.md)
+#endif
 
 // IsBadWritePtr is NOT a probe: kernel32 implements it as `mov al,[p]; mov [p],al` on the first byte of the range and on the first byte of every
 // following page (disassembled from kernel32 IsBadWritePtr, Win11 26200). On engine memory that is a non-atomic write the engine's other threads
@@ -3017,6 +3020,7 @@ static char radar_marked(int slot) {
     return slot >= 0 && slot < T2R_MAX_PEERS && GetTickCount64() < g_shot_until[slot];
 }
 static void install_shot_radar(void) {
+    if (t2r_abi_hook(0x1800615FD, (void *)radar_marked, NULL)) { xlog("shot radar: enemies firing unsuppressed guns show on the radar (source winmm hook slot)"); return; }
     uint8_t *call = (uint8_t *)VMA(0x1800615FD);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x18001D030)) {
         hook_fail("shot radar: call site differs, not installed"); return;
@@ -4393,6 +4397,7 @@ static void install_faction_hud_names(void) {
     static const uint32_t SITES[3] = {0x62489, 0x62F7A, 0x630F3};
     int n = 0;
     for (int i = 0; i < 3; i++) {
+        if (t2r_abi_hook(0x180000000ULL + SITES[i], (void *)(uintptr_t)(i == 1 ? fl_sb_team : fl_hud_team), NULL)) { n++; continue; }   // source winmm hook slot
         uint8_t *c = (uint8_t *)VMA(0x180000000ULL + SITES[i]);
         if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x1800589E0)) {
             hook_fail("faction hud names: call site %d differs (other winmm build), not hooked", i); continue;
@@ -4522,6 +4527,21 @@ static const char *fl_winmm_default(uint32_t slot) {
 }
 typedef uint64_t (*fn_spawn4)(uint64_t, uint64_t, uint64_t, uint64_t);
 static fn_spawn4 g_puppet_spawn_tramp, g_own_respawn_tramp;
+// Who called the spawn routine. v1.08: the hooks compare their return address with the three call sites. Source winmm: those
+// three calls go through site slots of their own, and the site hooks below set the tag around the call (install_faction_looks).
+enum { SC_OTHER, SC_INTRO, SC_GRANT, SC_PUPRESP };
+static int g_spawn_caller_src;                 // 1 = the tags below are the caller (source winmm site slots)
+static volatile int g_spawn_caller;
+static fn_spawn4 g_sc_intro_orig, g_sc_grant_orig, g_sc_pupresp_orig;
+static uint64_t sc_call(fn_spawn4 f, int tag, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
+    int o = g_spawn_caller; g_spawn_caller = tag;
+    uint64_t r = f(a1, a2, a3, a4);
+    g_spawn_caller = o;
+    return r;
+}
+static uint64_t sc_intro_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_intro_orig, SC_INTRO, a1, a2, a3, a4); }
+static uint64_t sc_grant_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_grant_orig, SC_GRANT, a1, a2, a3, a4); }
+static uint64_t sc_pupresp_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_pupresp_orig, SC_PUPRESP, a1, a2, a3, a4); }
 // sidearm points (pist_map, below): the look of a body being spawned is known here, before the body exists - the engine's spawn gives the weapons
 // (and holsters them through the attach-point resolver) INSIDE the spawn call, up to 10 frames before the armour pass registers the body
 // (all secondaries must spawn in their appropriate holsters). While a spawn call runs, pist_map answers a table that is not
@@ -4564,7 +4584,8 @@ static void pw_check(const char *where);
 // puppet recovery = a new life), the per-peer tick and FUN_180050a00 (first sight / re-creation)
 static uint64_t puppet_spawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
     uint8_t *peer = (uint8_t *)a1;
-    int kind = (uintptr_t)__builtin_return_address(0) == VMA(0x180050851) && !g_fl_healing ? FL_PUP_RESPAWN : FL_PUP_CREATE;
+    int resp = g_spawn_caller_src ? g_spawn_caller == SC_PUPRESP : (uintptr_t)__builtin_return_address(0) == VMA(0x180050851);
+    int kind = resp && !g_fl_healing ? FL_PUP_RESPAWN : FL_PUP_CREATE;
     if (peer && !faction_looks_off()) {
         fl_init();
         fl_track_state();
@@ -4630,8 +4651,9 @@ static uint64_t puppet_spawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_
 // (0x180037695) is a new life
 static uint64_t own_respawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
     uintptr_t ra = (uintptr_t)__builtin_return_address(0);
-    if (ra == VMA(0x1800338DC)) faction_own_spawn(FL_SPAWN_START, "intro spawn");
-    else faction_own_spawn(FL_SPAWN_RESPAWN, ra == VMA(0x180037695) ? "respawn" : "own spawn, other caller");
+    int sc = g_spawn_caller_src ? g_spawn_caller : ra == VMA(0x180037695) ? SC_GRANT : ra == VMA(0x1800338DC) ? SC_INTRO : SC_OTHER;
+    if (sc == SC_INTRO) faction_own_spawn(FL_SPAWN_START, "intro spawn");
+    else faction_own_spawn(FL_SPAWN_RESPAWN, sc == SC_GRANT ? "respawn" : "own spawn, other caller");
     if (g_intro_look_on) {              // the look winmm's fallback path (no own peer record: the intro) spawns with: ours, else winmm's team default
         static char twin[0x28];
         const char *want = faction_looks_off() ? "-" : fl_name(g_fl.team, g_fl.seq ? g_fl.cur : g_fl.next);
@@ -4678,7 +4700,10 @@ static uint64_t own_first_spawn_hook(void) {
     if (orow >= 0) pist_spawned(T2R_US, ((uint8_t *(*)(void))VMA(0x180050390))(), orow, "own spawn (match start)");
     return r;
 }
+// source winmm: the look of an own spawn with no own record (the intro) is a filter call; ours (filled by own_respawn_hook)
+static const char *fl_intro_look_src(const char *def) { return g_intro_look_on && g_intro_look[0] ? g_intro_look : def; }
 static int faction_hook_at(uint64_t va, const uint8_t *expect, int n, void *hook, fn_spawn4 *tramp, const char *what) {
+    if (t2r_abi_hook(va, hook, (void **)tramp)) { xlog("faction look: %s hooked (source winmm hook slot)", what); return 1; }
     uint8_t *f = (uint8_t *)VMA(va);
     if (memcmp(f, expect, n)) { hook_miss(f, n, "faction look: %s prologue mismatch, not hooked", what); return 0; }
     if (tramp) {
@@ -4711,6 +4736,26 @@ static void install_faction_looks(void) {
     // puppet_spawn_hook: call FUN_18004f2d0 at 0x18005084c (in FUN_1800507a0, the puppet re-spawn)
     static const uint8_t CALL_INTRO[5] = {0xE8, 0x94, 0xCF, 0x01, 0x00}, CALL_RESP[5] = {0xE8, 0xDB, 0x91, 0x01, 0x00};
     static const uint8_t CALL_PUPRESP[5] = {0xE8, 0x7F, 0xEA, 0xFF, 0xFF};
+    if (t2r_abi_has_slot(0x180050870)) {           // source winmm: the callers are site slots, the intro look a filter call
+        if (!t2r_abi_has_slot(0x1800338D7) || !t2r_abi_has_slot(0x180037690) || !t2r_abi_has_slot(0x18005084C) || !t2r_abi_has_slot(0x1800508AC)) {
+            hook_fail("faction look: a spawn caller slot is missing (other winmm build), not hooked - feature off");
+            g_faction_looks_off = 1;
+            return;
+        }
+        int t = t2r_abi_hook(0x1800338D7, (void *)sc_intro_site, (void **)&g_sc_intro_orig) &&
+                t2r_abi_hook(0x180037690, (void *)sc_grant_site, (void **)&g_sc_grant_orig) &&
+                t2r_abi_hook(0x18005084C, (void *)sc_pupresp_site, (void **)&g_sc_pupresp_orig);
+        g_spawn_caller_src = t;
+        int a = faction_hook_at(0x18004F2D0, P_PUPPET, 15, (void *)puppet_spawn_hook, &g_puppet_spawn_tramp, "puppet spawn");
+        int b = faction_hook_at(0x180050870, P_OWN, 16, (void *)own_respawn_hook, &g_own_respawn_tramp, "own respawn");
+        int c = faction_hook_at(0x1800235F0, P_FIRST, 14, (void *)own_first_spawn_hook, NULL, "match-start spawn");
+        xlog("faction look: hooks puppet spawn %d, own spawn %d, match-start spawn %d, caller tags %d (source winmm hook slots)", a, b, c, t);
+        if (b && !faction_looks_off() && t2r_abi_hook(0x1800508AC, (void *)fl_intro_look_src, NULL)) {
+            g_intro_look_on = 1;
+            xlog("faction look: intro-spawn fallback look answered from our buffer (source winmm hook slot)");
+        }
+        return;
+    }
     if (memcmp((void *)VMA(0x1800338D7), CALL_INTRO, 5) || memcmp((void *)VMA(0x180037690), CALL_RESP, 5) ||
         memcmp((void *)VMA(0x18005084C), CALL_PUPRESP, 5)) {
         hook_fail("faction look: winmm call sites differ (other winmm build), not hooked - feature off");
@@ -15588,6 +15633,7 @@ static uint8_t melee_slot_hook(int32_t slot) {
     return 0;
 }
 static void install_melee_pose_fix(void) {
+    if (t2r_abi_hook(0x180019980, (void *)melee_slot_hook, NULL)) { xlog("melee pose: fix installed (FUN_180019980 hooked) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180019980);
     // test ecx,ecx; js +0x14; cmp dword [rip+0x11b88d],2; jne +0xe; mov al,1
     static const uint8_t expect[16] = {0x85, 0xC9, 0x78, 0x14, 0x83, 0x3D, 0x8D, 0xB8, 0x11, 0x00, 0x02,
@@ -26798,6 +26844,12 @@ static uint8_t skel_fix(uint8_t *player, uint64_t id, uint8_t al) {
     return s;
 }
 static int install_skel_fix(void) {
+    if (t2r_abi_has_slot(0x18002C748)) {                // source winmm: ApplyWeaponSkeleton filters its result through a site slot
+        weapon_skel_of(0); base_weapon(0);             // tables built before winmm's thread can call in
+        t2r_abi_hook(0x18002C748, (void *)skel_fix, NULL);
+        xlog("weapon skeleton: winmm ApplyWeaponSkeleton maps cloned guns to their base gun (single writer of +0x608) (source winmm hook slot)");
+        return 1;
+    }
     uint8_t *at = (uint8_t *)VMA(0x18002C748);
     static const uint8_t expect[6] = {0x88, 0x86, 0x08, 0x06, 0x00, 0x00};     // mov [rsi+0x608], al
     if (memcmp(at, expect, 6)) { hook_miss(at, 6, "weapon skeleton: winmm store differs at 0x18002c748, clone fix not installed"); return 0; }
@@ -27773,6 +27825,11 @@ static void sq_tick(void) {
     PCB_END(PCB_SQTICK);
 }
 static void install_send_hook(void) {
+    if (t2r_abi_hook(0x18005DC60, (void *)send_hook, (void **)&g_send_real)) {
+        g_send_tramp = send_gate;
+        xlog("send hook installed (finisher id in msg 0x10) (source winmm hook slot)");
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x18005DC60);
     static const uint8_t expect[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
                                        0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
@@ -33841,6 +33898,7 @@ static uint32_t directhit_hook(uint8_t *peer, uint64_t w, uint64_t r8, float dmg
     return g_directhit_tramp(peer, w, r8, dmg, lethal);
 }
 static void install_directhit_hook(void) {
+    if (t2r_abi_hook(0x18002CE70, (void *)directhit_hook, (void **)&g_directhit_tramp)) { xlog("dmelee: direct hit hook installed (FUN_18002ce70) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x18002CE70);
     // push r14; push rsi; push rdi; push rbp; push rbx; sub rsp,0x80; movaps [rsp+0x70],xmm7  (18 bytes, no rip-relative operand)
     static const uint8_t expect[18] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00,
@@ -33883,6 +33941,7 @@ static int tiebreak_winner(int w) {
     return r;
 }
 static void install_tiebreak(void) {
+    if (t2r_abi_hook(0x180034314, (void *)tiebreak_winner, NULL)) { xlog("match end: time-out tie-break installed (a late kill decides an equal-reinforcements draw) (source winmm hook slot)"); return; }
     uint8_t *at = (uint8_t *)VMA(0x180034314);
     static const uint8_t expect[5] = {0x40, 0x88, 0x74, 0x24, 0x20};          // mov byte [rsp+0x20], sil
     if (memcmp(at, expect, 5)) { hook_miss(at, 5, "match end: tie-break site differs at 0x180034314 - not installed"); return; }
@@ -33929,6 +33988,7 @@ static void install_hitsend_hook(void) {
 }
 
 static void install_park_hook(void) {
+    if (t2r_abi_hook(0x180019CC0, (void *)park_hook, (void **)&g_park_tramp)) { xlog("park hook installed (melee damage: the v5-dmg table) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180019CC0);
     static const uint8_t expect[15] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x0F, 0x29, 0x74,
                                        0x24, 0x30, 0x0F, 0x28, 0xF2};
@@ -33949,6 +34009,7 @@ static void install_park_hook(void) {
 }
 
 static void install_resolve_hook(void) {
+    if (t2r_abi_hook(0x180019AD0, (void *)resolve_hook, (void **)&g_resolve_tramp)) { xlog("resolve hook installed (Melee Down: refused knockdown / dropped parked hits land) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180019AD0);
     // push rsi/rdi/rbp/rbx; sub rsp,38h; movaps [rsp+20h],xmm6 (13 bytes, no rip-relative operand)
     static const uint8_t expect[13] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x0F, 0x29, 0x74, 0x24, 0x20};
@@ -36032,27 +36093,39 @@ static void install_vox_team_only(void) {
     FlushInstructionCache(GetCurrentProcess(), f, 16);
     xlog("vox team-only: receive hook installed");
 }
+// source winmm: FillScoreboardTeam asks for each row's executions value and revives text (net slot, winmm's value)
+static int sb_exec_site(int slot, int value) { return slot >= 0 && slot < T2R_MAX_PEERS ? (int)g_sb_exec[slot * 3] : value; }
+static const char *sb_rev_site(int slot, const char *text) { return slot >= 0 && slot < T2R_MAX_PEERS ? g_sb_rev + slot * 12 : text; }
 static void install_awards(void) {
-    uint8_t *f = (uint8_t *)VMA(0x180033B80);
-    static const uint8_t expect[20] = {0x55, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x6C, 0x24, 0x30,
-                                       0x48, 0xC7, 0x45, 0xF8, 0xFE, 0xFF, 0xFF, 0xFF};
-    if (memcmp(f, expect, 20)) { hook_miss(f, 20, "awards: prologue mismatch, not installed"); return; }
-    uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!t) return;
-    memcpy(t, f, 20);
-    t[20] = 0xFF; t[21] = 0x25; *(uint32_t *)(t + 22) = 0;
-    *(uint64_t *)(t + 26) = (uint64_t)(f + 20);
-    g_award_tramp = (fn_award)t;
     DWORD old;
-    VirtualProtect(f, 20, PAGE_EXECUTE_READWRITE, &old);
-    f[0] = 0xFF; f[1] = 0x25; *(uint32_t *)(f + 2) = 0;
-    *(uint64_t *)(f + 6) = (uint64_t)award_hook;
-    memset(f + 14, 0x90, 6);
-    VirtualProtect(f, 20, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), f, 20);
+    if (t2r_abi_hook(0x180033B80, (void *)award_hook, (void **)&g_award_tramp)) xlog("awards: hook installed (source winmm hook slot)");
+    else {
+        uint8_t *f = (uint8_t *)VMA(0x180033B80);
+        static const uint8_t expect[20] = {0x55, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x6C, 0x24, 0x30,
+                                           0x48, 0xC7, 0x45, 0xF8, 0xFE, 0xFF, 0xFF, 0xFF};
+        if (memcmp(f, expect, 20)) { hook_miss(f, 20, "awards: prologue mismatch, not installed"); return; }
+        uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (!t) return;
+        memcpy(t, f, 20);
+        t[20] = 0xFF; t[21] = 0x25; *(uint32_t *)(t + 22) = 0;
+        *(uint64_t *)(t + 26) = (uint64_t)(f + 20);
+        g_award_tramp = (fn_award)t;
+        VirtualProtect(f, 20, PAGE_EXECUTE_READWRITE, &old);
+        f[0] = 0xFF; f[1] = 0x25; *(uint32_t *)(f + 2) = 0;
+        *(uint64_t *)(f + 6) = (uint64_t)award_hook;
+        memset(f + 14, 0x90, 6);
+        VirtualProtect(f, 20, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), f, 20);
+    }
     // scoreboard: the executions column read the downs counter (mov r9d,[r12]; mov edx,0x10 at
     // 0x180067cad), revives was a fixed string (lea rdx,[rip+..] at 0x180067d86); r12 = the
     // slot's stats, so our tables with the same stride sit at r12 + (table - stats base)
+    if (t2r_abi_has_slot(0x180067CAD) && t2r_abi_has_slot(0x180067D86)) {   // source winmm: two filter calls, by net slot
+        t2r_abi_hook(0x180067CAD, (void *)sb_exec_site, NULL);
+        t2r_abi_hook(0x180067D86, (void *)sb_rev_site, NULL);
+        xlog("awards: hook + scoreboard executions / revives columns installed (source winmm hook slots)");
+        return;
+    }
     uint8_t *e = (uint8_t *)VMA(0x180067CAD), *r = (uint8_t *)VMA(0x180067D86);
     static const uint8_t ee[9] = {0x45, 0x8B, 0x0C, 0x24, 0xBA, 0x10, 0x00, 0x00, 0x00};
     if (memcmp(e, ee, 9) || r[0] != 0x48 || r[1] != 0x8D || r[2] != 0x15) { hook_miss(e, 9, "awards: scoreboard bytes differ, columns not patched"); return; }
@@ -36265,6 +36338,7 @@ static void winmm_victim_kill_hook(void *arg) {
     ((void (*)(void *))VMA(0x18002D360))(arg);
 }
 static void install_winmm_victim_kill_hook(void) {
+    if (t2r_abi_hook(0x180019AB6, (void *)winmm_victim_kill_hook, NULL)) { xlog("victim kill hook installed (no winmm kill at a finisher's end) (source winmm hook slot)"); return; }
     uint8_t *j = (uint8_t *)VMA(0x180019AB6);
     if (j[0] != 0xE9 || j + 5 + *(int32_t *)(j + 1) != (uint8_t *)VMA(0x18002D360)) { hook_fail("victim kill hook: jump differs, not installed"); return; }
     uint8_t *stub = alloc_near(j, 32);
@@ -36334,6 +36408,7 @@ static uint8_t death_check_hook(uint64_t state) {
     return ((fn_in_state)VMA(0x18000B820))(state);
 }
 static void install_death_check_hook(void) {
+    if (t2r_abi_hook(0x18003482A, (void *)death_check_hook, NULL)) { xlog("death check hook installed (finisher victims not dead to winmm until it ends) (source winmm hook slot)"); return; }
     uint8_t *c = (uint8_t *)VMA(0x18003482A);
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18000B820)) {
         hook_fail("death check hook: call site differs, not installed"); return;
@@ -36351,6 +36426,7 @@ static void install_death_check_hook(void) {
     xlog("death check hook installed (finisher victims not dead to winmm until it ends)");
 }
 static void install_peer_dead_hook(void) {
+    if (t2r_abi_hook(0x1800500B0, (void *)peer_dead_hook, (void **)&g_peer_dead_tramp)) { xlog("peer-dead hook installed (finisher victims stay alive until it ends) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x1800500B0);
     static const uint8_t expect[19] = {0x56, 0x57, 0x48, 0x81, 0xEC, 0x28, 0x04, 0x00, 0x00,
                                        0x48, 0x8B, 0x05, 0x00, 0x86, 0x0E, 0x00, 0x48, 0x31, 0xE0};
@@ -37557,6 +37633,7 @@ static void boxfill_hook(uint64_t box) {
 }
 
 static void install_boxfill_hook(void) {
+    if (t2r_abi_hook(0x18004CE10, (void *)boxfill_hook, (void **)&g_boxfill_tramp)) { xlog("boxfill hook installed (crafting plan per box) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x18004CE10);
     static const uint8_t expect[17] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
                                        0x56, 0x57, 0x53, 0xB8, 0x48, 0x2A, 0x00, 0x00};
@@ -37590,6 +37667,7 @@ static void box_open_gate(uint64_t *box) {
     b13_after_open(box, was);               // supplybox.c: 2013 refill time
 }
 static void install_box_open_gate(void) {
+    if (t2r_abi_hook(0x18004E0CA, (void *)box_open_gate, NULL)) { xlog("box open gate installed (no supply box while downed) (source winmm hook slot)"); return; }
     uint8_t *call = (uint8_t *)VMA(0x18004E0CA);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x18004EE40)) {
         hook_fail("box open gate: call site differs, not installed"); return;
@@ -38324,6 +38402,7 @@ static void downer_drop_tick(void) {
     }
 }
 static void install_kill_drop_gate(void) {
+    if (t2r_abi_hook(0x180037A6B, (void *)kill_drop_gate, NULL)) { xlog("drops: kill-drop gate installed (%s) (source winmm hook slot)", g_kill_drop_gate ? "off - no kill drops" : "on - 2013 ammo drop"); return; }
     uint8_t *call = (uint8_t *)VMA(0x180037A6B);
     static const uint8_t expect[5] = {0xE8, 0xF0, 0xC1, 0xFF, 0xFF};
     if (memcmp(call, expect, 5)) { hook_miss(call, 5, "drops: kill-drop call site differs (other winmm build), gate not installed"); return; }
@@ -38689,9 +38768,11 @@ static void install_weapon_tables(void) {
     uint32_t *cnt = (uint32_t *)VMA(0x1800A0DA4);
     static const uint64_t LEAS[] = {0x180018A3A, 0x180018ACB, 0x180018BB8, 0x180018A93, 0x180018B96};
     static const uint64_t TARGETS[] = {0x1800A0DB0, 0x1800A0F40, 0x1800A0F40, 0x1800A0E90, 0x1800A0E90};
+    const int src_tabs = t2r_abi_source();               // source winmm: each lea is a table pointer variable (IMM row)
     for (int i = 0; i < 5; i++) {
         uint8_t *f = (uint8_t *)VMA(LEAS[i]);
-        if (f[0] != 0x48 || f[1] != 0x8D || f + 7 + *(int32_t *)(f + 3) != (uint8_t *)VMA(TARGETS[i])) {
+        if (src_tabs ? *(uint8_t *volatile *)f != (uint8_t *)VMA(TARGETS[i]) :
+                       (f[0] != 0x48 || f[1] != 0x8D || f + 7 + *(int32_t *)(f + 3) != (uint8_t *)VMA(TARGETS[i]))) {
             hook_fail("weapon tables: lea at %llx differs, not installed", (unsigned long long)LEAS[i]); return;
         }
     }
@@ -39178,12 +39259,16 @@ static void install_weapon_tables(void) {
     if (!wt_check("large", nl, nlarge, 0x38, 0x28) || !wt_check("small", small_buf, nsmall, 0x38, 0x28) || !wt_check("purchasable", np, npurch, 0x40, 0x30)) {
         hook_fail("weapon tables: self-check FAILED - NOT installed (winmm keeps its own tables)"); return;
     }
-    for (int i = 0; i < 5; i++) {       // all five table loads must be rip-relative leas BEFORE anything is changed (counts without the repoint would read past the old tables)
+    for (int i = 0; i < 5 && !src_tabs; i++) {       // all five table loads must be rip-relative leas BEFORE anything is changed (counts without the repoint would read past the old tables)
         const uint8_t *lf = (const uint8_t *)VMA(LEAS[i]);
         if (IsBadReadPtr(lf, 7) || (lf[0] & 0xFB) != 0x48 || lf[1] != 0x8D || (lf[2] & 0xC7) != 0x05) { hook_fail("weapon tables: table load %d at %llx is not a rip-relative lea - NOT installed", i, (unsigned long long)LEAS[i]); return; }
     }
     memcpy(small_ours, small_buf, nsmall * 0x38);
-    for (int i = 0; i < 5; i++) repoint_lea(LEAS[i], i >= 3 ? (void *)small_ours : i ? (void *)np : (void *)nl);
+    for (int i = 0; i < 5; i++) {
+        void *tab = i >= 3 ? (void *)small_ours : i ? (void *)np : (void *)nl;
+        if (src_tabs) *(void *volatile *)VMA(LEAS[i]) = tab;   // (the counts below are read on every call: pointers first, as on v1.08)
+        else repoint_lea(LEAS[i], tab);
+    }
     VirtualProtect(cnt, 12, PAGE_READWRITE, &old);
     cnt[0] = nlarge; cnt[1] = nsmall; cnt[2] = npurch;
     VirtualProtect(cnt2, 12, PAGE_READWRITE, &old);
@@ -39205,6 +39290,13 @@ static void install_coin_icon(void) {
     if (!mem) { xlog("coin icon: no memory near winmm"); return; }
     size_t off = 0;
     for (size_t i = 0; i < sizeof SITES / sizeof *SITES; i++) {
+        if (t2r_abi_source()) {           // source winmm: the format is a pointer variable (abi IMM row at the lea)
+            char *str = mem + off;
+            strcpy(str, SITES[i].text);
+            off += strlen(SITES[i].text) + 16;
+            *(const char *volatile *)VMA(SITES[i].lea) = str;
+            continue;
+        }
         uint8_t *ins = (uint8_t *)VMA(SITES[i].lea);
         if (ins[0] != 0x48 || ins[1] != 0x8D || ins[2] != 0x15 ||
             ins + 7 + *(int32_t *)(ins + 3) != (uint8_t *)VMA(SITES[i].old_target)) {
@@ -39218,8 +39310,8 @@ static void install_coin_icon(void) {
         *(int32_t *)(ins + 3) = (int32_t)(str - (char *)(ins + 7));
         VirtualProtect(ins + 3, 4, old, &old);
     }
-    FlushInstructionCache(GetCurrentProcess(), (void *)VMA(0x180068330), 0x600);
-    xlog("coin icon: counters use the Trading Post coin image");
+    if (!t2r_abi_source()) FlushInstructionCache(GetCurrentProcess(), (void *)VMA(0x180068330), 0x600);
+    xlog("coin icon: counters use the Trading Post coin image%s", t2r_abi_source() ? " (source winmm variables)" : "");
 }
 
 // ---------------------------------------------------------------- score banner vs backpack
@@ -43437,6 +43529,14 @@ static void spawn_wait_tick(void) {
     }
 }
 static void install_spawn_picker(void) {
+    if (!g_no_spawn_picker && t2r_abi_hook(0x180038300, (void *)spawn_pick_hook, (void **)&g_pick_tramp)) {
+        xlog("spawn picker installed (source winmm hook slot)");
+        if (t2r_abi_hook(0x1800334D0, (void *)respawn_host_hook, (void **)&g_respawn_tramp))
+            xlog("spawn picker: respawn defer hook installed (winmm FUN_1800334d0) (source winmm hook slot)");
+        else
+            hook_fail("spawn picker: respawn defer - no hook slot in this winmm, defer not installed");
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x180038300);
     static const uint8_t expect[19] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56,
                                        0x57, 0x53, 0x48, 0x81, 0xEC, 0xE8, 0x00, 0x00, 0x00};
@@ -45414,6 +45514,13 @@ static uint64_t mark_raycast_obj(int rc) {
     return c;
 }
 static void install_mark_assist(void) {
+    if (t2r_abi_hook(0x18001C58F, (void *)mark_raycast_obj, NULL)) {
+        xlog("mark assist: partly visible enemies under the reticle can be marked (source winmm hook slot)");
+        g_mark_local_orig = (fn_mark_local)VMA(0x18001CEF0);
+        if (t2r_abi_hook(0x18001C6C2, (void *)mark_local_hook, NULL)) xlog("mark restart: marking an already marked enemy restarts its mark (source winmm hook slot)");
+        else hook_fail("mark restart: no hook slot in this winmm, not installed");
+        return;
+    }
     uint8_t *call = (uint8_t *)VMA(0x18001C58F);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x18001CD40)) {
         hook_fail("mark assist: call site differs, not installed"); return;
@@ -46460,6 +46567,7 @@ static void pa_cap_diag(uint64_t list, uint64_t a, uint64_t b) {
     g_pa_cap_struct++;          // only known ops: order / size / the closing op 4
 }
 static int pa_redirect_call(uint32_t site_va, uint32_t target_va, void *hook, const char *what) {
+    if (t2r_abi_hook(0x180000000ULL + site_va, hook, NULL)) { xlog("puppet anim: %s call hooked (source winmm hook slot)", what); return 1; }
     uint8_t *c = (uint8_t *)VMA(0x180000000ULL + site_va);
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x180000000ULL + target_va)) {
         hook_fail("puppet anim: %s call differs, not hooked", what); return 0;
@@ -46625,6 +46733,8 @@ static uint64_t pa_root_hook(uint64_t proc, uint64_t a2, uint64_t a3, uint64_t a
 }
 // copy n prologue bytes (position independent, checked) to a trampoline and jmp abs into the hook
 static void *pa_inline_hook(uint64_t va, const uint8_t *expect, int n, void *hook, const char *what, void **tramp_out) {
+    void *slot_orig = NULL, **so = tramp_out ? tramp_out : &slot_orig;   // published before the swap
+    if (t2r_abi_hook(va, hook, so)) { xlog("puppet anim: %s hooked (source winmm hook slot)", what); return *so; }
     uint8_t *f = (uint8_t *)VMA(va);
     if (memcmp(f, expect, n)) { hook_miss(f, n, "puppet anim: %s prologue differs, not hooked", what); return NULL; }
     uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -46742,9 +46852,33 @@ static int pa_ovr_site(uint32_t site_va, int dst, int slot_reg, int slot_rbp, ui
     FlushInstructionCache(GetCurrentProcess(), c, 7);
     return 1;
 }
+// source winmm: each read of g_localSkel / g_localAnimTable / g_localFgAnimData in the receiver and the replay is a call
+// through a site slot keyed by its v1.08 address, with the puppet's slot as the argument (no caves, no byte checks)
+static uint64_t pa_src_pick(volatile uint64_t *tbl, int slot, uint64_t glob) {
+    uint64_t v = (unsigned)slot < T2R_MAX_PEERS ? tbl[slot] : 0;
+    return v ? v : (uint64_t)*(uint8_t *const volatile *)VMA(glob);
+}
+static uint64_t pa_src_skel(int slot) { return pa_src_pick(pa_ovr50, slot, 0x18015BA50); }
+static uint64_t pa_src_table(int slot) { return pa_src_pick(pa_ovr48, slot, 0x18015BA48); }
+static uint64_t pa_src_fad(int slot) { return pa_src_pick(pa_ovr58, slot, 0x18015BA58); }
 static void install_puppet_tables(void) {
     FILE *f = exe_side_open("t2r-no-puppet-tables.txt", "r");
     if (f) { fclose(f); xlog("puppet anim: per-puppet anim tables OFF (t2r-no-puppet-tables.txt)"); return; }
+    if (t2r_abi_has_slot(0x18002941D)) {
+        if (!t2r_abi_has_slot(0x18002949C) || !t2r_abi_has_slot(0x1800295DE) || !t2r_abi_has_slot(0x180027C8F) || !t2r_abi_has_slot(0x180027EBE)) {
+            hook_fail("puppet anim: a per-puppet anim table slot is missing - per-puppet anim tables not installed");
+            return;
+        }
+        int ok =t2r_abi_hook(0x18002941D, (void *)pa_src_skel, NULL) &&      // receiver: gen check
+                 t2r_abi_hook(0x18002949C, (void *)pa_src_fad, NULL) &&       // receiver: FgAnimData for the feather resolve
+                 t2r_abi_hook(0x1800295DE, (void *)pa_src_skel, NULL) &&      // receiver: the feather entry check's skeleton
+                 t2r_abi_hook(0x180027C8F, (void *)pa_src_skel, NULL) &&      // replay: the feather masks' rig
+                 t2r_abi_hook(0x180027EBE, (void *)pa_src_table, NULL);       // replay: the clip resolve table
+        g_pa_ovr_ok = ok;
+        if (!ok) hook_fail("puppet anim: a per-puppet anim table slot is missing - per-puppet anim tables not installed");
+        else xlog("puppet anim: per-puppet anim tables installed (a puppet whose body has another anim table than ours keeps its own: male/female pairs) (source winmm hook slots)");
+        return;
+    }
     static const uint8_t m_rax[3] = {0x48, 0x8B, 0x05}, m_r8[3] = {0x4C, 0x8B, 0x05}, m_r14[3] = {0x4C, 0x8B, 0x35};
     // (0x2949C reads 0x15BA58, not 0x15BA50 - the first install refused; 0x29532 is a sixth read of 0x15BA50)
     if (!pa_ovr_site_ok(0x2941D, m_rax, 0x15BA50) || !pa_ovr_site_ok(0x2949C, m_rax, 0x15BA58) || !pa_ovr_site_ok(0x295DE, m_r8, 0x15BA50) ||
@@ -46788,6 +46922,13 @@ static void install_puppet_anim(void) {
 // (1) one byte: 0x180027248 (2nd byte of the cmp imm32) 0x05 <-> 0x1f; (2) the aligned dword at
 // 0x1800271a0 = 01 0F 8F 17 (cmp's imm8, jg rel32) <-> 01 90 E9 17 (nop; jmp, same rel32), CAS'd
 static void puppet_anim_patch(int on) {
+    if (t2r_abi_source()) {                // source winmm: kAnimStaleMs / kAnimReacquireFrames are variables (IMM rows)
+        *(volatile int32_t *)VMA(0x180027247) = on ? 0x1FDC : 0x5DC;
+        *(volatile int32_t *)VMA(0x1800271A0) = on ? 0 : 3;
+        xlog("puppet anim: smoothing %s (NPC-graph fallback after %u ms, recovery flash %s) (source winmm variables)", on ? "on" : "OFF (t2r-no-puppet-smooth.txt)",
+             on ? 0x1fdcu : 0x5dcu, on ? "off" : "2 frames");
+        return;
+    }
     uint8_t *thr = (uint8_t *)VMA(0x180027246), *jg = (uint8_t *)VMA(0x1800271A0);
     static const uint8_t cmp_orig[5] = {0x3D, 0xDC, 0x05, 0x00, 0x00}, cmp_new[5] = {0x3D, 0xDC, 0x1F, 0x00, 0x00};
     static const uint8_t jg_orig[8] = {0x01, 0x0F, 0x8F, 0x17, 0x03, 0x00, 0x00, 0x48}, jg_new[8] = {0x01, 0x90, 0xE9, 0x17, 0x03, 0x00, 0x00, 0x48};
@@ -47101,6 +47242,7 @@ static void posew_hook(uint32_t slot, uint64_t handle, void *data) {
     g_posew_tramp(slot, handle, fin);
 }
 static void install_posew_hook(void) {
+    if (t2r_abi_hook(0x1800297B0, (void *)posew_hook, (void **)&g_posew_tramp)) { xlog("pose writer hook installed (dead puppets ragdoll freely) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x1800297B0);
     // push rsi; push rdi; push rbx; sub rsp,0x20; cmp ecx,3; ja +0x18f (rel32)
     static const uint8_t expect[16] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x83, 0xF9, 0x03,
@@ -47225,6 +47367,7 @@ static void locator_hook(uint64_t h, void *loc) {
     mct_locator_post(h);                               // melee_duel_contact.c (timeline off: on top of the net locator)
 }
 static void install_fling_hook(void) {
+    if (t2r_abi_hook(0x180035DDF, (void *)locator_hook, NULL)) { xlog("fling: locator hook installed (dead puppets no longer moved by the net position) (source winmm hook slot)"); return; }
     uint8_t *c = (uint8_t *)VMA(0x180035DDF);         // call 0x18000b0e0 (per-peer tick, after the move)
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18000B0E0)) { hook_fail("fling: locator call differs, not installed"); return; }
     uint8_t *stub = alloc_near(c, 32);
@@ -47277,6 +47420,7 @@ static void puppet_comp_event(uint8_t *obj, uint64_t arg) {
     ((void (*)(void *, uint64_t))((uintptr_t *)cvt)[0x128 / 8])(c, arg);
 }
 static void install_puppet_comp_guard(void) {
+    if (t2r_abi_hook(0x180050F61, (void *)puppet_comp_event, NULL)) { xlog("puppet event guard: installed (event 5 on a dead / converted puppet is dropped) (source winmm hook slot)"); return; }
     uint8_t *c = (uint8_t *)VMA(0x180050F61);         // jmp 0x18002c290 (tail of the peer-event helper 0x180050f20)
     if (c[0] != 0xE9 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18002C290)) { hook_fail("puppet event guard: jump differs, not installed"); return; }
     uint8_t *stub = alloc_near(c, 32);
@@ -47321,6 +47465,7 @@ static uint64_t puppet_prop_set(uint8_t *obj) {
     return set;
 }
 static void install_puppet_prop_guard(void) {
+    if (t2r_abi_hook(0x18002C414, (void *)puppet_prop_set, NULL)) { xlog("hit event lookup guard: installed (a corpse-class peer object has no prop set to read) (source winmm hook slot)"); return; }
     static const uint8_t orig[7] = {0x48, 0x8b, 0xb1, 0x20, 0x30, 0x00, 0x00};   // mov rsi,[rcx+0x3020]
     uint8_t *c = (uint8_t *)VMA(0x18002C414);
     if (memcmp(c, orig, 7)) { hook_miss(c, 7, "hit event lookup guard: bytes differ, not installed"); return; }
@@ -48934,15 +49079,22 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
     if (!ws && (ws = LoadLibraryA("ws2_32.dll"))) ((fn_startup)GetProcAddress(ws, "WSAStartup"))(0x0202, wsa);
     if (!ws) { InterlockedExchange(&g_clan_busy, 0); return 0; }
     t2r_net net;
-    const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
-    if (!t2r_net_load(&net, ws) || memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) {
-        hook_fail("clan: server address bytes differ in winmm, clan off");
-        InterlockedExchange(&g_clan_busy, 0);
-        return 0;
-    }
     t2r_sin a = {2 /* AF_INET */, 0, 0, {0}};
-    a.addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
-    uint16_t port = *(const uint16_t *)(pp + 2);
+    uint16_t port;
+    if (t2r_abi_source()) {                     // source winmm: net::matchmaking::ServerAddr() / ServerPort() (v1.08 0x180059320 / 0x180059340)
+        if (!t2r_net_load(&net, ws)) { hook_fail("clan: winsock not loaded, clan off"); InterlockedExchange(&g_clan_busy, 0); return 0; }
+        a.addr = ((uint32_t (*)(void))VMA(0x180059320))();
+        port = ((uint16_t (*)(void))VMA(0x180059340))();
+    } else {                                    // v1.08: the encoded address and the port are immediates in those two functions
+        const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
+        if (!t2r_net_load(&net, ws) || memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) {
+            hook_fail("clan: server address bytes differ in winmm, clan off");
+            InterlockedExchange(&g_clan_busy, 0);
+            return 0;
+        }
+        a.addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
+        port = *(const uint16_t *)(pp + 2);
+    }
     a.port = (uint16_t)((port >> 8) | (port << 8));
     uint8_t frame[340];
     int n = g_clan_req.len + 1;
@@ -51329,6 +51481,9 @@ static void feature_clan(void) {
 // Seattle day 1 forest ride; the mod's original was the med-hidden-ascent shrine).
 static const uint64_t MS_NODE_AT[3] = {0x18004C2AEULL, 0x180064554ULL, 0x18006536CULL};
 static const uint64_t MS_SUB_AT[3] = {0x18004C2B8ULL, 0x180064563ULL, 0x180065376ULL};
+// their imm64 operands (site + 2): a source winmm has a variable at each (abi IMM rows)
+static const uint64_t MS_NODE_OP[3] = {0x18004C2B0ULL, 0x180064556ULL, 0x18006536EULL};
+static const uint64_t MS_SUB_OP[3] = {0x18004C2BAULL, 0x180064565ULL, 0x180065378ULL};
 static const struct { uint64_t node, sub; const char *name, *first; } MS_SCENE[3] = {
     {0x69e1bd6853680065ULL /* to1-levels */, 0xcf395444ec12ccf9ULL /* to1-main-menu */, "Seattle forest (default)", NULL},
     {0x1e719e95915d5df9ULL /* starlight-levels */, 0xf591897dc505b455ULL /* starlight-main-menu */, "WLF stadium", "to1-menu-wlf"},
@@ -51360,6 +51515,14 @@ static int ms_switching(void);                    // task-subnode-active? per sc
 // shrine pose = sky + void, and took the controls.
 static int ms_on_menu(void) { uint8_t s = match_substate(); return s == 1 || s == 2; }
 static int ms_patch(int i, int chk) {
+    if (t2r_abi_source()) {             // source winmm: the six imm64 operands are variables (abi IMM rows at each operand, site + 2)
+        for (int k = 0; k < 3; k++) {
+            int sc = MS_NODE_AT[k] == 0x180064554ULL ? chk : i;
+            *(volatile uint64_t *)VMA(MS_NODE_OP[k]) = MS_SCENE[sc].node;
+            *(volatile uint64_t *)VMA(MS_SUB_OP[k]) = MS_SCENE[sc].sub;
+        }
+        return 1;
+    }
     for (int k = 0; k < 3; k++) {
         uint8_t *n = (uint8_t *)VMA(MS_NODE_AT[k]), *s = (uint8_t *)VMA(MS_SUB_AT[k]);
         if (n[0] != 0x48 || (n[1] & 0xf8) != 0xb8 || s[0] != 0x48 || (s[1] & 0xf8) != 0xb8) return 0;
@@ -53399,6 +53562,7 @@ static void mmreq_hook(void *a, uint8_t b, uint8_t c, void *d, void *e) {
     g_mmreq_tramp(a, b, c, d, e);
 }
 static void install_mmreq_hook(void) {
+    if (t2r_abi_hook(0x180057110, (void *)mmreq_hook, (void **)&g_mmreq_tramp)) { xlog("steam only: find match needs the Steam helper (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180057110);
     static const uint8_t expect[15] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
                                        0x48, 0x83, 0xEC, 0x70};
@@ -55467,7 +55631,9 @@ static void install_marker_draw_hook(void) {
 // Respawn countdown: winmm plays sfx-rl-round-timer-tick-positive every second of it
 // (0x180034b8b, respawn timer at lobby object +0x2bf8, last second +0x2c04). 2013 had no tick:
 // the call is NOPed (the second is still recorded).
+static void t2r_site_nop(void) {}      // a silenced call site of a source winmm (its slot): the call returns at once
 static void patch_respawn_tick(void) {
+    if (t2r_abi_hook(0x180034B8BULL, (void *)t2r_site_nop, NULL)) { xlog("respawn countdown: tick sound removed (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180034B8BULL);
     static const uint8_t orig[5] = {0xE8, 0xD0, 0x69, 0xFD, 0xFF};
     if (memcmp(f, orig, 5)) { hook_miss(f, 5, "respawn tick patch: bytes differ, skipped"); return; }
@@ -55551,6 +55717,10 @@ static void wave_timer_start(void *timer, float secs) {
     g_timer_start(timer, secs);
 }
 static void install_wave_respawn(void) {
+    if (t2r_abi_hook(0x180034A63ULL, (void *)wave_timer_start, (void **)&g_timer_start)) {   // the old pointer: NetTimer::Start
+        xlog("wave respawn: hook installed (default on; server switch T2R_WAVE_RESPAWN) (source winmm hook slot)");
+        return;
+    }
     uint8_t *call = (uint8_t *)VMA(0x180034A63ULL);
     uint8_t *orig = (uint8_t *)VMA(0x18002C0E0ULL);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != orig) {
@@ -55584,6 +55754,11 @@ static void patch_box_medkit(void) {
     char *sl = strrchr(path, 92);
     if (sl) strcpy(sl + 1, "t2r-no-medkit.txt");
     if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return;
+    if (t2r_abi_source()) {                // source winmm: the compare limit is a variable (IMM row), int8 49 -> 127
+        *(volatile int8_t *)VMA(0x18004D6BFULL) = 0x7F;
+        xlog("box medkit: a box refill's bonus roll gives a medkit to a player holding none, at any health (health<50 test removed) (source winmm variable)");
+        return;
+    }
     uint8_t *gate = (uint8_t *)VMA(0x18004D646ULL), *cmp = (uint8_t *)VMA(0x18004D6BFULL);
     static const uint8_t orig_a[6] = {0x0F, 0x85, 0x2C, 0x02, 0x00, 0x00}, orig_b[6] = {0x0F, 0x85, 0x1B, 0x01, 0x00, 0x00};
     static const uint8_t nop6[6] = {0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00};
@@ -55603,6 +55778,7 @@ static void patch_countdown_blink(void) {
     static const uint64_t at[2] = {0x1800641A8ULL, 0x1800641B9ULL};
     static const uint8_t orig[2][5] = {{0xE8, 0x33, 0x1F, 0x00, 0x00}, {0xE8, 0xA2, 0x15, 0x00, 0x00}};
     for (int i = 0; i < 2; i++) {
+        if (t2r_abi_hook(at[i], (void *)t2r_site_nop, NULL)) continue;   // source winmm hook slot
         uint8_t *f = (uint8_t *)VMA(at[i]);
         if (memcmp(f, orig[i], 5)) { hook_miss(f, 5, "countdown blink patch: bytes differ at %llx, skipped", (unsigned long long)at[i]); continue; }
         DWORD old; VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &old);
@@ -55745,6 +55921,7 @@ esc_done:;
 }
 
 static void install_skillpage_hook(void) {
+    if (t2r_abi_hook(0x180066840, (void *)skillpage_hook, (void **)&g_skillpage_tramp)) { xlog("gear up: loadout list installed (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180066840);
     // push r15/r14/r12/rsi/rdi/rbp/rbx; sub rsp,0x430
     static const uint8_t expect[17] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
@@ -55828,6 +56005,7 @@ static int mh_secs_hook(void) {
 static void install_match_horn_hook(void) {
     FILE *f0 = exe_side_open("t2r-no-match-horn.txt", "r");
     if (f0) { fclose(f0); xlog("match horn: off (t2r-no-match-horn.txt)"); return; }
+    if (t2r_abi_hook(0x180059300, (void *)mh_secs_hook, NULL)) { g_mh_hooked = 1; xlog("match horn: countdown getter hooked (the level start waits for the horn) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180059300);
     // sub rsp,28h; call FUN_18004bf70; mov eax,[rax+1b8h]; add rsp,28h; ret
     static const uint8_t expect[20] = {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x67, 0x2C, 0xFF, 0xFF, 0x8B, 0x80, 0xB8, 0x01, 0x00, 0x00,
@@ -58165,6 +58343,7 @@ static uint8_t click_gate_hook(uint64_t sid) {
     return r;
 }
 static void install_click_gate(void) {
+    if (t2r_abi_hook(0x180068AF0, (void *)click_gate_hook, (void **)&g_act_tramp)) { xlog("click gate: menu-select query hooked (source winmm hook slot)"); return; }
     // push rsi; push rdi; sub rsp,0x428; mov rdi,rcx (12 bytes, position independent) -> mov rax,imm64; jmp rax
     static const uint8_t pro[12] = {0x56, 0x57, 0x48, 0x81, 0xEC, 0x28, 0x04, 0x00, 0x00, 0x48, 0x89, 0xCF};
     uint8_t *f = (uint8_t *)VMA(0x180068AF0);
@@ -59132,6 +59311,7 @@ static void install_no_connect_notes(void) {
     static const uint64_t SITES[3] = {0x1800358d5, 0x180051954, 0x180051c4e};
     int n = 0;
     for (int i = 0; i < 3; i++) {
+        if (t2r_abi_hook(SITES[i], (void *)t2r_site_nop, NULL)) { n++; continue; }   // source winmm hook slot
         uint8_t *c = (uint8_t *)VMA(SITES[i]);
         if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18000bc00)) { hook_fail("connect notes: site %d differs, left", i); continue; }
         DWORD old; VirtualProtect(c, 5, PAGE_EXECUTE_READWRITE, &old);
@@ -60018,7 +60198,12 @@ static void install_radar_fade(void) {
     memcpy(t, f, 12);
     t[12] = 0xff; t[13] = 0x25; *(uint32_t *)(t + 14) = 0; *(uint64_t *)(t + 18) = (uint64_t)(f + 12);
     g_text_tramp = (uint64_t)t;
-    g_radar_lo = VMA(0x180060e60); g_radar_hi = VMA(0x180061858);
+    g_radar_lo = VMA(0x180060e60);
+    if (t2r_abi_source()) {             // source winmm: DrawRadar's end from its unwind entry (v1.08: 0x180061858)
+        DWORD64 b = 0;
+        PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry((DWORD64)g_radar_lo, &b, NULL);
+        g_radar_hi = rf ? b + rf->EndAddress : g_radar_lo;
+    } else g_radar_hi = VMA(0x180061858);
     DWORD old; VirtualProtect(f, 12, PAGE_EXECUTE_READWRITE, &old);
     f[0] = 0x48; f[1] = 0xb8; *(uint64_t *)(f + 2) = (uint64_t)radar_text_stub; f[10] = 0xff; f[11] = 0xe0;   // mov rax, stub; jmp rax
     VirtualProtect(f, 12, old, &old);
@@ -60034,6 +60219,13 @@ static void install_radar_fade(void) {
 #define HUD_SHIFT_U 72.0f
 static void install_radar_shift(void) {
     static const uint64_t SITES[2] = {0x18006105B, 0x18006179D};
+    if (t2r_abi_source()) {                // source winmm: the disc, arrow and blips all draw from the centre variable (DATA row)
+        volatile float *c0 = (volatile float *)VMA(0x1800A79D0);
+        if (c0[0] != 105.0f) { hook_fail("hud shift: radar centre is %g, not installed", (double)c0[0]); return; }
+        c0[0] += HUD_SHIFT_U;
+        xlog("hud shift: radar (disc, arrow, blips) moved down %.0f units (source winmm variable)", HUD_SHIFT_U);
+        return;
+    }
     float *ctr = (float *)VMA(0x1800A79D0), *cen = (float *)VMA(0x1800A79E8);
     for (int i = 0; i < 2; i++) {
         uint8_t *c = (uint8_t *)VMA(SITES[i]);
@@ -60523,7 +60715,26 @@ static void sess_close_diag(uint64_t ret, uint32_t eax_in) {
 }
 // stub in front of FUN_180058810 (`mov eax,[0x180167968]; ret`, 7 bytes): eax = real state; if it is not 4 and the virtual-state byte is set, call
 // ra_state_hook (all volatile registers + xmm0..5 saved: the callers may be MSVC whole-program code that expects the original to clobber eax only).
+// source winmm: GetState() and reset(int wsaError) go through hook slots (net-matchmaking.cpp)
+static int (*g_ra_getstate_orig)(void);
+static volatile uint8_t g_ra_flag_mem;
+static int ra_getstate_hook(void) {
+    int s = g_ra_getstate_orig();
+    return s != 4 && g_ra_flag_mem ? ra_state_hook() : s;
+}
+static void (*g_sess_reset_orig)(int);
+static void sess_reset_hook(int wsa_error) {
+    sess_close_diag((uint64_t)(uintptr_t)__builtin_return_address(0), (uint32_t)wsa_error);
+    g_sess_reset_orig(wsa_error);
+}
 static void install_session_reattach(void) {
+    if (t2r_abi_has_slot(0x180058810)) {
+        g_ra_flag = &g_ra_flag_mem;                    // (set before the swap: the hook reads it)
+        if (t2r_abi_hook(0x180058810, (void *)ra_getstate_hook, (void **)&g_ra_getstate_orig))
+            xlog("session reattach: installed (source winmm hook slot on GetState, flag %p)", (void *)g_ra_flag);
+        else g_ra_flag = NULL;
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x180058810);
     static const uint8_t expect[7] = {0x8B, 0x05, 0x52, 0xF1, 0x10, 0x00, 0xC3};
     if (memcmp(f, expect, 7)) { hook_miss(f, 7, "session reattach: getter prologue differs, not installed"); return; }
@@ -60572,6 +60783,11 @@ static void install_session_reattach(void) {
 }
 static void install_session_close_diag(void) {
     static const uint64_t SITES[9] = {0x180056f82, 0x18005792e, 0x180057bae, 0x18005827d, 0x18005873a, 0x180058c2e, 0x180058d6e, 0x180058f52, 0x18005907e};
+    if (t2r_abi_hook(0x180056C30, (void *)sess_reset_hook, (void **)&g_sess_reset_orig)) {   // source winmm: the close is reset(wsaError)
+        xlog("session close diag: installed (source winmm hook slot: every close of winmm's session socket logs its cause)");
+        install_session_reattach();
+        return;
+    }
     uint8_t *tg = (uint8_t *)VMA(0x180056c30);
     for (int i = 0; i < 9; i++) {
         uint8_t *c = (uint8_t *)VMA(SITES[i]);
@@ -60608,6 +60824,11 @@ static void install_session_close_diag(void) {
 static void install_end_hold(void) {
     // (the 'cave' at f+0x13A is NOT 14 bytes of padding - 0x18004c2da..df is int3 but 0x18004c2e0 is a live `jmp 0x180030a50` thunk,
     // so the old cave check always refused and the whole hold was dead. The 5-byte E9 now goes to a stub from alloc_near (within rel32).)
+    if (t2r_abi_hook(0x18004C1A0, (void *)me_leave_hook, (void **)&g_me_orig)) {   // source winmm: Match::Reset through a hook slot
+        g_me_installed = 1;
+        xlog("match end: leave hook installed (source winmm hook slot)");
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x18004C1A0);
     static const uint8_t expect[7] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20};
     if (memcmp(f, expect, 7) || f[7] != 0x48 || !((f[8] == 0x89 && f[9] == 0xCE) || (f[8] == 0x8B && f[9] == 0xF1))) { hook_miss(f, 7, "match end: hook prologue mismatch, not installed"); return; }
@@ -60640,9 +60861,11 @@ static void install_end_hold(void) {
 static uint64_t lq_site_g1, lq_tail_g[4], lq_tail_b, lq_tail_d, lq_tail_fn;   // the handler's tail after the leave call (lq_leave_now)
 // The tick's own leave (the box's click fallback / the Esc page gone): the leave, then what winmm's LEAVE GAME handler does after it
 // (4 globals = 0, the session close 0x180057800, a byte and a dword = 0) - the bare leave alone would leave the session open.
+static int g_lq_src;                                    // source winmm: lq_tail_fn is LeaveMatchTail() (the globals are its own)
 static void lq_leave_now(void *ctx) {
     g_me_orig(ctx, 0);
     if (!lq_tail_fn) return;
+    if (g_lq_src) { ((void (*)(void))lq_tail_fn)(); return; }
     for (int i = 0; i < 4; i++) *(volatile uint64_t *)lq_tail_g[i] = 0;
     ((void (*)(void))lq_tail_fn)();
     *(volatile uint8_t *)lq_tail_b = 0;
@@ -60655,8 +60878,20 @@ static uint64_t lq_site_stub(void *ctx, uint8_t mode) {
     *(volatile uint64_t *)lq_site_g1 = 0;
     return 0;
 }
+static uint8_t (*g_lq_src_leave)(void);                 // source winmm: LeaveMatchLeave (the leave; false)
+static uint8_t lq_src_site(void) {
+    g_lq_held_now = 0;
+    g_lq_src_leave();                                   // (Match::Reset -> me_leave_hook runs first)
+    return g_lq_held_now ? 1 : 0;
+}
 static void install_lq_site(void) {
     if (!g_me_installed) return;
+    if (t2r_abi_has_slot(0x180064EAF)) {
+        lq_tail_fn = (uint64_t)VMA(0x180064EB4); g_lq_src = 1;   // LeaveMatchTail
+        t2r_abi_hook(0x180064EAF, (void *)lq_src_site, (void **)&g_lq_src_leave);
+        xlog("leave confirm: LEAVE GAME leave call hooked (source winmm hook slot, tail %p)", (void *)lq_tail_fn);
+        return;
+    }
     uint8_t *c = (uint8_t *)VMA(0x180064EAF), *m = c + 5;
     static const uint8_t pre[5] = {0x48, 0x89, 0xC1, 0x31, 0xD2};    // mov rcx, rax; xor edx, edx (just before the call)
     if (memcmp(c - 5, pre, 5) || c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18004C1A0) ||
@@ -64798,6 +65033,10 @@ static void feature_escb_match(void) {
 static void feature_menu_lock(void) {
     static int ok = -1;
     static float last[7];
+    if (ok < 0 && t2r_abi_source()) {     // source winmm: the camera constants are variables (abi DATA / IMM rows), written the same way
+        ok = 1;
+        xlog("menu lock: winmm menu camera variables found (source winmm)");
+    }
     if (ok < 0) {                              // the lock's code as expected: movaps / movsd / movss rip loads, mov [rsp+28h], imm32
         const uint8_t *a = (const uint8_t *)VMA(0x1800647CBULL), *b = (const uint8_t *)VMA(0x1800647D7ULL),
                       *c = (const uint8_t *)VMA(0x1800647E5ULL), *d = (const uint8_t *)VMA(0x1800647FCULL);
@@ -66501,8 +66740,10 @@ static void install_bow_options(void) {
     static const uint8_t P_VAL[19] = {0x55, 0x56, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x6c, 0x24, 0x20, 0x48, 0xc7, 0x45, 0x00, 0xfe, 0xff, 0xff, 0xff};
     static const uint8_t P_ENS[14] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xf0, 0x00, 0x00, 0x00};
     if (g_bds_hooked) return;
-    if (memcmp((void *)VMA(0x180068E80), P_ITEM, sizeof P_ITEM) || memcmp((void *)VMA(0x180069050), P_RANGE, sizeof P_RANGE) ||
-        memcmp((void *)VMA(0x180069170), P_VAL, sizeof P_VAL) || memcmp((void *)VMA(0x180065070), P_ENS, sizeof P_ENS)) {
+    // a source winmm has hook slots for all four (other entry bytes): faction_hook_at takes the slot path
+    int slots = t2r_abi_has_slot(0x180068E80) && t2r_abi_has_slot(0x180069050) && t2r_abi_has_slot(0x180069170) && t2r_abi_has_slot(0x180065070);
+    if (!slots && (memcmp((void *)VMA(0x180068E80), P_ITEM, sizeof P_ITEM) || memcmp((void *)VMA(0x180069050), P_RANGE, sizeof P_RANGE) ||
+        memcmp((void *)VMA(0x180069170), P_VAL, sizeof P_VAL) || memcmp((void *)VMA(0x180065070), P_ENS, sizeof P_ENS))) {
         hook_fail("settings: BOW AIM ARC row not hooked (winmm data-source detours differ - other winmm build)");
         return;
     }
@@ -69517,11 +69758,17 @@ static float hm_now(void) {           // winmm's clock: steady_clock seconds (QP
     return (float)((double)c.QuadPart / (double)f.QuadPart);
 }
 static int hm_server(t2r_sin *a) {    // the server address patched into winmm (as clan_worker)
-    const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
-    if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
+    uint16_t port;
     a->family = 2;
-    a->addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
-    uint16_t port = *(const uint16_t *)(pp + 2);
+    if (t2r_abi_source()) {             // source winmm: ServerAddr() / ServerPort() (v1.08 0x180059320 / 0x180059340)
+        a->addr = ((uint32_t (*)(void))VMA(0x180059320))();
+        port = ((uint16_t (*)(void))VMA(0x180059340))();
+    } else {
+        const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
+        if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
+        a->addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
+        port = *(const uint16_t *)(pp + 2);
+    }
     a->port = (uint16_t)((port >> 8) | (port << 8));
     memset(a->zero, 0, sizeof a->zero);
     return 1;
@@ -69569,7 +69816,13 @@ static void hm_ask(int silent, int epoch) {
     if (!h) { InterlockedExchange(&g_hm_busy, 0); return; }
     CloseHandle(h);
 }
+static const uint8_t HM_BYE_NEW[6], HM_GRANT_NEW[9];
 static int hm_patch(uint64_t va, const uint8_t *from, const uint8_t *to, int n) {   // 1 = bytes are 'to' now
+    if (t2r_abi_source()) {             // source winmm: both checks are byte flags (abi IMM rows at the same addresses), 1 = the patched behaviour
+        (void)from; (void)n;
+        *(volatile uint8_t *)VMA(va) = (to == HM_BYE_NEW || to == HM_GRANT_NEW) ? 1 : 0;
+        return 1;
+    }
     uint8_t *p = (uint8_t *)VMA(va);
     if (!memcmp(p, to, n)) return 1;
     if (memcmp(p, from, n)) return 0;

@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <cmath>
 #include <net-gui2.hpp>
+#include "loader/t2r-hook.hpp"
 
 static constexpr float ENTRY_LIFETIME = 5.0f;
 static constexpr int   MAX_ENTRIES = 5;
@@ -32,6 +33,22 @@ static constexpr float RADAR_RIGHT = RADAR_LEFT + RADAR_SIZE;
 static constexpr float RADAR_BOTTOM = RADAR_TOP + RADAR_SIZE;
 static constexpr float RADAR_CX = RADAR_LEFT + RADAR_SIZE * 0.5f;
 static constexpr float RADAR_CY = RADAR_TOP + RADAR_SIZE * 0.5f;
+static constexpr float RADAR_EDGE = RADAR_SIZE * 0.5f - RADAR_DOT;
+
+// v1.08 kept the radar's centre and edge as .rdata vectors the ext reads (0x1800a79d0 = {y, x}, 0x1800a79c0 = -edge {y, x}:
+// shot pulses, dropped supplies) and its HUD shift moved the centre down (lane 0 += 72). Here they are variables the radar
+// draws from (abi_map.txt DATA rows).
+T2R_TUNABLE float g_radarCenter[4] = { RADAR_TOP + RADAR_SIZE * 0.5f, RADAR_LEFT + RADAR_SIZE * 0.5f, 0.0f, 0.0f };
+T2R_TUNABLE float g_radarEdge[4] = { -RADAR_EDGE, -RADAR_EDGE, 0.0f, 0.0f };
+// v1.08 .rdata 0x1800a79b4 = 900.0f, the radar range squared of the clamp-to-edge test; the ext's sprint radar reads it (DATA row)
+T2R_TUNABLE float g_radarRangeSq = RADAR_RANGE * RADAR_RANGE;
+
+// Does an enemy's sprint show it on the radar? v1.08 call site 0x18006175D (`mov rcx, r15; call NetPlayer::IsSprinting`):
+// the ext's sprint radar redirects it (sprinters only inside the radar's range), so the call goes through a site slot
+// (loader/t2r-hook.hpp), which needs a free function taking the NetPlayer.
+bool RadarShowsSprinter(const NetPlayer* p) { return p->IsSprinting(); }
+static float RadarCY() { return g_radarCenter[0]; }
+static float RadarShiftY() { return g_radarCenter[0] - RADAR_CY; }
 static constexpr float UNITS_PER_PX = RADAR_RANGE / (RADAR_SIZE * 0.5f);
 
 // Radar glyphs (debug-draw font): YOU is the larger blip, enemies the smaller.
@@ -131,7 +148,7 @@ static Vector3 QuatGetForward(const Quaternion& q)
 std::pair<float, float> ClampPositionRadarIconToBorder(float dx, float dz, float relX, float relZ, float radarX, float radarY) {
 
     float distSq = dx * dx + dz * dz;
-    if (distSq > RADAR_RANGE * RADAR_RANGE) {
+    if (distSq > g_radarRangeSq) {
         if (net::gui2::GetRadarMode() == net::gui2::RadarMode::Square)
         {
             // Find how far we can travel along the direction before
@@ -148,18 +165,22 @@ std::pair<float, float> ClampPositionRadarIconToBorder(float dx, float dz, float
             float scale = fminf(scaleX, scaleZ);
 
             radarX = RADAR_CX - relX * scale;
-            radarY = RADAR_CY - relZ * scale;
+            radarY = RadarCY() - relZ * scale;
         }
         else
         {
             float dist = sqrtf(distSq);
             radarX = RADAR_CX - (relX / dist) * (RADAR_SIZE * 0.5f - RADAR_DOT);
-            radarY = RADAR_CY - (relZ / dist) * (RADAR_SIZE * 0.5f - RADAR_DOT);
+            radarY = RadarCY() - (relZ / dist) * (RADAR_SIZE * 0.5f - RADAR_DOT);
         }
 
     }
     return { radarX, radarY };
 }
+
+// v1.08 FUN_180060e60 passed the colour as an immediate twice (mov r9d / mov [rsp+0x20], 0xA0000000 at 0x180061099 and
+// 0x1800610a8, the two disc draws); both IMM rows name this variable
+T2R_TUNABLE uint32_t g_radarBgColor = 0xA0000000u;
 
 void DrawRadar()
 {
@@ -178,18 +199,18 @@ void DrawRadar()
     float yaw = atan2f(fwd.x, fwd.z);
     float c = cosf(yaw), s = sinf(yaw);
 
-    // translucent background
-    uint32_t radarBGColor = _rgba(0, 0, 0, 160);
+    // translucent background (t2r-ext radar box zeroes it while its radarVig widget draws the disc: abi_map.txt IMM rows)
+    uint32_t radarBGColor = g_radarBgColor;
 
     if (net::gui2::GetRadarMode() == net::gui2::RadarMode::Square)
     {
-        DebugDrawCommon::DrawRectangle(RADAR_LEFT, RADAR_TOP, RADAR_RIGHT, RADAR_BOTTOM,
+        DebugDrawCommon::DrawRectangle(RADAR_LEFT, RADAR_TOP + RadarShiftY(), RADAR_RIGHT, RADAR_BOTTOM + RadarShiftY(),
             radarBGColor);
     }
     else
     {
         auto radarCircleBgSz = DebugDrawCommon::GetTextWidthHeight(kBgGlyph, 8.5f);
-        DebugDrawCommon::DrawTextPrintV(RADAR_CX - radarCircleBgSz.x * 0.5f, RADAR_CY - radarCircleBgSz.y * 0.5f, 8.5f, radarBGColor, "%s", kBgGlyph);
+        DebugDrawCommon::DrawTextPrintV(RADAR_CX - radarCircleBgSz.x * 0.5f, RadarCY() - radarCircleBgSz.y * 0.5f, 8.5f, radarBGColor, "%s", kBgGlyph);
     }
 
 
@@ -216,7 +237,7 @@ void DrawRadar()
 
             // map to the radar; subtract so world-right maps to radar-right (un-mirrored)
             float itemRadarX = RADAR_CX - itemRelX / UNITS_PER_PX;
-            float itemRadarY = RADAR_CY - itemRelZ / UNITS_PER_PX;
+            float itemRadarY = RadarCY() - itemRelZ / UNITS_PER_PX;
 
             // out of range -> clamp to the rim, kept RADAR_DOT inside the edge
             auto pos = ClampPositionRadarIconToBorder(itemDx, itemDz, itemRelX, itemRelZ, itemRadarX, itemRadarY);
@@ -244,7 +265,7 @@ void DrawRadar()
 
         // map to the radar; subtract so world-right maps to radar-right (un-mirrored)
         float radarX = RADAR_CX - relX / UNITS_PER_PX;
-        float radarY = RADAR_CY - relZ / UNITS_PER_PX;
+        float radarY = RadarCY() - relZ / UNITS_PER_PX;
 
         // out of range -> clamp to the rim, kept RADAR_DOT inside the edge
         auto pos = ClampPositionRadarIconToBorder(dx, dz, relX, relZ, radarX, radarY);
@@ -253,7 +274,8 @@ void DrawRadar()
         radarY = pos.second;
 
         auto    boxSize = DebugDrawCommon::GetTextWidthHeight(kSupplyBoxGlyph, SUPPLYBOX_BLIP_FONT);
-        DebugDrawCommon::DrawTextPrintV(radarX - boxSize.x * 0.5f, radarY - boxSize.y * 0.5f,
+        // v1.08 call site 0x1800611CF (t2r-ext radar box: the blip becomes a widget): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x1800611CF, &DebugDrawCommon::DrawTextPrintV)(radarX - boxSize.x * 0.5f, radarY - boxSize.y * 0.5f,
             SUPPLYBOX_BLIP_FONT, _rgba(220, 220, 220, 255),
             "%s", kSupplyBoxGlyph);      
 
@@ -275,8 +297,8 @@ void DrawRadar()
             teammate = (myTeam >= 0 && t >= 0 && t == myTeam);
             // IsSlotMarked is only ever true for enemies, so it cannot reveal a teammate here.
             visible = ptr && (teammate || g_radarShowAll ||
-                gameplay::IsSlotMarked(slot) ||
-                p.IsSprinting());
+                T2R_SITE(0x1800615FD, &gameplay::IsSlotMarked)(slot) ||   // v1.08 call site 0x1800615FD (t2r-ext shot radar)
+                T2R_SITE(0x18006175D, &RadarShowsSprinter)(&p));           // v1.08 call site 0x18006175D (t2r-ext sprint radar)
         }
 
         if (visible) p.radarFade = fminf(1.0f, p.radarFade + dt / kRadarFadeIn);
@@ -295,7 +317,7 @@ void DrawRadar()
 
         // map to the radar; subtract so world-right maps to radar-right (un-mirrored)
         float radarX = RADAR_CX - relX / UNITS_PER_PX;
-        float radarY = RADAR_CY - relZ / UNITS_PER_PX;
+        float radarY = RadarCY() - relZ / UNITS_PER_PX;
 
         // out of range -> clamp to the rim, kept RADAR_DOT inside the edge
         auto pos = ClampPositionRadarIconToBorder(dx, dz, relX, relZ, radarX, radarY);
@@ -319,7 +341,7 @@ void DrawRadar()
     // render your arrow last so it's always on top
     {
         auto pSz = DebugDrawCommon::GetTextWidthHeight(kYouGlyph, YOU_BLIP_FONT);
-        DebugDrawCommon::DrawTextPrintV(RADAR_CX - pSz.x * 0.5f, RADAR_CY - pSz.y * 0.5f,
+        DebugDrawCommon::DrawTextPrintV(RADAR_CX - pSz.x * 0.5f, RadarCY() - pSz.y * 0.5f,
             YOU_BLIP_FONT, _rgba(255, 255, 255, 255),
             "%s", kYouGlyph);
     }
@@ -331,3 +353,6 @@ void ResetKillFeed()
     for (int i = 0; i < kMaxNetPlayers; ++i)
         NetPlayers::BySlot(i).radarFade = 0.0f;
 }
+
+#define T2R_ABI_TU 11
+#include "loader/t2r-abi-tu.inc"

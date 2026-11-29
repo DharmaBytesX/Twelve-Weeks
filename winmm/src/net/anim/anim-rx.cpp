@@ -13,6 +13,12 @@
 #include "net-debug.hpp"
 #include <intrin.h>            // _InterlockedExchange (publish received lists)
 #include <malloc.h>            // _aligned_malloc (pose-snapshot node buffers)
+#include <climits>             // INT32_MIN / INT32_MAX (the pose ring search)
+#include "loader/t2r-hook.hpp"
+#include "net-stats.hpp"      // counters only (receive rejects)
+#if T2R_NET_PACK
+#include "anim-codec2.hpp"     // protocol 62: keyframe / delta sections
+#endif
 
 // ===========================================================================
 //  THE per-slot state. One struct per ORIGINAL author's net slot
@@ -73,6 +79,23 @@
 // ===========================================================================
 AnimReplay s_replay[kMaxNetPlayers];
 
+// Pose ring per puppet: which snapshot store holds which received pose (ANIM THREAD ONLY; cleared with the
+// kAnimClearAnimOwned bits). It lives beside s_replay, not in it, because AnimReplay's layout is fixed: t2r-ext reads
+// its fields by offset. AnimReplay::curStore / storeMs[2] still name the two newest captures for the ext's stats.
+//   Twelve stores cover 200 ms at a 60 Hz sender and 400 ms at 30 Hz, more than the longest playout delay
+// (150 ms), so the clock always has a received pose on both sides of it and a puppet moves on every rendered
+// frame, whatever the send rate.
+static constexpr int kPoseStores = 12;
+struct PoseRing {
+    uint32_t ms[kPoseStores];    // sender time of the pose in store i (0 = empty)
+    int      cur;                // the store with the newest pose
+};
+static PoseRing s_pose[kMaxNetPlayers];
+#if T2R_NET_PACK
+// per sender: the keyframe its deltas refer to (game thread: the decode path)
+static anim2::Rx s_rx2[kMaxNetPlayers];
+#endif
+
 // ---------------------------------------------------------------------------
 //  Reset tiers. Public entry points (NetAnim*) keep their names and forward.
 // ---------------------------------------------------------------------------
@@ -107,6 +130,10 @@ void AnimReplay::ClearDict()
 {
     memset(rxHave, 0, sizeof(rxHave));
     rxEpochSet = false;
+#if T2R_NET_PACK
+    const ptrdiff_t s = this - s_replay;
+    if (s >= 0 && s < kMaxNetPlayers) s_rx2[s].Reset();   // its deltas wait for the next keyframe
+#endif
 }
 
 // Drop this puppet's drive pointers -- hk_CreateAnimCmds / hk_PostAnim compare
@@ -176,6 +203,8 @@ void AnimReplay::ConsumePendingClear()
         curStore = 0;
         storeMs[0] = storeMs[1] = 0;
         rxReacquire = 0;
+        const ptrdiff_t s = this - s_replay;
+        if (s >= 0 && s < kMaxNetPlayers) s_pose[s] = PoseRing{};
     }
     if (bits & kAnimClearLastGood)
         rxLastLen = 0;                // body stays; len gates every reader
@@ -261,10 +290,12 @@ struct SnapStore {
     SnapSub  cap;
     SnapSub  rst;
 };
-// TWO stores per puppet: the interpolator blends between them. Allocated ONCE per slot for the
-// process lifetime and never freed or re-bound - that is what makes them immune to the async
-// anim-job teardown races that have already produced three crashes in this project.
-struct SnapNode { SnapStore a, b; };
+// kPoseStores stores per puppet: each received pose is captured into the next one (s_pose says which
+// holds what), and the interpolator blends the two whose times bracket the play clock. Allocated
+// ONCE per slot for the process lifetime and never freed or re-bound - that is what makes them
+// immune to the async anim-job teardown races that have already produced three crashes in this
+// project.
+struct SnapNode { SnapStore s[kPoseStores]; };
 
 // The id the interpreter itself compares: hierarchy = *(u64*)(skel+0x50), id = *(u32*)(hier+4).
 // NOT skel+0x38 (ND's cached copy).
@@ -283,7 +314,7 @@ static SnapNode* SnapNodeFor(int slot, uintptr_t skel) {
     SnapNode* n = (SnapNode*)r.snapNode;
     if (!n) { r.snapWantSkel = skel; return nullptr; }   // ask the game thread to build it
     const uint32_t id = SnapHierId(skel);
-    if (!id || id != n->a.cap.id) return nullptr;        // wrong rig for the allocated node
+    if (!id || id != n->s[0].cap.id) return nullptr;        // wrong rig for the allocated node
     return n;
 }
 
@@ -412,6 +443,28 @@ namespace animcodec {
         return true;
     }
 
+#if T2R_NET_PACK
+    // anim2's dictionary interface over this sender's rx dictionary (same rules as GetRef)
+    struct Rx2Dict {
+        int s;
+        bool getRef(anim2::R& r, uint64_t& key) {
+            AnimReplay& rep = s_replay[s];
+            const uint32_t hasDef = (uint32_t)r.get(1);
+            const uint32_t idx = (uint32_t)r.get(10);
+            if (!r.ok) return false;
+            if (hasDef) {
+                key = r.get(64);
+                if (!r.ok) return false;
+                if (idx < DICT_CAP) { rep.rxKey[idx] = key; rep.rxHave[idx] = true; }
+                return true;
+            }
+            if (idx >= DICT_CAP || !rep.rxHave[idx]) return false;
+            key = rep.rxKey[idx];
+            return true;
+        }
+    };
+#endif
+
 } // namespace animcodec
 
 // ---------------------------------------------------------------------------
@@ -435,12 +488,16 @@ static constexpr float kInterpBufferMs = 25.0f;
 // CAPTURE, so turning it OFF stops both.
 volatile long g_animInterp = 1;
 
+// v1.08 0x180027e10 (movss xmm4, [-25.0]; addss xmm4, xmm1 = newest list time - 25 ms): a filter call through a site slot
+// (loader/t2r-hook.hpp). t2r-ext's net smooth answers its own playout time for a slot it has one for.
+static float PlayClockTarget(int slot, float target) { (void)slot; return target; }
+
 static void UpdatePlayClock(int slot, float dtMs) {
     AnimReplay& rep = s_replay[slot];
     const long n = rep.ringCount;
     if (n <= 0) return;
     const uint32_t newestMs = rep.ringMeta[rep.ringNewest].sendMs;
-    const float    target = (float)newestMs - kInterpBufferMs;
+    const float    target = T2R_SITE(0x180027E10, &PlayClockTarget)(slot, (float)newestMs - kInterpBufferMs);
 
     if (!rep.playInit) { rep.playClock = target; rep.playInit = 1; return; }
 
@@ -464,26 +521,40 @@ static constexpr int kMaxBlendTailDwords = 14;
 
 static int EmitBlendTail(uint32_t* out, SnapNode& n, int slot) {
     AnimReplay& rep = s_replay[slot];
-    SnapStore& cur = rep.curStore ? n.b : n.a;   // newest captured pose
-    SnapStore& prev = rep.curStore ? n.a : n.b;   // the one before it
+    const PoseRing& ring = s_pose[slot];
+    const uint32_t tNew = ring.ms[ring.cur];
 
-    const uint32_t tCur = rep.storeMs[rep.curStore];
-    const uint32_t tPrev = rep.storeMs[rep.curStore ? 0 : 1];
+    // Pick the two stored poses whose sender times bracket the play clock. Times are taken relative to the
+    // newest pose (d <= 0), so the search is wrap-safe; a store more than a minute older is a leftover.
+    const float clock = rep.playClock - (float)tNew;
+    int older = -1, newer = -1;
+    int32_t dOld = INT32_MIN, dNew = INT32_MAX;
+    for (int i = 0; i < kPoseStores; ++i) {
+        if (!ring.ms[i]) continue;
+        const int32_t d = (int32_t)(ring.ms[i] - tNew);
+        if (d > 0 || d < -60000) continue;
+        if ((float)d <= clock) { if (d > dOld) { dOld = d; older = i; } }
+        else if (d < dNew) { dNew = d; newer = i; }
+    }
+    // Clock at or past the newest pose: that pose alone. Clock before every stored pose: the oldest alone.
+    int first = newer >= 0 ? newer : older;
+    if (first < 0) first = ring.cur;
+    netstats::PoseFrame(newer >= 0 && older >= 0 ? 0 : newer < 0 ? 1 : 2);
 
     int k = 0;
     out[k] = MakeCmd(OP_SNAP_RESTORE, 4); out[k + 1] = 0;
-    *reinterpret_cast<uint64_t*>(&out[k + 2]) = (uint64_t)&cur.rst;
+    *reinterpret_cast<uint64_t*>(&out[k + 2]) = (uint64_t)&n.s[first].rst;
     k += 4;
 
     // Only blend when we genuinely have two DISTINCT poses to blend between. Blending a pose
     // with itself is wasted work; blending against a never-written store is a bind pose.
-    if (tPrev && tCur && tPrev != tCur) {
+    if (newer >= 0 && older >= 0 && dNew > dOld) {
         out[k] = MakeCmd(OP_SNAP_RESTORE, 4); out[k + 1] = 1;
-        *reinterpret_cast<uint64_t*>(&out[k + 2]) = (uint64_t)&prev.rst;
+        *reinterpret_cast<uint64_t*>(&out[k + 2]) = (uint64_t)&n.s[older].rst;
         k += 4;
 
-        const float span = (float)(int32_t)(tCur - tPrev);
-        float a = (span > 0.0f) ? ((rep.playClock - (float)tPrev) / span) : 1.0f;
+        const float span = (float)(dNew - dOld);
+        float a = (clock - (float)dOld) / span;
         if (!(a >= 0.0f)) a = 0.0f;
         if (a > 1.0f)     a = 1.0f;
 
@@ -498,6 +569,14 @@ static int EmitBlendTail(uint32_t* out, SnapNode& n, int slot) {
     return k;
 }
 
+// The local player's skeleton / base-layer anim table / FgAnimData, as the receiver and the replay read them for one
+// puppet (v1.08 0x18015BA50 / 0x18015BA48 / 0x18015BA58 = g_localSkel / g_localAnimTable / g_localFgAnimData). Each
+// read goes through a site slot keyed by its v1.08 address (loader/t2r-hook.hpp). t2r-ext's per-puppet anim tables answer
+// the puppet's own when its body has another anim table than ours (a male / female pair); the default is ours.
+static uintptr_t LocalSkelFor(int slot) { (void)slot; return (uintptr_t)g_localSkel; }
+static uintptr_t LocalAnimTableFor(int slot) { (void)slot; return (uintptr_t)g_localAnimTable; }
+static uintptr_t LocalFgAnimDataFor(int slot) { (void)slot; return (uintptr_t)g_localFgAnimData; }
+
 // RECEIVER, ANIM THREAD: rebuild the remote template into the NPC's command buffer.
 // Builds into a scratch buffer and only commits if the WHOLE list translates, so a3
 // is never left malformed. Returns the header-slot ptr (CreateAnimCmds' contract) on
@@ -511,7 +590,7 @@ uintptr_t ReplayOntoNpc(uintptr_t ac, uintptr_t ctx, uintptr_t a3,
     // feather table is skeleton-keyed) -- our own local player is that same rig.
     // Fall back to the puppet's own skeleton (*ctx) only if we haven't seen the
     // player's yet; that at worst reproduces the all-fail behaviour of the wrong rig.
-    uintptr_t skel = (uintptr_t)g_localSkel;
+    uintptr_t skel = T2R_SITE(0x180027C8F, &LocalSkelFor)(rxSlot);
     if (!San(skel)) skel = Rd<uintptr_t>(ctx);                 // *a2 = the PUPPET's ArtItemSkeleton*
 
     // +32, not +16: the terminator site appends the snapshot capture and blend tail
@@ -556,8 +635,11 @@ uintptr_t ReplayOntoNpc(uintptr_t ac, uintptr_t ctx, uintptr_t a3,
         newestMs = rep.ringMeta[rep.ringNewest].sendMs;
         UpdatePlayClock(rxSlot, TIME::GET_DELTA_TIME() * 1000.0f);
 
-        const bool haveNewSample = (rep.storeMs[rep.curStore] != newestMs);
-        if (!haveNewSample && rep.storeMs[0] && rep.storeMs[1]) {
+        const PoseRing& ring = s_pose[rxSlot];
+        const bool haveNewSample = (ring.ms[ring.cur] != newestMs);
+        int stored = 0;
+        for (int i = 0; i < kPoseStores; ++i) stored += ring.ms[i] != 0;
+        if (!haveNewSample && stored >= 2) {
             // 2 header + EmitBlendTail's worst case + 2 terminator. Sized off the
             // constant so a longer tail cannot silently run past the end.
             uint32_t f[2 + kMaxBlendTailDwords + kWeaponIkDwords + 2];
@@ -582,7 +664,7 @@ uintptr_t ReplayOntoNpc(uintptr_t ac, uintptr_t ctx, uintptr_t a3,
     // Resolve clips against the LOCAL PLAYER's table, not the puppet's: the AnimTable
     // hash key includes the skeleton id, so the sender's clips only exist under the
     // sender's skeleton. Our own local player shares that skeleton; the puppet does not.
-    const uintptr_t table = (uintptr_t)g_localAnimTable;
+    const uintptr_t table = T2R_SITE(0x180027EBE, &LocalAnimTableFor)(rxSlot);
 
     for (int i = 0; i < len; ) {
         uint32_t sz = CmdSize(in[i]);
@@ -662,19 +744,22 @@ uintptr_t ReplayOntoNpc(uintptr_t ac, uintptr_t ctx, uintptr_t a3,
                 // TRANSLATED pose for the newest sample - clip pointers resolved, feather masks
                 // derived. Capturing here is what lets later frames re-use it without redoing any
                 // of that work, and it is the only point in the list where the pose is complete.
-                SnapStore& dst = interpOn ? (rep.curStore ? snap->a : snap->b)
-                    : snap->a;
+                const int dstIdx = interpOn ? (s_pose[rxSlot].cur + 1) % kPoseStores : 0;
+                SnapStore& dst = snap->s[dstIdx];
                 out[oi] = MakeCmd(OP_SNAP_CAPTURE, 4);
                 out[oi + 1] = 0;                                   // source = the published slot
                 *reinterpret_cast<uint64_t*>(&out[oi + 2]) = (uint64_t)&dst.cap;
                 oi += 4;
 
                 if (interpOn) {
-                    // Ping-pong: the store we just wrote becomes "current", the other holds the
-                    // previous distinct pose. Two stores is exactly enough to bracket the clock.
-                    const long newCur = rep.curStore ? 0 : 1;
-                    rep.curStore = newCur;
-                    rep.storeMs[newCur] = newestMs;
+                    // The store we just wrote holds the newest pose; the older ones stay for the clock.
+                    // A sender time older than our newest pose is a new timeline: the old poses go.
+                    PoseRing& ring = s_pose[rxSlot];
+                    if (ring.ms[ring.cur] && (int32_t)(newestMs - ring.ms[ring.cur]) < 0) ring = PoseRing{};
+                    ring.cur = dstIdx;
+                    ring.ms[dstIdx] = newestMs;
+                    rep.curStore = rep.curStore ? 0 : 1;           // the ext's stats read these two
+                    rep.storeMs[rep.curStore] = newestMs;
                     oi += EmitBlendTail(&out[oi], *snap, rxSlot);
                 }
             }
@@ -772,18 +857,6 @@ void NetSnapNodeService() {
         const size_t cbF = nF ? (4u * (size_t)nF + 16u) : 0u;
         const size_t cbM = 16u * ((size_t)(nV ? nV : 1u) + 2u);
 
-        SnapNode* n = (SnapNode*)_aligned_malloc(sizeof(SnapNode), 16);
-        if (!n) continue;
-        memset(n, 0, sizeof(*n));
-        void* pJ = _aligned_malloc(cbJ, 16);
-        void* pF = cbF ? _aligned_malloc(cbF, 16) : nullptr;
-        void* pMc = _aligned_malloc(cbM, 16);      // capture masks
-        if (!pJ || !pMc || (cbF && !pF)) {
-            // Leak the partial node rather than free it: an anim job could already have
-            // read the pointer we are about to publish. We simply never publish it.
-            continue;
-        }
-
         // Seed the joint/float buffers from the BIND POSE, not zeroes. A zeroed joint buffer is
         // all-zero quaternions, which is non-finite once normalised - and this project already
         // has an IsFinite assert crash on record. Bind pose renders cleanly if a capture is ever
@@ -791,42 +864,43 @@ void NetSnapNodeService() {
         const uint32_t bindOff = Rd<uint32_t>(hier + 0x20);
         const uint32_t floatOff = Rd<uint32_t>(hier + 0x24);
         if (!bindOff) continue;                                     // no bind pose -> refuse
-        memcpy(pJ, (const void*)(hier + bindOff), 48u * (size_t)nJ);
-        memset((uint8_t*)pJ + 48u * (size_t)nJ, 0, 48u);            // the slack
-        if (cbF) {
-            if (floatOff) memcpy(pF, (const void*)(hier + floatOff), 4u * (size_t)nF);
-            else          memset(pF, 0, 4u * (size_t)nF);
-            memset((uint8_t*)pF + 4u * (size_t)nF, 0, 16u);
-        }
-        memset(pMc, 0x00, cbM);      // capture: 0x22 writes what it actually validated
 
-        // rst uses the CAPTURE's OWN mask, not an all-ones one.
-        //
-        // A separate memset-0xFF mask would make a restore work even if the capture's exported
-        // mask came back zero. That is defensible for a single restore - unwritten channels come
-        // back as the seeded bind pose - but it is WRONG for a blend: it
-        // asserts that channels holding seed data are real animation, so the blender interpolates
-        // genuine poses against bind-pose joints at a continuously moving weight, which makes the
-        // puppet meshes explode.
-        n->a.cap.pJoints = pJ; n->a.cap.pFloats = pF; n->a.cap.pMasks = pMc; n->a.cap.id = id;
-        n->a.rst.pJoints = pJ; n->a.rst.pFloats = pF; n->a.rst.pMasks = pMc; n->a.rst.id = id;
+        SnapNode* n = (SnapNode*)_aligned_malloc(sizeof(SnapNode), 16);
+        if (!n) continue;
+        memset(n, 0, sizeof(*n));
 
-        // Store B: its OWN joint/float/mask buffers. The two stores must be independent or the
+        // Every store has its OWN joint/float/mask buffers: the stores must be independent or a
         // blend would be reading one pose twice.
-        void* pJ2 = _aligned_malloc(cbJ, 16);
-        void* pF2 = cbF ? _aligned_malloc(cbF, 16) : nullptr;
-        void* pMc2 = _aligned_malloc(cbM, 16);
-        if (!pJ2 || !pMc2 || (cbF && !pF2)) continue;   // leak, never publish
-        memcpy(pJ2, (const void*)(hier + bindOff), 48u * (size_t)nJ);
-        memset((uint8_t*)pJ2 + 48u * (size_t)nJ, 0, 48u);
-        if (cbF) {
-            if (floatOff) memcpy(pF2, (const void*)(hier + floatOff), 4u * (size_t)nF);
-            else          memset(pF2, 0, 4u * (size_t)nF);
-            memset((uint8_t*)pF2 + 4u * (size_t)nF, 0, 16u);
+        //   rst uses the CAPTURE's OWN mask, not an all-ones one. A separate memset-0xFF mask would
+        // make a restore work even if the capture's exported mask came back zero. That is defensible
+        // for a single restore - unwritten channels come back as the seeded bind pose - but it is
+        // WRONG for a blend: it asserts that channels holding seed data are real animation, so the
+        // blender interpolates genuine poses against bind-pose joints at a continuously moving
+        // weight, which makes the puppet meshes explode.
+        bool built = true;
+        for (int st = 0; st < kPoseStores && built; ++st) {
+            void* pJ = _aligned_malloc(cbJ, 16);
+            void* pF = cbF ? _aligned_malloc(cbF, 16) : nullptr;
+            void* pMc = _aligned_malloc(cbM, 16);      // capture masks
+            if (!pJ || !pMc || (cbF && !pF)) {
+                // Leak the partial node rather than free it: an anim job could already have
+                // read the pointer we are about to publish. We simply never publish it.
+                built = false;
+                break;
+            }
+            memcpy(pJ, (const void*)(hier + bindOff), 48u * (size_t)nJ);
+            memset((uint8_t*)pJ + 48u * (size_t)nJ, 0, 48u);            // the slack
+            if (cbF) {
+                if (floatOff) memcpy(pF, (const void*)(hier + floatOff), 4u * (size_t)nF);
+                else          memset(pF, 0, 4u * (size_t)nF);
+                memset((uint8_t*)pF + 4u * (size_t)nF, 0, 16u);
+            }
+            memset(pMc, 0x00, cbM);      // capture: 0x22 writes what it actually validated
+            SnapStore& ss = n->s[st];
+            ss.cap.pJoints = pJ; ss.cap.pFloats = pF; ss.cap.pMasks = pMc; ss.cap.id = id;
+            ss.rst.pJoints = pJ; ss.rst.pFloats = pF; ss.rst.pMasks = pMc; ss.rst.id = id;
         }
-        memset(pMc2, 0x00, cbM);
-        n->b.cap.pJoints = pJ2; n->b.cap.pFloats = pF2; n->b.cap.pMasks = pMc2; n->b.cap.id = id;
-        n->b.rst.pJoints = pJ2; n->b.rst.pFloats = pF2; n->b.rst.pMasks = pMc2; n->b.rst.id = id;
+        if (!built) continue;
 
         _InterlockedExchangePointer((void* volatile*)&rep.snapNode, n);
         TO1_LOG("[snap] slot%d node built: hierId=%08X joints=%u float=%u vec=%u (skel+0x38 cache=%08X)\n",
@@ -889,17 +963,32 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // dictionary index we never learned) rejects the packet, leaving the puppet on its
     // last good pose -- spatially coherent beats temporally fresh.
     static uint32_t s_decoded[kMaxAnimCmdDwords];
+#if T2R_NET_PACK
+    // protocol 62: `data` is an anim-codec2 section, `bits` its bytes * 8. A keyframe carries the dictionary epoch
+    // (its definitions belong to it); a delta resolves against the sender's last keyframe.
+    (void)epoch;
+    uint32_t len = 0;
+    {
+        const anim2::Head h = anim2::Peek(data, bits / 8u);
+        if (h.ok && h.isK) animcodec::RxDictEpoch(senderSlot, h.epoch);
+        animcodec::Rx2Dict dict{ senderSlot };
+        int why = 0;
+        len = h.ok ? s_rx2[senderSlot].Decode(data, bits / 8u, s_decoded, kMaxAnimCmdDwords, dict, &why) : 0;
+        if (len == 0) { netstats::AnimRx(senderSlot, why == 2 ? netstats::R_NOBASE : netstats::R_DECODE); return; }
+    }
+#else
     const uint32_t len = NetAnimDecode(senderSlot, data, bits, epoch, s_decoded, kMaxAnimCmdDwords);
-    if (len == 0) return;
+    if (len == 0) { netstats::AnimRx(senderSlot, netstats::R_DECODE); return; }
+#endif
     const uint32_t* cmd = s_decoded;
     if (len > (uint32_t)kMaxAnimCmdDwords) return;
 
     // Rig gate: clips and feather masks are both resolved against OUR local player's
     // skeleton. If the sender animated a different rig, the engine would soft-fail
     // each clip to an empty pose -- the exact input that poisons a one-sided blend.
-    uintptr_t skel = (uintptr_t)g_localSkel;
-    if (!San(skel) || skelId == 0 || Rd<uint32_t>(skel + 52) != skelId) return;
-    if (!AnimListValid(cmd, len)) return;
+    uintptr_t skel = T2R_SITE(0x18002941D, &LocalSkelFor)(senderSlot);
+    if (!San(skel) || skelId == 0 || Rd<uint32_t>(skel + 52) != skelId) { netstats::AnimRx(senderSlot, netstats::R_RIG); return; }
+    if (!AnimListValid(cmd, len)) { netstats::AnimRx(senderSlot, netstats::R_INVALID); return; }
 
     // Translate each feather blend's transmitted StringId64 into a LOCAL heap index,
     // HERE on the game thread: LoginFeatherBlend takes the table lock and allocates
@@ -907,7 +996,7 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // the anim thread only ever sees an index valid in THIS process for THIS rig.
     static uint32_t s_x[kMaxAnimCmdDwords];
     memcpy(s_x, cmd, (size_t)len * 4);
-    const uintptr_t fad = (uintptr_t)g_localFgAnimData;
+    const uintptr_t fad = T2R_SITE(0x18002949C, &LocalFgAnimDataFor)(senderSlot);
     uint32_t xlen = len;
 
     for (uint32_t i = 0; i < xlen; ) {
@@ -921,7 +1010,7 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
             // DIFFERENT feather blend. That collision returned a perfectly-formed mask
             // over the WRONG joints -- every layer scoped to an arbitrary joint subset,
             // which is exactly "all parts of the body doing their own thing".
-            if (FeatherEntryMatches(idx, fbSid, (uintptr_t)g_localSkel)) {
+            if (FeatherEntryMatches(idx, fbSid, T2R_SITE(0x1800295DE, &LocalSkelFor)(senderSlot))) {
                 s_x[i + 10] = idx;                            // local index for the anim job
                 s_x[i + 11] = 0;
             }
@@ -944,7 +1033,8 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
     // Re-validate the FINAL form. The feather->blend rewrite above happens after the
     // first AnimListValid, and it changes an opcode and a slot field, so nothing may
     // reach the anim thread that the validator has not seen exactly as it will execute.
-    if (!AnimListValid(s_x, xlen)) return;
+    if (!AnimListValid(s_x, xlen)) { netstats::AnimRx(senderSlot, netstats::R_INVALID); return; }
+    netstats::AnimRx(senderSlot, netstats::R_OK);
 
     // Publish into the INACTIVE bank, then flip. A single shared buffer was torn: the
     // anim thread could read rxCmd part-way through this 4KB copy while the old
@@ -987,7 +1077,8 @@ void NetSetRemoteAnimCmds(int senderSlot, const uint8_t* data, uint16_t bits, ui
 //  whose baked root motion drags the puppet against the replicated locator. Aim
 //  (spine) is copied post-anim, exactly as it was locally.
 // ============================================================================
-void NetApplyRemoteAnim(int slot, uint64_t npcSid, const float* spine20)
+// v1.08 FUN_1800297b0 (t2r-ext pose writer hook): through a slot, loader/t2r-hook.hpp
+static void NetApplyRemoteAnimImpl(int slot, uint64_t npcSid, const float* spine20)
 {
     if (slot < 0 || slot >= kMaxNetPlayers) return;
     uint64_t obj = npcSid ? DcManager::LookupObject(npcSid) : 0;
@@ -1038,6 +1129,11 @@ void NetApplyRemoteAnim(int slot, uint64_t npcSid, const float* spine20)
     rep.spineGen.fetch_add(1, std::memory_order_release);       // even: write closed
 }
 
+T2R_HOOK_ENTRY void NetApplyRemoteAnim(int slot, uint64_t npcSid, const float* spine20)
+{
+    T2R_HOOKABLE(&NetApplyRemoteAnimImpl)(slot, npcSid, spine20);
+}
+
 // GAME THREAD. Publish one puppet's replicated weapon-IK feather fade (0..1). Plain
 // interlocked store of the float's bits: the anim thread reads it with a single load
 // and any value it sees is one this function actually wrote, which is all the IK
@@ -1069,3 +1165,8 @@ void NetClearRemoteAnimAll(bool dropLastGood)
 {
     for (int s = 0; s < kMaxNetPlayers; ++s) NetClearRemoteAnim(s, dropLastGood);
 }
+
+// t2r-ext address table: this file's entries (tools/winmm_abi/abi_map.txt, loader/t2r-abi.hpp)
+static_assert(sizeof(AnimReplay) == 0x77E8, "PA_SLOT record: 0x77E8 bytes (v1.08 stride, tools/winmm_abi/abi_map.txt s_replay)");
+#define T2R_ABI_TU 3
+#include "loader/t2r-abi-tu.inc"

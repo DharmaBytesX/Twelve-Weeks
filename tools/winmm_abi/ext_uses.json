@@ -1,0 +1,4800 @@
+{
+ "about": "tools/winmm_abi/scan_ext.py output: winmm addresses and match-context offsets used by tools/ext (comments excluded)",
+ "files_scanned": 240,
+ "addresses": 345,
+ "address_uses": 1732,
+ "by_section": {
+  ".data": 62,
+  ".rdata": 26,
+  ".text": 256,
+  "header": 1
+ },
+ "by_primary_use": {
+  "data": 88,
+  "call": 77,
+  "code": 59,
+  "hook": 59,
+  "table": 28,
+  "other": 19,
+  "calltarget": 10,
+  "retaddr": 4,
+  "base": 1
+ },
+ "files_calling_VirtualProtect": [
+  "bot.c",
+  "clipfx.c",
+  "customize_compose.c",
+  "customize_stage.c",
+  "deathreact.c",
+  "edgeprobe.c",
+  "fallprobe.c",
+  "flashlight.c",
+  "gearup13.c",
+  "holster_trace.c",
+  "killfeed.c",
+  "loadheap.c",
+  "melee_dodge.c",
+  "melee_pace.c",
+  "melee_pullout.c",
+  "netdiag.c",
+  "netsmooth.c",
+  "p1_fire_flicker.c",
+  "p1side.h",
+  "padinject.c",
+  "paired.c",
+  "radar_box.c",
+  "rslog.c",
+  "skills.c",
+  "sp_parity.c",
+  "stockpickup.c",
+  "sub_diag.c",
+  "supplybox.c",
+  "t2r-ext.c",
+  "voxchar.c",
+  "winmm_abi.h"
+ ],
+ "match_ctx": "0x180135388",
+ "match_ctx_offsets": {
+  "0x2b80": {
+   "uses": 6,
+   "files": {
+    "achieve_ui.c": 1,
+    "t2r-ext.c": 5
+   }
+  },
+  "0x2b84": {
+   "uses": 6,
+   "files": {
+    "interrogation.c": 2,
+    "privlobby.c": 2,
+    "t2r-ext.c": 2
+   }
+  },
+  "0x2b8c": {
+   "uses": 20,
+   "files": {
+    "interrogation.c": 1,
+    "lms.c": 2,
+    "mem_probe.c": 1,
+    "overtime.c": 2,
+    "privlobby.c": 1,
+    "rpcstate.c": 2,
+    "t2r-ext.c": 11
+   }
+  },
+  "0x2b90": {
+   "uses": 6,
+   "files": {
+    "lms.c": 1,
+    "rpcstate.c": 2,
+    "t2r-ext.c": 3
+   }
+  },
+  "0x2b94": {
+   "uses": 9,
+   "files": {
+    "interrogation.c": 1,
+    "overtime.c": 1,
+    "privlobby.c": 1,
+    "rpcstate.c": 2,
+    "t2r-ext.c": 4
+   }
+  },
+  "0x2b95": {
+   "uses": 1,
+   "files": {
+    "overtime.c": 1
+   }
+  },
+  "0x2b98": {
+   "uses": 1,
+   "files": {
+    "t2r-ext.c": 1
+   }
+  },
+  "0x2ba0": {
+   "uses": 1,
+   "files": {
+    "skills.c": 1
+   }
+  },
+  "0x2bc8": {
+   "uses": 1,
+   "files": {
+    "t2r-ext.c": 1
+   }
+  },
+  "0x2bf8": {
+   "uses": 6,
+   "files": {
+    "death_ui.c": 6
+   }
+  },
+  "0x2c18": {
+   "uses": 7,
+   "files": {
+    "death_ui.c": 2,
+    "t2r-ext.c": 5
+   }
+  },
+  "0x2c20": {
+   "uses": 2,
+   "files": {
+    "death_ui.c": 1,
+    "t2r-ext.c": 1
+   }
+  },
+  "0x2c28": {
+   "uses": 1,
+   "files": {
+    "t2r-ext.c": 1
+   }
+  },
+  "0x2c2c": {
+   "uses": 7,
+   "files": {
+    "death_ui.c": 1,
+    "t2r-ext.c": 6
+   }
+  },
+  "0x2c30": {
+   "uses": 3,
+   "files": {
+    "death_ui.c": 1,
+    "t2r-ext.c": 2
+   }
+  },
+  "0x2c38": {
+   "uses": 2,
+   "files": {
+    "t2r-ext.c": 2
+   }
+  },
+  "0x2c3c": {
+   "uses": 4,
+   "files": {
+    "death_ui.c": 1,
+    "t2r-ext.c": 3
+   }
+  },
+  "0x2c40": {
+   "uses": 1,
+   "files": {
+    "t2r-ext.c": 1
+   }
+  },
+  "0x2c44": {
+   "uses": 7,
+   "files": {
+    "death_ui.c": 5,
+    "rpcstate.c": 1,
+    "t2r-ext.c": 1
+   }
+  },
+  "0x2c48": {
+   "uses": 2,
+   "files": {
+    "death_ui.c": 2
+   }
+  },
+  "0x2c4c": {
+   "uses": 6,
+   "files": {
+    "death_ui.c": 5,
+    "t2r-ext.c": 1
+   }
+  },
+  "0x2c50": {
+   "uses": 1,
+   "files": {
+    "death_ui.c": 1
+   }
+  },
+  "0x2c54": {
+   "uses": 1,
+   "files": {
+    "death_ui.c": 1
+   }
+  },
+  "0x2c58": {
+   "uses": 12,
+   "files": {
+    "gearup13.c": 1,
+    "t2r-ext.c": 11
+   }
+  },
+  "0x2c64": {
+   "uses": 6,
+   "files": {
+    "t2r-ext.c": 6
+   }
+  },
+  "0x2c68": {
+   "uses": 6,
+   "files": {
+    "t2r-ext.c": 6
+   }
+  },
+  "0x2c70": {
+   "uses": 8,
+   "files": {
+    "gearup13.c": 1,
+    "skills.c": 1,
+    "t2r-ext.c": 6
+   }
+  },
+  "0x2c78": {
+   "uses": 9,
+   "files": {
+    "skills.c": 3,
+    "t2r-ext.c": 6
+   }
+  },
+  "0x2c90": {
+   "uses": 9,
+   "files": {
+    "bot.c": 2,
+    "death_ui.c": 1,
+    "supplybox.c": 1,
+    "t2r-ext.c": 5
+   }
+  },
+  "0x2ca0": {
+   "uses": 8,
+   "files": {
+    "overtime.c": 1,
+    "rpcstate.c": 1,
+    "t2r-ext.c": 6
+   }
+  },
+  "0x2ca4": {
+   "uses": 59,
+   "files": {
+    "afk.c": 2,
+    "death_ui.c": 2,
+    "immersion.c": 4,
+    "interrogation.c": 1,
+    "overtime.c": 2,
+    "privlobby.c": 2,
+    "rankbadge.c": 2,
+    "requeue.c": 2,
+    "rpcstate.c": 2,
+    "t2r-ext.c": 40
+   }
+  },
+  "0x2ca8": {
+   "uses": 6,
+   "files": {
+    "immersion.c": 3,
+    "t2r-ext.c": 3
+   }
+  },
+  "0x2cb0": {
+   "uses": 8,
+   "files": {
+    "t2r-ext.c": 8
+   }
+  },
+  "0x2cb8": {
+   "uses": 3,
+   "files": {
+    "privlobby.c": 3
+   }
+  }
+ },
+ "winmm": {
+  "0x180000000": {
+   "section": "header",
+   "uses": 21,
+   "use": {
+    "base": 21
+   },
+   "files": {
+    "t2r-ext.c": 20,
+    "winmm_abi.h": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "base"
+  },
+  "0x180001000": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180002f70": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "p1side.h": 3
+   },
+   "first": "p1side.h",
+   "primary": "code"
+  },
+  "0x1800039d0": {
+   "section": ".text",
+   "uses": 36,
+   "use": {
+    "call": 34,
+    "calltarget": 1,
+    "code": 1
+   },
+   "files": {
+    "afk.c": 1,
+    "helpcall.c": 1,
+    "immersion.c": 1,
+    "interrogation.c": 2,
+    "itemspots.c": 1,
+    "killfeed.c": 2,
+    "melee_dodge.c": 1,
+    "notify.c": 1,
+    "prompt_anim.c": 4,
+    "radar_box.c": 2,
+    "t2r-ext.c": 20
+   },
+   "first": "afk.c",
+   "primary": "calltarget"
+  },
+  "0x1800051b0": {
+   "section": ".text",
+   "uses": 32,
+   "use": {
+    "call": 32
+   },
+   "files": {
+    "afk.c": 1,
+    "helpcall.c": 1,
+    "immersion.c": 1,
+    "interrogation.c": 1,
+    "itemspots.c": 1,
+    "killfeed.c": 2,
+    "melee_dodge.c": 1,
+    "notify.c": 3,
+    "prompt_anim.c": 4,
+    "radar_box.c": 1,
+    "t2r-ext.c": 16
+   },
+   "first": "afk.c",
+   "primary": "call"
+  },
+  "0x180006e20": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "supplybox.c": 1
+   },
+   "first": "supplybox.c",
+   "primary": "call"
+  },
+  "0x18000a190": {
+   "section": ".text",
+   "uses": 48,
+   "use": {
+    "call": 43,
+    "other": 5
+   },
+   "files": {
+    "bot.c": 1,
+    "holster_trace.c": 1,
+    "immersion.c": 1,
+    "melee_dodge.c": 3,
+    "melee_pace.c": 1,
+    "rslog.c": 3,
+    "skills.c": 2,
+    "stockpickup.c": 1,
+    "t2r-ext.c": 35
+   },
+   "first": "bot.c",
+   "primary": "call"
+  },
+  "0x18000a200": {
+   "section": ".text",
+   "uses": 205,
+   "use": {
+    "call": 205
+   },
+   "files": {
+    "backpack.c": 2,
+    "bot.c": 2,
+    "clipfx.c": 2,
+    "ctxdown.c": 1,
+    "dcounter.c": 1,
+    "deathreact.c": 3,
+    "downcam.c": 1,
+    "dragon2013.c": 3,
+    "feel.c": 1,
+    "flame2013.c": 1,
+    "flashlight.c": 1,
+    "holster_trace.c": 1,
+    "immersion.c": 1,
+    "medkits.c": 1,
+    "melee_dodge.c": 2,
+    "melee_duel.c": 1,
+    "melee_duel_contact.c": 1,
+    "melee_pullout.c": 1,
+    "nrbox.c": 1,
+    "paired.c": 11,
+    "placedbomb2013.c": 14,
+    "prompt_anim.c": 1,
+    "scopeglint.c": 1,
+    "sendoff.c": 1,
+    "skills.c": 1,
+    "sp_parity.c": 3,
+    "stockpickup.c": 2,
+    "supplybox.c": 1,
+    "t2r-ext.c": 139,
+    "visdiag.c": 4
+   },
+   "first": "backpack.c",
+   "primary": "call"
+  },
+  "0x18000a2e0": {
+   "section": ".text",
+   "uses": 8,
+   "use": {
+    "call": 8
+   },
+   "files": {
+    "t2r-ext.c": 8
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18000a370": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "netsmooth.c": 1,
+    "supplybox.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "call"
+  },
+  "0x18000a680": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18000a6f0": {
+   "section": ".text",
+   "uses": 11,
+   "use": {
+    "call": 11
+   },
+   "files": {
+    "medkits.c": 1,
+    "nrbox.c": 2,
+    "supplybox.c": 1,
+    "t2r-ext.c": 7
+   },
+   "first": "medkits.c",
+   "primary": "call"
+  },
+  "0x18000a760": {
+   "section": ".text",
+   "uses": 4,
+   "use": {
+    "call": 4
+   },
+   "files": {
+    "nrbox.c": 1,
+    "supplybox.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "nrbox.c",
+   "primary": "call"
+  },
+  "0x18000a860": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "other": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x18000adb0": {
+   "section": ".text",
+   "uses": 13,
+   "use": {
+    "call": 13
+   },
+   "files": {
+    "medkits.c": 1,
+    "nrbox.c": 2,
+    "sendoff.c": 1,
+    "supplybox.c": 1,
+    "t2r-ext.c": 8
+   },
+   "first": "medkits.c",
+   "primary": "call"
+  },
+  "0x18000b0e0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "calltarget": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x18000b2a0": {
+   "section": ".text",
+   "uses": 7,
+   "use": {
+    "call": 7
+   },
+   "files": {
+    "skills.c": 2,
+    "t2r-ext.c": 5
+   },
+   "first": "skills.c",
+   "primary": "call"
+  },
+  "0x18000b420": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18000b4f0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "privlobby.c": 1
+   },
+   "first": "privlobby.c",
+   "primary": "call"
+  },
+  "0x18000b560": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "skills.c": 1
+   },
+   "first": "skills.c",
+   "primary": "call"
+  },
+  "0x18000b7a0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18000b820": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 2,
+    "calltarget": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x18000b890": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "code": 1
+   },
+   "files": {
+    "skills.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "skills.c",
+   "primary": "code"
+  },
+  "0x18000b8f0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "skills.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "skills.c",
+   "primary": "call"
+  },
+  "0x18000b900": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "skills.c": 1
+   },
+   "first": "skills.c",
+   "primary": "call"
+  },
+  "0x18000bc00": {
+   "section": ".text",
+   "uses": 8,
+   "use": {
+    "call": 5,
+    "calltarget": 1,
+    "code": 2
+   },
+   "files": {
+    "overtime.c": 1,
+    "t2r-ext.c": 7
+   },
+   "first": "overtime.c",
+   "primary": "code"
+  },
+  "0x18000bd50": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18000bdfa": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18000be50": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "ctxdown.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "ctxdown.c",
+   "primary": "call"
+  },
+  "0x18000db60": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18000de90": {
+   "section": ".text",
+   "uses": 4,
+   "use": {
+    "call": 3,
+    "code": 1
+   },
+   "files": {
+    "chat.c": 1,
+    "t2r-ext.c": 3
+   },
+   "first": "chat.c",
+   "primary": "code"
+  },
+  "0x18000df60": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "death_ui.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "death_ui.c",
+   "primary": "call"
+  },
+  "0x18000dfd0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "death_ui.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "death_ui.c",
+   "primary": "call"
+  },
+  "0x18000e040": {
+   "section": ".text",
+   "uses": 7,
+   "use": {
+    "call": 7
+   },
+   "files": {
+    "loadseq.c": 1,
+    "t2r-ext.c": 6
+   },
+   "first": "loadseq.c",
+   "primary": "call"
+  },
+  "0x18000e110": {
+   "section": ".text",
+   "uses": 8,
+   "use": {
+    "call": 8
+   },
+   "files": {
+    "loadseq.c": 3,
+    "t2r-ext.c": 4,
+    "titlebg.c": 1
+   },
+   "first": "loadseq.c",
+   "primary": "call"
+  },
+  "0x18000e180": {
+   "section": ".text",
+   "uses": 12,
+   "use": {
+    "call": 12
+   },
+   "files": {
+    "loadseq.c": 1,
+    "t2r-ext.c": 10,
+    "titlebg.c": 1
+   },
+   "first": "loadseq.c",
+   "primary": "call"
+  },
+  "0x18000e2a0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x1800106d0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x1800123d0": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180015930": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180015a70": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x1800171e0": {
+   "section": ".text",
+   "uses": 11,
+   "use": {
+    "call": 11
+   },
+   "files": {
+    "bot.c": 2,
+    "clipfx.c": 1,
+    "t2r-ext.c": 7,
+    "visdiag.c": 1
+   },
+   "first": "bot.c",
+   "primary": "call"
+  },
+  "0x1800189a0": {
+   "section": ".text",
+   "uses": 7,
+   "use": {
+    "call": 7
+   },
+   "files": {
+    "t2r-ext.c": 7
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180018a00": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180018a3a": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180018a93": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180018acb": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180018b00": {
+   "section": ".text",
+   "uses": 5,
+   "use": {
+    "call": 5
+   },
+   "files": {
+    "t2r-ext.c": 5
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180018b60": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180018b96": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180018bb8": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180018e90": {
+   "section": ".text",
+   "uses": 6,
+   "use": {
+    "call": 6
+   },
+   "files": {
+    "t2r-ext.c": 6
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180018ed0": {
+   "section": ".text",
+   "uses": 5,
+   "use": {
+    "call": 5
+   },
+   "files": {
+    "t2r-ext.c": 5
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180018f20": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "supplybox.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "supplybox.c",
+   "primary": "call"
+  },
+  "0x180018fd0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180019280": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x1800196d0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180019940": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180019980": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180019ab6": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180019ad0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180019cc0": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 1,
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18001c58f": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18001c6c2": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18001cd40": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "calltarget": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x18001cef0": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "calltarget": 1,
+    "other": 2
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x18001d030": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 2,
+    "calltarget": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x18001d420": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "hook": 1
+   },
+   "files": {
+    "skills.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "skills.c",
+   "primary": "hook"
+  },
+  "0x18001d7d0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "hook": 1
+   },
+   "files": {
+    "skills.c": 1
+   },
+   "first": "skills.c",
+   "primary": "hook"
+  },
+  "0x18001d820": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "hook": 1
+   },
+   "files": {
+    "skills.c": 1
+   },
+   "first": "skills.c",
+   "primary": "hook"
+  },
+  "0x18001e7a0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x18001e870": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x1800235f0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180026d60": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180026ff0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800271a0": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 2,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180027246": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180027247": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180027c8f": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180027e10": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "netsmooth.c": 3
+   },
+   "first": "netsmooth.c",
+   "primary": "code"
+  },
+  "0x180027ebe": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180029000": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x1800292e0": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x1800293a0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "calltarget": 1
+   },
+   "files": {
+    "netsmooth.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "calltarget"
+  },
+  "0x18002941d": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18002949c": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800295de": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800297b0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180029b80": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18002a5c0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18002c0e0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18002c290": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "calltarget": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x18002c390": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18002c414": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18002c748": {
+   "section": ".text",
+   "uses": 4,
+   "use": {
+    "code": 2,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 4
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18002c7b0": {
+   "section": ".text",
+   "uses": 6,
+   "use": {
+    "call": 5,
+    "code": 1
+   },
+   "files": {
+    "explosives2013.c": 2,
+    "t2r-ext.c": 4
+   },
+   "first": "explosives2013.c",
+   "primary": "code"
+  },
+  "0x18002cd10": {
+   "section": ".text",
+   "uses": 14,
+   "use": {
+    "call": 13,
+    "code": 1
+   },
+   "files": {
+    "ctxdown.c": 1,
+    "dcounter.c": 1,
+    "pairtest.c": 1,
+    "t2r-ext.c": 11
+   },
+   "first": "ctxdown.c",
+   "primary": "code"
+  },
+  "0x18002ce70": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18002d360": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "calltarget": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x18002e690": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180032b73": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "table": 1
+   },
+   "files": {
+    "flashlight.c": 2
+   },
+   "first": "flashlight.c",
+   "primary": "hook"
+  },
+  "0x180032dd2": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 1,
+    "table": 1
+   },
+   "files": {
+    "melee_dodge.c": 2
+   },
+   "first": "melee_dodge.c",
+   "primary": "hook"
+  },
+  "0x1800334d0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800338d7": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800338dc": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "retaddr": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "retaddr"
+  },
+  "0x180033b80": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180034050": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "privlobby.c": 1
+   },
+   "first": "privlobby.c",
+   "primary": "call"
+  },
+  "0x180034314": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 2,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18003482a": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180034a63": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180034b8b": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800358d5": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180035bb1": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "other": 1,
+    "retaddr": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "retaddr"
+  },
+  "0x180035ddf": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180035ede": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180035eeb": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180035ef5": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x18003600d": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180036710": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x1800367c0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180036bc0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800374f0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180037690": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180037695": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "retaddr": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "retaddr"
+  },
+  "0x1800379b0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "killfeed.c": 2
+   },
+   "first": "killfeed.c",
+   "primary": "code"
+  },
+  "0x180037a6b": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180038300": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800388e0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180038fd0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004b530": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004b800": {
+   "section": ".text",
+   "uses": 7,
+   "use": {
+    "call": 6,
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 7
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004b930": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004bf70": {
+   "section": ".text",
+   "uses": 24,
+   "use": {
+    "call": 24
+   },
+   "files": {
+    "bot.c": 1,
+    "immersion.c": 2,
+    "killfeed.c": 1,
+    "t2r-ext.c": 20
+   },
+   "first": "bot.c",
+   "primary": "call"
+  },
+  "0x18004c030": {
+   "section": ".text",
+   "uses": 6,
+   "use": {
+    "call": 6
+   },
+   "files": {
+    "t2r-ext.c": 6
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18004c0d0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18004c120": {
+   "section": ".text",
+   "uses": 16,
+   "use": {
+    "call": 16
+   },
+   "files": {
+    "clanperk.c": 1,
+    "death_ui.c": 2,
+    "lms.c": 2,
+    "overtime.c": 2,
+    "rpcstate.c": 1,
+    "supplybox.c": 1,
+    "t2r-ext.c": 7
+   },
+   "first": "clanperk.c",
+   "primary": "call"
+  },
+  "0x18004c150": {
+   "section": ".text",
+   "uses": 13,
+   "use": {
+    "call": 13
+   },
+   "files": {
+    "clanperk.c": 1,
+    "lms.c": 2,
+    "overtime.c": 2,
+    "rpcstate.c": 1,
+    "t2r-ext.c": 7
+   },
+   "first": "clanperk.c",
+   "primary": "call"
+  },
+  "0x18004c1a0": {
+   "section": ".text",
+   "uses": 5,
+   "use": {
+    "call": 2,
+    "calltarget": 1,
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 5
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18004c2ae": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18004c2b0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18004c2b8": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18004c2ba": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18004c420": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18004c450": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "netsmooth.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "call"
+  },
+  "0x18004c490": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "other": 1
+   },
+   "files": {
+    "netsmooth.c": 2
+   },
+   "first": "netsmooth.c",
+   "primary": "call"
+  },
+  "0x18004c5d0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004ce10": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18004ce9d": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "supplybox.c": 1
+   },
+   "first": "supplybox.c",
+   "primary": "code"
+  },
+  "0x18004d646": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004d6bf": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004e0ca": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18004ee40": {
+   "section": ".text",
+   "uses": 4,
+   "use": {
+    "call": 2,
+    "calltarget": 1,
+    "code": 1
+   },
+   "files": {
+    "supplybox.c": 1,
+    "t2r-ext.c": 3
+   },
+   "first": "supplybox.c",
+   "primary": "code"
+  },
+  "0x18004f000": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18004f2d0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "hook": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800500b0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180050390": {
+   "section": ".text",
+   "uses": 157,
+   "use": {
+    "call": 155,
+    "other": 2
+   },
+   "files": {
+    "ctxdown.c": 1,
+    "explosives2013.c": 1,
+    "flame2013.c": 1,
+    "holster_trace.c": 1,
+    "immersion.c": 1,
+    "interrogation.c": 1,
+    "melee_autodraw.c": 2,
+    "melee_drop.c": 1,
+    "melee_hitreact.c": 1,
+    "mpsnow.c": 1,
+    "paired.c": 4,
+    "placedbomb2013.c": 2,
+    "scopeglint.c": 1,
+    "supplybox.c": 1,
+    "t2r-ext.c": 133,
+    "visdiag.c": 5
+   },
+   "first": "ctxdown.c",
+   "primary": "call"
+  },
+  "0x1800507a0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18005084c": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180050851": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "retaddr": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "retaddr"
+  },
+  "0x180050870": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "hook": 2,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800508ac": {
+   "section": ".text",
+   "uses": 5,
+   "use": {
+    "code": 2,
+    "hook": 2,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 5
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180050f61": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180050fd0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180051060": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180051120": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180051954": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180051b70": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180051c4e": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180056a10": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180056c30": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180056f82": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180057110": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180057800": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "modepick.c": 1
+   },
+   "first": "modepick.c",
+   "primary": "call"
+  },
+  "0x18005792e": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180057bae": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18005827d": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18005873a": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180058810": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800589e0": {
+   "section": ".text",
+   "uses": 6,
+   "use": {
+    "call": 4,
+    "calltarget": 2
+   },
+   "files": {
+    "t2r-ext.c": 6
+   },
+   "first": "t2r-ext.c",
+   "primary": "calltarget"
+  },
+  "0x180058a00": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180058c2e": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180058d6e": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180058f52": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x18005907e": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180059300": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180059320": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "netdiag.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "netdiag.c",
+   "primary": "call"
+  },
+  "0x180059321": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 3
+   },
+   "files": {
+    "netdiag.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "netdiag.c",
+   "primary": "code"
+  },
+  "0x180059340": {
+   "section": ".text",
+   "uses": 6,
+   "use": {
+    "call": 3,
+    "code": 3
+   },
+   "files": {
+    "netdiag.c": 2,
+    "t2r-ext.c": 4
+   },
+   "first": "netdiag.c",
+   "primary": "code"
+  },
+  "0x18005a9f0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "netsmooth.c": 2
+   },
+   "first": "netsmooth.c",
+   "primary": "code"
+  },
+  "0x18005ace0": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18005b0f0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18005bc9a": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "hook": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18005bd97": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "hook": 2,
+    "other": 1
+   },
+   "files": {
+    "netsmooth.c": 3
+   },
+   "first": "netsmooth.c",
+   "primary": "hook"
+  },
+  "0x18005bf6c": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "netsmooth.c": 3
+   },
+   "first": "netsmooth.c",
+   "primary": "hook"
+  },
+  "0x18005d09b": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "netsmooth.c": 3
+   },
+   "first": "netsmooth.c",
+   "primary": "code"
+  },
+  "0x18005d0a4": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "netsmooth.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "other"
+  },
+  "0x18005d0de": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "netsmooth.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "code"
+  },
+  "0x18005da50": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18005da60": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18005da70": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "privlobby.c": 1
+   },
+   "first": "privlobby.c",
+   "primary": "call"
+  },
+  "0x18005db30": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18005dc60": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x1800603e0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "netsmooth.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "code"
+  },
+  "0x1800606d0": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "killfeed.c": 2
+   },
+   "first": "killfeed.c",
+   "primary": "code"
+  },
+  "0x180060910": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 2
+   },
+   "files": {
+    "killfeed.c": 3
+   },
+   "first": "killfeed.c",
+   "primary": "hook"
+  },
+  "0x180060e60": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x18006105b": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180061099": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "other": 1
+   },
+   "files": {
+    "radar_box.c": 2
+   },
+   "first": "radar_box.c",
+   "primary": "code"
+  },
+  "0x1800610a8": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "radar_box.c": 1
+   },
+   "first": "radar_box.c",
+   "primary": "code"
+  },
+  "0x1800611cf": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "radar_box.c": 2
+   },
+   "first": "radar_box.c",
+   "primary": "hook"
+  },
+  "0x1800615fd": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x18006179d": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180061858": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180062b00": {
+   "section": ".text",
+   "uses": 4,
+   "use": {
+    "call": 4
+   },
+   "files": {
+    "interrogation.c": 1,
+    "overtime.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "interrogation.c",
+   "primary": "call"
+  },
+  "0x180063255": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "clanend.c": 1
+   },
+   "first": "clanend.c",
+   "primary": "code"
+  },
+  "0x18006330a": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "clanend.c": 1
+   },
+   "first": "clanend.c",
+   "primary": "code"
+  },
+  "0x1800641a8": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x1800641b9": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180064450": {
+   "section": ".text",
+   "uses": 32,
+   "use": {
+    "call": 30,
+    "code": 1,
+    "other": 1
+   },
+   "files": {
+    "achieve_ui.c": 1,
+    "chat.c": 1,
+    "clancard.c": 2,
+    "death_ui.c": 1,
+    "denynote.c": 1,
+    "interrogation_hud.c": 3,
+    "notify.c": 1,
+    "requeue.c": 1,
+    "t2r-ext.c": 21
+   },
+   "first": "achieve_ui.c",
+   "primary": "code"
+  },
+  "0x180064554": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "other": 2,
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180064556": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180064563": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180064565": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x1800647cb": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x1800647d2": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x1800647d7": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x1800647df": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x1800647e5": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x1800647e9": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x1800647fc": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180064804": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180064e30": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "call": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180064eaf": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180064eb4": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "other"
+  },
+  "0x180064ef6": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180065070": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 2,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x18006536c": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x18006536e": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180065376": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180065378": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180065550": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x180066840": {
+   "section": ".text",
+   "uses": 2,
+   "use": {
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180067cad": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180067d86": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 1,
+    "hook": 1,
+    "other": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "hook"
+  },
+  "0x180068260": {
+   "section": ".text",
+   "uses": 22,
+   "use": {
+    "call": 20,
+    "code": 1,
+    "other": 1
+   },
+   "files": {
+    "achieve_ui.c": 1,
+    "clancard.c": 3,
+    "death_ui.c": 1,
+    "denynote.c": 1,
+    "friends13.c": 1,
+    "killfeed.c": 6,
+    "notify.c": 3,
+    "t2r-ext.c": 6
+   },
+   "first": "achieve_ui.c",
+   "primary": "code"
+  },
+  "0x180068330": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180068364": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x1800687c9": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "table": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "table"
+  },
+  "0x180068af0": {
+   "section": ".text",
+   "uses": 11,
+   "use": {
+    "call": 9,
+    "code": 1,
+    "hook": 1
+   },
+   "files": {
+    "gearup13.c": 1,
+    "skills.c": 1,
+    "t2r-ext.c": 9
+   },
+   "first": "gearup13.c",
+   "primary": "hook"
+  },
+  "0x180068bf0": {
+   "section": ".text",
+   "uses": 8,
+   "use": {
+    "call": 8
+   },
+   "files": {
+    "modepick.c": 1,
+    "privlobby.c": 1,
+    "skills.c": 1,
+    "t2r-ext.c": 5
+   },
+   "first": "modepick.c",
+   "primary": "call"
+  },
+  "0x180068e80": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 2,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180069050": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 2,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180069170": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "code": 2,
+    "hook": 1
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "code"
+  },
+  "0x180072de8": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "paired.c": 1
+   },
+   "first": "paired.c",
+   "primary": "call"
+  },
+  "0x180072e10": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "call": 1
+   },
+   "files": {
+    "paired.c": 1
+   },
+   "first": "paired.c",
+   "primary": "call"
+  },
+  "0x18007f430": {
+   "section": ".text",
+   "uses": 3,
+   "use": {
+    "call": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "call"
+  },
+  "0x18009dbf0": {
+   "section": ".text",
+   "uses": 1,
+   "use": {
+    "code": 1
+   },
+   "files": {
+    "p1side.h": 1
+   },
+   "first": "p1side.h",
+   "primary": "code"
+  },
+  "0x18009f000": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a0da4": {
+   "section": ".rdata",
+   "uses": 28,
+   "use": {
+    "data": 28
+   },
+   "files": {
+    "gearup13.c": 4,
+    "gunlimit.c": 1,
+    "loadjson.c": 1,
+    "skills.c": 5,
+    "supplybox.c": 3,
+    "t2r-ext.c": 14
+   },
+   "first": "gearup13.c",
+   "primary": "data"
+  },
+  "0x1800a0db0": {
+   "section": ".rdata",
+   "uses": 7,
+   "use": {
+    "data": 7
+   },
+   "files": {
+    "death_ui.c": 1,
+    "gunlimit.c": 1,
+    "loadjson.c": 1,
+    "t2r-ext.c": 4
+   },
+   "first": "death_ui.c",
+   "primary": "data"
+  },
+  "0x1800a0e90": {
+   "section": ".rdata",
+   "uses": 4,
+   "use": {
+    "data": 4
+   },
+   "files": {
+    "t2r-ext.c": 4
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a0f40": {
+   "section": ".rdata",
+   "uses": 4,
+   "use": {
+    "data": 4
+   },
+   "files": {
+    "t2r-ext.c": 4
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a1100": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a1140": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "skills.c": 1
+   },
+   "first": "skills.c",
+   "primary": "data"
+  },
+  "0x1800a1158": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "death_ui.c": 1
+   },
+   "first": "death_ui.c",
+   "primary": "data"
+  },
+  "0x1800a1f04": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "netsmooth.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "data"
+  },
+  "0x1800a7660": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a76a0": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a79c0": {
+   "section": ".rdata",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "itemspots.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "itemspots.c",
+   "primary": "data"
+  },
+  "0x1800a79d0": {
+   "section": ".rdata",
+   "uses": 4,
+   "use": {
+    "data": 4
+   },
+   "files": {
+    "itemspots.c": 1,
+    "t2r-ext.c": 3
+   },
+   "first": "itemspots.c",
+   "primary": "data"
+  },
+  "0x1800a79e8": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a7bc4": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a7be0": {
+   "section": ".rdata",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a7bf0": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1800a7c00": {
+   "section": ".rdata",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180120357": {
+   "section": ".rdata",
+   "uses": 4,
+   "use": {
+    "data": 4
+   },
+   "files": {
+    "itemspots.c": 1,
+    "t2r-ext.c": 3
+   },
+   "first": "itemspots.c",
+   "primary": "data"
+  },
+  "0x180120511": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1801220d2": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180129988": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "netdiag.c": 1
+   },
+   "first": "netdiag.c",
+   "primary": "data"
+  },
+  "0x1801299c0": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "netdiag.c": 1
+   },
+   "first": "netdiag.c",
+   "primary": "data"
+  },
+  "0x1801299c8": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "netdiag.c": 1
+   },
+   "first": "netdiag.c",
+   "primary": "data"
+  },
+  "0x1801299d8": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "netdiag.c": 1
+   },
+   "first": "netdiag.c",
+   "primary": "data"
+  },
+  "0x1801299e0": {
+   "section": ".rdata",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "netdiag.c": 1
+   },
+   "first": "netdiag.c",
+   "primary": "data"
+  },
+  "0x1801351a4": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135218": {
+   "section": ".data",
+   "uses": 4,
+   "use": {
+    "data": 4
+   },
+   "files": {
+    "t2r-ext.c": 4
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135228": {
+   "section": ".data",
+   "uses": 7,
+   "use": {
+    "data": 7
+   },
+   "files": {
+    "t2r-ext.c": 7
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135238": {
+   "section": ".data",
+   "uses": 7,
+   "use": {
+    "data": 7
+   },
+   "files": {
+    "t2r-ext.c": 7
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18013523d": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18013523e": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135240": {
+   "section": ".data",
+   "uses": 6,
+   "use": {
+    "data": 6
+   },
+   "files": {
+    "t2r-ext.c": 6
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135244": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135270": {
+   "section": ".data",
+   "uses": 4,
+   "use": {
+    "data": 4
+   },
+   "files": {
+    "t2r-ext.c": 4
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135284": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180135388": {
+   "section": ".data",
+   "uses": 26,
+   "use": {
+    "data": 26
+   },
+   "files": {
+    "netdirect.c": 2,
+    "skills.c": 1,
+    "t2r-ext.c": 23
+   },
+   "first": "netdirect.c",
+   "primary": "data"
+  },
+  "0x180138070": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180138090": {
+   "section": ".data",
+   "uses": 282,
+   "use": {
+    "data": 282
+   },
+   "files": {
+    "backpack.c": 4,
+    "bot.c": 1,
+    "chat.c": 1,
+    "clipfx.c": 1,
+    "containers.c": 1,
+    "death_ui.c": 4,
+    "downed_vox.c": 1,
+    "dragon2013.c": 1,
+    "exec_beg.c": 1,
+    "expbow2013.c": 2,
+    "explosives2013.c": 7,
+    "flame2013.c": 2,
+    "footsteps.c": 1,
+    "immersion.c": 9,
+    "interrogation.c": 5,
+    "itemspots.c": 1,
+    "killfeed.c": 6,
+    "lms.c": 5,
+    "medkits.c": 1,
+    "melee_dodge.c": 3,
+    "melee_drop.c": 1,
+    "melee_duel.c": 1,
+    "melee_exchange.c": 1,
+    "melee_hitreact.c": 1,
+    "melee_spcam.c": 1,
+    "melee_tell.c": 1,
+    "mpsnow.c": 2,
+    "mv3_glue.c": 1,
+    "mv3_net.c": 1,
+    "netdirect.c": 2,
+    "netsmooth.c": 1,
+    "overtime.c": 1,
+    "paired.c": 1,
+    "pairtest.c": 3,
+    "placedbomb2013.c": 14,
+    "privlobby.c": 1,
+    "rpcstate.c": 1,
+    "sbteam.c": 1,
+    "scopeglint.c": 1,
+    "skills.c": 1,
+    "sp_parity.c": 2,
+    "supplybox.c": 3,
+    "t2r-ext.c": 175,
+    "throwtest.c": 3,
+    "visdiag.c": 4,
+    "wpnbreak.c": 1
+   },
+   "first": "backpack.c",
+   "primary": "data"
+  },
+  "0x180138228": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18013822c": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1801386c0": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18013a4a8": {
+   "section": ".data",
+   "uses": 8,
+   "use": {
+    "data": 8
+   },
+   "files": {
+    "bot.c": 1,
+    "nrbox.c": 2,
+    "radar_box.c": 1,
+    "supplybox.c": 2,
+    "t2r-ext.c": 2
+   },
+   "first": "bot.c",
+   "primary": "data"
+  },
+  "0x18013a4b0": {
+   "section": ".data",
+   "uses": 7,
+   "use": {
+    "data": 7
+   },
+   "files": {
+    "bot.c": 1,
+    "nrbox.c": 2,
+    "radar_box.c": 1,
+    "supplybox.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "bot.c",
+   "primary": "data"
+  },
+  "0x18013a7c8": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "flashlight.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "flashlight.c",
+   "primary": "data"
+  },
+  "0x18013a7d0": {
+   "section": ".data",
+   "uses": 5,
+   "use": {
+    "data": 5
+   },
+   "files": {
+    "flashlight.c": 1,
+    "helpcall.c": 1,
+    "placedbomb2013.c": 1,
+    "t2r-ext.c": 2
+   },
+   "first": "flashlight.c",
+   "primary": "data"
+  },
+  "0x18013a7e0": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "flashlight.c": 2,
+    "t2r-ext.c": 1
+   },
+   "first": "flashlight.c",
+   "primary": "data"
+  },
+  "0x18013a7e8": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "flashlight.c": 2,
+    "t2r-ext.c": 1
+   },
+   "first": "flashlight.c",
+   "primary": "data"
+  },
+  "0x18013a818": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18013a81c": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18013b150": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "paired.c": 1
+   },
+   "first": "paired.c",
+   "primary": "data"
+  },
+  "0x18013b180": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "paired.c": 1
+   },
+   "first": "paired.c",
+   "primary": "data"
+  },
+  "0x18013b1d0": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "netsmooth.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "data"
+  },
+  "0x18013b210": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "paired.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "paired.c",
+   "primary": "data"
+  },
+  "0x18013b240": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "paired.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "paired.c",
+   "primary": "data"
+  },
+  "0x18013b2a0": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "netsmooth.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "data"
+  },
+  "0x18015ba40": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18015ba48": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18015ba50": {
+   "section": ".data",
+   "uses": 5,
+   "use": {
+    "data": 5
+   },
+   "files": {
+    "paired.c": 1,
+    "t2r-ext.c": 4
+   },
+   "first": "paired.c",
+   "primary": "data"
+  },
+  "0x18015ba58": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18015d290": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18015d2a0": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1801608a0": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18016201c": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180162020": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1801628a8": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x1801628c0": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180162914": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "death_ui.c": 2,
+    "t2r-ext.c": 1
+   },
+   "first": "death_ui.c",
+   "primary": "data"
+  },
+  "0x180167854": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "privlobby.c": 1
+   },
+   "first": "privlobby.c",
+   "primary": "data"
+  },
+  "0x180167968": {
+   "section": ".data",
+   "uses": 24,
+   "use": {
+    "data": 24
+   },
+   "files": {
+    "chat.c": 1,
+    "friends13.c": 7,
+    "modepick.c": 1,
+    "requeue.c": 1,
+    "rpcstate.c": 1,
+    "t2r-ext.c": 13
+   },
+   "first": "chat.c",
+   "primary": "data"
+  },
+  "0x180167978": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180167979": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "t2r-ext.c": 3
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180167cc0": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180177f40": {
+   "section": ".data",
+   "uses": 6,
+   "use": {
+    "data": 6
+   },
+   "files": {
+    "privlobby.c": 1,
+    "t2r-ext.c": 5
+   },
+   "first": "privlobby.c",
+   "primary": "data"
+  },
+  "0x180177f41": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180177f44": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "netsmooth.c": 1
+   },
+   "first": "netsmooth.c",
+   "primary": "data"
+  },
+  "0x180177f50": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180187cd0": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "netsmooth.c": 3
+   },
+   "first": "netsmooth.c",
+   "primary": "data"
+  },
+  "0x180187cd8": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x18018964c": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180189b90": {
+   "section": ".data",
+   "uses": 4,
+   "use": {
+    "data": 4
+   },
+   "files": {
+    "death_ui.c": 1,
+    "t2r-ext.c": 3
+   },
+   "first": "death_ui.c",
+   "primary": "data"
+  },
+  "0x180189b98": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "death_ui.c": 1
+   },
+   "first": "death_ui.c",
+   "primary": "data"
+  },
+  "0x180189ba0": {
+   "section": ".data",
+   "uses": 19,
+   "use": {
+    "data": 19
+   },
+   "files": {
+    "chat.c": 1,
+    "clancard.c": 2,
+    "death_ui.c": 1,
+    "interrogation_hud.c": 1,
+    "melee_dodge.c": 1,
+    "radar_box.c": 1,
+    "skills.c": 1,
+    "t2r-ext.c": 11
+   },
+   "first": "chat.c",
+   "primary": "data"
+  },
+  "0x180189ba8": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180189bb3": {
+   "section": ".data",
+   "uses": 3,
+   "use": {
+    "data": 3
+   },
+   "files": {
+    "modepick.c": 1,
+    "rpcstate.c": 1,
+    "t2r-ext.c": 1
+   },
+   "first": "modepick.c",
+   "primary": "data"
+  },
+  "0x180189bc4": {
+   "section": ".data",
+   "uses": 2,
+   "use": {
+    "data": 2
+   },
+   "files": {
+    "t2r-ext.c": 2
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  },
+  "0x180189bd0": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "clanend.c": 1
+   },
+   "first": "clanend.c",
+   "primary": "data"
+  },
+  "0x180189bfa": {
+   "section": ".data",
+   "uses": 1,
+   "use": {
+    "data": 1
+   },
+   "files": {
+    "t2r-ext.c": 1
+   },
+   "first": "t2r-ext.c",
+   "primary": "data"
+  }
+ }
+}

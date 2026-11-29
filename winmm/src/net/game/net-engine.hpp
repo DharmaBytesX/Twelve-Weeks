@@ -1,6 +1,7 @@
 #pragma once
 
 #include "net-common.hpp"
+#include "loader/exe-build.hpp"
 
 namespace net::engine {
 
@@ -19,7 +20,7 @@ namespace net::engine {
 
     bool FireAttack(uintptr_t target, uintptr_t attacker, uint64_t weapon, uint64_t ammo, float damage, bool headshot = false);
 
-    constexpr uint32_t kStateDescDeath = 0x35BD410;
+    const uint32_t kStateDescDeath = T2R_RVA(0x35BD410);
 
     // Fix for puppet weapon in hands
     float GetWeaponIkFade(uintptr_t player);

@@ -8,11 +8,35 @@
 using NetSid64 = uint64_t;
 #endif
 
+// Net slot count: THE one constant for the player count (4v4 = 8). Build with -DT2R_NET_SLOTS=<n> for another
+// count (4 = the original client, 9 = the 4v4 + 1 test build). Everything sized per player follows it: the peer
+// table, the net player records, the anim replay slots, the per-slot match state, the roster on the wire.
+#ifndef T2R_NET_SLOTS
+#define T2R_NET_SLOTS 8
+#endif
+static_assert(T2R_NET_SLOTS >= 4 && T2R_NET_SLOTS <= 9,
+              "T2R_NET_SLOTS: 4..9 (the spectator candidate list holds kMaxNetPlayers - 1 <= 8 entries)");
+
 constexpr uint32_t kNetMagic = 0x4F523254;   // 'T2RO'
-constexpr uint16_t kProtocolVersion = 41;
+// Peer wire protocol: 41 = the original 4-slot client, 42 = 8 slots, 42 + (n - 8) for other counts, so builds
+// with different slot counts never parse each other's roster (the same numbers as the byte-patched build).
+// T2R_NET_STATE2 (packed State, net-state2.hpp) adds 10: 52 for 8 slots.
+// T2R_NET_PACK (requires T2R_NET_STATE2) adds 20 instead: the AnimCmd list rides inside the State packet as an
+// anim-codec2.hpp section (keyframes + deltas), no msg 7 is sent, the State is the net-state3.hpp bitstream and the
+// host / hub may send Bundles (msg 8): 72 for 8 slots (62 was the State2 form of it, never shipped).
+#ifndef T2R_NET_STATE2
+#define T2R_NET_STATE2 0
+#endif
+#ifndef T2R_NET_PACK
+#define T2R_NET_PACK 0
+#endif
+#if T2R_NET_PACK && !T2R_NET_STATE2
+#error "T2R_NET_PACK needs T2R_NET_STATE2"
+#endif
+constexpr uint16_t kProtocolVersion = (T2R_NET_SLOTS == 4 ? 41 : 42 + (T2R_NET_SLOTS - 8)) + (T2R_NET_PACK ? 30 : T2R_NET_STATE2 ? 10 : 0);
 constexpr uint16_t kNetDefaultPort = 7777;
 constexpr int      kMaxAnimCmdDwords = 1280;
-constexpr int      kMaxNetPlayers = 4;
+constexpr int      kMaxNetPlayers = T2R_NET_SLOTS;
 constexpr int      kNetNameLen = 24;           // player display name
 constexpr int      kNetLookLen = 40;           // look/model string ("marlene-player")
 constexpr uint8_t  kInvalidSlot = 0xFF;
@@ -32,6 +56,9 @@ enum class NetPacketType : uint8_t {
     State = 5,   // both ways      : PlayerNetState (+ embedded reliable events)
     Goodbye = 6,   // either way     : clean disconnect
     AnimCmd = 7,   // both ways      : AnimCmdPayload -- the sender's captured AnimCmdList
+    Bundle = 8,    // host -> client : protocol 62 only. Several State bodies in one datagram, each entry
+                   //                  [u8 slot][u32 seq][u8 len, or u8 0x80 | len & 0x7F + u8 len >> 7][body]
+                   //                  to the payload's end; header sequence = entry count (diagnostics only)
 };
 
 enum class NetRejectReason : uint8_t {
@@ -74,7 +101,7 @@ struct RosterPayload {
     uint8_t     count;              // entries used
     RosterEntry players[kMaxNetPlayers];
 };
-static_assert(sizeof(RosterPayload) == 270, "RosterPayload layout (grows with kMaxNetPlayers)");
+static_assert(sizeof(RosterPayload) == 2 + 67 * kMaxNetPlayers, "RosterPayload layout (grows with kMaxNetPlayers: 270 for 4, 538 for 8)");
 
 struct RejectPayload {
     uint8_t  reason;                // NetRejectReason

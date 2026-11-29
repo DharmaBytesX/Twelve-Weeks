@@ -86,7 +86,7 @@ namespace gameplay::weapons {
             .name = "BERETTA",
             .icon = "hud/weapons/guns/pistol-beretta/beretta.png",
             .sid = "pistol-beretta",
-            .lpCost = 1,
+            .lpCost = 0,   // was 1 (winmm_patches.py: lp-9mm-free)
             .startingAmmoAmount = 10,
             .ammoCost = 150,
             .ammoAmount = 5,
@@ -97,7 +97,7 @@ namespace gameplay::weapons {
             .name = "REVOLVER",
             .icon = "hud/weapons/guns/pistol-revolver-taurus/revolver.png",
             .sid = "pistol-revolver-taurus",
-            .lpCost = 2,
+            .lpCost = 0,   // was 2 (winmm_patches.py: lp-revolver-free)
             .startingAmmoAmount = 7,
             .ammoCost = 180,
             .ammoAmount = 4,
@@ -158,7 +158,7 @@ namespace gameplay::weapons {
             .name = "MPX5",
             .icon = "hud/weapons/guns/rifle-mpx5/mpx5.png",
             .sid = "rifle-mpx5",
-            .lpCost = 6,
+            .lpCost = 3,   // was 6 (winmm_patches.py: lp-mpx5-3)
             .startingAmmoAmount = 15,
             .buyCost = 400,
             .ammoCost = 250,
@@ -170,7 +170,7 @@ namespace gameplay::weapons {
             .name = "CROSSBOW",
             .icon = "hud/weapons/guns/crossbow/crossbow.png",
             .sid = "crossbow",
-            .lpCost = 2,
+            .lpCost = 3,   // was 2 (winmm_patches.py: lp-crossbow-3)
             .startingAmmoAmount = 4,
             .buyCost = 350,
             .ammoCost = 285,
@@ -184,21 +184,35 @@ namespace gameplay::weapons {
     inline constexpr int kSecondaryCount = int(sizeof(kSecondary) / sizeof(kSecondary[0]));
     inline constexpr int kPurchasableCount = int(sizeof(kPurchasable) / sizeof(kPurchasable[0]));
 
-    constexpr int Count(Slot s)
+    // t2r-ext weapon tables: the ext builds longer tables (cloned rows, suppressed variants, the Snubby, the MPX5) and
+    // swaps them in. v1.08 kept the tables constant; the ext repointed the five rip-relative leas that load them (Get
+    // 0x180018a3a / a93 / acb, FUN_180018b60 0x180018b96 / bb8) and rewrote two u32[3] count tables (0x1800a0da4, the
+    // one Count / Valid / Get read; 0x1800a7bc4, the GEAR UP picker's). Here they are variables, read on every call
+    // (tools/winmm_abi/abi_map.txt IMM / DATA rows).
+    inline const Weapon* volatile g_primary = kPrimary;
+    inline const Weapon* volatile g_secondary = kSecondary;
+    inline const WeaponPurchasable* volatile g_purchasable = kPurchasable;
+    inline volatile std::uint32_t g_counts[3] = { std::uint32_t(kPrimaryCount), std::uint32_t(kSecondaryCount), std::uint32_t(kPurchasableCount) };
+    inline volatile std::uint32_t g_pickerCounts[3] = { std::uint32_t(kPrimaryCount), std::uint32_t(kSecondaryCount), std::uint32_t(kPurchasableCount) };
+
+    inline int Count(Slot s)
     {
-        switch (s) {
-        case Slot::Primary:     return kPrimaryCount;
-        case Slot::Secondary:   return kSecondaryCount;
-        case Slot::Purchasable: return kPurchasableCount;
-        }
-        return 0;
+        const unsigned i = static_cast<unsigned>(s);
+        return i < 3 ? static_cast<int>(g_counts[i]) : 0;
     }
 
-    constexpr bool Valid(Slot s, int index) { return index >= 0 && index < Count(s); }
-
-    constexpr const WeaponPurchasable* AtPurchasable(int index)
+    // rows the GEAR UP picker lists (the ext lists the base guns there; a suppressed variant is picked as its level)
+    inline int PickerCount(Slot s)
     {
-        return Valid(Slot::Purchasable, index) ? &kPurchasable[index] : nullptr;
+        const unsigned i = static_cast<unsigned>(s);
+        return i < 3 ? static_cast<int>(g_pickerCounts[i]) : 0;
+    }
+
+    inline bool Valid(Slot s, int index) { return index >= 0 && index < Count(s); }
+
+    inline const WeaponPurchasable* AtPurchasable(int index)
+    {
+        return Valid(Slot::Purchasable, index) ? &g_purchasable[index] : nullptr;
     }
 
     struct View {
@@ -214,20 +228,20 @@ namespace gameplay::weapons {
         const char* ammoDesc;
     };
 
-    constexpr View Get(Slot s, int index)
+    inline View Get(Slot s, int index)
     {
         if (!Valid(s, index)) return { "", "", "", 0, 0, 0, 0, 0, "", "" };
         switch (s) {
         case Slot::Primary: {
-            const Weapon& w = kPrimary[index];
+            const Weapon& w = g_primary[index];
             return { w.name, w.icon, w.sid, w.lpCost, w.startingAmmoAmount, 0, w.ammoCost, w.ammoAmount, w.desc, w.ammoDesc };
         }
         case Slot::Secondary: {
-            const Weapon& w = kSecondary[index];
+            const Weapon& w = g_secondary[index];
             return { w.name, w.icon, w.sid, w.lpCost, w.startingAmmoAmount, 0, w.ammoCost, w.ammoAmount, w.desc, w.ammoDesc };
         }
         case Slot::Purchasable: {
-            const WeaponPurchasable& w = kPurchasable[index];
+            const WeaponPurchasable& w = g_purchasable[index];
             return { w.name, w.icon, w.sid, w.lpCost, w.startingAmmoAmount, w.buyCost, w.ammoCost, w.ammoAmount, w.desc, w.ammoDesc };
         }
         }

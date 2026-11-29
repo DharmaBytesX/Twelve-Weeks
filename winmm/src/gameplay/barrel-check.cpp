@@ -16,6 +16,7 @@
 #include <intrin.h>
 #include <iterator>
 #include <mutex>
+#include "loader/exe-build.hpp"
 
 namespace gameplay::barrelcheck {
 
@@ -64,7 +65,7 @@ namespace gameplay::barrelcheck {
         float   s_xHold = 0.0f;
         float   s_xBlockDist = 0.0f;
 
-        constexpr uintptr_t kReticleScreenPosRva = 0xC72670;
+        const uintptr_t kReticleScreenPosRva = T2R_RVA(0xC72670);
 
         constexpr float kReticleBlendInTime     = 0.12f;
         constexpr float kReticleBlendOutTime    = 0.10f;
@@ -77,15 +78,15 @@ namespace gameplay::barrelcheck {
         float   s_reticleBlendT = 0.0f;
         Vector2 s_reticleTarget{};
 
-        constexpr uintptr_t kReticleUpdateBounds[][2] = {
-            { 0xF71B80, 0xF71D34 },
-            { 0xF72E90, 0xF73227 },
-            { 0xF744C0, 0xF7460D },
-            { 0xF75180, 0xF75561 },
-            { 0xF75880, 0xF7590D },
-            { 0xF75CF0, 0xF75DBD },
-            { 0xF762C0, 0xF76475 },
-            { 0xF7B310, 0xF7B39D },
+        const uintptr_t kReticleUpdateBounds[][2] = {
+            { T2R_RVA(0xF71B80), T2R_RVA(0xF71D34) },
+            { T2R_RVA(0xF72E90), T2R_RVA(0xF73227) },
+            { T2R_RVA(0xF744C0), T2R_RVA(0xF7460D) },
+            { T2R_RVA(0xF75180), T2R_RVA(0xF75561) },
+            { T2R_RVA(0xF75880), T2R_RVA(0xF7590D) },
+            { T2R_RVA(0xF75CF0), T2R_RVA(0xF75DBD) },
+            { T2R_RVA(0xF762C0), T2R_RVA(0xF76475) },
+            { T2R_RVA(0xF7B310), T2R_RVA(0xF7B39D) },
         };
 
         bool RetAddrIsReticleUpdate(uintptr_t ret)
@@ -171,10 +172,10 @@ namespace gameplay::barrelcheck {
                 std::memory_order_relaxed);
         }
 
-        constexpr uintptr_t kReticleStateUpdateRvas[] = {
-            0xF71B80, 0xF72E90, 0xF744C0, 0xF75180,
-            0xF75880, 0xF75CF0, 0xF762C0, 0xF7B310 };
-        constexpr uintptr_t kSetWidgetColorRva = 0x1E5B7C0;
+        const uintptr_t kReticleStateUpdateRvas[] = {
+            T2R_RVA(0xF71B80), T2R_RVA(0xF72E90), T2R_RVA(0xF744C0), T2R_RVA(0xF75180),
+            T2R_RVA(0xF75880), T2R_RVA(0xF75CF0), T2R_RVA(0xF762C0), T2R_RVA(0xF7B310) };
+        const uintptr_t kSetWidgetColorRva = T2R_RVA(0x1E5B7C0);
         constexpr int kReticleStateHookCount =
             int(sizeof(kReticleStateUpdateRvas) / sizeof(kReticleStateUpdateRvas[0]));
 
@@ -238,9 +239,9 @@ namespace gameplay::barrelcheck {
                 ok, kReticleStateHookCount);
         }
 
-        constexpr uintptr_t kGetSystemRva      = 0x1270A80;
+        const uintptr_t kGetSystemRva      = T2R_RVA(0x1270A80);
 
-        constexpr uintptr_t kCompositeOriginRecomputeRva     = 0x1E4EE00;
+        const uintptr_t kCompositeOriginRecomputeRva     = T2R_RVA(0x1E4EE00);
         constexpr uintptr_t kGui2NodeFlags557Offset          = 557;
         constexpr uint8_t   kGui2NodeCompositedBit           = 0x40;
         constexpr uintptr_t kGui2NodeCompositeSlotOffset     = 708;

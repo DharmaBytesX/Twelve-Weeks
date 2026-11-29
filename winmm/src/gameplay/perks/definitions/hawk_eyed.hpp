@@ -18,7 +18,7 @@ namespace gameplay {
         .name        = "HAWK-EYED",
         .description = "Press |gen:flashlight| when aiming at an opponent to highlight them for you and your allies.",
         .icon        = "hud/notification/notifications_icons/coverops-abby-notification.png",
-        .lpCost      = 3,
+        .lpCost      = 2,   // was 3 (winmm_patches.py: lp-hawkeyed-2)
         .OnTick      = &HawkEyedTick,
         .OnSpawn     = &HawkEyedOnSpawn,
         .OnDeath     = &HawkEyedOnDeath,

@@ -2267,8 +2267,14 @@ static int mdg_winmm_gate(int open) {
     static const uint8_t pat[10]  = {0x4C, 0x8D, 0x44, 0x24, 0x38, 0xBA, 0x02, 0x00, 0x00, 0x00};
     static int bad, cur = -1;
     if (bad) return 0;
-    uint8_t *f = (uint8_t *)VMA(MDG_WG_ADDR);
     if (cur == open) return 1;
+    if (t2r_abi_source()) {                // source winmm: a flag AlwaysRun() reads (IMM row at the old lea)
+        *(volatile uint8_t *)VMA(MDG_WG_ADDR) = (uint8_t)(open != 0);
+        cur = open;
+        xlog("dodge: winmm's dodge lock %s (source winmm flag)", open ? "OPENED for the window (dodge + evade-start enabled)" : "closed again");
+        return 1;
+    }
+    uint8_t *f = (uint8_t *)VMA(MDG_WG_ADDR);
     if (IsBadReadPtr(f, 10) || (memcmp(f, orig, 10) && memcmp(f, pat, 10))) { bad = 1; hook_miss(f, 10, "dodge: winmm 0x180032dd2 (the per-frame joypad-disable-commands(dodge, evade-start, flashlight-toggle, quick-turn)) bytes differ - winmm's dodge lock stays on"); return 0; }
     DWORD old;
     if (!VirtualProtect(f, 10, PAGE_EXECUTE_READWRITE, &old)) { bad = 1; hook_fail("dodge: winmm dodge lock not patchable"); return 0; }

@@ -3,6 +3,7 @@
 #include "sid/sid.hpp"
 
 #include <cstdint>
+#include "loader/exe-build.hpp"
 
 class NetPlayer;
 
@@ -37,7 +38,7 @@ namespace gameplay::melee {
         inline constexpr uint32_t kMeleeEventRadiusOffset = 0x10;
         inline constexpr uint32_t kMeleeEventHeightOffset = 0x14;
 
-        inline constexpr uint32_t kRvaDamageTargetInRadius = 0x0EDA170;
+        inline const uint32_t kRvaDamageTargetInRadius = T2R_RVA(0x0EDA170);
 
         inline constexpr bool       kExecutionEnabled = true;
         inline constexpr StringId64 kExecutionMove = SID("fist-throat-punch-kill");
