@@ -1601,8 +1601,8 @@ static void fr_party_tick(uint64_t now, uint64_t top, uint64_t p_main) {
         const char *t = mem ? (fr_my_ready() ? FRT("UNREADY", "NIEGOTOWY") : FRT("READY UP", "GOTOWY")) : "FIND MATCH";
         if (top == p_main) { ui_text("anim-group.menuList.FindMatch.label0", t); lab_set = mem; }
     }
-    // 11-06 ("the party system does not queue people"): the daemon acks every FIND MATCH with the SEARCHING state before its party gate decides, so a request it then refuses
-    // (member while the leader is not queued yet, leader while its ready flags differ) left the page up as a fake search: rows "Andy (party lead - not searching)" for ever, nobody queued.
+    // party queue: the daemon acks every FIND MATCH with the SEARCHING state before its party gate decides, so a request it then refuses
+    // (member while the leader is not queued yet, leader while its ready flags differ) left the page up as a fake search: rows "<leader> (party lead - not searching)" for ever, nobody queued.
     // Our own status in the party state says we are NOT searching while that page is up for 9 s: pop it, and let the follow-the-leader push try again.
     // (R-N74M / R-AQF9, a party leader's search popped again and again until he left the party): the leader is never held since the rework (the daemon queues
     // it and PARTY-WAIT holds the match), so its page is never a fake search. On a busy server the daemon read the leader's FIND MATCH 8 s late (one read batch held

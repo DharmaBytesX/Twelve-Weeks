@@ -39,7 +39,7 @@ static void kn_parse(const char *t, char *out, size_t n) {
         else snprintf(out, n, "YOUR CONNECTION LOST TOO MANY PACKETS.");
         return;
     }
-    // 11-14 ping limit: "... your ping to the host was <ms> ms for over <s> seconds (limit <lim> ms)." / PL "... ping do hosta wynosi\xc5\x82 <ms> ms przez ponad <s> s (limit <lim> ms)."
+    // ping limit: "... your ping to the host was <ms> ms for over <s> seconds (limit <lim> ms)." / PL "... ping do hosta wynosi\xc5\x82 <ms> ms przez ponad <s> s (limit <lim> ms)."
     const char *pg = strstr(t, "ping");
     if (pg) {
         int v[3] = {0, 0, 0}, k = 0;

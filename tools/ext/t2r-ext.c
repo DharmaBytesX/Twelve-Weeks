@@ -25125,8 +25125,8 @@ static void feature_downed(void) {
     if (g_down_at && g_t60 >= g_down_at) {
         g_down_at = 0;
         int shint = g_shint_t60 && g_t60 - g_shint_t60 < 30; g_shint_t60 = 0;     // an interrupted shiv: a down, never the blade kill below
-        // 11-02 user ("why not just make the player die normally ... they go into the regular downed pose, then spin around and fly; bladed weapons kill players in a
-        // different way than they are supposed to"): a finisher by a BLADE (knife / machete / hatchet ...) used to go downed here and bleed out one frame later
+        // Blade finishers kill directly (they went into the regular downed pose, then spun around and flew;
+        // bladed weapons killed players in a different way than they are supposed to): a finisher by a BLADE (knife / machete / hatchet ...) used to go downed here and bleed out one frame later
         // (melee_lethal_down_now) - a downed pose, then the ragdoll. The victim now dies AT the clip's kill frame, straight from the clip pose (hp 0 + kill-player,
         // credit to the attacker). Blunt weapons / fists still down. t2r-melee-down-revivable.txt = the old down.
         {   static int koff = -1; static uint64_t kchk; uint64_t kn = GetTickCount64();
@@ -70440,7 +70440,7 @@ static void crash_report(EXCEPTION_POINTERS *ep) {
     xlog_flush_now();
 }
 #include "crashguard.c"   // fail-soft at 13 engine sites that read a freed object (relocator 6c5723, anim ring 16046a6, GetParent 1340b1c, ...)
-// 11-06 R-FYM7 / R-WWAM (live 169) / R-3QXE (166), "crashed after opening a drawer / when I picked something up": the DC script interpreter's
+// R-FYM7 / R-WWAM (live 169) / R-3QXE (166), "crashed after opening a drawer / when I picked something up": the DC script interpreter's
 // call-through-a-frame-slot opcode (exe+14b73fd: rcx = [rsi]; r10 = [rcx]; ... call r10 at exe+14b741a) ran with rsi = a static object
 // (exe+3d5b1f8) whose first qword points at a cell holding -1, so the call jumped to -1 (fault address ffffffffffffffff). Root cause not found
 // yet (the slot's owner is unknown). Recovery: that one call returns 0 (its result slot [rsp+0x88] zeroed) and the script goes on, as a

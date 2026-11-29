@@ -2,7 +2,7 @@
 // Included by t2r-ext.c after voice.c (uses g_vc, vc_talker, puppet_handle, ob_proc, xlog, exe_side_open).
 //
 // There is no talk clip in the game data (anim-ellie/abby-player-facial, anim-ellie-facial-idles hold flinch / effort / breathing / idle only).
-// The engine's own lip sync (offline decode scratch E:/ClaudeTLOU/voip-spike-tmp/lipsync):
+// The engine's own lip sync (offline decode):
 //   VoxController::GetLipsyncArticulation (exe+0x32bf50, vtable slot +0xf0 of 7 VoxController vtables) returns NdLipsyncArticulationBlend
 //   (0x24 bytes: +0x00 u32 A.time_ms, +0x04 u8 A.phoneme[6], +0x0a u8 A.weight[6] (0..100), +0x10 the same for record B, +0x20 u32 now_ms;
 //   now == 0xffffffff = no articulation) from the vox record's "LIPS" stream. The face articulation component (vtable 0x142e5dcb0, Update
@@ -47,7 +47,7 @@ static struct {
     struct { void *vc; volatile LONG n; } seen[8];      // diag: the VoxControllers the face Update asks about   // test: who asks for the articulation (return address RVA, exe+0x161e28e = the face articulation Update)
 } g_lip;
 // default phoneme set: all 40 - the "mix" (a random pair of all 40 every 90 ms, weights 100 / 40) is what opened the CUSTOMIZE stage face
-// with the talk hook (lip test 6, A shots E:/ClaudeTLOU/ab-logs/lip-1531/faces-all.png). t2r-lip.txt "set=" narrows it.
+// with the talk hook (lip test 6). t2r-lip.txt "set=" narrows it.
 static const uint8_t LIP_SET[] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
                                   21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40};
 static uint32_t lip_rand(uint32_t *s) { *s = *s * 1664525u + 1013904223u; return *s >> 8; }
