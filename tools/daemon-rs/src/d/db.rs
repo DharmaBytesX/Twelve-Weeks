@@ -173,6 +173,12 @@ static HOLD_LOG_MS: LazyLock<u64> = LazyLock::new(|| env_parse("T2R_DB_HOLD_LOG_
 impl Drop for DbLock<'_> {
     fn drop(&mut self) {
         HELD.with(|h| h.set(false));
+        if let Some(c) = self.g.conn.as_ref() {
+            if !c.is_autocommit() {
+                let _ = c.execute_batch("ROLLBACK");
+                dlog!("DB-ROLLBACK", "transaction left open", format!("{}:{}", self.at.file(), self.at.line()), std::thread::current().name().unwrap_or("-"));
+            }
+        }
         let held_us = self.t0.elapsed().as_micros() as u64;
         let st = self.g.stats.entry((self.at.file(), self.at.line())).or_default();
         st.n += 1;
