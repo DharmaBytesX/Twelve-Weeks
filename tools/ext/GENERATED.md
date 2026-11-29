@@ -16,6 +16,7 @@ a generator that is not published yet; the extension does not build until those 
 | `carrier_dur.h` | *private* |
 | `ctx_fx_events.h` | *private* |
 | `ctx_hit_events.h` | *private* |
+| `ctx_idle_events.h` | *private* |
 | `ctx_sfx_events.h` | *private* |
 | `ctx_vox_events.h` | *private* |
 | `ctxcam_tracks.h` | *private* |

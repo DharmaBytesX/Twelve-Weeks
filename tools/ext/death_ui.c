@@ -115,6 +115,7 @@ static int du_weapon(uint64_t w, const char **name, const char **icon, const cha
         {"shotgun-tactical", "TACTICAL SHOTGUN", "streaming/t2r/icons/tac-shotgun.png"},
         {"rifle-m14-semi", "SEMI-AUTO RIFLE", "streaming/t2r/icons/m14.png"},
         {"rifle-burst", "BURST RIFLE", "streaming/t2r/icons/burst-rifle.png"},
+        {"rifle-vz58", "COMBAT RIFLE", "streaming/t2r/icons/vz58.png"},
         {"pistol-cz75-enforcer", "ENFORCER", "streaming/t2r/icons/cz75.png"},
         {"pistol-el-diablo", "EL DIABLO", "streaming/t2r/icons/el-diablo.png"}, {"pistol-snubby", "SNUBBY", "streaming/t2r/icons/snubby.png"},
         {"shotgun-shorty", "SHORTY", "streaming/t2r/icons/shorty.png"},
@@ -255,6 +256,15 @@ static int du_switch_button(int prime) {
         }
     }
     if (!nx) { uint64_t c = fnv64("fire-press"); uint64_t r = dc_call(fnv64("joypad-command-active?"), 1, &c); nx = r != ~0ULL && (r & 0xff); }
+    // R-U8CE (pad: "X TO SWITCH TEAMMATES" but X did nothing): the prompt's glyph is "gen:attack" = the MELEE button (screenshot-2: X on a pad; the
+    // melee comment in dcounter.c / melee_qte.c says the same), yet only fire / RT / RB switched. The melee command (device aware, like the glyph) switches
+    // too, so the label names a button that works on pad and keyboard. t2r-du-switch-melee-old.txt = old (fire only).
+    if (!nx) {
+        static int off_m = -1; static uint64_t chk_m;
+        if (!ov_off("t2r-du-switch-melee-old.txt", &off_m, &chk_m)) {
+            uint64_t c = fnv64("melee-attack"); uint64_t r = dc_call(fnv64("joypad-command-active?"), 1, &c); nx = fg && r != ~0ULL && (r & 0xff);
+        }
+    }
     int d = prime ? 0 : (nx && !held_n) ? 1 : (pv && !held_p) ? -1 : 0;
     held_n = nx; held_p = pv;
     return d;
@@ -294,9 +304,13 @@ static void du_track_self(uint64_t now) {
     // molotov's fire kill comes through ext_lethal_hit; this catches the pipe bomb / impact blast the engine applies locally)
     // an ENEMY molotov's fire burned us to death 1.5 s after our own throw, and every burn tick (no hit message) was taken
     // for our own explosive - the card said YOURSELF. Hp lost while enemy fire is on us (a tick in the last 1.5 s) is never ours.
+    // R-5Z22: downed by gunfire 0.9 s after our own molotov throw, then bled out 4.3 s after it: the bleed-out takes the last hp with no
+    // hit message, so the card said YOURSELF / MOLOTOV while the feed said the enemy finished us. Hp lost while downed or on the bleed-out
+    // frame (downed_ms is refreshed every frame we lie downed) is never our own explosive: the card falls through to the downer.
     float hp = local_hp();
     int enemy_fire = g_fire_enemy_ms && now - g_fire_enemy_ms < 1500;
-    if (g_dk.prev_hp > 0.0f && hp < g_dk.prev_hp - 0.5f && g_frame - g_last_enemy_hit > 3 && !enemy_fire &&
+    int was_down = g_downed || (g_dk.downed_ms && now - g_dk.downed_ms < 1000);
+    if (g_dk.prev_hp > 0.0f && hp < g_dk.prev_hp - 0.5f && g_frame - g_last_enemy_hit > 3 && !enemy_fire && !was_down &&
         g_own_throw_frame && g_t60 - g_own_throw_frame < OWN_THROW_WINDOW && g_own_throw_sid) {
         g_dk.self_w = g_own_throw_sid; g_dk.self_ms = now;
         xlog("death ui: self damage %.1f (hp %.1f -> %.1f) from our own %llx thrown %.1f s ago", g_dk.prev_hp - hp, g_dk.prev_hp,
@@ -523,6 +537,45 @@ static void du_reset(int hide) {
     g_dui_text_alpha = 255;
     g_dui_black = 0.0f;
 }
+// ---- respawn watchdog (smoke 202: 3 of ~40 forced bleed-outs never respawned, stuck on RESPAWNING for the rest of the match)
+// winmm starts the respawn countdown only on the rising edge of player-in-state?(Death) in its tick (net-replication.cpp: dead && !wasDead &&
+// !respawnTimer.Running() -> ReportOwnDeath + StartRespawnCountdown; check at 0x18003482a = death_check_hook). Two deaths miss that edge:
+//   a) a downed body that dropped off a ledge (downed fall recovery, in-place teleport) dies into the death controller's FadeToState
+//      7fe3fd3439252800 = state 82371d43e16fa0b2, not Death: hp 0, engine-dead, but winmm never reads "in Death" (host and client);
+//   b) a mutual down bled out through the kill-player fallback: state Death, but no countdown either (host).
+// Then nothing ever asks the host for a respawn. The watchdog: our death screen has seen us dead (hp 0 / Death) for 1.5 s, the match runs,
+// the team has lives, and winmm has not started its countdown for this death (wave_timer_start not called, lobby +0x2bf8 not running) ->
+// the check answers "not dead" for one winmm tick, then "dead" until the countdown runs (max ~400 ticks). winmm then runs its own death edge:
+// its death message (kill credit; a second one is dropped by the receivers, trade fix), the countdown (through wave_timer_start), the request
+// to the host. Log 'respawn watchdog:'. t2r-no-respawn-watch.txt = off. Dev: t2r-test-no-death-edge.txt = winmm never sees our Death (case a).
+static struct { uint64_t t0; int step, n; } g_rw;
+static int g_rw_off = -1, g_rw_test;
+static uint8_t du_respawn_watch(uint8_t real) {
+    if (g_rw_test) real = 0;
+    if (g_rw_off == 1 || g_du.phase != 1 || !g_du.seen_dead || g_du.final) { g_rw.step = 0; return real; }
+    if (g_rw.t0 != g_du.t0) { g_rw.t0 = g_du.t0; g_rw.step = 0; g_rw.n = 0; }
+    if (g_rw.step == 3) return real;
+    uint64_t now = GetTickCount64();
+    uint8_t *lc = lobby_obj();
+    if (!lc || IsBadReadPtr(lc + 0x2bf8, 12) || IsBadReadPtr(lc + 0x2ca4, 1)) return real;
+    if (lc[0x2bf8 + 8] || g_resp_timer_ms >= g_du.t0) {    // winmm's countdown runs / ran for this death: its edge happened
+        if (g_rw.step) xlog("respawn watchdog: winmm's respawn countdown started after %d forced tick(s) - off for this death", g_rw.n);
+        g_rw.step = 3; return real;
+    }
+    if (lc[0x2ca4] || local_hp() > 0.0f || now - g_du.t0 < 1500) return real;
+    int lives = ((int (*)(void *))VMA(0x18004C120))(lc);
+    if (lives <= 0 && lives > -1000) return real;          // no reinforcements: no countdown to start
+    if (g_rw.step == 0) {
+        uint8_t *me = vdf_player();
+        g_rw.step = 1;
+        xlog("respawn watchdog: dead %llu ms (winmm in Death %u, state %016llx, team lives %d) and winmm never started its respawn countdown - "
+             "replaying its death edge (not dead 1 tick, then dead)", (unsigned long long)(now - g_du.t0), real,
+             (unsigned long long)(me ? vdf_state(me) : 0), lives);
+        return 0;
+    }
+    if (++g_rw.n > 400) { xlog("respawn watchdog: winmm still has no countdown after %d forced ticks - given up", g_rw.n); g_rw.step = 3; return real; }
+    return 1;
+}
 static void feature_death_ui(void) {
     execmus_tick();
     dth_tick(g_du.phase, g_du.final);
@@ -530,6 +583,15 @@ static void feature_death_ui(void) {
     static uint64_t sig_used;              // g_du_edge_ms of the signal already turned into a death screen
     static uint64_t chk;
     uint64_t now = GetTickCount64();
+    {   static uint64_t rw_poll;
+        if (!rw_poll || now - rw_poll > 2000) {
+            rw_poll = now;
+            FILE *f = exe_side_open("t2r-no-respawn-watch.txt", "r"); int off = f != NULL; if (f) fclose(f);
+            if (off != g_rw_off) { xlog("respawn watchdog: %s", off ? "OFF (t2r-no-respawn-watch.txt)" : "on"); g_rw_off = off; }
+            f = exe_side_open("t2r-test-no-death-edge.txt", "r"); int t = f != NULL; if (f) fclose(f);
+            if (t != g_rw_test) { xlog("test: no-death-edge %s (winmm never sees our Death state)", t ? "ON" : "off"); g_rw_test = t; }
+        }
+    }
     if (match_substate() != 6) {
         if (g_du.phase) { xlog("death ui: match state left 6 - death screen off"); du_reset(found); }
         probed = found = armed = tries = dead_was = 0; g_dui_text_alpha = 255; g_dui_black = 0.0f;

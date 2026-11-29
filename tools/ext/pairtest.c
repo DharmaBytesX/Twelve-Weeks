@@ -139,7 +139,7 @@ static void pt_recv(uint32_t from, const uint8_t *buf, uint64_t len) {
     case PT_DODGE: if (fl & 1) mdgt_b_arm(m.k, m.flags & 1, (int)m.f[0]); break;
     case PT_STUN: if ((fl & 1) && !(fl & 2)) { stun_local(from); xlog("pairtest: v #%u stunned on request tms %llu", m.k, PT_MS); } break;
     case PT_DOWNSELF: if ((fl & 1) && !(fl & 2) && !(fl & 8)) { g_down_slot = from; downed_set(1); xlog("pairtest: v #%u downed itself (as a teammate's test down) tms %llu", m.k, PT_MS); } break;
-    case PT_UP: if ((fl & 2) && !(fl & 8)) { xlog("pairtest: v #%u getting up (revived_recv) tms %llu", m.k, PT_MS); revived_recv(from); } break;
+    case PT_UP: if ((fl & 2) && !(fl & 8)) { xlog("pairtest: v #%u getting up (revived_recv) tms %llu", m.k, PT_MS); revived_recv(from, 0); } break;
     case PT_TP: {
         if (!(fl & 1) || (fl & 2) || (fl & 8)) { xlog("pairtest: v #%u teleport refused (flags %d) tms %llu", m.k, fl, PT_MS); break; }
         float lb[16]; const float *l = player_locator(lb);

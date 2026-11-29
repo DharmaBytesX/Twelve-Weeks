@@ -43,9 +43,9 @@ def find_bindir():
     raise SystemExit("build_ext: gcc.exe (msys64 ucrt64) not found")
 
 
-def deps(gcc, env, src):
+def deps(gcc, env, src, cwd=HERE):
     """every file the preprocessor reads for src (gcc -MM would skip <system> headers: -M keeps them, so a toolchain change is hashed too)."""
-    r = subprocess.run([gcc] + BASE + ["-M", "-MG", src], cwd=HERE, env=env, capture_output=True, text=True)
+    r = subprocess.run([gcc] + BASE + ["-M", "-MG", src], cwd=cwd, env=env, capture_output=True, text=True)
     if r.returncode:
         raise SystemExit("build_ext: dependency scan failed:\n" + r.stderr[-2000:])
     toks = r.stdout.replace("\\\r\n", " ").replace("\\\n", " ").split()
@@ -59,7 +59,7 @@ def deps(gcc, env, src):
             continue
         out.append(cur)
         cur = ""
-    return sorted(set(os.path.abspath(os.path.join(HERE, p)) for p in out if p))
+    return sorted(set(os.path.abspath(os.path.join(cwd, p)) for p in out if p))
 
 
 def cache_dir():
@@ -115,14 +115,21 @@ def main():
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("T2R_LTO_JOBS", "8")))
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--src", default="t2r-ext.c")
+    ap.add_argument("--exe", default=os.environ.get("T2R_EXE", "steam"), choices=("steam", "l"),
+                    help="game exe the DLL is for: steam = tlou-ii.exe (default), l = tlou-ii-l.exe (no AVX2; exe_l_build.py rewrites the addresses)")
     a = ap.parse_args()
     rc = check_built_headers(a.src)
     if rc:
         return rc
+    cwd = HERE
+    if a.exe == "l":
+        import exe_l_build
+        cwd = exe_l_build.transform(src=HERE)        # tools/.ext-l: this tree with every exe address moved to tlou-ii-l.exe
+        print("build_ext: exe tlou-ii-l.exe (T2R_EXE_L, source " + cwd + ")")
     bindir = find_bindir()
     gcc = os.path.join(bindir, "gcc.exe")
     env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
-    flags = BASE + MODES[a.mode]
+    flags = BASE + MODES[a.mode] + (["-DT2R_EXE_L=1", "-iquote", HERE] if a.exe == "l" else [])
     slots = int(os.environ.get("T2R_SLOTS", "8") or "8")        # the winmm's slot count N (tools/features/slots8.py, re/winmm-nslots.md); 8 = the default compile, unchanged
     if slots != 8:
         flags += [f"-DT2R_MAX_PEERS={slots}"]                   # the ext's per-slot arrays / loops hold N slots (the DLL's own N is read from its descriptor at run time)
@@ -138,7 +145,7 @@ def main():
         h = hashlib.sha256()
         h.update(" ".join(flags).encode())
         h.update(subprocess.run([gcc, "-dumpfullversion"], capture_output=True, text=True).stdout.encode())
-        for p in deps(gcc, env, a.src):
+        for p in deps(gcc, env, a.src, cwd):
             h.update(p.replace("\\", "/").rsplit("/tools/", 1)[-1].encode() if "/tools/" in p.replace("\\", "/") else os.path.basename(p).encode())
             with open(p, "rb") as f:
                 h.update(hashlib.sha256(f.read()).digest())
@@ -155,7 +162,7 @@ def main():
         env["MAKE"] = build_ltomake(gcc, env)
         env["T2R_LTO_JOBS"] = str(a.jobs)
     t1 = time.perf_counter()
-    rc = subprocess.call([gcc] + flags + ["-o", tmp, a.src], cwd=HERE, env=env)
+    rc = subprocess.call([gcc] + flags + ["-o", tmp, a.src], cwd=cwd, env=env)
     if rc:
         if os.path.exists(tmp):
             os.remove(tmp)

@@ -499,6 +499,8 @@ def patch_widgets(pak_path):
         print(f"gui2-widgets: melee dodge cooldown line in hud-root (t2rDodgeBar, scaled by t2r-ext melee_dodge.c): {dodge_bar_widgets.add_dodge_bar(tmp)} widgets")
         import mate_hp_widgets
         print(f"gui2-widgets: teammate health bars under the nametags in hud-root (t2rMh*0-7, positioned + scaled by t2r-ext tag_mate_hp): {mate_hp_widgets.add_mate_hp(tmp)} widgets")
+        import voice_widgets
+        print(f"gui2-widgets: voice chat speaker icons next to the nametags in hud-root (t2rVc0-7, placed by t2r-ext voice.c vc_tag_icon): {voice_widgets.add_voice_tags(tmp)} widgets")
         import denynote_widgets
         print(f"gui2-widgets: blocked notice (loadout / picker refusals) on the 4 pickers + hud-root: {denynote_widgets.add_deny_notes(tmp)} widgets")
         import msg_widgets
@@ -537,6 +539,11 @@ def patch_widgets(pak_path):
         import rank_badge_widgets
         print(f"gui2-widgets: rank badge (symbol + weeks) before the names: {rank_badge_widgets.add_lobby_rows(tmp)} lobby row widgets, {rank_badge_widgets.add_scoreboards(tmp)} scoreboard rows (pause menu + end page)")
         print(f"gui2-widgets: lead dev name rims (8 pink copies under each lobby / scoreboard name, t2r-ext namerim.c): {rank_badge_widgets.add_name_rims(tmp)} widgets")
+        import voice_widgets
+        print(f"gui2-widgets: voice chat speaker icons on the scoreboard rows (team<t>_row<r>_vcIcon) and the lobby / searching rows (vcIcon), t2r-ext voice.c: {voice_widgets.add_voice_rows(tmp)} widgets")
+        if os.environ.get("T2R_REPORT", "1") != "0":                    # REPORT PLAYER (t2r-ext report.c): the warning icon left of each ESC row's speaker + the box
+            import report_widgets
+            print(f"gui2-widgets: REPORT PLAYER icon on the ESC menu rows (team<t>_row<r>_rpIcon) + the rpBox report box, t2r-ext report.c: {report_widgets.add_report(tmp)} widgets")
         import loc_widgets
         print(f"gui2-widgets: {loc_widgets.apply(tmp)} static labels moved to text ciphers (translated with the game's language, tools/loc)")
         out = pak_path + ".new"

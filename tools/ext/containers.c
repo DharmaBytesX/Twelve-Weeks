@@ -363,3 +363,17 @@ static void cl_tick(void) {
              (unsigned long long)h);
     }
 }
+// Revive cabinet guard, narrowed (pickups stay usable while a downed teammate is in revive reach, drawers / search / loot interactions stay blocked):
+// 1 = a known container of this map (containers.h, the map's OpenableObject spawners within 30 m of its respawns / boxes) lies within r m on the ground plane and
+// 2.5 m up or down of p, or the map / table is unknown (then the old rule, everything blocked, applies). Works with the container loot off (reads the map itself).
+static int cl_container_near(const float *p, float r) {
+    uint8_t *lo = lobby_obj();
+    int map = lo && !IsBadReadPtr(lo + 0x18, 1) ? lo[0x18] : 255;
+    if (!p || map >= CL_NMAPS || CL_MAP[map].n <= 0) return 1;
+    for (int i = 0; i < CL_MAP[map].n; i++) {
+        const float *q = CL_MAP[map].c[i].p;
+        float dx = q[0] - p[0], dz = q[2] - p[2], dy = q[1] - p[1];
+        if (dx * dx + dz * dz <= r * r && dy > -2.5f && dy < 2.5f) return 1;
+    }
+    return 0;
+}

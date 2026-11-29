@@ -102,7 +102,10 @@ static int dc_swing_start(void);                 // dcounter.c: a dodge that dro
 static void dc_esc_early_press(void);           // dcounter.c: a dodge press before the escape window burns it
 static int padinj_mel_held(void);   // padinject.c (v5-pinpress): the device's melee-attack bit, block or not
 static int padinj_dodge_held(void);   // padinject.c: any evade / dodge input bit held on the device (pad or keyboard)
-static int padinj_left_stick(float *x, float *y);   // padinject.c: the engine's own left stick of any pad
+static int padinj_left_stick(float *x, float *y);
+#ifndef T2R_RELEASE
+static int padinj_bot_stick(float *x, float *y);   // padinject.c (dev only): a dev bot's held left stick in the unfocused test mode
+#endif   // padinject.c: the engine's own left stick of any pad
 static int dc_esc_open(uint64_t now);              // dcounter.c: the countered attacker's (shorter) escape-dodge window
 static void dc_escape(uint64_t now);
 static int dc_esc_slot(void);
@@ -207,7 +210,7 @@ static int mw45_contact_ms(void) { static int v = -1, v46 = -1, lg = -1; static 
 static int g_md45_inwin;               // the current dodge was pressed inside a swing's window (not the free / heavy dodge)
 #define MSG_DODGE_RES 0x98             // peer msg (ours): [] the sender (victim) dodged a blow in time - the attacker plays the miss
 typedef struct { int on, n, stage, chosen; uint64_t arm_f, t60_0, jw[2][2], jg[2]; float dir[2][2], total[2], from[3], sp, done, stop_xz[2]; int stop_on; const char *tag; uint64_t ms0; int pin; uint64_t hold_until; int dur60, face; float yaw0, yaw1; const MdgRm *rm; float rm_fx, rm_fz, rm_len;
-                 int spm; float sp_th, sp_rmh, sp_u[2], sp_D, sp_lim0, sp_spc0, sp_auth; int lw_ok; float lw[2]; uint64_t lw_t60; float vt, rl; int vt_ok; uint64_t jl[2][2]; int heavy; } mdg_mv_t;   // spm: the SP in-melee dodge (melee_dodge.c "SP duel dodge"): travel at the hold = sp_D (attacker-aligned), sp_rmh = authored travel at sp_th s   // rm: follow the clip's authored root motion (frame: rm_f = forward), scaled to the collision-capped room   // dur60: travel frames (0 = 12 = 0.2 s); face: dodge curve + turn to yaw1
+                 int spm; float sp_th, sp_rmh, sp_u[2], sp_D, sp_lim0, sp_spc0, sp_auth; int lw_ok; float lw[2]; uint64_t lw_t60; float vt, rl; int vt_ok; uint64_t jl[2][2]; int heavy, v2; uint64_t jk[2]; } mdg_mv_t;   // spm: the SP in-melee dodge (melee_dodge.c "SP duel dodge"): travel at the hold = sp_D (attacker-aligned), sp_rmh = authored travel at sp_th s   // rm: follow the clip's authored root motion (frame: rm_f = forward), scaled to the collision-capped room   // dur60: travel frames (0 = 12 = 0.2 s); face: dodge curve + turn to yaw1 
 static struct {
     struct { uint64_t ms, open_ms, landed_ms; uint32_t seq; uint8_t kind, cls, hand, hand_real; } sw[T2R_MAX_PEERS];
     uint32_t seq_used, seq_n;
@@ -424,6 +427,14 @@ static int mdg_window(uint64_t now, uint64_t *win_ms) {
     g_mdg_win_end = best >= 0 ? bend : 0;
     return best;
 }
+static int md_knee_old(void);
+// A/B room-fin (Resort edge 91.0 0.3): our left / right were the clip's right / left. Back case: a RIGHT dodge facing +z moved the body -x (91.05 -> 89.74),
+// the side table's 'right' ray pointed +x. Left case: a LEFT dodge facing +x moved the body -z into the wall (0.71 -> 0.16, the snap check then pulled it back),
+// the table and the mover rays read the open +z side ('room 1.45 m'). The engine's frame: facing +z, +x is LEFT (the clip root's +x). Every 'left of forward'
+// here was (-fz, fx) = the right. Now (fz, -fx): the side table (mdg_room_dirs), the mover's rays from the clip root, and the v1 pin path (its body travel).
+// t2r-dodge-side-mirror-old.txt = the old mirrored sides.
+static int md_mirror_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-dodge-side-mirror-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+#define MD_KNEE_H 0.25f            // (= MD_KNEE_M below: the knee ray's height)
 // ---- short collision-checked moves of our own body (the glide's rays: walls at 0.5 / 1.0 m, ground at the end spot)
 static void mdg_mv_begin(mdg_mv_t *m, const char *tag, int n, const float dirs[2][2], const float *tot) {
     float mb[16]; const float *l = uc4_my_loc(mb);
@@ -444,6 +455,7 @@ static void mdg_mv_begin(mdg_mv_t *m, const char *tag, int n, const float dirs[2
         // rays hit (0.91 0.91 0.91 -1.00 0.96)' in the same frames - a surface with a gap: the two centre-line rays went through it, the body did not fit): two more
         // rays at chest height, one body radius (0.30 m, the path gates' radius) left and right of the path. t2r-dodge-rays-ps34.txt = the centre line only.
         for (int s = 0; s < 2; s++) { float o = s ? -0.30f : 0.30f, a3[3] = {l[0] + uz * o, l[1] + 1.0f, l[2] - ux * o}, b3[3] = {a3[0] + ux * far_, a3[1], a3[2] + uz * far_}; m->jl[i][s] = world_ray_kick_m(a3, b3, 0, 0x1b07); }
+        {   float a4[3] = {l[0], l[1] + MD_KNEE_H, l[2]}, b4[3] = {l[0] + ux * far_, l[1] + MD_KNEE_H, l[2] + uz * far_}; m->jk[i] = world_ray_kick_m(a4, b4, 0, 0x1b07); }
     }
     m->on = 1;
 }
@@ -576,7 +588,102 @@ static int mdg_pin_on(void) { return g_md_fb.on && g_md_fb.pin; }     // (t2r-ex
 // t2r-dodge-ctrl-old.txt = the old unscaled root. 1 = the delta was replaced.
 static struct { uint64_t f; float dx, dz; uint32_t n_set, n_used; } g_mdpin;
 static int mdg_ctrl_followed(void) { return g_mdpin.n_used >= 3; }     // the controller was stepped along the pinned path for this dodge: no release teleport needed
+// ---- DODGE v2 (dodge visual rework). Report logs..(1282 logs, 1106 SP duel dodges): the v1 dodge moved our body with set-object-locator every
+// frame (dodge.pin) along a path of its own, and replaced the controller's root step with that path's (mdg_pin_adelta). Measured: 372 'BODY TURN' lines with
+// dodge.pin the only writer, 14-22 deg a frame (the pin's squaring-up turn runs over 40 % of a 0.32-0.55 s travel, mdg_mv_tick); 42 dodges pinned in place
+// with the legs running, 2 of 3 of them with no wall at all - the end-spot ground ray hit 0.15-0.27 m ABOVE the press height (a step / slope), which the pin
+// could not take because it placed the body at the press height; and five release patches (ps39 / ps40 / ps41 / ps43 / ps45) for the second body position the
+// pin made. v2 has ONE mover, the engine: the clip's own root motion goes through the character controller (collision, steps, the net stream), and only its
+// horizontal step is scaled, by one k fixed when the room is known - SP's travel (back 1.17 / side 1.45 m at the clip's flat part), the probed room, the attacker
+// spacing - the same k the puppet on the other screen computes (mdg_pp_arm; v1 re-solved the spacing every frame, the puppet did not). No position write and no
+// release teleport: the blend-out carries the clip's remaining (scaled) root = the momentum. The squaring-up turn rides in the same delta's rotation, eased,
+// at most MDG2_TURN_DEG a frame. Window, i-frames, cooldown, rulings, clip choice rules: unchanged. t2r-dodge-v1-old.txt = the v1 pin (re-read every 2 s);
+// t2r-dodge2-noturn.txt = no squaring-up turn. Proof per dodge: 'dodge2: <clip> ended (why) ... engine root A m -> B m applied (xk) ... turn T deg ...'.
+// NOT proven in game yet: that the controller collides on this delta (SP's own dodges do) and that the delta's rotation turns the body (mdu_yaw_adelta's note).
+#define MDG2_TURN_DEG 6.0f     // [TUNING v2] deg / frame at most (the v1 pin turned 14-22)
+#define MDG2_TURN_MS 600       // the turn runs in the clip's first part only
+static int mdg2_off(void) { static int off = -1; static uint64_t chk; return ov_off("t2r-dodge-v1-old.txt", &off, &chk); }
+static int mdg2_noturn(void) { static int off = -1; static uint64_t chk; return ov_off("t2r-dodge2-noturn.txt", &off, &chk); }
+static int mdg2_notime(void) { static int off = -1; static uint64_t chk; return ov_off("t2r-dodge2-notime.txt", &off, &chk); }
+static struct { int on, turn; uint64_t t0, until, rel; float k, eng, app, turned, room, target; uint32_t n, nturn, npass; char name[72]; } g_mdg2;
+static float mdg2_face_err(const float *l, float extra_rad) {     // deg from our facing (+ extra_rad) to the attacker as shown here; 999 = unknown
+    float ax, az;
+    if (!l || !mdg_att_xz(&ax, &az)) return 999.0f;
+    float dx = ax - l[0], dz = az - l[2]; if (dx * dx + dz * dz < 0.01f) return 999.0f;
+    float e = (__builtin_atan2f(dx, dz) - dm_yaw_of(l) - extra_rad) * 57.29578f;
+    while (e > 180.0f) e -= 360.0f;
+    while (e < -180.0f) e += 360.0f;
+    return e;
+}
+static void mdg2_end(const char *why) {
+    if (!g_mdg2.on) return;
+    g_mdg2.on = 0;
+    float lb[16]; const float *l = player_locator(lb);
+    float fe = l && ps_loc_ok(l) ? mdg2_face_err(l, 0.0f) : 999.0f;
+    xlog("dodge2: %s ended (%s) %llu ms after its start, %s: %u frames scaled, engine root %.2f m -> %.2f m applied (x%.2f; %u frames left to another writer), turn %+.0f deg in %u frames, facing error to the attacker now %.0f deg",
+         g_mdg2.name, why, (unsigned long long)(GetTickCount64() - g_mdg2.t0), g_mdg2.rel ? "after the release" : "before the release", g_mdg2.n, (double)g_mdg2.eng, (double)g_mdg2.app,
+         (double)g_mdg2.k, g_mdg2.npass, (double)g_mdg2.turned, g_mdg2.nturn, (double)fe);
+}
+// the anim-delta step of our player (t2r-ext.c adelta_hook) while a v2 dodge clip moves us: 1 = scaled here
+static int mdg2_adelta(float *r) {
+    uint64_t now = GetTickCount64();
+    if (now >= g_mdg2.until) { mdg2_end(g_mdg2.rel ? "release blend over" : "time cap"); return 0; }
+    if (match_substate() != 6 || g_downed || local_hp() <= 0.0f) { mdg2_end("match state / downed"); return 0; }
+    if (psync_active()) { mdg2_end("a paired move has our body"); return 0; }
+    if (g_mdg2.rel && (mdu_swing_t0() || g_ms_atk)) { mdg2_end("a swing of ours started after the release (its own root motion, unscaled)"); return 0; }
+    if ((g_tp_frame && g_frame - g_tp_frame <= 2) || (g_sol_own_frame && g_frame - g_sol_own_frame <= 2)) { g_mdg2.npass++; return 0; }   // (another writer's teleport / locator write lands through this delta)
+    if (r[0] * r[0] + r[2] * r[2] > 0.6f * 0.6f) { g_mdg2.npass++; return 0; }   // (a root step is centimetres: a bigger delta is a pending write, not ours)
+    float ex = r[0], ez = r[2];
+    r[0] *= g_mdg2.k; r[2] *= g_mdg2.k;
+    g_mdg2.eng += __builtin_sqrtf(ex * ex + ez * ez); g_mdg2.app += __builtin_sqrtf(r[0] * r[0] + r[2] * r[2]); g_mdg2.n++;
+    if (g_mdg2.turn && !mdg2_noturn() && now - g_mdg2.t0 < MDG2_TURN_MS && __builtin_isfinite(r[4] + r[5] + r[6] + r[7]) && __builtin_fabsf(r[4]) + __builtin_fabsf(r[6]) < 0.05f) {
+        float lb[16]; const float *l = player_locator(lb);
+        float a0 = 2.0f * __builtin_atan2f(r[5], r[7]);             // the clip's own root turn this frame (rad; ~0 for the contextual dodges)
+        float e = l && ps_loc_ok(l) ? mdg2_face_err(l, a0) : 999.0f;
+        if (e > 900.0f) {}
+        else if (e < 1.5f && e > -1.5f) g_mdg2.turn = 0;
+        else {
+            float cap = 1.5f * (float)(g_mdg2.nturn + 1); if (cap > MDG2_TURN_DEG) cap = MDG2_TURN_DEG;   // eased in over 4 frames
+            float st = 0.35f * e; if (st > cap) st = cap; if (st < -cap) st = -cap;                     // eased out near the target
+            float a = a0 + st / 57.29578f;
+            r[4] = 0.0f; r[5] = __builtin_sinf(0.5f * a); r[6] = 0.0f; r[7] = __builtin_cosf(0.5f * a);
+            g_mdg2.turned += st; g_mdg2.nturn++;
+        }
+        // (A/B: does the delta's rotation turn the body? our yaw per frame against the turn we added the frame before)
+        { static uint32_t nd; if (g_mdg2.n <= 40 && LOGCAP(nd, 160) && l && ps_loc_ok(l)) xlog("dodge2 diag: frame %u yaw %.1f deg, clip turn %+.2f, facing error %+.1f, added %+.2f (sum %+.1f)",
+              g_mdg2.n, (double)(dm_yaw_of(l) * 57.29578f), (double)(a0 * 57.29578f), (double)e, (double)(e > 900.0f || (e < 1.5f && e > -1.5f) ? 0.0f : (2.0f * __builtin_atan2f(r[5], r[7]) - a0) * 57.29578f), (double)g_mdg2.turned); }
+    }
+    return 1;
+}
+// v2: arm the root-driven dodge once the room is known (mdg_mv_tick stage 0 -> 1)
+static void mdg2_arm(mdg_mv_t *m, int c) {
+    float D = m->total[c], k;
+    if (m->spm && m->sp_rmh > 0.05f) { D = mdg_sp_travel(m, c); k = D / m->sp_rmh; }      // SP duel dodge: SP's travel, room-capped, cut to the attacker spacing (fixed now)
+    else k = m->rm_len > 0.05f ? m->total[c] / m->rm_len : 0.0f;                           // duck / capped dodge: the cap over the clip's travel
+    if (!(k >= 0.0f)) k = 0.0f;
+    if (k > 1.25f) k = 1.25f;
+    memset(&g_mdg2, 0, sizeof g_mdg2);
+    g_mdg2.on = 1; g_mdg2.turn = 1; g_mdg2.t0 = GetTickCount64(); g_mdg2.until = g_mdg2.t0 + 3000; g_mdg2.k = k; g_mdg2.room = m->total[c]; g_mdg2.target = D;
+    snprintf(g_mdg2.name, sizeof g_mdg2.name, "%s", g_mdg.combat_name);
+    float lb[16]; const float *l = player_locator(lb);
+    xlog("dodge2: %s root-driven - the engine's controller carries the clip's own root x%.2f (%.2f m at its flat part; room %.2f m, %s), no position writes; facing error to the attacker %.0f deg (turn <= %.0f deg a frame%s)",
+         g_mdg2.name, (double)k, (double)D, (double)m->total[c], m->spm ? "SP travel, spacing cut" : "capped", (double)(l && ps_loc_ok(l) ? mdg2_face_err(l, 0.0f) : 999.0f), (double)MDG2_TURN_DEG, mdg2_noturn() ? ", OFF: t2r-dodge2-noturn.txt" : "");
+}
+// v2: when (s) a clip evades - its root at 25 % of the travel to its flat part; -1 = no root-motion row
+static float mdg2_t25(uint64_t clip) {
+    const MdgRm *rm = mdg_rm_find(clip); if (!rm || rm->n < 3) return -1.0f;
+    float th = mdg_sp_flat_s(rm), hx, hz, hy; mdg_rm_at(rm, th, &hx, &hz, &hy);
+    float D = __builtin_sqrtf(hx * hx + hz * hz); if (D < 0.05f) return -1.0f;
+    for (int i = 1; i <= 60; i++) { float t = th * (float)i / 60.0f, x, z, y; mdg_rm_at(rm, t, &x, &z, &y); if (x * x + z * z >= 0.0625f * D * D) return t; }
+    return th;
+}
+// v2: how far (s) a clip's evasion is from te, the blow's contact after the clip's start (0 = unknown)
+static float mdg2_time_err(uint64_t clip, float te) {
+    if (te < 0.0f) return 0.0f;
+    float t = mdg2_t25(clip); return t < 0.0f ? 0.0f : __builtin_fabsf(t - te);
+}
 static int mdg_pin_adelta(float *r) {
+    if (g_mdg2.on) return mdg2_adelta(r);     // dodge v2: the root-driven dodge (no pin)
     if (!g_md_fb.on || !g_md_fb.pin || !g_mdpin.f || g_frame > g_mdpin.f + 1 || g_frame < g_mdpin.f) return 0;
     static int old = -1; static uint64_t oc; uint64_t now = GetTickCount64(); if (old < 0 || now - oc > 3000) { oc = now; old = GetFileAttributesA("t2r-dodge-ctrl-old.txt") != INVALID_FILE_ATTRIBUTES; }
     if (old) return 0;
@@ -603,6 +710,14 @@ static void mdg_settle_end(const char *why) {
     float sl = l ? __builtin_sqrtf((l[0] - g_mds_set.x) * (l[0] - g_mds_set.x) + (l[2] - g_mds_set.z) * (l[2] - g_mds_set.z)) : -1.0f;
     xlog("sdodge: after release (%s, %u frames): slid %.2f m past the release spot (target <= 0.10); travel from the press %.2f m at %llu ms (SP 1.15-1.21 m at ~1.1 s), spacing to attacker %.2f m",
          why, g_mds_set.n, sl, tot, (unsigned long long)(GetTickCount64() - g_mds_set.t0), e);
+    // A/B (wall on the left, back-left clip: slid 0.39 m, the body's end 0 m from the navmesh edge): where the slide went - along the dodge
+    // (the clip's blend-out / locomotion carrying on) or across it (a push out of the wall / a body), with the spots for a map check
+    if (l && sl > 0.10f) {
+        float dx = g_mds_set.x - g_mds_set.fx, dz = g_mds_set.z - g_mds_set.fz, dl = __builtin_sqrtf(dx * dx + dz * dz);
+        float sx = l[0] - g_mds_set.x, sz = l[2] - g_mds_set.z, ang = dl > 0.05f ? __builtin_atan2f(dx * sz - dz * sx, dx * sx + dz * sz) * 57.29578f : 0.0f;
+        xlog("sdodge: the slide: press (%.2f, %.2f) -> release (%.2f, %.2f) -> now (%.2f, %.2f): %.0f deg from the dodge's own direction (0 = carried on, 180 = back, +-90 = across - a push out of a wall / body)",
+             (double)g_mds_set.fx, (double)g_mds_set.fz, (double)g_mds_set.x, (double)g_mds_set.z, (double)l[0], (double)l[2], (double)ang);
+    }
 }
 static void mdg_settle_tick(uint64_t now) {
     if (!g_mds_set.on) return;
@@ -625,6 +740,7 @@ static void dtl_speed_s(uint64_t ent, uint64_t sid, float v, int src);   // mele
 // ps46: the dodger's own heavy clip clock (mdg_mv_tick): clip time at real time t, the velocity eased in over 0.15 s (MDG_HEAVY_RATE / MDG_HEAVY_RAMP_S)
 static float mdg_heavy_tt(float t) { return 0.8f * (t < 0.15f ? t * t / (2.0f * 0.15f) : t - 0.5f * 0.15f); }
 static int mdg_pp_off(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 3000) { at = n; v = GetFileAttributesA("t2r-puppet-dodge-path-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+static int md_mirror_old(void);   // below (the dodge's left / right side fix)
 static void mdg_pp_arm(uint32_t slot, uint64_t ent, uint64_t sid, float age_ms) {
     if (slot >= T2R_MAX_PEERS) return;
     g_mdg_pp[slot].on = 0;
@@ -641,6 +757,7 @@ static void mdg_pp_arm(uint32_t slot, uint64_t ent, uint64_t sid, float age_ms) 
     int dir = g_mdg.imm_dir[slot];
     float spe = dir == 1 || dir == 2 ? MDS_SP_END_SIDE_M : MDS_SP_END_M;
     float ux = (hx * -fz + hz * fx) / rmh, uz = (hx * fx + hz * fz) / rmh;   // the travel direction at the hold
+    if (!md_mirror_old()) { ux = (hx * fz + hz * fx) / rmh; uz = (-hx * fx + hz * fz) / rmh; }   // (the clip root's +x = left of forward = (fz, -fx); see md_mirror_old)
     float ox = p[0] - l[0], oz = p[2] - l[2], b = ux * ox + uz * oz, cc = ox * ox + oz * oz, disc = b * b - cc + MDS_SPC_END * MDS_SPC_END;
     if (mds_full()) spe = rmh;   // The clip's own travel (see mds_full)
     float lim = disc >= 0.0f ? -b + __builtin_sqrtf(disc) : 0.0f, D = spe;
@@ -664,6 +781,19 @@ static int mdg_pp_pos(int slot, uint64_t now, const float *net, float *px, float
     typeof(&g_mdg_pp[0]) q = &g_mdg_pp[slot];
     if (!q->on) return 0;
     if (now - q->t0 > q->hold_ms + 60 || g_peer_downed[slot] || psync_busy_slot((uint32_t)slot)) { q->on = 0; return 0; }
+    // mvid1126 (the enemy on the stairs vanished and stood 1.3 m away beside us in ONE frame; match log 285091 'sdodge: puppet
+    // slot 1 (attacker's view) travel' = its dodge path ran, 285089 our combo pair took the puppet, 285148 'ctxdown: hand-off ... psync: slot 1 puppet released',
+    // 285149 'dtl: SNAP slot 1 1.32 m in 1 frame'; again 285173 path armed, 285177 pair, 285215 release, 285216 'SNAP 1.47 m'): psync owned the puppet, so this
+    // path was never asked and never ended (psync_busy_slot above); at the release it was still inside its hold and put the body back on the dodge's end spot.
+    // A dodge path armed before psync's last take of the puppet was cut by that pair: void. t2r-dodge-path-after-pair-old.txt = the old resume.
+    {   static int old_ = -1; static uint64_t at_; static int nl_;
+        if (old_ < 0 || now - at_ > 3000) { at_ = now; old_ = GetFileAttributesA("t2r-dodge-path-after-pair-old.txt") != INVALID_FILE_ATTRIBUTES; }
+        if (!old_ && g_ps_pup_take_ms[slot] >= q->t0) {
+            q->on = 0;
+            if (LOGCAP(nl_, 40)) xlog("sdodge: puppet slot %d dodge path dropped - a paired move took the puppet %llu ms after it was armed (no jump back onto it at the release; t2r-dodge-path-after-pair-old.txt = the old resume)", slot, (unsigned long long)(g_ps_pup_take_ms[slot] - q->t0));
+            return 0;
+        }
+    }
     float tr = (float)(now - q->t0) / 1000.0f, tt = q->heavy ? mdg_heavy_tt(tr) : tr; if (tt > q->th) tt = q->th;
     if (q->heavy && tr * 1000.0f < (float)q->hold_ms) dtl_speed_s(q->ent, q->sid, 0.8f, MO_SRC("dodge.pup_heavy"));   // ps46 (see mdg_pp_arm)
     float rx, rz, ry; mdg_rm_at(q->rm, tt, &rx, &rz, &ry);
@@ -678,6 +808,7 @@ static int mdg_pp_pos(int slot, uint64_t now, const float *net, float *px, float
     }
     *px = q->p0[0] + q->k * (rx * -q->fz + rz * q->fx);
     *pz = q->p0[1] + q->k * (rx * q->fx + rz * q->fz);
+    if (!md_mirror_old()) { *px = q->p0[0] + q->k * (rx * q->fz + rz * q->fx); *pz = q->p0[1] + q->k * (-rx * q->fx + rz * q->fz); }   // the dodger's puppet on the attacker's screen: the same side as the dodger's own body (see md_mirror_old)
     *yaw_deg = __builtin_atan2f(q->fx, q->fz) * 57.29578f;   // squared up with the attacker, as the dodger's own body
     return 1;
 }
@@ -724,6 +855,7 @@ static void mdg_dodge_say_tick(uint64_t now) {
 static uint64_t mdu_swing_t0(void);   // melee_duel.c: the start of our running duel swing, 0 = none
 static void mdg_mv_end(mdg_mv_t *m, const char *why) {
     if (!m->on) return;
+    if (m->v2 && strcmp(why, "done")) mdg2_end(why);     // (a pair / our swing / the bail took the body: its own root motion, unscaled)
     mdg_sp_report(m, why);
     float mb[16]; const float *l = uc4_my_loc(mb);
     float moved = l ? __builtin_sqrtf((l[0] - m->from[0]) * (l[0] - m->from[0]) + (l[2] - m->from[2]) * (l[2] - m->from[2])) : 0.0f;
@@ -763,6 +895,29 @@ static void mdg_fall_watch(void) {
 #define MDG_HEAVY_RAMP_S 0.15f    // [TUNING ps36] the travel's velocity ramps from 0 over this
 static uint64_t g_mdg_heavy_ms;   // the press time of the running heavy dodge (0 = a normal one)
 static void dtl_speed_s(uint64_t ent, uint64_t sid, float v, int src);   // melee_duel_tl.c
+// The fallback sidestep (mdg_fallback, the engine's dodge never showed): its full-body clip waited for the side this mover picks - dirs[0] is our LEFT
+// ((-az, ax) of the line attacker -> us = (fz, -fx) of a body facing the attacker), dirs[1] the right. The old code picked the clip at the press with
+// "(fz*px - fx*pz) > 0 -> dodge-right" (dot with the LEFT gave the right clip: the old mirror) while the mover picked its own free side, so clip and travel
+// could disagree either way. t2r-dodge-side-mirror-old.txt = the old pick (see md_mirror_old).
+static struct { int pend; } g_mdfb_clip;
+#ifndef T2R_RELEASE
+// dev A/B only (to film the fallback's clip pick): t2r-dodge-force-fallback.txt = our combat clip is not played and the engine's dodge move is not
+// counted, so every press takes the fallback sidestep after MD_ENGINE_WAIT_MS. Compiled out of release.
+static int mdg_force_fb(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-dodge-force-fallback.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+#else
+static int mdg_force_fb(void) { return 0; }
+#endif
+static void mdg_fb_clip_go(int chosen) {
+    if (!g_mdfb_clip.pend) return;
+    g_mdfb_clip.pend = 0;
+    const char *cl = chosen == 1 ? "ellie-1hblade-dodge-right" : "ellie-1hblade-dodge-left";
+    float mb[16]; const float *ml = uc4_my_loc(mb);
+    uint64_t gr = ~0ULL;
+    if (anim_len(SID_PLAYER, cl) > 0.1f) gr = animate_now(SID_PLAYER, cl);
+    g_mdg.tr_until = GetTickCount64() + 700; g_mdg.tr_clip = cl; if (ml) { g_mdg.tr_from[0] = ml[0]; g_mdg.tr_from[1] = ml[2]; }
+    xlog("dodge: fallback sidestep - the mover chose %s: full-body clip %s (animate_ -> %llx)", chosen == 1 ? "the RIGHT" : chosen == 0 ? "the LEFT" : "no side (no room): the left clip in place",
+         gr != ~0ULL ? cl : "none loaded", (unsigned long long)gr);
+}
 static void mdg_mv_tick(mdg_mv_t *m) {
     if (m->on && m->stage >= 1) {
         float wb[16]; const float *w = uc4_my_loc(wb);
@@ -804,24 +959,36 @@ static void mdg_mv_tick(mdg_mv_t *m) {
                 if (r35 && j && !g_ray_err && r >= 0.0f && r < 0.99f) { float room = r * (m->total[i] + 0.4f) - 0.4f; if (room < cap) cap = room; }
             }
             if (cap < 0.0f) cap = 0.0f;
+            {   uint64_t j = m->jk[i]; g_ray_err = 0; float r = j ? ray_t(j) : -1.0f; m->jk[i] = 0;
+                wn += snprintf(why + wn, SNLEFT(why, wn), " knee %.2f", r);
+                if (!md_knee_old() && j && !g_ray_err && r >= 0.0f && r < 0.99f) { float room = r * (m->total[i] + 0.4f) - 0.4f; if (room < cap) cap = room; }
+            }
             float rg = ray_t(m->jg[i]); m->jg[i] = 0;
             wn += snprintf(why + wn, SNLEFT(why, wn), " ground %.2f", rg);
             // ps35 (uc5 B [16491] 'no room ... the clip plays in place (walls / ground t: 0.78/0.78 ground 0.03)': both wall rays hit 1.70 m out, 1.30 m of room, but the
             // ground ray at the 1.78 m END spot stood on that very obstacle and zeroed the dodge): an end spot beyond a wall hit is never reached - the wall room
             // decides, the ground test at that spot does not. (No wall hit = the end spot is where we land: the ground test as before.)
             int beyond = r35 && cap < m->total[i] - 0.01f && cap >= 0.12f;
-            if (!beyond && (rg < 0.0f || rg > 0.99f || rg < 0.3f || rg > 0.62f)) cap = 0.0f;   // ground +0.15 .. -0.33 m (was +0.3: the body is placed at the press height, a step up put it inside the step)
-            if (m->pin && (cap < wcap - 0.01f || beyond)) { static int nl35; if (LOGCAP(nl35, 60)) xlog("dodge: %s room %.2f m of %.2f (centre rays %.2f, body-width rays / end-spot rule: ps35; rays %s)", m->tag, (double)cap, (double)m->total[i], (double)wcap, why); }
+            // v2: the engine's controller carries the body (it climbs a step / slope like any walk), so ground up to +0.45 m counts; the v1 pin placed the body at the
+            // press height, and its +0.15 m limit pinned 2 of 3 'in place' dodges with no wall (ground t 0.22-0.30 = 0.15-0.27 m up, report logs..)
+            if (!beyond && (rg < 0.0f || rg > 0.99f || rg < (m->v2 ? 0.1f : 0.3f) || rg > 0.62f)) cap = 0.0f;   // ground +0.15 .. -0.33 m (was +0.3: the body is placed at the press height, a step up put it inside the step)
+            if ((m->pin || m->v2) && (cap < wcap - 0.01f || beyond)) { static int nl35; if (LOGCAP(nl35, 60)) xlog("dodge: %s room %.2f m of %.2f (centre rays %.2f, body-width rays / end-spot rule: ps35; rays %s)", m->tag, (double)cap, (double)m->total[i], (double)wcap, why); }
             if (cap > bcap) { bcap = cap; best = i; }
         }
         if (best < 0 || bcap < 0.12f) {
-            if (!m->pin) { xlog("dodge: %s cancelled - no room / step / drop on any side (walls / ground t: %s)", m->tag, why); m->on = 0; m->chosen = -1; return; }
+            if (!m->pin && !m->v2) { xlog("dodge: %s cancelled - no room / step / drop on any side (walls / ground t: %s)", m->tag, why); m->on = 0; m->chosen = -1; if (m == &g_md_fb) mdg_fb_clip_go(-1); return; }
             xlog("dodge: %s - no room / step / drop on any side: the clip plays in place (pinned, no travel; walls / ground t: %s)", m->tag, why);
             best = 0; bcap = 0.0f;
         }
-        m->chosen = best; m->total[best] = bcap; m->stage = 1; m->t60_0 = g_t60; m->sp = 0; m->done = 0; if (!m->pin) memcpy(m->from, l, 12);   // (a pinned move keeps the press position: the clip's own root motion has already moved the body since)
+        if (m == &g_md_fb) mdg_fb_clip_go(best);     // the fallback sidestep's clip: the side this mover chose (mdg_fallback)
+        m->chosen = best; m->total[best] = bcap; m->stage = 1; m->t60_0 = g_t60; m->sp = 0; m->done = 0; if (!m->pin && !m->v2) memcpy(m->from, l, 12);   // (a pinned move keeps the press position: the clip's own root motion has already moved the body since)
     }
     int c = m->chosen;
+    if (m->v2) {        // dodge v2: no writes - the engine's controller moves the body (mdg2_adelta scales its root step); this only arms it and ends the step at its hold
+        if (m->stage == 1) { mdg2_arm(m, c); m->stage = 2; }
+        if (GetTickCount64() >= m->hold_until) mdg_mv_end(m, "done");
+        return;
+    }
     // (the character jumped sideways 1-2 m in one frame at a punch; log [101647]-[101649]: a 1178 ms frame stall, then the whole remaining 0.65 m of the dodge path was
     // written in ONE frame - the path is a function of the wall clock). Virtual path clock: at most 3 ticks per frame, and a stall is caught up at +2 ticks per frame (<= 3x
     // speed), never in one write.
@@ -848,7 +1015,8 @@ static void mdg_mv_tick(mdg_mv_t *m) {
             if (m->heavy) tt = MDG_HEAVY_RATE * (tt < MDG_HEAVY_RAMP_S ? tt * tt / (2.0f * MDG_HEAVY_RAMP_S) : tt - 0.5f * MDG_HEAVY_RAMP_S);   // ps36: the clip's time at its rate, the velocity eased in
             if (m->spm && m->sp_rmh > 0.05f) { k = mdg_sp_travel(m, c) / m->sp_rmh; if (tt > m->sp_th) tt = m->sp_th; }   // SP duel dodge: the clip's curve, sp_D at the hold
             mdg_rm_at(m->rm, tt, &rx, &rz, &ry);
-            float lx = -m->rm_fz, lz = m->rm_fx;           // left of forward
+            float lx = -m->rm_fz, lz = m->rm_fx;           // left of forward (old: the right - see md_mirror_old)
+            if (!md_mirror_old()) { lx = m->rm_fz; lz = -m->rm_fx; }
             px = m->from[0] + k * (rx * lx + rz * m->rm_fx); pz = m->from[2] + k * (rx * lz + rz * m->rm_fz);
             last = GetTickCount64() >= m->hold_until;
         }
@@ -902,9 +1070,16 @@ static void mdg_mv_tick(mdg_mv_t *m) {
 #define MD_DUCK_CAP 0.85f         // SP: dodge-clip travel median 0.86 m. Was 0.7.
 // (old)          // a duck dodge (mdg_pick_combat) slides at most this far: the duck is the dodge, not the travel
 #define MD_RM_CAP 1.8f            // the authored dodges travel ~2 m (1h back 2.1 m median, some sides 3.5 m): capped here, and by the room
-static struct { uint64_t jw[4][2], jg[4], kick_f, ms; float room[4], ax, az; int slot, pend; } g_mdr;
+static struct { uint64_t jw[4][2], jg[4], jk[4], kick_f, ms; float room[4], ax, az, knee[4]; int slot, pend; } g_mdr;
+// A/B (School, wall on the defender's left, edge 330.7 -499.1): the side probe and the mover both read the full room for a LEFT dodge (1.45 m) - the
+// controller stopped the body after 0.27 m against that obstacle. Both probes cast at 0.5 m and 1.0 m up only: an obstacle lower than 0.5 m (a planter, a
+// curb, a low wall) passes under them while the body's capsule hits it. A third ray at knee height (MD_KNEE_M) shortens the room the same way.
+// t2r-dodge-knee-old.txt = the two rays only. Proof: 'knee' in the probe lines (room table at every no-stick side pick).
+#define MD_KNEE_M 0.25f
+static int md_knee_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-dodge-knee-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
 static void mdg_room_dirs(float ax, float az, float d[4][2]) {   // index = dodge dir: 0 forward (at him), 1 left, 2 right, 3 back (away); ax/az = unit attacker -> us
     d[0][0] = -ax; d[0][1] = -az; d[1][0] = az; d[1][1] = -ax; d[2][0] = -az; d[2][1] = ax; d[3][0] = ax; d[3][1] = az;
+    if (!md_mirror_old()) { d[1][0] = -az; d[1][1] = ax; d[2][0] = az; d[2][1] = -ax; }   // (forward = -a; left of forward (fx, fz) = (fz, -fx); see md_mirror_old)
 }
 static void mdg_room_probe(int slot) {
     if (g_mdr.pend && g_frame > g_mdr.kick_f) {
@@ -915,6 +1090,8 @@ static void mdg_room_probe(int slot) {
                 if (!j || g_ray_err) cap = 0.0f;
                 else if (r >= 0.0f && r < 0.99f) { float room = r * (total + 0.4f) - 0.4f; if (room < cap) cap = room; }
             }
+            {   uint64_t j = g_mdr.jk[i]; g_ray_err = 0; float r = j ? ray_t(j) : -1.0f; g_mdr.jk[i] = 0; g_mdr.knee[i] = j && !g_ray_err && r >= 0.0f && r < 0.99f ? r * (total + 0.4f) - 0.4f : -1.0f;
+                if (!md_knee_old() && g_mdr.knee[i] > -0.9f && g_mdr.knee[i] < cap) cap = g_mdr.knee[i]; }
             float rg = ray_t(g_mdr.jg[i]); g_mdr.jg[i] = 0;
             if (rg < 0.3f || rg > 0.62f) cap = 0.0f;
             g_mdr.room[i] = cap < 0.0f ? 0.0f : cap;
@@ -936,8 +1113,22 @@ static void mdg_room_probe(int slot) {
         float a2[3] = {ml[0], ml[1] + 1.0f, ml[2]}, b2[3] = {b1[0], ml[1] + 1.0f, b1[2]};
         float c1[3] = {ml[0] + ux * MD_RM_CAP, ml[1] + 0.6f, ml[2] + uz * MD_RM_CAP}, e1[3] = {c1[0], ml[1] - 0.9f, c1[2]};
         g_mdr.jw[i][0] = world_ray_kick_m(a1, b1, 0, 0x1b07); g_mdr.jw[i][1] = world_ray_kick_m(a2, b2, 0, 0x1b07); g_mdr.jg[i] = world_ray_kick_m(c1, e1, 0, 0x1b07);   // (grass, see mdg_mv)
+        {   float a4[3] = {ml[0], ml[1] + MD_KNEE_M, ml[2]}, b4[3] = {ml[0] + ux * far_, ml[1] + MD_KNEE_M, ml[2] + uz * far_}; g_mdr.jk[i] = world_ray_kick_m(a4, b4, 0, 0x1b07); }
     }
     g_mdr.ax = ax; g_mdr.az = az; g_mdr.slot = slot; g_mdr.kick_f = g_frame; g_mdr.pend = 1;
+}
+// A/B (kneefin-wall-right B 12796: "room table 21172 ms old" at the press): the side probe above ran only while a swing window was open. A free duel dodge
+// (no window: 256 of the 439 duel dodge presses in the 11-2x report logs) picked its no-stick side and its wall flip of a stick side with no fresh table - the
+// 300 ms freshness rule then skipped the wall check, and only the mover's rays shortened the travel into the wall. In a duel the probe now also runs on the
+// partner within 3 m (the free dodge's own reach rule). t2r-dodge-room-window-only.txt = the window only, as before.
+static int mdg_room_duel_slot(void) {
+    static int v = -1; static uint64_t at; uint64_t n = GetTickCount64();
+    if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-dodge-room-window-only.txt") != INVALID_FILE_ATTRIBUTES; }
+    if (v || !mdu_engaged()) return -1;
+    int ps = mdu_partner_slot(); float gd = 9.0f;
+    if (ps < 0) return -1;
+    if (!mdg_geom_ok((uint32_t)ps, 1, &gd) && gd >= 3.0f) return -1;
+    return gd < 3.0f ? ps : -1;
 }
 // ---- the attacker: announce, longer windup
 // The incoming blow's angle class (0 horizontal hook, 1 downward overhand, 2 upward) and striking hand (0 left, 1 right) from the swing's weapon: unarmed fists throw hooks,
@@ -1348,6 +1539,9 @@ static void mdg_attacker_missed(const char *why, int vslot) {
     char stepn[40] = "";
     if (!sprint && vslot >= 0 && vslot < T2R_MAX_PEERS && g_mdg.imm_dir[vslot] > 0) {
         static const char *const SD[4] = {"forward", "left", "right", "back"};
+        // UNVERIFIED side frame (side audit): imm_dir is the DODGER's side in its own frame; the attacker faces the dodger, so the dodger's left is the
+        // attacker's right. Whether SP names npc-reaction-step-<side> in the dodger's or the NPC's own frame is not checked (0 of the clips are in the MP paks
+        // today, so this always falls back). Settle it from an SP trace before these clips ship.
         snprintf(stepn, sizeof stepn, "npc-reaction-step-%s", SD[g_mdg.imm_dir[vslot]]);
     }
     int cls = 3;
@@ -1597,6 +1791,11 @@ static void mdg_fallback(int slot) {
     float px = -az, pz = ax;                                   // sideways of the line attacker -> us
     float dirs[2][2] = {{px * 0.96f + ax * 0.27f, pz * 0.96f + az * 0.27f}, {-px * 0.96f + ax * 0.27f, -pz * 0.96f + az * 0.27f}}, tot[2] = {0.9f, 0.9f};
     mdg_mv_begin(&g_md_fb, "fallback sidestep", 2, dirs, tot);
+    if (!md_mirror_old()) {     // the clip waits for the side the mover picks (mdg_fb_clip_go)
+        g_mdfb_clip.pend = 1;
+        xlog("dodge: engine dodge move not seen in %d ms - fallback sidestep (0.9 m, best free side); its clip follows the side the mover picks", MD_ENGINE_WAIT_MS);
+        return;
+    }
     float fx = 2.0f * (ml[4] * ml[6] + ml[7] * ml[5]), fz = 1.0f - 2.0f * (ml[4] * ml[4] + ml[5] * ml[5]);
     const char *cl = ((fz * px - fx * pz) > 0 ? "ellie-1hblade-dodge-right" : "ellie-1hblade-dodge-left");
     uint64_t gr = ~0ULL;
@@ -1647,6 +1846,12 @@ static int mdg_stick_dir(float *sx, float *sy) {
     float ex, ey;
     if (x == 0.0f && y == 0.0f && game_focused() && padinj_left_stick(&ex, &ey) && ex * ex + ey * ey >= 0.3f * 0.3f) { x = ex; y = ey; }
     if (x == 0.0f && y == 0.0f && pad_state(&bt, &l, &r, &lx, &ly)) { x = (float)lx / 32768.0f; y = (float)ly / 32768.0f; }
+#ifndef T2R_RELEASE
+    // dev A/B only (finrel 2b: a bot held the stick through a finisher's input window and nothing released): the A/B games run unfocused, so the
+    // reads above are all 0, and the engine's own stick (raw_lx) is taken before injection. In the unfocused test mode a dev bot's held stick counts here.
+    // Compiled out of the release ext. t2r-bot-stick-read-off.txt = not read.
+    if (x == 0.0f && y == 0.0f && padinj_nofocus_on()) { float bx, by; if (padinj_bot_stick(&bx, &by) && bx * bx + by * by >= 0.3f * 0.3f) { x = bx; y = by; } }
+#endif
     *sx = x; *sy = y;
     if (x * x + y * y < 0.3f * 0.3f) return 3;
     if (__builtin_fabsf(x) > __builtin_fabsf(y)) return x > 0 ? 2 : 1;
@@ -1683,6 +1888,16 @@ static int mdg_pick_combat(uint32_t slot) {
         xlog("dodge: %s has %.2f m of room (left %.2f right %.2f back %.2f) - %s", DN[dir], g_mdr.room[dir], g_mdr.room[1], g_mdr.room[2], g_mdr.room[3], alt > 0 ? DN[alt] : "no better side: the clip plays where we stand");
         if (alt > 0) dir = alt;
     }
+    // A/B room-fin (measure the free dodges): the no-stick pick logs its room table below (ps48); a stick dodge used the table for its wall flip
+    // above with no log. The table's age at every stick pick, and whether the press came inside a swing window (fresh = <= 300 ms: the wall flip ran). Log only.
+    if (sx * sx + sy * sy >= 0.3f * 0.3f) { static int nst; if (LOGCAP(nst, 200)) {
+        unsigned long long age = g_mdr.slot == (int)slot && g_mdr.ms ? (unsigned long long)(GetTickCount64() - g_mdr.ms) : 0ULL;
+        if (g_mdr.slot == (int)slot && g_mdr.ms)
+            xlog("dodge: stick pick %s - room table %llu ms old (%s): left %.2f right %.2f back %.2f m (knee rays: left %.2f right %.2f back %.2f, -1 = no hit), %s", DIRN[dir], age,
+                 age < 300 ? "fresh: wall flip checked" : "STALE: no wall check", (double)g_mdr.room[1], (double)g_mdr.room[2], (double)g_mdr.room[3], (double)g_mdr.knee[1], (double)g_mdr.knee[2],
+                 (double)g_mdr.knee[3], g_mdg.window_open ? "inside a swing window" : "no swing window (free dodge)");
+        else xlog("dodge: stick pick %s - no room table for slot %u (the probe never ran on it: no wall check), %s", DIRN[dir], slot, g_mdg.window_open ? "inside a swing window" : "no swing window (free dodge)");
+    } }
     // the dodge is prioritized to be the low duck sideways dodges rather than full blown backwards dodges - a clean MMA style dodge,
     // the dodger dodging under the swing. The deepest sideways ducks of TLOU2's player dodges (decoded poses, anim-melee-player-shared-t2: head drop
     // 0.65-0.91 m in the first 0.1-0.5 s, the root still within ~0.3 m when the head is down): a stick left / right keeps its side, anything else ducks
@@ -1726,6 +1941,9 @@ static int mdg_pick_combat(uint32_t slot) {
         int keep = cls == 0 && (hrot++ % 3) == 2;
         if (!walled && !keep) dir = sd;
         xlog("DUEL: ps48 dodge - no stick, %s blow from the %s: %s%s", ANG[cls], side, DIRN[dir], walled ? " (the slip side is walled: back)" : keep ? " (every 3rd hook: back, variety)" : " - slipped away from the striking hand");
+        if (g_mdr.slot == (int)slot && g_mdr.ms) xlog("dodge: room table %llu ms old: left %.2f right %.2f back %.2f m (knee rays: left %.2f right %.2f back %.2f, -1 = no hit%s)",
+            (unsigned long long)(GetTickCount64() - g_mdr.ms), (double)g_mdr.room[1], (double)g_mdr.room[2], (double)g_mdr.room[3], (double)g_mdr.knee[1], (double)g_mdr.knee[2], (double)g_mdr.knee[3],
+            md_knee_old() ? "; t2r-dodge-knee-old.txt: not counted" : "");
     }
     if (!duel && GetFileAttributesA("t2r-no-duck-dodge.txt") == INVALID_FILE_ATTRIBUTES) {
         static const char *const DUCK_R[] = {"ellie-1h-dodge-right-combat-horiz-right-c", "ellie-1h-dodge-right-combat-upward-left-b", "ellie-1h-dodge-right-combat-upward-left-a",
@@ -1777,6 +1995,12 @@ static int mdg_pick_combat(uint32_t slot) {
     static unsigned rot;
     // ps48: in an SP duel dodge every variant of the class-matched group is scaled to SP's travel - the variant whose own travel is nearest to it slides the
     // least. The loadable variants of the first group that has any are ranked by |1 - k| and the best two alternate (variety). t2r-dodge-variant-ps48-old.txt = old (rotation).
+    // dodge v2: the variant is also ranked by its timing - press -> contact is 210-403 ms (p10-p90, median 286, report logs..) and the
+    // clips' evasion (root at 25 % of the travel) comes 0.15-0.38 s in (p10-p90): the one whose evasion meets the blow's contact on our clock reads as
+    // the dodge OF that blow (no clip speed-up). te = contact - press - 60 ms (the clip starts on the tick ~60 ms after the press).
+    // t2r-dodge2-notime.txt = the ps48 rank by travel only.
+    float te = -1.0f;
+    if (duel && !mdg2_off() && !mdg2_notime()) { uint64_t c2 = mdu49_vic_contact(slot), n2 = GetTickCount64(); if (c2 > n2 + 60 && c2 - n2 < 1200) te = (float)(c2 - n2 - 60) / 1000.0f; }
     if (duel && !mdg_sp_off() && !mdg48v_off()) {
         static unsigned r48;
         for (int i = 0; i < n; i++) {
@@ -1788,12 +2012,13 @@ static int mdg_pick_combat(uint32_t slot) {
                 if ((!clip || mdg_clip_len(clip) <= 0.0f) && cl[i][0]) { snprintf(cn, sizeof cn, "%s-%c", cl[i], 'a' + v); clip = fnv64_rt(cn); if (mdg_clip_len(clip) <= 0.0f) clip = 0; }
                 if (!clip || mdg_clip_len(clip) <= 0.0f) continue;
                 float k = mdg48_k(clip, dir); if (k <= 0.0f) continue;
-                float e = k < 1.0f ? 1.0f / k - 1.0f : k - 1.0f; int j = nb++;
+                float e = (k < 1.0f ? 1.0f / k - 1.0f : k - 1.0f) + mdg2_time_err(clip, te); int j = nb++;
                 while (j > 0 && bk[j - 1] > e) { bk[j] = bk[j - 1]; bc[j] = bc[j - 1]; bm[j] = bm[j - 1]; memcpy(bn[j], bn[j - 1], 96); j--; }
                 bk[j] = e; bc[j] = clip; bm[j] = m; snprintf(bn[j], 96, "%s", nm);
             }
             if (!nb) continue;
-            int pk = nb > 1 ? (int)(r48++ & 1) : 0;
+            int pk = nb > 1 && (te < 0.0f || bk[1] - bk[0] < 0.08f) ? (int)(r48++ & 1) : 0;   // (v2: the two alternate only while their scores are close)
+            if (te >= 0.0f) { static int nl2; if (LOGCAP(nl2, 200)) xlog("dodge2: variant ranked with the blow's timing - contact %.0f ms after the clip's start, %s evades (25%% of its travel) at %.0f ms (score %.2f, %d candidates)", (double)(te * 1000.0f), bn[pk], (double)(mdg2_t25(bc[pk]) * 1000.0f), (double)bk[pk], nb); }
             g_mdg.combat_clip = bc[pk]; g_mdg.combat_move = bm[pk];
             snprintf(g_mdg.combat_name, sizeof g_mdg.combat_name, "%s", bn[pk]);
             xlog("DUEL: ps48 dodge variant %s (travel x%.2f of its own; %d loaded in %s, best two alternate%s%s)", bn[pk], (double)mdg48_k(bc[pk], dir), nb, mv[i],
@@ -1835,6 +2060,7 @@ static void mdg_combat_play(void) {
     if (g_mdg_late_ms && GetTickCount64() - g_mdg_late_ms < 400) { xlog("dodge: combat dodge skipped - the blow was TOO LATE for this press and already lands (Fable rec5 14.86 / 97.65: we ducked on our screen while the hit showed on theirs)"); g_mdg.combat_clip = 0; return; }
     float mb[16]; const float *ml = uc4_my_loc(mb);
     if (!ml || !__builtin_isfinite(ml[0])) { g_mdg.combat_clip = 0; return; }
+    mdg2_end("the next dodge starts");
     if (mdg_is_dodge_move(g_ms_curmove)) {
         uint64_t me = SID_PLAYER, c = dc_call(0x394888944e949d5fULL /* cancel-melee-action */, 1, &me);
         xlog("dodge: combat dodge - engine dodge move %llx cancelled (%llx) so its root motion cannot carry us", (unsigned long long)g_ms_curmove, (unsigned long long)c);
@@ -1871,6 +2097,7 @@ static void mdg_combat_play(void) {
             if (g_mdg_conf && rml <= 0.05f) { tot[0] = rml; rm = NULL; }     // a confined clip that barely moves: play it in place, no invented step
             else if (rml > 0.05f) {
                 d[0][0] = (rmx * -fwz + rmz * fwx) / rml; d[0][1] = (rmx * fwx + rmz * fwz) / rml; tot[0] = rml < MD_RM_CAP ? rml : MD_RM_CAP;
+                if (!md_mirror_old()) { d[0][0] = (rmx * fwz + rmz * fwx) / rml; d[0][1] = (-rmx * fwx + rmz * fwz) / rml; }   // (the clip root's +x = left of forward = (fz, -fx))
                 if (g_mdg_duck && tot[0] > MD_DUCK_CAP) tot[0] = MD_DUCK_CAP;
                 for (int i = 1; i <= rm->n; i++) {     // landing = 90 % of the authored travel: input may take over from there
                     float t = rm->dur * (float)i / (float)rm->n, x, z, y; mdg_rm_at(rm, t, &x, &z, &y);
@@ -1887,6 +2114,7 @@ static void mdg_combat_play(void) {
             if (sp_rmh > 0.05f) {
                 hold = (uint64_t)(sp_th * 1000.0f); g_mdg.cmb_hold_ms = hold;
                 sp_u[0] = (hx * -fwz + hz * fwx) / sp_rmh; sp_u[1] = (hx * fwx + hz * fwz) / sp_rmh;
+                if (!md_mirror_old()) { sp_u[0] = (hx * fwz + hz * fwx) / sp_rmh; sp_u[1] = (-hx * fwx + hz * fwz) / sp_rmh; }   // (the SP duel dodge's rays + spacing: left of forward = (fz, -fx))
                 d[0][0] = sp_u[0]; d[0][1] = sp_u[1]; tot[0] = spe; if (mds_full()) { spe = sp_rmh; tot[0] = sp_rmh; }   // (the clip's own travel)
                 for (int i = 1; i <= rm->n; i++) {     // landing = 95 % of the travel: the stick / aim may take over from there (<= ~0.1 m authored root motion left for the blend-out)
                     float t = sp_th * (float)i / (float)rm->n, x, z, y; mdg_rm_at(rm, t, &x, &z, &y);
@@ -1909,11 +2137,12 @@ static void mdg_combat_play(void) {
         }
         xlog("dodge: combat dodge travel %s (%.2f m authored, cap %.2f m, lands at %llu ms, clip held %llu ms)", rm ? "follows the clip's root motion" : "eased step (clip not in the root-motion table)", rml, tot[0], (unsigned long long)g_mdg.cmb_land_ms, (unsigned long long)hold);
         g_md_fb.yaw0 = __builtin_atan2f(fx, fz); g_md_fb.yaw1 = __builtin_atan2f(-ax, -az);
+        if (g_md_fb.on && g_md_fb.rm && !mdg2_off()) { g_md_fb.v2 = 1; g_md_fb.pin = 0; }    // dodge v2: root-driven (mdg2_arm once the room is known); a clip with no root-motion row keeps the v1 pin
     }
     if (g_mdg_heavy_ms && g_mdg_heavy_ms == g_mdg.press_ms) {      // ps36 heavy dodge: the clip slower, every time of it longer by the same factor
         dtl_speed_s(SID_PLAYER, g_mdg.combat_clip, MDG_HEAVY_RATE, MO_SRC("dodge.heavy"));
         g_mdg.cmb_hold_ms = (uint64_t)((float)g_mdg.cmb_hold_ms / MDG_HEAVY_RATE); g_mdg.cmb_land_ms = (uint64_t)((float)g_mdg.cmb_land_ms / MDG_HEAVY_RATE);
-        if (g_md_fb.on && g_md_fb.pin) { g_md_fb.heavy = 1; g_md_fb.hold_until = GetTickCount64() + g_mdg.cmb_hold_ms; g_md_fb.dur60 = (int)((float)g_md_fb.dur60 / MDG_HEAVY_RATE + 0.5f); }
+        if (g_md_fb.on && (g_md_fb.pin || g_md_fb.v2)) { g_md_fb.heavy = 1; g_md_fb.hold_until = GetTickCount64() + g_mdg.cmb_hold_ms; g_md_fb.dur60 = (int)((float)g_md_fb.dur60 / MDG_HEAVY_RATE + 0.5f); }
         xlog("dodge: heavy dodge clip %llx at x%.2f, held %llu ms, lands at %llu ms (ps36)", (unsigned long long)g_mdg.combat_clip, (double)MDG_HEAVY_RATE, (unsigned long long)g_mdg.cmb_hold_ms, (unsigned long long)g_mdg.cmb_land_ms);
     }
     g_mdg.cmb_on = 1; g_mdg.cmb_lastp = 1; g_mdg.cmb_ms = GetTickCount64(); g_mdg.cmb_sid = g_mdg.combat_clip;
@@ -1983,10 +2212,17 @@ static void mdg_combat_release(const char *why, uint64_t now) {
     // step ran to its end - no hold through the release blend, no player-state sync, and the clip's remaining root travel (authored 1.57 m against the 1.17 m we
     // allow) carried the body on. A step that reported 'done' for this clip counts as on, and its sync always ends on the engine's own teleport-player onto the
     // held spot (the 'controller followed' shortcut skipped it). t2r-dodge-release-sync-ps39.txt = old.
-    int rs40 = !(g_md_fb.on && g_md_fb.spm) && g_mds_set.on && g_mds_set.t0 == g_md_fb.ms0 && GetFileAttributesA("t2r-dodge-release-sync-ps39.txt") == INVALID_FILE_ATTRIBUTES;
+    int v2 = g_mdg2.on || (g_md_fb.on && g_md_fb.v2);
+    if (v2) {     // dodge v2: one mover all along - nothing to put back; the blend-out's root goes on through the controller (scaled), unless a swing follows at once
+        g_mdg_sync.on = 0;
+        if (!strcmp(why, "counter press")) mdg2_end("counter press: the counter swing's own root motion");
+        else { g_mdg2.rel = now; g_mdg2.until = now + (uint64_t)(MD_RELEASE_BLEND * 1000.0f) + 50;
+               xlog("dodge2: release (%s) - no position write, no teleport-player: the controller carries the clip's blend-out (root x%.2f) for %.0f ms", why, (double)g_mdg2.k, (double)(MD_RELEASE_BLEND * 1000.0f + 50.0f)); }
+    }
+    int rs40 = !v2 && !(g_md_fb.on && g_md_fb.spm) && g_mds_set.on && g_mds_set.t0 == g_md_fb.ms0 && GetFileAttributesA("t2r-dodge-release-sync-ps39.txt") == INVALID_FILE_ATTRIBUTES;
     g_mdg_sync40 = rs40;
     if (rs40) { static int nl40; if (LOGCAP(nl40, 40)) xlog("sdodge: release (%s) after the step's own end - the body is held on its spot through the %.0f ms release blend, then the player state is put on it (ps40: this release had no sync)", why, MD_RELEASE_BLEND * 1000.0f); }
-    if ((g_md_fb.on && g_md_fb.spm) || rs40) {
+    if (!v2 && ((g_md_fb.on && g_md_fb.spm) || rs40)) {
         float lb[16]; const float *l = player_locator(lb);
         if (l && ps_loc_ok(l)) {
             memcpy(g_mdg_sync.l, l, sizeof g_mdg_sync.l);
@@ -2032,6 +2268,7 @@ static void mdg_combat_tick(uint64_t now) {
                  g_downed ? "downed" : mdg_busy() ? "paired move" : pv39 ? "a pair's victim half took the body (ps39)" : "match state", (unsigned long long)r);
             g_mdg_rel_t60 = g_t60 ? g_t60 : 1;
         }
+        mdg2_end(g_downed ? "downed" : pv39 ? "a pair's victim half took the body" : "paired move / match state");
         g_mdg.cmb_on = 0; g_md_fb.on = 0; g_md_fb.pin = 0; return;
     }
     uint64_t el = now - g_mdg.cmb_ms;
@@ -2267,8 +2504,14 @@ static int mdg_winmm_gate(int open) {
     static const uint8_t pat[10]  = {0x4C, 0x8D, 0x44, 0x24, 0x38, 0xBA, 0x02, 0x00, 0x00, 0x00};
     static int bad, cur = -1;
     if (bad) return 0;
-    uint8_t *f = (uint8_t *)VMA(MDG_WG_ADDR);
     if (cur == open) return 1;
+    if (t2r_abi_source()) {                // source winmm: a flag AlwaysRun() reads (IMM row at the old lea)
+        *(volatile uint8_t *)VMA(MDG_WG_ADDR) = (uint8_t)(open != 0);
+        cur = open;
+        xlog("dodge: winmm's dodge lock %s (source winmm flag)", open ? "OPENED for the window (dodge + evade-start enabled)" : "closed again");
+        return 1;
+    }
+    uint8_t *f = (uint8_t *)VMA(MDG_WG_ADDR);
     if (IsBadReadPtr(f, 10) || (memcmp(f, orig, 10) && memcmp(f, pat, 10))) { bad = 1; hook_miss(f, 10, "dodge: winmm 0x180032dd2 (the per-frame joypad-disable-commands(dodge, evade-start, flashlight-toggle, quick-turn)) bytes differ - winmm's dodge lock stays on"); return 0; }
     DWORD old;
     if (!VirtualProtect(f, 10, PAGE_EXECUTE_READWRITE, &old)) { bad = 1; hook_fail("dodge: winmm dodge lock not patchable"); return 0; }
@@ -2370,7 +2613,7 @@ static void mdg_tick(void) {
     { static int was = 1; if (foc47 != was) { was = foc47; static int nl; if (LOGCAP(nl, 80)) xlog("dodge: ps47 game %s - dodge presses %s, winmm's dodge lock %s", foc47 ? "focused again" : "NOT focused (alt-tab)", foc47 ? "read again" : "ignored (a key held through alt-tab stays out)", foc47 ? "follows the windows" : "kept shut"); } }
     mdg_winmm_gate(foc47 && (open || esc || mpn_qte_open() || (g_mdg.press_ms && now < g_mdg.press_ms + 700)));    // winmm lets dodge / evade-start through for the window + the dodge start (takes effect from winmm's next frame call)
     mdgt_tick(now);
-    mdg_room_probe(open ? slot : -1);     // (a closed window still collects its pending rays)
+    mdg_room_probe(open ? slot : mdg_room_duel_slot());     // (a closed window still collects its pending rays; in a duel the partner within 3 m is probed too)
     int raw53 = padinj_dodge_held();
     int cmd53 = pad_cmd_on("evade") || pad_cmd_on("dodge") || pad_cmd_on("evade-start");
     int press = (cmd53 || raw53 || mdgt_press_now(now)) ? 1 : 0;
@@ -2461,7 +2704,26 @@ static void mdg_tick(void) {
         if (edge && !low && !busy && now >= g_mdg.cooldown_until && mdu_engaged() && GetFileAttributesA("t2r-dodge-window-only.txt") == INVALID_FILE_ATTRIBUTES
             && (heavy36 || GetFileAttributesA("t2r-dodge-whiff-anim.txt") != INVALID_FILE_ATTRIBUTES)) {
             int ps = mdu_partner_slot(); float gd = 9.0f;
-            if (ps >= 0 && (mdg_geom_ok((uint32_t)ps, 1, &gd) || gd < 3.0f) && gd < 3.0f) {
+            // mvid1126 (match log
+            // 272877 / 298640 / 298885 / 299170 / 303262 / 303726: 'free dodge in the duel (no swing window ...) - WHIFF' + 'PRESS 234 ms into slot 1's swing (window
+            // 260 ms) HEAVY (no swing about to land)', then 0-266 ms later 'combat dodge clip stopped ... a pair's victim half took the body' - 6 of 6): a press that
+            // missed the window of a blow ALREADY ON ITS WAY (the swing is registered, its blow has not come) was played as a HEAVY guess dodge "with no swing about
+            // to land". It cannot avoid that blow (no i-frames), so it only started a dodge clip on our body AND - through MSG_DODGE_PRESS - on our puppet on the
+            // attacker's screen, cut 0-266 ms later by the -hit pair: a lean, then a pop / spin into the hit (303272: the pair fit turned us 106 deg in 3 frames).
+            // And its 1500 ms whiff cooldown kept the NEXT blow of the combo undodgeable. Now such a press is no dodge (no clip, no message, no cooldown): the blow
+            // lands from the pose we are in, and the next swing's window takes a press. A press with no blow on its way is the heavy dodge as before.
+            // t2r-dodge-late-heavy-old.txt = the old heavy dodge into a pending blow.
+            int pend_ = 0;
+            {   static int old_ = -1; static uint64_t at_; if (old_ < 0 || now - at_ > 3000) { at_ = now; old_ = GetFileAttributesA("t2r-dodge-late-heavy-old.txt") != INVALID_FILE_ATTRIBUTES; }
+                uint64_t c_ = ps >= 0 && ps < T2R_MAX_PEERS ? mdu49_vic_contact((uint32_t)ps) : 0;   // its contact on our screen (SWING message), +150 ms: the START comes up to ~80 ms after it
+                if (!old_ && ps >= 0 && ps < T2R_MAX_PEERS && g_mdg.sw[ps].ms && now - g_mdg.sw[ps].ms < MD_WIN_HARD_MS && g_mdg.sw[ps].landed_ms < g_mdg.sw[ps].ms
+                    && c_ && c_ + 400 > g_mdg.sw[ps].ms && c_ < g_mdg.sw[ps].ms + MD_WIN_HARD_MS && now < c_ + 150) {
+                    pend_ = 1;
+                    static int nl_; if (LOGCAP(nl_, 60)) xlog("dodge: press %llu ms into slot %d's swing, outside its window (%llu ms; streak %d) and its blow still on the way - no dodge clip, no press message, no cooldown (it would be cut by the hit; t2r-dodge-late-heavy-old.txt = the old heavy dodge)",
+                        (unsigned long long)(now - g_mdg.sw[ps].ms), ps, (unsigned long long)mdg_streak_win(now), g_mdg_streak_n);
+                }
+            }
+            if (!pend_ && ps >= 0 && (mdg_geom_ok((uint32_t)ps, 1, &gd) || gd < 3.0f) && gd < 3.0f) {
                 // whiffing should cost both sides: a dodge with no swing coming is a WHIFF - the clip plays, but with no i-frames and
                 // our melee / guns locked MDG_WHIFF_MS, so dodging on a guess is punishable like a dodged swing. t2r-dodge-free-iframes.txt = the old full dodge.
                 int whiff = GetFileAttributesA("t2r-dodge-free-iframes.txt") == INVALID_FILE_ATTRIBUTES;
@@ -2493,7 +2755,7 @@ static void mdg_tick(void) {
         win_slot = -1;
     }
     // the engine's own dodge move, or the fallback
-    if (g_mdg.mode == 1 && g_mdg.combat_clip && !busy && (mdg_is_dodge_move(g_ms_curmove) || now >= g_mdg.combat_at)) mdg_combat_play();
+    if (g_mdg.mode == 1 && g_mdg.combat_clip && !busy && !mdg_force_fb() && (mdg_is_dodge_move(g_ms_curmove) || now >= g_mdg.combat_at)) mdg_combat_play();
     if (g_mdg.mode == 2 && g_mdg.press_xz[0] < 1e8f && !g_mdg.cap_done && mdg_is_dodge_move(g_ms_curmove)) {     // an engine dodge sequence that carries us too far is cut
         float cb[16]; const float *cl = uc4_my_loc(cb);
         if (cl && __builtin_isfinite(cl[0]) && (cl[0] - g_mdg.press_xz[0]) * (cl[0] - g_mdg.press_xz[0]) + (cl[2] - g_mdg.press_xz[1]) * (cl[2] - g_mdg.press_xz[1]) > MD_CAP_M * MD_CAP_M) {
@@ -2502,7 +2764,7 @@ static void mdg_tick(void) {
         }
     }
     if (g_mdg.mode == 1) {
-        if (mdg_is_dodge_move(g_ms_curmove)) { g_mdg.mode = 2; xlog("dodge: the engine's own dodge move %llx runs (%llu ms after the press)", (unsigned long long)g_ms_curmove, (unsigned long long)(now - g_mdg.press_ms)); }
+        if (mdg_is_dodge_move(g_ms_curmove) && !mdg_force_fb()) { g_mdg.mode = 2; xlog("dodge: the engine's own dodge move %llx runs (%llu ms after the press)", (unsigned long long)g_ms_curmove, (unsigned long long)(now - g_mdg.press_ms)); }
         else if (now - g_mdg.press_ms >= MD_ENGINE_WAIT_MS) {
             g_mdg.mode = 3;
             if (busy) { g_mdg.iframe_until = 0; xlog("dodge: nothing played and the body is busy (%s) - i-frames revoked", busy); }

@@ -1,0 +1,401 @@
+// crashguard.c - fail-soft recovery for engine crash sites that read a freed / not-built object (re/crashes-1127.md, crash pass).
+//
+// Every site here faulted in player reports on build 201. Each one is an access violation inside a small engine read of an object that is gone
+// (a freed process, a dead puppet slot, an anim state object torn down mid-update). Our puppet respawns, corpse removal and the own respawn are
+// the usual trigger (re/crashes-1127.md "shared trigger"). Root-cause work is safekill-1127 (kills at the compaction point). These guards are the
+// second line: when one of these exact instructions faults, the engine does what it already does for a missing object (a getter returns 0 / -1,
+// the relocator skips the slot, the history ring keeps its "no record" mark) and the game goes on, instead of the crash.
+//
+// Only the listed fault instructions are touched, and only for c0000005 (80000003 for the one CG_INT3 assert). Every site is found by its bytes: first at the 201 RVA, else by a
+// unique search of the exe's .text (tlou-ii-l.exe has other addresses). A site whose bytes are missing or not unique is not armed (logged).
+// Each recovery is counted per site; the first 6 per site are logged with the registers, the rest are summed from the tick (cg_tick).
+// Opt-out: t2r-no-crash-guard.txt next to the exe (crash as before).
+//
+// Modes:
+//   CG_RET  - leaf function (no frame at the fault, or `adj` bytes of frame): rax = ret value, return to the caller.
+//   CG_SKIP - inside a function: rip = site + resume. Also covers a call through a garbage pointer that jumped (rip outside the exe, the
+//             call's return address = site + cret on the stack): the return address is popped and rip = site + resume.
+//   CG_INT3 - an engine assert whose int3 is not needed (80000003 at site + f[0].off): rip steps over it, the code after it is the normal path.
+
+//   CG_SKIPZ - as CG_SKIP, and rax = ret (0) at the resume point: the engine's own "no object" branch had rax = 0 there.
+
+enum { CG_RET = 1, CG_SKIP = 2, CG_INT3 = 3, CG_SKIPZ = 4 };
+typedef struct { int off, adj; } cg_fault;
+typedef struct {
+    const char *name;
+    uint32_t rva;                     // 201 tlou-ii.exe address of sig[0]
+    const uint8_t *sig; int siglen;
+    cg_fault f[4]; int nf;
+    int mode;
+    int resume;                       // CG_SKIP: rip = site + resume
+    int cret;                         // CG_SKIP: offset of the return address of the guarded call (0 = none)
+    uint64_t ret;                     // CG_RET: rax
+    const char *what;
+} cg_site;
+
+static const uint8_t cg_sig_reloc[] = {0x49,0x8b,0x0c,0x24, 0x49,0x03,0xcf, 0x48,0x8b,0x01, 0x4c,0x8b,0xcf, 0x4c,0x8b,0xc6, 0x49,0x8b,0xd6, 0xff,0x50,0x60, 0x48,0xff,0xc3, 0x4c,0x03,0xfd};
+static const uint8_t cg_sig_reloc48[] = {0x48,0x8b,0x41,0x48, 0x48,0x83,0xc1,0x48, 0x48,0xff,0x60,0x08, 0xcc};
+static const uint8_t cg_sig_animring[] = {0x49,0x8b,0xcf, 0x49,0x8b,0x07, 0xff,0x50,0x08, 0x8b,0x08, 0x89,0x8c,0xfd,0x90,0x05,0x00,0x00};
+static const uint8_t cg_sig_parent[] = {0x48,0x8b,0x81,0x80,0x00,0x00,0x00, 0x48,0x85,0xc0, 0x74,0x0e, 0x48,0x8b,0x40,0x30, 0x48,0x85,0xc0, 0x74,0x05, 0x48,0x8b,0x40,0x08, 0xc3};
+static const uint8_t cg_sig_statechk[] = {0x48,0x8b,0x81,0x98,0x00,0x00,0x00, 0x48,0x85,0xc0, 0x74,0x14, 0x48,0x8b,0x00, 0x48,0x85,0xc0, 0x74,0x0c,
+                                          0x48,0x8b,0x40,0x10, 0x48,0x39,0x50,0x18, 0x0f,0x94,0xc0, 0xc3, 0x32,0xc0, 0xc3};
+static const uint8_t cg_sig_legik[] = {0x48,0x8b,0x00, 0x48,0x83,0xc4,0x28, 0x48,0xff,0xa0,0x80,0x00,0x00,0x00, 0x33,0xc0, 0x48,0x83,0xc4,0x28, 0xc3};
+static const uint8_t cg_sig_joint[] = {0x48,0x8b,0x89,0xc0,0x01,0x00,0x00, 0xb8,0xff,0xff,0xff,0xff, 0x48,0x85,0xc9, 0x74,0x08, 0x45,0x33,0xc0};
+static const uint8_t cg_sig_animctl[] = {0x48,0x8b,0x81,0xc0,0x01,0x00,0x00, 0xc3, 0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc};
+static const uint8_t cg_sig_cbody[] = {0x48,0x8b,0x81,0xb0,0x01,0x00,0x00, 0xc3, 0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc};
+static const uint8_t cg_sig_legflag[] = {0x48,0x8b,0x81,0x98,0x08,0x00,0x00, 0x48,0x85,0xc0, 0x74,0x0c, 0x48,0x8b,0x80,0x40,0x01,0x00,0x00, 0x0f,0xb6,0x40,0x44, 0xc3, 0xc3};
+static const uint8_t cg_sig_lyrreloc[] = {0x41,0x8b,0xcf, 0x4c,0x8b,0xce, 0x48,0xc1,0xe1,0x09, 0x4c,0x8b,0xc5, 0x48,0x03,0x8b,0x48,0x06,0x00,0x00, 0x49,0x8b,0xd6,
+                                          0x48,0x8b,0x01, 0xff,0x50,0x50, 0x41,0xff,0xc7};
+static const uint8_t cg_sig_photo[] = {0xe8,0xb0,0xeb,0x80,0x00, 0xcc, 0x48,0x85,0xdb, 0x74,0x04, 0x33,0xc9, 0xff,0xd3};
+static const uint8_t cg_sig_lyrlist[] = {0x49,0x8b,0xe8, 0x33,0xdb, 0x48,0x8b,0xf2, 0x48,0x8b,0xf9, 0x39,0x99,0x40,0x06,0x00,0x00, 0x76,0x2b};
+static const uint8_t cg_sig_ctlbit[] = {0x39,0x88,0x94,0x00,0x00,0x00, 0x75,0x09, 0x4c,0x8b,0xf0, 0x90, 0xc6,0x40,0x32,0x01, 0x90,
+                                        0x49,0x8b,0xae,0xa8,0x04,0x00,0x00};
+static const uint8_t cg_sig_ctlarr[] = {0x48,0x8b,0x84,0xfc,0xa0,0x00,0x00,0x00, 0x48,0x8b,0xb0,0xa8,0x04,0x00,0x00, 0x48,0x8b,0xce, 0xe8};
+
+// additions (re/openbugs-1129.md "Crashes"): each resume point is a branch the engine already takes for a missing object (null pointer).
+static const uint8_t cg_sig_fgjoint[] = {0x48,0x81,0xc6,0x90,0x04,0x00,0x00, 0x0f,0x84,0xdb,0x00,0x00,0x00, 0x88,0x9e,0x80,0x00,0x00,0x00, 0x48,0x89,0x6c,0x24,0x78, 0x8b,0xeb, 0x41,0x39,0x18, 0x0f};
+static const uint8_t cg_sig_fginst[] = {0x48,0x8b,0x5c,0x24,0x48, 0xeb,0x04, 0x4c,0x8d,0x77,0x30, 0x41,0xf6,0x06,0x03, 0x4c,0x8d,0x6f,0x30};
+static const uint8_t cg_sig_keywalk[] = {0x49,0x8b,0x3c,0x24, 0x49,0x03,0xfe, 0x49,0x8b,0x07, 0x48,0x8d,0x55,0xb7, 0x49,0x8b,0xcf, 0xff,0x50,0x08, 0x8b,0x08, 0x39,0x4f};
+static const uint8_t cg_sig_fseA[] = {0x49,0x8b,0x46,0x08, 0x48,0x8d,0x0c,0x76, 0x48,0xc1,0xe1,0x05, 0x40,0x88,0x7c,0x01,0x4d, 0xeb,0x31, 0x48};
+static const uint8_t cg_sig_fseB[] = {0x44,0x89,0x3c,0xb0, 0x4d,0x85,0xf6, 0x74,0x11, 0x49,0x8b,0x46,0x08, 0x48,0x8d,0x0c,0x76, 0x48,0xc1,0xe1,0x05, 0x44,0x88,0x7c,0x01,0x4d};
+static const uint8_t cg_sig_relmem[] = {0x48,0x8b,0x8b,0xb8,0x06,0x00,0x00, 0x48,0x85,0xc9, 0x74,0x30, 0x48,0x8b,0x01, 0x4c,0x8b,0xcf, 0x4c,0x8b,0xc6, 0x48,0x8b,0xd5, 0xff,0x50,0x08,
+                                        0x48,0x8b,0x8b,0xb8,0x06,0x00,0x00, 0x48,0x85,0xc9, 0x74,0x15, 0x48};
+static const uint8_t cg_sig_ctllis[] = {0x48,0x8b,0x8b,0xf0,0x00,0x00,0x00, 0x48,0x85,0xc9, 0x74,0x29, 0x48,0x8b,0x01, 0xff,0x50,0x08, 0xa8,0x01, 0x74,0x1f, 0x48};
+static const uint8_t cg_sig_melee[] = {0x48,0x85,0xc0, 0x74,0x12, 0x48,0x8b,0x10, 0x48,0x8b,0xc8, 0xff,0x92,0x90,0x0e,0x00,0x00, 0x48,0x85,0xc0, 0x0f,0x95,0xc3, 0x48,0x89,0x1f, 0x48};
+static const uint8_t cg_sig_animkey[] = {0x48,0x85,0xc0, 0x74,0x2e, 0x48,0x8b,0x08, 0x48,0x8d,0x54,0x24,0x60, 0x4c,0x8b,0x41,0x08, 0x48,0x8b,0xc8, 0x41,0xff,0xd0, 0x48,0x8b,0x0e};
+
+static const uint8_t cg_sig_vread[] = {0x48,0x8b,0x4d,0x08, 0x48,0x85,0xc9, 0x0f,0x84,0x11,0x04,0x00,0x00, 0x48,0x8b,0x01, 0xff,0x50,0x18, 0x84,0xc0};
+
+#define CG_N 25
+static const cg_site g_cg_sites[CG_N] = {
+    {"relocator", 0x6c5710, cg_sig_reloc, sizeof cg_sig_reloc, {{7, 0}, {0x13, 0}}, 2, CG_SKIP, 0x16, 0x16, 0,
+     "AiFullKnowledge::Relocate pool slot with a null / garbage vtable skipped (was exe+6c5723, 8 players)"},
+    {"relocator sub", 0x6bc1a0, cg_sig_reloc48, sizeof cg_sig_reloc48, {{0, 0}, {8, 0}}, 2, CG_RET, 0, 0, 0,
+     "relocate of a slot sub-object with a null vtable skipped (was exe+6bc1a8)"},
+    {"anim ring", 0x16046a0, cg_sig_animring, sizeof cg_sig_animring, {{3, 0}, {6, 0}, {9, 0}}, 3, CG_SKIP, 0x12, 9, 0,
+     "anim layer history record of a freed state object skipped (was exe+16046a6, 4 players)"},
+    {"get parent", 0x1340b10, cg_sig_parent, sizeof cg_sig_parent, {{0, 0}, {0xc, 0}, {0x15, 0}}, 3, CG_RET, 0, 0, 0,
+     "Process::GetParent of a freed process returns 0 (was exe+1340b1c, 2 players)"},
+    {"state check", 0x1341430, cg_sig_statechk, sizeof cg_sig_statechk, {{0, 0}, {0xc, 0}, {0x14, 0}, {0x18, 0}}, 4, CG_RET, 0, 0, 0,
+     "target state check with a broken state chain returns false (was exe+1341448, 2 players, at executions)"},
+    {"leg ik", 0x47eca7, cg_sig_legik, sizeof cg_sig_legik, {{0, 0x28}, {7, 0}}, 2, CG_RET, 0, 0, 0,
+     "leg IK component with a null vtable returns 0 (was exe+47ecae)"},
+    {"joint lookup", 0x1b01be0, cg_sig_joint, sizeof cg_sig_joint, {{0, 0}}, 1, CG_RET, 0, 0, 0xffffffffULL,
+     "joint lookup on a dead object returns -1 = not found (was exe+1b01be0)"},
+    {"anim control", 0x1b01ff0, cg_sig_animctl, sizeof cg_sig_animctl, {{0, 0}}, 1, CG_RET, 0, 0, 0,
+     "GetAnimControl on a dead object returns 0 (was exe+1b01ff0)"},
+    {"composite body", 0x1b02d10, cg_sig_cbody, sizeof cg_sig_cbody, {{0, 0}}, 1, CG_RET, 0, 0, 0,
+     "composite body getter on a dead object returns 0 (was exe+1b02d10)"},
+    {"leg ik flag", 0x1ce9e70, cg_sig_legflag, sizeof cg_sig_legflag, {{0, 0}, {0xc, 0}, {0x13, 0}}, 3, CG_RET, 0, 0, 0,
+     "leg IK flag read through a broken chain returns 0 (was exe+1ce9e83)"},
+    {"layer list", 0x16061f9, cg_sig_lyrlist, sizeof cg_sig_lyrlist, {{0xb, 0}}, 1, CG_SKIP, 0x3e, 0, 0,
+     "anim layer list walk of a missing object skipped (was exe+1606204, after an execution)"},
+    {"layer reloc", 0x16043b2, cg_sig_lyrreloc, sizeof cg_sig_lyrreloc, {{0x17, 0}, {0x1a, 0}}, 2, CG_SKIP, 0x1d, 0x1d, 0,
+     "anim layer relocate of a layer with a null / garbage vtable skipped (was exe+16043cc, 2 players)"},
+    {"photo assert", 0xa2062b, cg_sig_photo, sizeof cg_sig_photo, {{5, 0}}, 1, CG_INT3, 0, 0, 0,
+     "PhotoModeManager::ClosePhotomodeFromPopup assert m_inExitPopUp stepped over (was exe+a20630, Photo Mode opened from the friends page)"},
+#ifdef T2R_EXE_L
+#define CG_CTLBIT_RESUME 0xf0         // tlou-ii-l.exe 1d20bbb: lea rax, [rdi-1] (no blsr in the no-AVX2 build)
+#else
+#define CG_CTLBIT_RESUME 0xf5         // 201 1cfc801: blsr rdi, rdi = next set bit
+#endif
+    {"ctl bit walk", 0x1cfc70c, cg_sig_ctlbit, sizeof cg_sig_ctlbit, {{0x11, 0}}, 1, CG_SKIP, CG_CTLBIT_RESUME, 0, 0,
+     "process bit walk: a slot whose handle no longer resolves (r14 = 0 / freed) skipped, next bit (was exe+1cfc71d)"},
+    {"ctl array walk", 0x2132540, cg_sig_ctlarr, sizeof cg_sig_ctlarr, {{8, 0}}, 1, CG_SKIP, 0x75, 0, 0,
+     "process array walk: a freed entry skipped, next entry (was exe+2132548)"},
+    // ---- ----
+    {"fg joint set", 0x1e6013b, cg_sig_fgjoint, sizeof cg_sig_fgjoint, {{0xd, 0}}, 1, CG_SKIP, 0xe8, 0, 0,
+     "joint / mesh set routine: [obj+0x50] garbage instead of null, taken as the null branch (was exe+1e60148, pipebomb, execution victim)"},
+    {"fg instance", 0x1539aaf, cg_sig_fginst, sizeof cg_sig_fginst, {{0xb, 0}}, 1, CG_SKIP, 0x41b, 0, 0,
+     "PrepareInstanceForRendering: an instance whose flag word cannot be read is skipped, next instance (was exe+1539aba, 2 sightings)"},
+    {"hash key walk", 0x1df8cc0, cg_sig_keywalk, sizeof cg_sig_keywalk, {{7, 0}, {0x11, 0}}, 2, CG_SKIP, 0xd9, 0x14, 0,
+     "key table walk over a freed object: entry counted as no match, next entry (was exe+1df8cd1, null vtable call)"},
+    {"fse flag A", 0x20d4a72, cg_sig_fseA, sizeof cg_sig_fseA, {{0xc, 0}}, 1, CG_SKIP, 0x44, 0, 0,
+     "CompositeBody frame-sync-end flag store: the side array is not a pointer, skipped as when it is null (was exe+20d4a7e)"},
+    {"fse flag B", 0x20d4a9c, cg_sig_fseB, sizeof cg_sig_fseB, {{0x15, 0}}, 1, CG_SKIP, 0x1a, 0, 0,
+     "CompositeBody frame-sync-end flag store: the side array is not a pointer, skipped as when it is null (was exe+20d4ab1, after host handover)"},
+    {"relocate member", 0x5ece95, cg_sig_relmem, sizeof cg_sig_relmem, {{0xc, 0}, {0x18, 0}}, 2, CG_SKIP, 0x3c, 0x1b, 0,
+     "relocate of a member [obj+0x6b8] with a garbage vtable skipped as when it is null (was exe+5ecead, trick stab)"},
+    {"ctl listener", 0x1c1109f, cg_sig_ctllis, sizeof cg_sig_ctllis, {{0xc, 0}, {0xf, 0}}, 2, CG_SKIP, 0x35, 0x12, 0,
+     "listener [obj+0xf0] with a garbage vtable skipped as when it is null (was exe+1c110ab, match end)"},
+    {"melee query", 0xe6bbab, cg_sig_melee, sizeof cg_sig_melee, {{5, 0}, {0xb, 0}}, 2, CG_SKIP, 0x17, 0x11, 0,
+     "script query on a freed object returns false as when the lookup finds nothing (was exe+e6bbb6, melee throw)"},
+    {"anim key query", 0x15fda3a, cg_sig_animkey, sizeof cg_sig_animkey, {{5, 0}, {0xd, 0}}, 2, CG_SKIPZ, 0x33, 0x17, 0,
+     "anim layer binding with a zeroed object: taken as the null result, flag = 0 (was exe+15fda47, rcx 0)"},
+    {"vcall valid read", 0x129f80d, cg_sig_vread, sizeof cg_sig_vread, {{0xd, 0}, {0x10, 0}}, 2, CG_SKIPZ, 0x13, 0, 0,
+     "validity check of a freed object (vtable 0 / -1) reads false, list walk goes on (was exe+129f81d, LCSF / KZCX / UYDP)"},
+};
+static uint64_t g_cg_at[CG_N];          // armed site address (0 = not armed)
+static volatile LONG g_cg_n[CG_N];
+static int g_cg_on;
+
+// ---- null / garbage virtual calls (null-rip crashes: rip 0, 6, 33e ... with the return address on the stack) ----
+// An engine virtual call through a freed object's vtable jumped to 0 or to a garbage address. The crash is at the target, so no engine
+// instruction faults; the return address on the stack names the call. For the calls below the callee's result is either not used (the
+// caller reloads its registers after the call) or tested as false / 0.0 (the caller's own "nothing" path), so the guard pops the return
+// address and returns rax = 0, xmm0 = 0 as if the call did nothing. Only when rip is outside every module (the target was never run).
+typedef struct {
+    const char *name;
+    uint32_t rva;                     // 201 tlou-ii.exe address of sig[0]
+    const uint8_t *sig; int siglen;
+    int ret[2]; int nr;               // offsets of the guarded calls' return addresses in sig
+    const char *what;
+} cg_call;
+static const uint8_t cg_sig_vc_662[] = {0x48,0x8b,0x01, 0x4c,0x8b,0xcf, 0x4c,0x8b,0xc6, 0x48,0x8b,0xd5, 0xff,0x50,0x38, 0x48,0x8b,0x4b,0x18, 0x48,0x85,0xc9, 0x74,0x12};
+static const uint8_t cg_sig_vc_16b[] = {0x48,0x8b,0x01, 0xff,0x50,0x28, 0x48,0x8b,0x07, 0x48,0x8b,0xcf, 0xff,0x50,0x28, 0x48,0x8b,0x4f,0x50};
+static const uint8_t cg_sig_vc_20e[] = {0x48,0x83,0x38,0x00, 0x75,0x46, 0x48,0x8b,0x07, 0x48,0x8b,0xcf, 0xff,0x50,0x30};
+static const uint8_t cg_sig_vc_119[] = {0x48,0x8b,0x07, 0x48,0x8b,0x98,0x98,0x02,0x00,0x00, 0x48,0x8b,0x06, 0xff,0x90,0xa0,0x02,0x00,0x00,
+                                        0xc5,0xf8,0x28,0xc8, 0x48,0x8b,0xcf, 0xff,0xd3};
+static const uint8_t cg_sig_vc_160[] = {0x48,0x8b,0x41,0x10, 0x48,0x89,0x43,0x20, 0x48,0x8b,0x01, 0xff,0x50,0x18, 0x48,0x8b,0x4b,0x10, 0x33,0xd2,
+                                        0x48,0x8b,0x01, 0xff,0x10, 0x33,0xc0};
+static const uint8_t cg_sig_vc_129[] = {0x48,0x8b,0x4d,0x08, 0x48,0x85,0xc9, 0x0f,0x84,0x11,0x04,0x00,0x00, 0x48,0x8b,0x01, 0xff,0x50,0x18, 0x84,0xc0};
+#define CGV_N 6
+static const cg_call g_cgv[CGV_N] = {
+    {"vcall reloc ptrs", 0x662cde, cg_sig_vc_662, sizeof cg_sig_vc_662, {0xf}, 1,
+     "pointer relocate of a freed sub-object skipped (was rip 0, return exe+662ced)"},
+    {"vcall anim layer", 0x16b3f16, cg_sig_vc_16b, sizeof cg_sig_vc_16b, {6}, 1,
+     "anim layer update of a freed child skipped (was rip 0, return exe+16b3f1c, 2 players)"},
+    {"vcall state float", 0x20ec96b, cg_sig_vc_20e, sizeof cg_sig_vc_20e, {0xf}, 1,
+     "float query of a freed object reads 0 = false (was rip 0, return exe+20ec97a)"},
+    {"vcall body set", 0x1190806, cg_sig_vc_119, sizeof cg_sig_vc_119, {0x1c}, 1,
+     "setter on a freed body skipped (was rip 0 via call rbx, return exe+1190822)"},
+    {"vcall release", 0x16089b2, cg_sig_vc_160, sizeof cg_sig_vc_160, {0xe, 0x19}, 2,
+     "release / destroy of a freed object skipped (was rip 6, return exe+16089c0)"},
+    {"vcall valid", 0x129f80d, cg_sig_vc_129, sizeof cg_sig_vc_129, {0x13}, 1,
+     "validity check of a freed object reads false, list walk goes on (was rip 33e, return exe+129f820)"},
+};
+static uint64_t g_cgv_at[CGV_N];
+static volatile LONG g_cgv_n[CGV_N];
+
+static int cg_text(const uint8_t *base, const uint8_t **t0, size_t *tn) {
+    const IMAGE_DOS_HEADER *d = (const IMAGE_DOS_HEADER *)base;
+    const IMAGE_NT_HEADERS64 *nt = (const IMAGE_NT_HEADERS64 *)(base + d->e_lfanew);
+    const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++)
+        if (!memcmp(s[i].Name, ".text", 6)) { *t0 = base + s[i].VirtualAddress; *tn = s[i].Misc.VirtualSize; return 1; }
+    return 0;
+}
+static const uint8_t *cg_find(const uint8_t *t0, size_t tn, const uint8_t *sig, int n) {
+    const uint8_t *hit = NULL;
+    for (size_t i = 0; i + (size_t)n <= tn; i++) {
+        if (t0[i] != sig[0] || memcmp(t0 + i, sig, (size_t)n)) continue;
+        if (hit) return (const uint8_t *)1;     // not unique
+        hit = t0 + i;
+    }
+    return hit;
+}
+static void cg_install(void) {
+    if (GetFileAttributesA("t2r-no-crash-guard.txt") != INVALID_FILE_ATTRIBUTES) { xlog("crash guard: off (t2r-no-crash-guard.txt)"); return; }
+    const uint8_t *base = (const uint8_t *)GetModuleHandleW(NULL), *t0 = NULL; size_t tn = 0;
+    if (!cg_text(base, &t0, &tn)) { xlog("crash guard: no .text section, not armed"); return; }
+    int armed = 0; char miss[400]; size_t ml = 0; miss[0] = 0;
+    for (int i = 0; i < CG_N; i++) {
+        const cg_site *s = &g_cg_sites[i];
+        const uint8_t *at = base + s->rva;
+        if (!(at >= t0 && at + s->siglen <= t0 + tn && !memcmp(at, s->sig, (size_t)s->siglen))) {
+            at = cg_find(t0, tn, s->sig, s->siglen);
+            if (at == (const uint8_t *)1) at = NULL;
+        }
+        if (!at) { ml += (size_t)snprintf(miss + ml, SNLEFT(miss, ml), "%s%s", ml ? ", " : "", s->name); continue; }
+        g_cg_at[i] = (uint64_t)at;
+        armed++;
+    }
+    int varmed = 0;
+    for (int i = 0; i < CGV_N; i++) {
+        const cg_call *v = &g_cgv[i];
+        const uint8_t *at = base + v->rva;
+        if (!(at >= t0 && at + v->siglen <= t0 + tn && !memcmp(at, v->sig, (size_t)v->siglen))) {
+            at = cg_find(t0, tn, v->sig, v->siglen);
+            if (at == (const uint8_t *)1) at = NULL;
+        }
+        if (!at) { ml += (size_t)snprintf(miss + ml, SNLEFT(miss, ml), "%s%s", ml ? ", " : "", v->name); continue; }
+        g_cgv_at[i] = (uint64_t)at;
+        varmed++;
+    }
+    g_cg_on = armed + varmed > 0;
+    xlog("crash guard: %d of %d engine crash sites + %d of %d null-call sites armed (fail-soft on a freed object)%s%s",
+         armed, CG_N, varmed, CGV_N, ml ? "; not found: " : "", miss);
+}
+static LONG CALLBACK cg_veh(EXCEPTION_POINTERS *ep) {
+    if (!g_cg_on || !ep || !ep->ExceptionRecord || !ep->ContextRecord) return EXCEPTION_CONTINUE_SEARCH;
+    DWORD code = ep->ExceptionRecord->ExceptionCode;
+    if (code != 0xC0000005 && code != 0x80000003) return EXCEPTION_CONTINUE_SEARCH;
+    CONTEXT *c = ep->ContextRecord;
+    uint64_t rip = c->Rip;
+    for (int i = 0; i < CG_N; i++) {
+        uint64_t at = g_cg_at[i];
+        if (!at) continue;
+        const cg_site *s = &g_cg_sites[i];
+        if ((s->mode == CG_INT3) != (code == 0x80000003)) continue;
+        int hit = -1, jumped = 0;
+        for (int k = 0; k < s->nf; k++) if (rip == at + (uint64_t)s->f[k].off) { hit = k; break; }
+        if (hit < 0 && (s->mode == CG_SKIP || s->mode == CG_SKIPZ) && s->cret && !IsBadReadPtr((void *)c->Rsp, 8) && *(uint64_t *)c->Rsp == at + (uint64_t)s->cret) {
+            // the guarded call jumped to a garbage target (rip outside every module): the fault is at the target, its return address on the stack
+            HMODULE m = NULL;
+            if ((rip >> 47) != 0 || !GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)rip, &m)) jumped = 1;
+        }
+        if (hit < 0 && !jumped) continue;
+        uint64_t rcx0 = c->Rcx, rax0 = c->Rax;
+        if (s->mode == CG_INT3) {
+            c->Rip = at + (uint64_t)s->f[hit].off + 1;
+        } else if (s->mode == CG_RET) {
+            uint64_t sp = c->Rsp + (uint64_t)s->f[hit].adj;
+            if (IsBadReadPtr((void *)sp, 8)) return EXCEPTION_CONTINUE_SEARCH;
+            c->Rip = *(uint64_t *)sp;
+            c->Rsp = sp + 8;
+            c->Rax = s->ret;
+        } else {
+            if (jumped) c->Rsp += 8;
+            c->Rip = at + (uint64_t)s->resume;
+            if (s->mode == CG_SKIPZ) c->Rax = s->ret;
+        }
+        LONG n = InterlockedIncrement(&g_cg_n[i]);
+        if (n <= 6)
+            xlog("crash guard #%ld %s: %s - fault +%x%s, read %llx, rax %llx rcx %llx rbx %llx rsi %llx rdi %llx r12 %llx r15 %llx, thread %lu, frame %llu",
+                 n, s->name, s->what, jumped ? s->cret : s->f[hit].off, jumped ? " (call jumped to garbage)" : "",
+                 (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1], (unsigned long long)rax0, (unsigned long long)rcx0,
+                 (unsigned long long)c->Rbx, (unsigned long long)c->Rsi, (unsigned long long)c->Rdi, (unsigned long long)c->R12,
+                 (unsigned long long)c->R15, (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    // only an execute fault (info[0] = 8) at rip itself: the call landed on 0 / garbage, no code there ran
+    if (code != 0xC0000005 || ep->ExceptionRecord->NumberParameters < 2 || ep->ExceptionRecord->ExceptionInformation[0] != 8 ||
+        ep->ExceptionRecord->ExceptionInformation[1] != rip || IsBadReadPtr((void *)c->Rsp, 8)) return EXCEPTION_CONTINUE_SEARCH;
+    uint64_t ra = *(uint64_t *)c->Rsp;
+    for (int i = 0; i < CGV_N; i++) {
+        uint64_t at = g_cgv_at[i];
+        if (!at) continue;
+        const cg_call *v = &g_cgv[i];
+        int k = 0;
+        while (k < v->nr && ra != at + (uint64_t)v->ret[k]) k++;
+        if (k == v->nr) continue;
+        // the call's target must be outside every module (0, a small number, or garbage): then no callee code ran
+        HMODULE m = NULL;
+        if (rip >= 0x10000 && (rip >> 47) == 0 &&
+            GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCSTR)rip, &m)) return EXCEPTION_CONTINUE_SEARCH;
+        uint64_t rcx0 = c->Rcx, rax0 = c->Rax;
+        c->Rip = ra;
+        c->Rsp += 8;
+        c->Rax = 0;
+        memset(&c->Xmm0, 0, sizeof c->Xmm0);
+        LONG n = InterlockedIncrement(&g_cgv_n[i]);
+        if (n <= 6)
+            xlog("crash guard #%ld %s: %s - call to %llx returned 0 at +%x, rax %llx rcx %llx rbx %llx rsi %llx rdi %llx, thread %lu, frame %llu",
+                 n, v->name, v->what, (unsigned long long)rip, v->ret[k], (unsigned long long)rax0, (unsigned long long)rcx0,
+                 (unsigned long long)c->Rbx, (unsigned long long)c->Rsi, (unsigned long long)c->Rdi,
+                 (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+static void cg_tick(void) {   // every recovery after the first 6 of a site: one summed line when the count grows
+    static LONG seen[CG_N];
+    for (int i = 0; i < CG_N; i++) {
+        LONG now = g_cg_n[i], from = seen[i] > 6 ? seen[i] : 6;
+        if (now <= from) continue;
+        xlog("crash guard: %s recovered %ld more time%s (total %ld)", g_cg_sites[i].name, (long)(now - from), now - from == 1 ? "" : "s", (long)now);
+        seen[i] = now;
+    }
+    static LONG vseen[CGV_N];
+    for (int i = 0; i < CGV_N; i++) {
+        LONG now = g_cgv_n[i], from = vseen[i] > 6 ? vseen[i] : 6;
+        if (now <= from) continue;
+        xlog("crash guard: %s recovered %ld more time%s (total %ld)", g_cgv[i].name, (long)(now - from), now - from == 1 ? "" : "s", (long)now);
+        vseen[i] = now;
+    }
+}
+
+// ---- Havok broad-phase leaf guard (exe+24df382 x7 players, twin exe+24e11f0 x1; re/crashes-1127/group_B.md section 1) ----
+// UpdateVolatileTree (a Havok job worker) reads a leaf block's entry count from the block's first dword and walks that many 16-byte entries.
+// In every crash the block's header slot held entry data (the "count" was 0x3e903cae and the like), the walk read node 0xfffffe and faulted.
+// A leaf block has room for (0x200 - 0x16) / 0x10 = 30 entries at most, so a count above 30 can only be garbage. The guard treats such a block as
+// empty, which is the engine's own path for a count <= 0 (jle at 24df295 / 24e11e4). Counted; the tick logs it with the block address.
+// Root cause still unknown (corruption of the block header, not a stale index). Opt-out: t2r-no-hk-leaf-guard.txt.
+static volatile LONG *g_hkl_cnt[2];   // per patch: [0] count of broken leaf blocks read as empty, [+8] the last such block
+static int hkl_patch(uint8_t *site, const uint8_t *stub, int sn, const char *what) {
+    // 6 bytes = 2 whole instructions -> jmp stub + nop. Written hot-patch style, because Havok workers may already run this code: first a
+    // 2-byte `jmp $` (a thread reaching the site spins), then bytes 2..5, then the first 2 bytes (E9 + rel32 low byte). Both 2-byte stores
+    // sit inside one 8-byte unit (checked), so they are atomic.
+    if (((uintptr_t)site & 7) == 7) { hook_fail("hk leaf guard: %s site straddles an 8-byte unit, not patched", what); return 0; }
+    DWORD old;
+    if (!VirtualProtect(site, 6, PAGE_EXECUTE_READWRITE, &old)) { hook_fail("hk leaf guard: %s not writable", what); return 0; }
+    FlushInstructionCache(GetCurrentProcess(), stub, (SIZE_T)sn);
+    uint8_t j[6] = {0xe9, 0, 0, 0, 0, 0x90};
+    *(int32_t *)(j + 1) = (int32_t)(stub - (site + 5));
+    *(volatile uint16_t *)site = 0xfeeb;                                   // jmp $
+    FlushInstructionCache(GetCurrentProcess(), site, 6);
+    for (int i = 2; i < 6; i++) ((volatile uint8_t *)site)[i] = j[i];
+    FlushInstructionCache(GetCurrentProcess(), site, 6);
+    *(volatile uint16_t *)site = (uint16_t)(j[0] | (j[1] << 8));          // jmp stub
+    FlushInstructionCache(GetCurrentProcess(), site, 6);
+    VirtualProtect(site, 6, old, &old);
+    return 1;
+}
+static int hkl_emit_bad(uint8_t *s, int n, uint8_t *data, uint8_t reg_rm) {
+    // lock inc dword [rip+cnt] ; mov [rip+last], r14 or r10 (the block)
+    s[n++] = 0xf0; s[n++] = 0xff; s[n++] = 0x05; *(int32_t *)(s + n) = (int32_t)(data - (s + n + 4)); n += 4;
+    s[n++] = 0x4c; s[n++] = 0x89; s[n++] = reg_rm; *(int32_t *)(s + n) = (int32_t)((data + 8) - (s + n + 4)); n += 4;
+    return n;
+}
+static void hkl_install(void) {
+    if (GetFileAttributesA("t2r-no-hk-leaf-guard.txt") != INVALID_FILE_ATTRIBUTES) { xlog("hk leaf guard: off (t2r-no-hk-leaf-guard.txt)"); return; }
+    uint8_t *base = (uint8_t *)GetModuleHandleW(NULL); const uint8_t *t0 = NULL; size_t tn = 0;
+    if (!cg_text(base, &t0, &tn)) return;
+    static const uint8_t s1[] = {0x49,0x63,0x36, 0x4c,0x8b,0xfe, 0x49,0x83,0xe7,0xfe, 0x0f,0x8e};        // movsxd rsi,[r14]; mov r15,rsi; and r15,-2; jle rel32
+    static const uint8_t s2[] = {0x49,0x63,0x1a, 0x48,0x85,0xdb, 0x7e, 0x2e, 0x4d,0x8d,0x42,0x16};      // movsxd rbx,[r10]; test rbx,rbx; jle +2e; lea r8,[r10+0x16]
+    uint8_t *a1 = base + 0x24df28b, *a2 = base + 0x24e11de;
+#define HKL_IN(a, sg) ((const uint8_t *)(a) >= t0 && (const uint8_t *)(a) + sizeof sg <= t0 + tn && !memcmp((a), sg, sizeof sg))
+    if (!HKL_IN(a1, s1)) { a1 = (uint8_t *)cg_find(t0, tn, s1, sizeof s1); if (a1 == (uint8_t *)1) a1 = NULL; }
+    if (!HKL_IN(a2, s2)) { a2 = (uint8_t *)cg_find(t0, tn, s2, sizeof s2); if (a2 == (uint8_t *)1) a2 = NULL; }
+#undef HKL_IN
+    int ok = 0;
+    if (a1) {   // patch movsxd rsi,[r14] + mov r15,rsi; back at a1+6 = and r15,-2 (its flags feed the jle, as before)
+        uint8_t *s = alloc_near(a1, 128);
+        if (!s) hook_fail("hk leaf guard: no stub memory");
+        else {
+            uint8_t *data = s + 96; int n = 0;
+            s[n++] = 0x49; s[n++] = 0x63; s[n++] = 0x36;                               // movsxd rsi, [r14]
+            s[n++] = 0x48; s[n++] = 0x83; s[n++] = 0xfe; s[n++] = 0x1e;                 // cmp rsi, 30
+            s[n++] = 0x76; int jb = n++;                                                // jbe ok (a negative count is counted too; both read as empty)
+            n = hkl_emit_bad(s, n, data, 0x35);                                         // (mov [rip+d], r14)
+            s[n++] = 0x31; s[n++] = 0xf6;                                               // xor esi, esi
+            s[jb] = (uint8_t)(n - (jb + 1));
+            s[n++] = 0x4c; s[n++] = 0x8b; s[n++] = 0xfe;                                // ok: mov r15, rsi
+            s[n++] = 0xe9; *(int32_t *)(s + n) = (int32_t)((a1 + 6) - (s + n + 4)); n += 4;                  // jmp back
+            g_hkl_cnt[0] = (volatile LONG *)data;
+            if (hkl_patch(a1, s, n, "UpdateVolatileTree")) ok++;
+        }
+    }
+    if (a2) {   // patch movsxd rbx,[r10] + test rbx,rbx; back at a2+6 = the jle (flags from our test)
+        uint8_t *s = alloc_near(a2, 128);
+        if (!s) hook_fail("hk leaf guard: no stub memory");
+        else {
+            uint8_t *data = s + 96; int n = 0;
+            s[n++] = 0x49; s[n++] = 0x63; s[n++] = 0x1a;                               // movsxd rbx, [r10]
+            s[n++] = 0x48; s[n++] = 0x83; s[n++] = 0xfb; s[n++] = 0x1e;                 // cmp rbx, 30
+            s[n++] = 0x76; int jb = n++;                                                // jbe ok
+            n = hkl_emit_bad(s, n, data, 0x15);                                         // (mov [rip+d], r10)
+            s[n++] = 0x31; s[n++] = 0xdb;                                               // xor ebx, ebx
+            s[jb] = (uint8_t)(n - (jb + 1));
+            s[n++] = 0x48; s[n++] = 0x85; s[n++] = 0xdb;                                // ok: test rbx, rbx
+            s[n++] = 0xe9; *(int32_t *)(s + n) = (int32_t)((a2 + 6) - (s + n + 4)); n += 4;                  // jmp back (to the jle)
+            g_hkl_cnt[1] = (volatile LONG *)data;
+            if (hkl_patch(a2, s, n, "tree twin")) ok++;
+        }
+    }
+    xlog("hk leaf guard: %d of 2 Havok broad-phase leaf reads guarded (a leaf count over 30 = a broken block, read as empty; was exe+24df382 / 24e11f0)", ok);
+}
+static void hkl_tick(void) {
+    static LONG seen[2];
+    for (int i = 0; i < 2; i++) {
+        if (!g_hkl_cnt[i]) continue;
+        LONG now = *g_hkl_cnt[i];
+        if (now == seen[i]) continue;
+        void *blk = *(void *volatile *)((uint8_t *)g_hkl_cnt[i] + 8);
+        uint32_t w[4] = {0};
+        if (blk && !IsBadReadPtr(blk, 16)) memcpy(w, blk, 16);
+        xlog("hk leaf guard: %ld broken Havok leaf block%s read as empty in %s (total %ld; last block %p starts %08x %08x %08x %08x) - was the exe+%s crash",
+             (long)(now - seen[i]), now - seen[i] == 1 ? "" : "s", i ? "the tree twin" : "UpdateVolatileTree", (long)now, blk, w[0], w[1], w[2], w[3], i ? "24e11f0" : "24df382");
+        seen[i] = now;
+    }
+}

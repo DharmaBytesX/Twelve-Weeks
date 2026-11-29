@@ -417,7 +417,11 @@ static void pb_listen(uint64_t h, int on) {
 static uint8_t *pb_lm_mgr(uint8_t **gflag) {                                  // ListenModeMgr (from the lea in the show vfunc) + its global skip byte
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     static const uint8_t show[7] = {0x48, 0x83, 0xec, 0x38, 0x48, 0xb8, 0x00};
+    #ifdef T2R_EXE_L
+    static const uint8_t find[9] = {0x44, 0x8b, 0xda, 0x4c, 0x8b, 0xd1, 0x45, 0x33, 0xc0};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t find[9] = {0x44, 0x8b, 0xd2, 0x4c, 0x8b, 0xc9, 0x45, 0x33, 0xc0};
+    #endif
     if (memcmp(exe + 0x1b0f610, show, 6) || memcmp(exe + 0x13e5da0, find, 9) || exe[0x1b0f62b] != 0x48 || exe[0x1b0f62c] != 0x8d || exe[0x13dfc3f] != 0x80) return NULL;
     if (gflag) *gflag = exe + 0x13dfc46 + *(int32_t *)(exe + 0x13dfc41);
     return exe + 0x1b0f632 + *(int32_t *)(exe + 0x1b0f62e);
@@ -669,7 +673,7 @@ static void pb_shot_scan(uint8_t *shot) {
         int person = 0; for (int k = 0; k <= T2R_MAX_PEERS; k++) if (people[k] == proc) person = 1;
         float pp[3]; int have = !person && proc_pos(proc, pp);
         for (int b = 0; b < PB_MAX; b++) {
-            if (!g_pb[b].used || g_pb[b].boomed || g_pb[b].trig_ms) continue;
+            if (!g_pb[b].used || g_pb[b].boomed || g_pb[b].trig_ms || pb_friendly_to(b, self)) continue;   // a teammate's trap does not go off from our shots
             uint8_t *bp = g_pb[b].h ? ((fn_proc)VMA(0x18000A200))(g_pb[b].h) : NULL;
             int hit = bp && bp == proc;
             if (!hit && have) { float dx = pp[0] - g_pb[b].pos[0], dy = pp[1] - g_pb[b].pos[1], dz = pp[2] - g_pb[b].pos[2]; hit = dx * dx + dy * dy + dz * dz <= 0.45f * 0.45f; }
@@ -717,7 +721,8 @@ static void pb_recv(uint32_t from, const uint8_t *buf, uint64_t len) {
     }
     else if (buf[0] == 4) {                                                  // shot: the owner or an enemy of the owner
         int i = pb_find(id);
-        if (i >= 0 && ((uint32_t)g_pb[i].owner == from || pb_enemy_of(i, from) || !pt_deny(PTK_mine_auth, from))) pb_detonate(i, (int)from, "shot (message)");
+        if (i >= 0 && pb_friendly_to(i, from)) { static int nf; if (LOGCAP(nf, 6)) xlog("pbomb: shot message from slot %u on bomb %u of its teammate slot %d - ignored ", from, id, g_pb[i].owner); }
+        else if (i >= 0 && ((uint32_t)g_pb[i].owner == from || pb_enemy_of(i, from) || !pt_deny(PTK_mine_auth, from))) pb_detonate(i, (int)from, "shot (message)");
         else if (i >= 0) { static uint64_t bad_ms; uint64_t tn = GetTickCount64(); if (pt_log_due(&bad_ms, tn)) xlog("pbomb: shot message for bomb %u from its owner's teammate slot %u dropped", id, from); }
     }
     else if (buf[0] == 5) {                                                  // a teammate marked an enemy bomb
@@ -1068,7 +1073,8 @@ static void pb_place_try(void) {
 static struct { int st, idx; uint64_t job; uint64_t frame; } g_pbm;
 // shooting a placed bomb (shooting it as an enemy did not blow it up - pb_shot_scan only runs for shots whose resolve gate
 // matches, the shotgun path; rifles / pistols never reached it): every rising edge of player-is-firing? tests the camera ray against every
-// placed bomb (the mark's reticle test) and a clear sight ray next frame detonates it - ANY shooter, own and teammate bombs included
+// placed bomb (the mark's reticle test) and a clear sight ray next frame detonates it - the owner or an enemy ("players can shoot teammate
+// pipe traps" - the rule had teammates in too; 2013's mine also ignored hits from the owner's team)
 static struct { int st, idx; uint64_t job, frame; } g_pbf;
 static uint64_t g_pb_fire_ms;          // our last frame with player-is-firing? (a bomb visual the engine destroys right after it = our shot hit it)
 static float g_pb_fire_cp[3], g_pb_fire_cd[3];   // the camera ray of that frame
@@ -1109,7 +1115,7 @@ static void pb_fire_tick(void) {
     if (!rcam_get(cp, cd)) return;
     int best = -1; float bd = 1e9f;
     for (int i = 0; i < PB_MAX; i++) {
-        if (!g_pb[i].used || g_pb[i].boomed || g_pb[i].trig_ms) continue;
+        if (!g_pb[i].used || g_pb[i].boomed || g_pb[i].trig_ms || pb_friendly_to(i, self)) continue;
         float v[3] = {g_pb[i].pos[0] - cp[0], g_pb[i].pos[1] + 0.06f - cp[1], g_pb[i].pos[2] - cp[2]};
         float along = v[0] * cd[0] + v[1] * cd[1] + v[2] * cd[2];
         if (along < 0.3f || along > 60.0f) continue;
@@ -1322,7 +1328,7 @@ static void pb_tick(void) {
             }
         }
         if (p) g_pb[i].gone_ms = 0;
-        if (!p && g_pb[i].h && !g_pb[i].trig_ms && g_pb_fire_ms && now - g_pb_fire_ms < 600 && now - g_pb[i].spawn_ms > 500) {
+        if (!p && g_pb[i].h && !g_pb[i].trig_ms && g_pb_fire_ms && now - g_pb_fire_ms < 600 && now - g_pb[i].spawn_ms > 500 && !pb_friendly_to(i, self)) {
             // the engine's bullet destroyed the visual (SP's mine is shootable) within 0.6 s of our shot, on a bomb in front of us within 60 m:
             // that was our shot - it goes off for everyone now (it stayed armed and invisible before)
             // only a bomb on our aim line (a visual freed for any other reason - wall, lifetime - while we shoot elsewhere must not go off)
@@ -1535,6 +1541,25 @@ static void pb_tick(void) {
             else ex13_pend(EX13_PBOMB, g_pb[i].owner, g_pb[i].pos);
             if (g_pb[i].lm) { uint64_t o = g_pb[i].lm; pb_listen(o, 0); dc_call(fnv64("kill-entity"), 1, &o); g_pb[i].lm = 0; g_pb[i].hl &= ~2; }
             else if (g_pb[i].h && (g_pb[i].hl & 2)) { pb_listen(g_pb[i].h, 0); g_pb[i].hl &= ~2; }
+        }
+    }
+    // the placed bomb's visual is SP's trap mine, a native
+    // interactable whose pickup puts SP's trap-bomb item in the pack. That item does nothing in MP (the bomb is the pipe bomb item). The pickup paths
+    // above take it back only in the cases they recognise (owner within 3.5 m and alive, a non-owner inside the guard's reach); any other path
+    // (owner downed / further away, a prompt the guard did not cover, a stand-in or a freed object) left it in the pack. Last check of every tick:
+    // a trap-bomb item still in the pack is removed - after the owner's own pickup above had its 250 ms to turn it into the pipe bomb.
+    {
+        int wait = 0;
+        for (int i = 0; i < PB_MAX; i++) if (g_pb[i].used && g_pb[i].owner == (int)self && g_pb[i].gone_ms && now - g_pb[i].gone_ms < 300) wait = 1;
+        uint64_t tq = wait ? 0 : inv_qty(PB_TRAP_SID);
+        if (tq && tq < 100) {
+            int nbi = -1; float nd = 1e9f;
+            if (pl) for (int i = 0; i < PB_MAX; i++) if (g_pb[i].used) { float dx = g_pb[i].pos[0] - pl[0], dy = g_pb[i].pos[1] - pl[1], dz = g_pb[i].pos[2] - pl[2], d2 = dx * dx + dy * dy + dz * dz; if (d2 < nd) { nd = d2; nbi = i; } }
+            uint64_t r = dc_direct(fnv64("player-inventory-consume-item"), PB_TRAP_SID, tq, 0);
+            static int nl; if (LOGCAP(nl, 12)) {
+                if (nbi >= 0) xlog("pbomb: %llu trap-mine item(s) in the pack (never a real item in MP) - removed (-> %llx); nearest bomb %u of slot %d at %.1f m%s", (unsigned long long)tq, (unsigned long long)r, g_pb[nbi].id, g_pb[nbi].owner, __builtin_sqrtf(nd), g_pb[nbi].boomed || g_pb[nbi].trig_ms ? " (going off / gone off)" : "");
+                else xlog("pbomb: %llu trap-mine item(s) in the pack (never a real item in MP) - removed (-> %llx); no placed bomb in the list", (unsigned long long)tq, (unsigned long long)r);
+            }
         }
     }
 }

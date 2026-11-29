@@ -832,7 +832,12 @@ static int pul_proc_frame(const float *me, const float *pv, float dt, float t) {
     if (!g_pulp.side && vsp) {                                      // SP: over the victim's RIGHT shoulder - the candidate side nearer our right shoulder joint
         float rs[3], ls[3], rx, rz, ya = (yb + 25.0f) * 0.0174532925f, yc2 = (yb - 25.0f) * 0.0174532925f;
         if (gx_joint_pos(SID_PLAYER, "r_shoulder", rs) && gx_joint_pos(SID_PLAYER, "l_shoulder", ls) && xv_fin3(rs) && xv_fin3(ls) && __builtin_fabsf(rs[0] - ls[0]) + __builtin_fabsf(rs[2] - ls[2]) > 0.05f) { rx = rs[0] - ls[0]; rz = rs[2] - ls[2]; }
-        else { float yy = uc4_yaw(me) * 0.0174532925f; rx = __builtin_cosf(yy); rz = -__builtin_sinf(yy); }     // (no joints: the root's right, as SP's side was measured)
+        else {      // (no joints: the root's right, as SP's side was measured)
+            // side audit: heading (sin y, cos y) = (fx, fz); (cos y, -sin y) = (fz, -fx) is the LEFT, so this fallback picked the left shoulder. The right is
+            // (-fz, fx) = (-cos y, sin y). Camera only (the joint path above was right). t2r-pullout-cam-side-old.txt = the old left vector.
+            float yy = uc4_yaw(me) * 0.0174532925f; rx = -__builtin_cosf(yy); rz = __builtin_sinf(yy);
+            if (GetFileAttributesA("t2r-pullout-cam-side-old.txt") != INVALID_FILE_ATTRIBUTES) { rx = -rx; rz = -rz; }
+        }
         g_pulp.side = (__builtin_sinf(ya) * rx + __builtin_cosf(ya) * rz) >= (__builtin_sinf(yc2) * rx + __builtin_cosf(yc2) * rz) ? 1 : -1;
         PULLOG("pullout cam: victim shot (SP): the lens goes over our right shoulder - side %d", g_pulp.side);
     }

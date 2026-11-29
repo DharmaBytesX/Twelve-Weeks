@@ -212,12 +212,24 @@ function Test-Server([string]$ip, [int]$port, [string]$token, [string]$server) {
     } finally { $tcp.Close() }
 }
 
+# source winmm: the address block after the magic "T2R-SRV-ADDR-v1" (launcher lib/game/dll.js); else the binary winmm's fixed sites
+function Get-AddrSites([byte[]]$b) {
+    $m = [Text.Encoding]::ASCII.GetBytes("T2R-SRV-ADDR-v1") + [byte]0
+    $hex = [BitConverter]::ToString($m)
+    $end = [Math]::Min($b.Length, 64MB)
+    $s = [BitConverter]::ToString($b, 0, $end)
+    $i = $s.IndexOf($hex)
+    if ($i -ge 0 -and $s.IndexOf($hex, $i + 1) -lt 0 -and ($i % 3) -eq 0) { $o = $i / 3; return @(@($o + 16), @($o + 20)) }
+    return @($IpOffsets, $PortOffsets)
+}
+
 function Get-DllTarget([byte[]]$b) {
-    $ips = $IpOffsets | ForEach-Object {
+    $sites = Get-AddrSites $b
+    $ips = $sites[0] | ForEach-Object {
         $v = [uint32]([BitConverter]::ToUInt32($b, $_) -bxor $XorKey)
         ([Net.IPAddress]::new([BitConverter]::GetBytes($v))).ToString()
     } | Select-Object -Unique
-    $ports = $PortOffsets | ForEach-Object { [BitConverter]::ToUInt16($b, $_) } | Select-Object -Unique
+    $ports = $sites[1] | ForEach-Object { [BitConverter]::ToUInt16($b, $_) } | Select-Object -Unique
     if (@($ips).Count -ne 1 -or @($ports).Count -ne 1) { throw "winmm.dll is not a T2R client build." }
     return @($ips, $ports)
 }
@@ -227,8 +239,9 @@ function Set-DllTarget([string]$dll, [string]$ip, [int]$port) {
     $cur = Get-DllTarget $b
     if ($cur[0] -eq $ip -and $cur[1] -eq $port) { return $false }
     $v = [uint32]([BitConverter]::ToUInt32([Net.IPAddress]::Parse($ip).GetAddressBytes(), 0) -bxor $XorKey)
-    foreach ($o in $IpOffsets) { [BitConverter]::GetBytes($v).CopyTo($b, $o) }
-    foreach ($o in $PortOffsets) { [BitConverter]::GetBytes([uint16]$port).CopyTo($b, $o) }
+    $sites = Get-AddrSites $b
+    foreach ($o in $sites[0]) { [BitConverter]::GetBytes($v).CopyTo($b, $o) }
+    foreach ($o in $sites[1]) { [BitConverter]::GetBytes([uint16]$port).CopyTo($b, $o) }
     [IO.File]::WriteAllBytes($dll, $b)
     return $true
 }

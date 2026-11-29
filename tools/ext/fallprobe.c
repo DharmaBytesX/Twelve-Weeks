@@ -24,11 +24,16 @@
 #define FALL_LETHAL_M 8.0f        // the +0x278 fall-height compare (exe+b876d3); landing tier covers it (8.5 m)
 #define FALL_DIE_SPEED 14.0f      // = the hard-landing tier speed bound (dc_data_patches.LAND_MAX_V)
 static float *g_fh_cave;
+// a rip-relative load / compare at s: the 4 opcode bytes, and its target is `want` (the displacement is checked by what it points at, so the same check
+// holds in tlou-ii-l.exe, where the instruction and the constant both sit elsewhere)
+static int fh_rip_site(const uint8_t *s, const uint8_t op[4], const uint8_t *want) {
+    return !memcmp(s, op, 4) && s + 8 + *(const int32_t *)(s + 4) == want;
+}
 static void fh_install(void) {
     { FILE *sw = exe_side_open("t2r-no-fall-fix.txt", "r"); if (sw) { fclose(sw); xlog("fall fix: off (t2r-no-fall-fix.txt) - stock fall kill thresholds"); return; } }
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *site = exe + 0xb8ba37;
-    static const uint8_t expect[8] = {0xc5, 0xf8, 0x2f, 0x0d, 0x49, 0xed, 0xf7, 0x01};     // vcomiss xmm1, [rip + 0x1f7ed49]  (-> exe+2b0a788 = 6.0)
-    if (memcmp(site, expect, sizeof expect)) { xlog("HOOK FAIL fall-die distance: exe+b8ba37 differs, not patched"); return; }
+    static const uint8_t expect[4] = {0xc5, 0xf8, 0x2f, 0x0d};                             // vcomiss xmm1, [rip + 0x1f7ed49]  (-> exe+2b0a788 = 6.0)
+    if (!fh_rip_site(site, expect, exe + 0x2b0a788)) { xlog("HOOK FAIL fall-die distance: exe+b8ba37 differs, not patched"); return; }
     if (*(const float *)(exe + 0x2b0a788) != 6.0f) { xlog("HOOK FAIL fall-die distance: constant at exe+2b0a788 is not 6.0"); return; }
     uint8_t *c = alloc_near(exe + 0xb80000, 0x1000);
     if (!c) { xlog("fall-die distance: no memory near the exe"); return; }
@@ -45,9 +50,13 @@ static void fh_install(void) {
     // the holster + state request 0x701: the death seen in an A/B at vy -10.8 after a ~5 m free fall (probe distance 6.35 m set at the fall start, ground contact
     // one frame later, dead the frame after).  Repointed at our own -FALL_DIE_SPEED x4 (the landing tier takes everything up to 14 m/s).
     uint8_t *site2 = exe + 0xb8bb8c;
-    static const uint8_t expect2[8] = {0xc5, 0xf8, 0x10, 0x05, 0xec, 0xa8, 0x07, 0x02};  // vmovups xmm0, [rip + 0x207a8ec]
+#ifdef T2R_EXE_L
+    static const uint8_t expect2[4] = {0xc5, 0xf8, 0x10, 0x0d};                          // tlou-ii-l.exe: vmovups xmm1, [rip + ..] (same constant, other register)
+#else
+    static const uint8_t expect2[4] = {0xc5, 0xf8, 0x10, 0x05};                          // vmovups xmm0, [rip + 0x207a8ec]
+#endif
     const float *cst = (const float *)(exe + 0x2c06480);
-    if (memcmp(site2, expect2, sizeof expect2) || cst[0] != -10.0f || cst[3] != -10.0f) { xlog("HOOK FAIL fall-die speed: exe+b8bb8c differs, not patched"); return; }
+    if (!fh_rip_site(site2, expect2, (const uint8_t *)cst) || cst[0] != -10.0f || cst[3] != -10.0f) { xlog("HOOK FAIL fall-die speed: exe+b8bb8c differs, not patched"); return; }
     float *vec = g_fh_cave + 4;                     // the cave is 0x1000 B, the first float is the distance
     for (int i = 0; i < 4; i++) vec[i] = -FALL_DIE_SPEED;
     int64_t rel2 = (int64_t)((uint8_t *)vec - (site2 + 8));
@@ -62,8 +71,8 @@ static void fh_install(void) {
     // shared by ~25 functions, so NOT touched).  The compare at exe+b876d3  vcomiss xmm2,[rip+..]  is repointed at our own FALL_LETHAL_M.  The control update
     // (exe+b89360) tests it (with q280 / q3b0) when the fall ends and issues net-kill-fall (exe+b8a076).
     uint8_t *site3 = exe + 0xb876d3;
-    static const uint8_t expect3[8] = {0xc5, 0xf8, 0x2f, 0x15, 0xc1, 0xc7, 0x57, 0x03};          // vcomiss xmm2, [rip + 0x357c7c1]  (-> exe+4103e9c = G)
-    if (memcmp(site3, expect3, sizeof expect3)) { xlog("HOOK FAIL fall-lethal height: exe+b876d3 differs, not patched"); return; }
+    static const uint8_t expect3[4] = {0xc5, 0xf8, 0x2f, 0x15};                                  // vcomiss xmm2, [rip + 0x357c7c1]  (-> exe+4103e9c = G)
+    if (!fh_rip_site(site3, expect3, exe + 0x4103e9c)) { xlog("HOOK FAIL fall-lethal height: exe+b876d3 differs, not patched"); return; }
     g_fh_cave[8] = FALL_LETHAL_M;
     int64_t rel3 = (int64_t)((uint8_t *)&g_fh_cave[8] - (site3 + 8));
     if (rel3 > 0x7fffffffLL || rel3 < -0x80000000LL) { xlog("fall-lethal height: cave out of rip range"); return; }

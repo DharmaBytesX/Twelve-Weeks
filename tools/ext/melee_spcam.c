@@ -2674,6 +2674,7 @@ static int s32_fin_tick(uint64_t now) {
 #define S41B_REL_TO 1.0f          // s: the time-out's ease; [TUNING ps41] also a steered release over an arc of 180 deg (0.6 s up to 90 deg, linear between)
 #define S41B_IN 0.6f              // s [TUNING ps41]: the way in when the move has no timed hand-back of its own (rig push)
 static volatile int g_ps41b = 1;
+static volatile int g_ps41e = 1;      // R-56FT: the hold never engages while a camera move of ours runs (t2r-ps41-cam-engage-old.txt = off)
 #define S42B_SIDE 0.60f           // m [TUNING ps42]: the hold's lens beside our root
 #define S42B_BACK 1.60f           // m [TUNING ps42]: behind it
 #define S42B_UP 1.65f             // m [TUNING ps42]: above it
@@ -2684,10 +2685,12 @@ static struct {
     volatile LONG gen;                                // bumped at every engage and release start: the render thread starts a new arc from the shown pose
     volatile double t0; volatile float len;           // the running arc (gsh_now s)
     volatile float H[3], F[2], piv[3];                // main -> render: the lens, our body's facing (unit, horizontal), the pivot (root + 1.5 m)
-    volatile float ep[3], ef[2]; volatile int e_ok; volatile double e_t;      // render -> main: the engine lens + its horizontal +Z axis
+    volatile float ep[3], ef[2], efv; volatile int e_ok; volatile double e_t;      // render -> main: the engine lens + its horizontal +Z axis (efv = its rise per horizontal metre)
     volatile int rdone;                               // render -> main: the release arc reached the incoming camera
 } g_s41b;
+static int s41b_held(void) { return g_s41b.on != 0; }      // (t2r-ext.c xcam_start, R-56FT)
 static int spm_fwd_sign(void);
+static int g_aimk_hb;      // melee_aimkeep.c: the aim keeper writes the player's saved aim into the engine look state - no behind hold then
 // render thread, icam_filter's last stage: r = the camera after every other stage, loc = the engine's
 static void *s41b_filter(uint8_t *dst, const float *loc, void *r) {
     static float buf[2][32] __attribute__((aligned(16)));
@@ -2699,7 +2702,7 @@ static void *s41b_filter(uint8_t *dst, const float *loc, void *r) {
         static const float Z[3] = {0, 0, 1}; float f[3], q[4] = {loc[4], loc[5], loc[6], loc[7]};
         q_rot(q, Z, f); float hl = __builtin_sqrtf(f[0] * f[0] + f[2] * f[2]);
         if (hl > 0.05f && hl < 1.5f && __builtin_fabsf(loc[0]) < 1e6f && __builtin_fabsf(loc[1]) < 1e6f && __builtin_fabsf(loc[2]) < 1e6f) {
-            g_s41b.ep[0] = loc[0]; g_s41b.ep[1] = loc[1]; g_s41b.ep[2] = loc[2]; g_s41b.ef[0] = f[0] / hl; g_s41b.ef[1] = f[2] / hl; g_s41b.e_t = gsh_now(); g_s41b.e_ok = 1;
+            g_s41b.ep[0] = loc[0]; g_s41b.ep[1] = loc[1]; g_s41b.ep[2] = loc[2]; g_s41b.ef[0] = f[0] / hl; g_s41b.ef[1] = f[2] / hl; g_s41b.efv = f[1] / hl; g_s41b.e_t = gsh_now(); g_s41b.e_ok = 1;
         }
     }
     int on = g_s41b.on;
@@ -2758,6 +2761,9 @@ static void s41b_tick(uint64_t now, float dt) {
         { int v2 = GetFileAttributesA("t2r-ps41-cam-vis-old.txt") == INVALID_FILE_ATTRIBUTES;
           if (v2 != g_ps41v || first) xlog("spmelee cam: ps41 t2r-ps41-cam-vis-old.txt %s", v2 ? "absent - the victim's side shot and the attacker's authored takedown camera are chosen by who covers the victim (torso capsules + rays), one late cut to the other side: ON" : "present - the ps40 choice");
           g_ps41v = v2; }
+        { int v3 = GetFileAttributesA("t2r-ps41-cam-engage-old.txt") == INVALID_FILE_ATTRIBUTES;
+          if (v3 != g_ps41e || first) xlog("behindcam: R-56FT t2r-ps41-cam-engage-old.txt %s", v3 ? "absent - the hold never engages while another camera move of ours runs (the release's own test): ON" : "present - the old engage test (it could engage and be let go on alternate frames)");
+          g_ps41e = v3; }
         g_ps41b = v; first = 0;
     }
     double t = gsh_now();
@@ -2834,7 +2840,12 @@ static void s41b_tick(uint64_t now, float dt) {
         return;
     }
     if (!on) {
-        int free41 = g_ps41b && eok && !(g_spm.ok && g_spm.w > 0.02f) && !(g_pcam.w > 0.001f) && !g_pc5.on;
+        int free41 = g_ps41b && eok && !(g_spm.ok && g_spm.w > 0.02f) && !(g_pcam.w > 0.001f) && !g_pc5.on && !g_aimk_hb;
+        // R-56FT (cczack Shipyard 52103-52115: 'let go at once ... another camera move of ours starts' then 'our behind-the-body lens is kept' on
+        // alternate frames, 5 times, while the next takedown's blend-in was under 0.5): the engage test mirrors the release's 'another camera move' cut.
+        // A camera whose choice is still out (g_xcam_shown 0: g_xcam_out is still the previous move's) counts as starting (A/B fix2 40459: engaged
+        // on the new takedown's first frame after a pairtest teleport, let go at once 5 frames later when the choice was made).
+        if (free41 && g_ps41e && ((g_xcam_on && (!g_xcam_out || !g_xcam_shown)) || g_pc5.on || g_s34.vf || g_s32.on)) free41 = 0;
         if (!hb_was) { hb_was = 1; told = 0; far_n = 0; }
         // ps42 H2 (A 9487 'hand-back from fist-stomp-execute-left: the engine camera stands 92 deg round from behind our body (limit 100): the plain
         // hand-back', clip A 25.9-31: the stale engine lens over our own shoulder, head cropped): the limit is S42_ENG_RAD (60 deg) [TUNING ps42]
@@ -2856,7 +2867,7 @@ static void s41b_tick(uint64_t now, float dt) {
         } else if (!told && eok && t - mv_t > 0.1) {
             told = 1;
             if (LOGCAP(nlog, 300)) xlog("behindcam: ps41 - hand-back from %s: the engine camera stands %.0f deg round from behind our body (limit 100)%s: the plain hand-back unless it passes the limit before the hand-back ends (frame %llu)",
-                                    mv_name, (double)(angb * 57.29578f), !g_ps41b ? ", switched off by t2r-ps41-cam-behind-old.txt" : !free41 ? ", a duel rig / pin camera owns the lens" : "", (unsigned long long)g_frame);
+                                    mv_name, (double)(angb * 57.29578f), !g_ps41b ? ", switched off by t2r-ps41-cam-behind-old.txt" : g_aimk_hb ? ", the aim keeper owns the hand-back" : !free41 ? ", a duel rig / pin camera owns the lens" : "", (unsigned long long)g_frame);
         }
         return;
     }
@@ -2880,6 +2891,7 @@ static void s41b_tick(uint64_t now, float dt) {
     if (t - y_t >= 0.3) { steered = eok && t - on_t > (double)g_s41b.len && __builtin_fabsf(__builtin_remainderf(yaw - y_ref, 6.2831853f)) > 0.2094f; y_ref = yaw; y_t = t; }
     if (t < f_until) { }      // ps44 R4: the way in from a two-shot runs to its end first
     else if (g_spm.ok && g_spm.w > 0.02f) { why = "a duel rig starts"; rl = 0.3f; }
+    else if (g_aimk_hb) why = "the aim keeper turns the engine camera back onto the player's aim";
     else if (ango < S41B_NEAR) why = "the engine lens is within 45 deg of ours";
     else if (steered) { why = "the camera is being steered (the engine heading turned > 12 deg in 0.3 s)"; float u = (ango - 1.5708f) / 1.5708f; u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u; rl = S41B_REL + (S41B_REL_TO - S41B_REL) * u; }
     else if (t - on_t > (double)g_s41b.len + (double)S41B_MAX_S) { why = "the hard time-out"; rl = S41B_REL_TO; }

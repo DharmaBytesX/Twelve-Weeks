@@ -39,7 +39,7 @@ static void kn_parse(const char *t, char *out, size_t n) {
         else snprintf(out, n, "YOUR CONNECTION LOST TOO MANY PACKETS.");
         return;
     }
-    // ping limit: "... your ping to the host was <ms> ms for over <s> seconds (limit <lim> ms)." / PL "... ping do hosta wynosi\xc5\x82 <ms> ms przez ponad <s> s (limit <lim> ms)."
+    // 11-14 ping limit: "... your ping to the host was <ms> ms for over <s> seconds (limit <lim> ms)." / PL "... ping do hosta wynosi\xc5\x82 <ms> ms przez ponad <s> s (limit <lim> ms)."
     const char *pg = strstr(t, "ping");
     if (pg) {
         int v[3] = {0, 0, 0}, k = 0;
@@ -70,6 +70,19 @@ static int kn_set(const char *t) {
     g_kn.set_at = now; g_kn.pushes = 0;
     if (g_kn.st != 3) g_kn.st = 1;
     xlog("kick notice: \"%.120s\" -> due (substate %d)", t, (int)match_substate());
+    return 1;
+}
+// A notice to start through the launcher: the same box for a plain notice (title + English text the loc layer translates).
+// One box at a time: a kick box already due / up keeps its place (1 = the box has it or will show it, 0 = no page in this build).
+static int kn_note(const char *title, const char *msg) {
+    if (!g_kn_page) g_kn_page = page_id("kick-notice");
+    if (!g_kn_page) return 0;
+    if (kn_busy()) return 1;
+    snprintf(g_kn.text, sizeof g_kn.text, "%s", title);
+    snprintf(g_kn.msg, sizeof g_kn.msg, "%s", msg);
+    g_kn.title = title;
+    g_kn.set_at = GetTickCount64(); g_kn.pushes = 0; g_kn.st = 1;
+    xlog("kick notice: note \"%s\" -> due (substate %d)", title, (int)match_substate());
     return 1;
 }
 static void kn_page(int entered) {

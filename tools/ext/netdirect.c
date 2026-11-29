@@ -7,7 +7,19 @@
 // peer is used only while a pong is fresh and the direct RTT is below the psync RTT through the host. Old ext / old helper never answer = never used.
 // Only a client uses it (the host's messages already go straight to everybody). Opt-out: t2r-no-direct-melee.txt next to the exe.
 // Wire ext <-> helper: [05][dst slot or src slot][kind][...]; kind 1 [type][payload] message, 2 [f64 t] ping, 3 [f64 t] pong.
+// DEDICATED: in a dedicated match the game's relay is the region's matchd, not the helper. The daemon still sends the helpers the slot
+// table (0xF2), so the path opens to the helper's own port (voice.c vc_helper_port: 7777 / t2r-voice.txt helper=) for VOICE ONLY: pings from
+// slot 0 too (slot 0 is a player there), kind 4 voice in and out, no melee copies either way. Voice stays P2P over Steam, never through matchd.
 #define ND_WINDOW_MS 800
+static void vc_rx(uint32_t src, const uint8_t *b, int n, int path);     // voice.c: kind 4 = a voice packet (any role: the host opens the path too)
+static int vc_helper_port(void);                                        // voice.c: the Steam helper's loopback port (dedicated matches)
+static int nd_dedicated(void) {                                         // dedicated.c (rel202): this session is a dedicated match
+#ifdef DED_OP_CAPS_REPLY
+    return g_ded && g_ded_latched;
+#else
+    return 0;
+#endif
+}
 #define ND_RING 128
 typedef int (WINAPI *nd_fn_connect)(uintptr_t, const void *, int);
 typedef int (WINAPI *nd_fn_send)(uintptr_t, const char *, int, int);
@@ -26,6 +38,7 @@ static struct {
     uint64_t log_ms[T2R_MAX_PEERS];
     uint32_t tx[T2R_MAX_PEERS], rx[T2R_MAX_PEERS], dup[T2R_MAX_PEERS];
     int delivering;
+    int voice_only;                            // dedicated match: the helper carries voice only (see above)
     struct { uint64_t ms; uint32_t h; uint8_t slot, type, path, matched; } ring[ND_RING];
     int ri;
 } g_nd;
@@ -65,7 +78,7 @@ static int nd_dup(uint32_t slot, uint8_t type, const uint8_t *buf, uint64_t len,
 }
 // recv_hook_body, first thing for our message types: the relayed copy (path 0)
 static int nd_relay_in(uint64_t slot, uint64_t type, const uint8_t *buf, uint64_t len) {
-    if (!g_nd.up || g_nd.delivering || !buf) return 0;
+    if (!g_nd.up || g_nd.voice_only || g_nd.delivering || !buf) return 0;
     if (!nd_type_ok((uint8_t)type, buf, len)) return 0;
     return nd_dup((uint32_t)(uint8_t)slot, (uint8_t)type, buf, len, 0);
 }
@@ -88,7 +101,7 @@ static void nd_raw(int dst, uint8_t kind, const uint8_t *pl, int plen) {
 }
 // send_gate_body, after the hold check: an ext message of ours goes direct as well
 static void nd_out(uint64_t type, const uint8_t *buf, uint64_t len, uint64_t dst) {
-    if (!g_nd.up || !nd_type_ok((uint8_t)type, buf, len) || *(volatile uint8_t *)VMA(HM_ROLE) != 2) return;
+    if (!g_nd.up || g_nd.voice_only || !nd_type_ok((uint8_t)type, buf, len) || *(volatile uint8_t *)VMA(HM_ROLE) != 2) return;
     uint32_t me = *(uint32_t *)VMA(0x180138090);
     for (int s = 1; s < T2R_MAX_PEERS; s++) {
         if ((uint8_t)dst != 0xff && (uint8_t)dst != s) continue;
@@ -101,7 +114,11 @@ static void nd_out(uint64_t type, const uint8_t *buf, uint64_t len, uint64_t dst
 static void nd_open(void) {
     const char *ip = (const char *)VMA(0x180135388);
     uint16_t port = *(uint16_t *)VMA(0x180135388 + 0x10);
-    if (strncmp(ip, "127.0.0.1", 10) || !port) return;                   // not a Steam-helper match
+    int vo = 0;
+    if (strncmp(ip, "127.0.0.1", 10) || !port) {                          // not a Steam-helper match
+        if (!nd_dedicated() || vc_helper_port() <= 0) return;              // (a server-relay match: nothing; dedicated: voice through the helper)
+        port = (uint16_t)vc_helper_port(); vo = 1;
+    }
     HMODULE ws = LoadLibraryA("ws2_32.dll");
     if (!ws) return;
     nd_fn_socket sk = (nd_fn_socket)GetProcAddress(ws, "socket");
@@ -115,8 +132,8 @@ static void nd_open(void) {
     a.port = (uint16_t)((port >> 8) | (port << 8)); a.addr = 0x0100007F;
     unsigned long nb = 1;
     if (cn(s, &a, sizeof a) || io(s, (long)0x8004667E, &nb)) { g_nd.close(s); return; }
-    g_nd.s = s; g_nd.up = 0; g_nd.next_hello = 0;
-    xlog("direct melee path: socket to the helper on 127.0.0.1:%u", (unsigned)port);
+    g_nd.s = s; g_nd.up = 0; g_nd.next_hello = 0; g_nd.voice_only = vo;
+    xlog(vo ? "direct path (dedicated match, voice only): socket to the helper on 127.0.0.1:%u" : "direct melee path: socket to the helper on 127.0.0.1:%u", (unsigned)port);
 }
 static void nd_close(void) {
     if (g_nd.s) { g_nd.close(g_nd.s); g_nd.s = 0; }
@@ -131,7 +148,7 @@ static void nd_tick(void) {
         if (f) { fclose(f); g_nd.off = 1; xlog("direct melee path OFF (t2r-no-direct-melee.txt)"); return; }
     }
     uint64_t now = GetTickCount64();
-    int in_match = match_substate() == 6 && *(volatile uint8_t *)VMA(HM_ROLE) == 2;
+    int in_match = match_substate() == 6 && *(volatile uint8_t *)VMA(HM_ROLE) != 0;   // (voice-1124: the host too - voice packets go direct from every player; nd_out stays client-only)
     if (!in_match) { if (g_nd.s) nd_close(); return; }
     if (!g_nd.s) { if (now < g_nd.next_open) return; g_nd.next_open = now + 2000; nd_open(); if (!g_nd.s) return; }
     if (now >= g_nd.next_hello) { uint8_t h = 0x06; g_nd.send(g_nd.s, (const char *)&h, 1, 0); g_nd.next_hello = now + (g_nd.up ? 5000 : 1000); }
@@ -139,10 +156,10 @@ static void nd_tick(void) {
         g_nd.next_ping = now + 500;
         double t = psync_ms();
         uint32_t me = *(uint32_t *)VMA(0x180138090);
-        for (int s = 1; s < T2R_MAX_PEERS; s++) if ((uint32_t)s != me) nd_raw(s, 2, (const uint8_t *)&t, 8);
+        for (int s = g_nd.voice_only ? 0 : 1; s < T2R_MAX_PEERS; s++) if ((uint32_t)s != me) nd_raw(s, 2, (const uint8_t *)&t, 8);
     }
     for (int k = 0; k < 64; k++) {
-        uint8_t b[400];
+        uint8_t b[700];
         int n = g_nd.recv(g_nd.s, (char *)b, sizeof b, 0);
         if (n <= 0) break;
         if (b[0] == 0x07) { if (!g_nd.up) { g_nd.up = 1; xlog("direct melee path: helper supports it"); } continue; }
@@ -156,7 +173,8 @@ static void nd_tick(void) {
             if (rtt > 0 && rtt < 3000) { g_nd.rtt[src] = g_nd.rtt[src] > 0 ? g_nd.rtt[src] * 0.75f + (float)rtt * 0.25f : (float)rtt; g_nd.pong_ms[src] = now; }
             continue;
         }
-        if (kind == 1 && n >= 5) {
+        if (kind == 4 && n > 3) { vc_rx(src, b + 3, n - 3, 1); continue; }      // voice.c
+        if (kind == 1 && n >= 5 && !g_nd.voice_only) {
             uint8_t type = b[3];
             if (!nd_type_ok(type, b + 4, (uint64_t)(n - 4))) continue;
             g_nd.rx[src]++;

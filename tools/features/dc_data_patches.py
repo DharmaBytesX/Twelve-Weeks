@@ -323,6 +323,8 @@ def make_bullet_overlay(game_bin, overlay_dc1):
     print("bullet-settings: " + patch_arrows_never_break(f))
     print("bullet-settings: " + patch_crossbow_flight(f))
     print("bullet-settings: " + patch_bow_speed(f))
+    if ASSAULT_AMMO_ON:                   # the Assault Rifle's own pool fires the FAR's bullet (ASSAULT_AMMO block)
+        print("bullet-settings: " + patch_assault_ammo_bullet(f))
     os.makedirs(overlay_dc1, exist_ok=True)
     open(os.path.join(overlay_dc1, "bullet-settings.bin"), "wb").write(f.save())
     print(f"bullet-settings: {', '.join(done)} = timed fuse {STUN_FUSE} s + bounce (pipe bomb style)")
@@ -423,10 +425,15 @@ def patch_text_ciphers(path, add=(("TO1_BOW_ARC", "BOW AIM ARC"), ("TO1_CHANGE_N
                                      ("TO1_MP_SUPPLIES_OFF", "DISABLE SUPPLIES / PARTS"), ("TO1_MP_CHAT_OFF", "DISABLE CHAT"),
                                      # mockup rows (greyed out until dedicated servers): labels + their values (t2r-ext bds_item_sid)
                                      ("TO1_REGION_PREF", "REGION PREFERENCE"), ("TO1_INPUT_PREF", "INPUT PREFERENCE"), ("TO1_PREF_ANY", "ANY"),
-                                     ("TO1_REGION_NA", "NORTH AMERICA"), ("TO1_REGION_EU", "EUROPE"), ("TO1_INPUT_PAD", "CONTROLLER"),
+                                     ("TO1_REGION_NA", "NORTH AMERICA"), ("TO1_REGION_EU", "EUROPE"), ("TO1_REGION_APAC", "ASIA-PACIFIC"), ("TO1_INPUT_PAD", "CONTROLLER"),
                                      ("TO1_INPUT_KBM", "KEYBOARD AND MOUSE"),
                                      # PART I MAPS preference (working row): label + its two values (t2r-ext bds_item_sid)
-                                     ("TO1_P1_MAPS", "PART I MAPS"), ("TO1_P1_DEFAULT", "DEFAULT"), ("TO1_P1_ALWAYS", "ALWAYS"))):
+                                     ("TO1_P1_MAPS", "PART I MAPS"), ("TO1_P1_DEFAULT", "DEFAULT"), ("TO1_P1_ALWAYS", "ALWAYS"),
+                                     # VOICE CHAT rows (voice t2r-ext voice.c): labels + values (t2r-ext bds_item_sid)
+                                     ("TO1_VOICE_CHAT", "VOICE CHAT"), ("TO1_VOICE_MIC", "MICROPHONE"), ("TO1_HDR_INTERFACE", "INTERFACE"), ("TO1_HDR_VOICE", "VOICE CHAT"), ("TO1_HDR_CONTROLS", "CONTROLS"), ("TO1_HDR_MATCHMAKING", "MATCHMAKING"), ("TO1_HDR_ACCOUNT", "ACCOUNT"), ("TO1_MIC_VOL", "MICROPHONE VOLUME"), ("TO1_VOICE_VOL", "VOICE CHAT VOLUME"), ("TO1_VOICE_OFF", "DISABLE VOICE CHAT"), ("TO1_VOICE_MODE", "VOICE CHAT MODE"), ("TO1_VOICE_PTT", "PUSH TO TALK"),
+                                     ("TO1_VOICE_OPEN", "OPEN MIC"), ("TO1_VOICE_KEY", "PUSH TO TALK KEY"), ("TO1_VOICE_KEY_V", "V"), ("TO1_VOICE_KEY_B", "B"),
+                                     ("TO1_VOICE_KEY_T", "T"), ("TO1_VOICE_KEY_CAPS", "CAPS LOCK"), ("TO1_VOICE_KEY_M4", "MOUSE 4"), ("TO1_VOICE_KEY_M5", "MOUSE 5"),
+                                     ("TO1_MARK_KEY", "MARK KEY"))):
     """text2/<lang>.common: new text ciphers (label ids used by widgets), added like the stock
     TO1_RETICLE / TO1_MENU_FPS_CAP: table = u32 count, count x (u64 sid, u64 blob offset) sorted by sid, then the string blob.
     OPTIONS > MULTIPLAYER rows BOW AIM ARC and CHANGE NAME (names_widgets.add_options_hint). Idempotent."""
@@ -1383,6 +1390,13 @@ ARMOUR_LOOK_SUFFIX = "-t2r-arm"
 ARMOUR_RIG_SPAWN_HIDDEN = 0 if os.environ.get("T2R_ARMOUR_SPAWN_VISIBLE") == "1" else 1
 ARMOUR_LOOK_BASES = [l for side in FACTION_LOOKS.values() for l in side]   # both winmm defaults are in it
 MP_LEVEL_ADDS[2:2] = ["actor " + ARMOUR_RIG_HELMET, "actor " + ARMOUR_RIG_VEST_ACTOR]
+# Broken face shield (tools/models/armour_visor.py): each twin also lists the same helmet with
+# its visor triangles collapsed, hidden at spawn; t2r-ext ARMOR_RIG_NV shows it instead of the whole helmet while the shield is broken (the
+# visor-draw write raced the render jobs and is off now). Keep in sync with armour_visor and the ext.
+ARMOUR_RIG_NV_HELMET = "slaver-male-helmnv-02"            # actor = part name (a renamed copy of the game pak)
+ARMOUR_RIG_NV_ON = os.environ.get("T2R_NO_VISOR_HELMET") != "1"
+if ARMOUR_RIG_NV_ON:
+    MP_LEVEL_ADDS[4:4] = ["actor " + ARMOUR_RIG_NV_HELMET]
 # Clothes pushed in under the armour (re/armor-rattler.md "Push, don't cut", tools/models/armour_push.py;
 # no deleted triangles / holes): copies ('-male-' -> '-arm1-', rigged bags '-rigged' -> '-armour')
 # of the parts under the Rattler pieces with the vertices inside / near the armour surface pushed inward
@@ -1435,6 +1449,8 @@ def armour_trimmed(name):
 ARMOUR_RIG_F_HELMET = "slaver-fhelm1-rattler-helmet-02"           # look part names (armour_female.HELMET_PART / VEST_PART)
 ARMOUR_RIG_F_TORSO = "slaver-fvest1-01-torso"
 ARMOUR_RIG_F_HELMET_ACTOR = "slaver-fhelm1-02-rattler-king-kit"
+ARMOUR_RIG_F_NV_HELMET = "slaver-fhnv01-rattler-helmet-02"            # the no-visor copy (armour_visor.F_NV_PART / F_NV_ACTOR)
+ARMOUR_RIG_F_NV_ACTOR = "slaver-fhnv01-02-rattler-king-kit"
 ARMOUR_RIG_F_VEST_ACTOR = "slaver-fvest1-01-kit"
 ARMOUR_UNDER_SOURCES_F = {
     **{f"militia-female-{n}-kit": [f"militia-female-{n}-torso", f"militia-female-head-{n}"] for n in ("13", "12")},
@@ -1636,6 +1652,13 @@ def add_second_holsters(chars_path, bases=None):
 def armour_pieces(base):
     """(helmet part, vest part) of the armoured twin of `base` (the female looks wear their own skeleton's Rattler pieces)."""
     return (ARMOUR_RIG_F_HELMET, ARMOUR_RIG_F_TORSO) if is_female_look(base) else (ARMOUR_RIG_HELMET, ARMOUR_RIG_TORSO)
+
+
+def armour_nv_helmet(base):
+    """the no-visor helmet part of the twin of `base` (None: built without, T2R_NO_VISOR_HELMET=1)"""
+    if not ARMOUR_RIG_NV_ON:
+        return None
+    return ARMOUR_RIG_F_NV_HELMET if is_female_look(base) else ARMOUR_RIG_NV_HELMET
 
 
 ARMOUR_UNDER_PARTS = {pt for v in ARMOUR_UNDER_SOURCES.values() for pt in v} - ARMOUR_UNDER_PROPS
@@ -2099,7 +2122,7 @@ if _czi.PORTS_ON:
 # coat - so the ext shows / hides skinned parts instead of the old rigid meshes. ARMOUR_LOOK_BASES gets the 4 female looks
 # (row order = the ext's ARMOR_RIG_BASES 12..15); T2R_NO_FEMALE_ARMOUR=1 builds without (the rigid attach again).
 ARMOUR_FEMALE_BASES = [l for side in FEMALE_LOOKS.values() for l in side]
-ARMOUR_FEMALE_ACTORS = [ARMOUR_RIG_F_HELMET_ACTOR, ARMOUR_RIG_F_VEST_ACTOR]
+ARMOUR_FEMALE_ACTORS = [ARMOUR_RIG_F_HELMET_ACTOR, ARMOUR_RIG_F_VEST_ACTOR] + ([ARMOUR_RIG_F_NV_ACTOR] if ARMOUR_RIG_NV_ON else [])
 ARMOUR_UNDER_COPIES_F = ([armour_trimmed(a) for a in ARMOUR_UNDER_SOURCES_F] + [armour_trimmed(s) for s in ARMOUR_UNDER_PROP_SKEL_F.values()]
                          if ARMOUR_UNDER_ON else [])
 if ARMOUR_RIG_FEMALE_ON:
@@ -2208,6 +2231,8 @@ def patch_armour_looks(chars_path, modules_path, bases=None):
         assert head and torso, f"{base}: no head / torso part ({mnames})"
         helm_part, torso_part = armour_pieces(base)
         tmpl = {helm_part: head[0], torso_part: torso[0]}
+        if armour_nv_helmet(base):      # the no-visor helmet (broken face shield), hidden at spawn like the copies below
+            tmpl[armour_nv_helmet(base)] = head[0]
         if ARMOUR_UNDER_ON:     # trimmed copies of this look's torso / head (hidden at spawn, see ARMOUR_UNDER_SOURCES)
             for m, n in zip(meshes, mnames):
                 if n in under_parts(base):
@@ -2766,6 +2791,8 @@ def verify_armour_looks(chars_path, names):
         assert f.q(o) == _fnv(nm) and cstr(f.q(o + 8)) == nm and cstr(f.q(o + 0x10)) == cstr(f.q(b + 0x10))
         pa, pb = parts(o), parts(b)
         extra = [(armour_trimmed(n), 1) for n, _h in pb if n in under_parts(base)] if ARMOUR_UNDER_ON else []
+        if armour_nv_helmet(base):
+            extra.append((armour_nv_helmet(base), 1))
         if wants_added_holster(base) and thigh_holster_part(base) not in [n for n, _h in pb]:
             extra.append((thigh_holster_part(base), 1))      # the added thigh holster (second sidearm), hidden at spawn
         hp, tp = armour_pieces(base)
@@ -3966,7 +3993,8 @@ FRONTIER_NPC_ANIM_PAK = "anim-npc-m-lg"             # holds the NPC Marlin lever
 FRONTIER_RECHAMBER_GUN = "npc-m-marlin-lever-idle-rechamber--gun"
 AIM_2013["rifle-short"] = ("rifle-short", 0.20, 0.3, 20, [(0, .20), (1.5, .40), (1000, .45)], [(0, 0), (5, 0), (40, .30), (1000, .40)])
 # More accurate: the Frontier's own spread = 0.6 x the 2013 rifle-short bloom (the 2013 key stays for the record)
-AIM_2013[FRONTIER] = ("rifle-short", 0.12, 0.3, 20, [(0, .12), (1.5, .24), (1000, .27)], [(0, 0), (5, 0), (40, .18), (1000, .24)])
+# 0.45 x the 2013 rifle-short (was 0.6 x): standing / per shot 0.09 (was 0.12), moving 0.18 / 0.20, turning 0.135 / 0.18
+AIM_2013[FRONTIER] = ("rifle-short", 0.09, 0.3, 20, [(0, .09), (1.5, .18), (1000, .20)], [(0, 0), (5, 0), (40, .135), (1000, .18)])
 FRONTIER_OVERLAY_HOST = ("ellie-guns/rifle-rembrandt-bolt.bin", "anim-overlay-player-specific-weapon-rifle-remington-bolt")
 # gun-layer clips the hunting rifle's rechamber (the cycle after every shot) plays, as the overlay chain names them: all become the
 # NPC Marlin's lever cycle (rifle-base rig like the bolt's: ClipData sig 0xd39433bb)
@@ -4070,6 +4098,47 @@ def patch_milsniper_art(path):
 if MILSNIPER_ON:
     ART_ICONS[MILSNIPER] = ICON_DIR + "milsniper.png"
     MP_LEVEL_ADDS.append("actor " + MILSNIPER_ACTOR)
+# vz58: a purchasable semi-auto rifle = the Vepr's
+# clone (its clips, overlays, reload, ammo ammo-rifle-vepr) on the Arma Reforger vz58 model in the Vepr's pak (tools/models/vz58_pak.py,
+# actor renamed to VZ58_ACTOR), own sling look (tools/models/vz58_strap.py), own firearm def (0.33 s, magazine 10, kick 80 / 80 / 14).
+# Shot = Dina's rifle event sfx-rifle-dina-npc (its sfx-info is in the global aud-sfx1 module like every event, re/sp-parity.md: only the
+# bank gates it): bank wpn-rifle-dina (sp-common; no MP gun uses it) loaded in the level and rebuilt with the pick "A ak-crack"
+# (tools/sound_audition_vz58.py): the AK-47 crack (Galil bank spik-ak47-draco) in the spike layer, the Vepr thumps, the bank's own no-ring
+# Vepr mech, the Mini-14 stereo blooms. (No LFE layer in this bank: the audition's AK LFE is left out.) Reload / foley = the Vepr's set.
+# Built by default since 202 ; T2R_VZ58=0 = not built (the ext hides the row).
+VZ58 = "rifle-vz58"
+VZ58_SRC = "rifle-vepr"
+VZ58_ACTOR = "rifle-vz58"                           # same length as rifle-vepr (rename_pak)
+VZ58_ON = os.environ.get("T2R_VZ58", "1") != "0"
+VZ58_SLING = os.environ.get("T2R_VZ58_SLING") == "1"      # no sling in 202 (stuck over the shoulder in hand at times); 1 = its own sling (vz58_strap)
+VZ58_STATS = (0.33, 13, 70.0, 70.0, 15.0)           # interval, magazine, kick pitch min / max, yaw (between Semi-Auto u1 and u2, kick = u2; was 10 / 80 / 14)
+VZ58_EVENT = "sfx-rifle-dina-npc"
+VZ58_SFX = {"sfx-rifle-vepr-player": VZ58_EVENT, "sfx-rifle-vepr-npc": VZ58_EVENT}
+VZ58_BANK = "wpn-rifle-dina"
+VZ58_BLOOMS = ("wpn-rifle-mini-14", {"wpn-bolt-rifle-bloom-st-v1-01.wav": "wpn-rifle-mini-14-bloom-st-v2-1.wav",
+                                     "wpn-bolt-rifle-bloom-st-v1-02.wav": "wpn-rifle-mini-14-bloom-st-v2-3.wav",
+                                     "wpn-bolt-rifle-bloom-st-v1-03.wav": "wpn-rifle-mini-14-bloom-st-v2-2.wav"})
+VZ58_PCM = [("wpn-rifle-autorifle2", {"wpn-spike-r700.wav": "spik-ak47-draco.wav"}),
+            ("wpn-rifle-boar", {f"wpn-m14-thump-v2-{i}.wav": f"wpn-rifle-vepr-thump-v1-{j}.wav" for i, j in ((1, 2), (2, 4), (3, 1), (4, 5))})]
+AIM_2013[VZ58] = AIM_2013["rifle-m14-semi"]           # as precise as the Semi-Auto Rifle (was the Variable Rifle's row)
+if VZ58_ON:
+    ART_ICONS[VZ58] = ICON_DIR + "vz58.png"
+    MP_LEVEL_ADDS += ["actor " + VZ58_ACTOR, "sound-bank " + VZ58_BANK]
+
+
+def vz58_bank(root):
+    """wpn-rifle-dina.bnk with the vz58 shot layers (VZ58_BLOOMS: ATRAC9 RIFF waves from another bank; VZ58_PCM: raw PCM layers from the
+    vgmstream exports in re/sound/wav/<bank>). Same length as the game's bank."""
+    import sndbank
+    snd = os.path.join(root, "re", "sound")
+    orig = open(os.path.join(snd, VZ58_BANK + ".bnk"), "rb").read()
+    src, waves = VZ58_BLOOMS
+    data = sndbank.replace_waves(orig, open(os.path.join(snd, src + ".bnk"), "rb").read(), waves)
+    for src, layers in VZ58_PCM:
+        data = sndbank.replace_pcm(data, os.path.join(snd, "wav", VZ58_BANK), layers, os.path.join(snd, "wav", src))
+    assert len(data) == len(orig) and data != orig
+    print(f"sound: {VZ58_BANK} rebuilt for the vz58 ({len(waves)} blooms, {sum(len(l) for _, l in VZ58_PCM)} PCM layers)")
+    return data
 # Vintage Rifle (re/weapons-1117.md 3.1): a scopeless bolt action = the hunting rifle's clone (its bolt clips, overlays, reload) on
 # TLOU2's NPC bolt rifle model rifle-bolt-scar (same rifle-base rig as the hunting rifle; already in the MP level: MP_LEVEL_ADDS). 2 body
 # shots to down like the Frontier, magazine 2 / 3 / 4 and a faster bolt per level (t2r-ext WEAPON_STATS / weapon_stats_apply VT_CYC). Sounds
@@ -4094,7 +4163,9 @@ VINTAGE_MUZZLE_DZ = -0.10           # rifle-bolt-scar barrel ends ~0.10 m behind
 # (option A, "close-mid range"; "A should be less accurate"): the 2013 rifle-short row itself, the one the Frontier is a tightened copy
 # of: standing 0.20 (the Frontier 0.12), moving 0.40 / 0.45, turning 0.30 / 0.40 = about 1.7x the Frontier's spread; opens while moving and after
 # each shot. Was None = dead accurate at any range, like a scoped rifle.
-AIM_2013[VINTAGE] = AIM_2013["rifle-short"]
+# 1.25 x the 2013 rifle-short: standing / per shot 0.25 (was 0.20), moving 0.50 / 0.56,
+# turning 0.375 / 0.50 = about 2.8x the Frontier's spread (was 1.7x)
+AIM_2013[VINTAGE] = ("rifle-short", 0.25, 0.3, 20, [(0, .25), (1.5, .50), (1000, .56)], [(0, 0), (5, 0), (40, .375), (1000, .50)])
 if VINTAGE_ON:
     ART_ICONS[VINTAGE] = ICON_DIR + "vintage-rifle.png"
 if FRONTIER_ON:
@@ -4131,7 +4202,7 @@ SNUBBY = "pistol-snubby"
 SNUBBY_ACTOR = "pistol-snubby-revolver"             # same length as pistol-revolver-taurus (rename_pak)
 SNUBBY_ON = FACTION_GUNS and P1_GUNS and os.environ.get("T2R_SNUBBY", "1") != "0"
 # (interval, magazine, pitch min / max, yaw): 0.25 s, 5 rounds, kick 70 / yaw 10 - the WEAPON_STATS level-1 row of t2r-ext
-SNUBBY_STATS = (0.25, 5, 70.0, 70.0, 10.0)
+SNUBBY_STATS = (0.28, 5, 70.0, 70.0, 10.0)            # 0.25 -> 0.28 s (t2r-ext WEAPON_STATS 0.28 / 0.26 / 0.24)
 SNUBBY_SFX = {"sfx-pistol-revolver-taurus-player": "sfx-pistol-revolver-scar-npc",
               "sfx-pistol-revolver-taurus-npc": "sfx-pistol-revolver-scar-npc",
               "sfx-pistol-revolver-taurus-owen-player": "sfx-pistol-revolver-scar-npc",
@@ -4186,6 +4257,7 @@ def write_faction_guns_header():
             f"#define T2R_P1_GUNS_BUILT {int(FACTION_GUNS and P1_GUNS)}\n"
             f"#define T2R_FRONTIER_BUILT {int(FRONTIER_ON)}\n"
             f"#define T2R_MILSNIPER_BUILT {int(MILSNIPER_ON)}\n"
+            f"#define T2R_VZ58_BUILT {int(VZ58_ON)}\n"
             f"#define T2R_ASSAULT_BUILT {int(ASSAULT_ON)}\n"
             f"#define T2R_EXPBOW_BUILT {int(EXPBOW_ON)}\n"
             f"#define T2R_FLAME_BUILT {int(FLAME_ON)}\n"
@@ -4457,7 +4529,7 @@ def patch_diablo_scope(path, new=None, src=DIABLO_SCOPE_FROM):
 #           foley; also in world-rogue.psarc -> shipped, listed in the level) - the actor pak's SOUND_BANK_TABLE names the same bank
 #   fx      muzzle flash rifle-muzzleflash(-player), shell machinegun-shell-ejection, fire clip rifle-vepr-fire-gun: already used by MP guns
 #   HUD     hud/weapons/guns/rifle-assault-firefly/rifle-assault-firefly.png (+ the -notification icon): gui2-textures-common.pak
-#   ammo    ammo-rifle-mpx5 (ammo-to-weapon-array: the game shares the Full-Auto Rifle's pool with this gun, as in No Return)
+#   ammo    the game shared the Full-Auto Rifle's ammo-rifle-mpx5 with this gun (as in No Return). Now its OWN pool ASSAULT_AMMO (see below).
 # no upgrade rows / bundles entry (2013 purchasables cannot be upgraded or silenced).  T2R_ASSAULT=0: not built (the ext hides the row).
 ASSAULT = "rifle-assault-firefly-ellie-player"
 ASSAULT_ACTOR = "rifle-assault-firefly"
@@ -4468,6 +4540,110 @@ ASSAULT_STATS = (0.125, 20, 10.0, 10.0, 5.0)         # interval, magazine, kick 
 AIM_2013[ASSAULT] = ("assault-rifle-automatic", 0.13, 0.4, 30, [(0, .35), (1.5, .50), (1000, .50)], [(0, 0), (5, 0), (40, .55), (1000, .55)])
 if ASSAULT_ON:
     MP_LEVEL_ADDS += ["actor " + ASSAULT_ACTOR, "sound-bank " + ASSAULT_BANK]
+
+# The Assault Rifle's OWN ammo pool (its ammo pickup showed the 5.56 bullet, not the gun, and the pool was shared).
+# 2013 had its own ammo type for it (018e9b2e, max carried 30; re/factions2013/upgrades-2013.md, gunfeel-2013.md), separate from the
+# Full-Auto Rifle's. The game shared ammo-rifle-mpx5: every FAR pickup / box refilled the M4, and the pickup HUD mapped the ammo to
+# rifle-mpx5 (not carried) and fell back to the item icon hud/weapons/ammo/ammo-rifle-556.png (the 5.56 bullet).
+# Same method as El Diablo (DIABLO_AMMO): the game's own unused item `ammo-rifle-tommy` (only user rifle-tommy, the SP flashback Tommy
+# rifle; no MP weapon) becomes the M4's pool. Its item def is ammo-rifle-mpx5's except the cap and +0x10 / +0x38 / +0xa0, so it gets
+# mpx5's +0x10 and +0xa0 (the pickup data: ammo-revolver-joel shares both with ammo-revolver and keeps its own pool live, so neither
+# is a pool key) and the M4 notification picture as its icon. Its bullet-settings struct differs from mpx5's (speed, type bits,
+# tables): the M4 gets a copy of mpx5's (only the name pointer is tommy's), so it fires exactly as before.
+# Found in a built stage: the M4's firearm def default-ammo list (+0x0) was [ammo-rifle-vepr] (the MP base file maps its key to the
+# Vepr's def object, patch_m14_gameplay copies that def), while *ammo-to-weapon-array* fed it ammo-rifle-mpx5: two pools for one gun.
+# Both now name ASSAULT_AMMO.
+# Cap = 30 reserve + 20 loaded (the inventory cap counts the magazine).  T2R_NO_ASSAULT_AMMO=1: keep the shared pool.
+ASSAULT_AMMO = "ammo-rifle-tommy"
+ASSAULT_AMMO_SRC = "ammo-rifle-mpx5"
+ASSAULT_RESERVE = 30                    # 2013 018e9b2e max carried
+ASSAULT_AMMO_ICON = "hud/weapons/guns/rifle-assault-firefly/rifle-assault-firefly-notification.png"   # the M4 art def +0x90 picture
+ASSAULT_AMMO_ON = ASSAULT_ON and os.environ.get("T2R_NO_ASSAULT_AMMO") != "1"
+
+
+def _inv_item(f, name):
+    """player-inventory.bin: file offset of an ammo item def (sid at +0x0, ammo tag 0x10000 at +0x8c)"""
+    sid = struct.pack("<Q", _fnv(name))
+    d = f.data
+    hits = []
+    i = d.find(sid)
+    while i >= 0:
+        if i % 8 == 0 and i + 0xa8 <= len(d) and struct.unpack_from("<I", d, i + 0x8c)[0] == 0x10000:
+            hits.append(i)
+        i = d.find(sid, i + 1)
+    assert len(hits) == 1, f"{name}: inv-item-def {len(hits)} match(es)"
+    return hits[0]
+
+
+def patch_assault_ammo_item(path):
+    """player-inventory.bin (staged): ASSAULT_AMMO's item def = ASSAULT_AMMO_SRC's pickup data (+0x10, +0xa0), the M4 picture as its
+    icon (+0x38), cap ASSAULT_RESERVE + magazine (exact). Asserts the two defs differ only where the game's files did."""
+    from dcfile import DcFile
+    f = DcFile(open(path, "rb").read())
+    t, m = _inv_item(f, ASSAULT_AMMO), _inv_item(f, ASSAULT_AMMO_SRC)
+    diff = [o for o in range(0, 0xa8, 8) if f.q(t + o) != f.q(m + o)]
+    assert diff == [0x0, 0x8, 0x10, 0x38, 0x88, 0xa0], f"{ASSAULT_AMMO} vs {ASSAULT_AMMO_SRC} item defs: {[hex(o) for o in diff]}"
+    assert f.is_ptr(t + 0xa0) and f.is_ptr(m + 0xa0) and f.is_ptr(t + 0x38) and not f.is_ptr(m + 0x10)
+    f.set_q(t + 0x10, f.q(m + 0x10))
+    f.set_ptr(t + 0xa0, f.q(m + 0xa0))
+    cap = ASSAULT_RESERVE + ASSAULT_STATS[1]
+    old = struct.unpack_from("<I", f.data, t + 0x88)[0]
+    struct.pack_into("<I", f.data, t + 0x88, cap)
+    f.set_ptr(t + 0x38, f.append(ASSAULT_AMMO_ICON.encode() + b"\0"))
+    open(path, "wb").write(f.save())
+    print(f"player-inventory: {ASSAULT_AMMO} = the Assault Rifle's own pool (pickup data of {ASSAULT_AMMO_SRC}, icon the M4, cap {old}->{cap})")
+
+
+def patch_assault_ammo_bullet(f):
+    """bullet-settings.bin (DcFile, make_bullet_overlay): ASSAULT_AMMO's bullet = a copy of ASSAULT_AMMO_SRC's (the M4 fired mpx5 bullets
+    until now), keeping its own name pointer (+0x158). The symbol entry (header table {sid, type, ptr}) is repointed."""
+    from weapon_clone import copy_obj
+    n = struct.unpack_from("<I", f.data, 0x14)[0]
+    ent = [0x28 + i * 24 for i in range(n) if f.q(0x28 + i * 24) == _fnv(ASSAULT_AMMO)]
+    src = [0x28 + i * 24 for i in range(n) if f.q(0x28 + i * 24) == _fnv(ASSAULT_AMMO_SRC)]
+    assert len(ent) == 1 and len(src) == 1, (ent, src)
+    assert f.q(ent[0] + 8) == f.q(src[0] + 8), "the two bullets are not the same type"
+    old, sb = f.q(ent[0] + 16), f.q(src[0] + 16)
+    name = f.q(old + 0x158)
+    assert bytes(f.data[name:name + len(ASSAULT_AMMO) + 1]) == ASSAULT_AMMO.encode() + b"\0", "bullet name slot moved"
+    nb = copy_obj(f, sb, min_size=0x160)         # bullet struct 0x160 (the next object's type tag sits at +0x160)
+    f.set_ptr(nb + 0x158, f.q(old + 0x158))
+    f.set_ptr(ent[0] + 16, nb)
+    return f"{ASSAULT_AMMO} bullet = copy of {ASSAULT_AMMO_SRC}'s (the Assault Rifle's own pool)"
+
+
+def patch_assault_ammo(path):
+    """weapon-gameplay.bin (after patch_m14_gameplay: the M4 has its own firearm def): its ammo is ASSAULT_AMMO (firearm def +0x0 list,
+    used by winmm's buy / respawn code) and *ammo-to-weapon-array* feeds it ASSAULT_AMMO only. Its row is placed before the game's
+    rifle-tommy row, so a lookup of the ammo's first gun finds the M4 (the pickup HUD picture)."""
+    from dcfile import DcFile, fnv
+    from weapon_clone import find_symbol, map_get
+    f = DcFile(open(path, "rb").read())
+    mo = find_symbol(f, "*weapon-gameplay-defs*")
+    gn = map_get(f, mo, fnv(ASSAULT))
+    fa = f.q(gn + 0x10)
+    assert fa != f.q(map_get(f, mo, fnv("rifle-mpx5")) + 0x10), "the Assault Rifle still shares the Full-Auto Rifle's firearm def"
+    sa = f.q(fa)
+    n, arr = f.q(sa) & 0xffffffff, f.q(sa + 8)
+    # the old list: [ammo-rifle-vepr] in the MP base file (its key shares the Vepr's def object there, see patch_m14_gameplay; patch_m14_gameplay
+    # copied the Vepr's firearm def, ammo list included), [ammo-rifle-mpx5] in the game's own No Return def
+    old = [f.q(arr + 8 * i) for i in range(n)]
+    assert old in ([fnv("ammo-rifle-vepr")], [fnv(ASSAULT_AMMO_SRC)]), f"the Assault Rifle's ammo list changed: {[hex(x) for x in old]}"
+    f.set_ptr(fa, _symbol_array(f, [ASSAULT_AMMO]))
+    ao = find_symbol(f, "*ammo-to-weapon-array*")
+    cnt, aarr = f.q(ao) & 0xffffffff, f.q(ao + 8)
+    pairs = [(f.q(aarr + 16 * i), f.q(aarr + 16 * i + 8)) for i in range(cnt)]
+    key, am = fnv(ASSAULT), fnv(ASSAULT_AMMO)
+    assert [a for a, w in pairs if w == key] == [fnv(ASSAULT_AMMO_SRC)], "the Assault Rifle's ammo-user rows changed"
+    assert [w for a, w in pairs if a == am] == [fnv("rifle-tommy")], f"{ASSAULT_AMMO} has users besides rifle-tommy"
+    keep = [p for p in pairs if p[1] != key]
+    at = next(i for i, (a, w) in enumerate(keep) if a == am)
+    keep.insert(at, (am, key))
+    na = f.append(b"".join(struct.pack("<QQ", a, w) for a, w in keep), tag="array")
+    f.set_ptr(ao + 8, na)
+    open(path, "wb").write(f.save())
+    was = "ammo-rifle-vepr" if old == [fnv("ammo-rifle-vepr")] else ASSAULT_AMMO_SRC
+    print(f"weapon-gameplay: {ASSAULT} ammo = {ASSAULT_AMMO} (own pool, 2013 018e9b2e; default ammo was {was}, pickups {ASSAULT_AMMO_SRC})")
 
 
 def verify_assault(dc1):
@@ -4490,7 +4666,18 @@ def verify_assault(dc1):
     ao = find_symbol(g, "*ammo-to-weapon-array*")
     n, arr = g.q(ao) & 0xffffffff, g.q(ao + 8)
     ammo = [g.q(arr + 16 * i) for i in range(n) if g.q(arr + 16 * i + 8) == key]
-    assert fnv("ammo-rifle-mpx5") in ammo, f"{ASSAULT}: ammo users {ammo}"
+    want = [fnv(ASSAULT_AMMO)] if ASSAULT_AMMO_ON else [fnv(ASSAULT_AMMO_SRC)]
+    assert ammo == want, f"{ASSAULT}: ammo users {[hex(x) for x in ammo]}"
+    sa = g.q(fa)
+    assert [g.q(g.q(sa + 8) + 8 * i) for i in range(g.q(sa) & 0xffffffff)] == want, f"{ASSAULT}: firearm def ammo list"
+    if ASSAULT_AMMO_ON:
+        assert [g.q(arr + 16 * i + 8) for i in range(n) if g.q(arr + 16 * i) == fnv(ASSAULT_AMMO)][0] == key, "the M4 is not its ammo's first user"
+        inv = DcFile(open(os.path.join(dc1, "player-inventory.bin"), "rb").read())
+        t, m = _inv_item(inv, ASSAULT_AMMO), _inv_item(inv, ASSAULT_AMMO_SRC)
+        assert inv.q(t + 0xa0) == inv.q(m + 0xa0) and inv.q(t + 0x10) == inv.q(m + 0x10), f"{ASSAULT_AMMO}: pickup data is not {ASSAULT_AMMO_SRC}'s"
+        assert struct.unpack_from("<I", inv.data, t + 0x88)[0] == ASSAULT_RESERVE + ASSAULT_STATS[1]
+        ic = inv.q(t + 0x38)
+        assert bytes(inv.data[ic:ic + len(ASSAULT_AMMO_ICON)]).decode() == ASSAULT_AMMO_ICON, f"{ASSAULT_AMMO}: icon"
     a = DcFile(open(os.path.join(dc1, "weapon-art.bin"), "rb").read())
     v = hash_get(a, find_symbol(a, "*weapon-art-defs-hash*"), key)
     assert v, f"{ASSAULT}: no weapon-art def"
@@ -4500,7 +4687,7 @@ def verify_assault(dc1):
     assert cs(a.q(a.q(v + 0x140) + 0x18)) == "rifle-m4", cs(a.q(a.q(v + 0x140) + 0x18))   # audio set -> bank wpn-rifle-m4
     d = DcFile(open(os.path.join(dc1, "weapon-damages.bin"), "rb").read())
     assert map_get(d, find_symbol(d, "*weapon-damage-settings*"), key), f"{ASSAULT}: no weapon-damages entry"
-    print(f"assault: the game's own {ASSAULT} (actor {ASSAULT_ACTOR}, audio set rifle-m4, ammo-rifle-mpx5): {interval} s, magazine {mag}")
+    print(f"assault: the game's own {ASSAULT} (actor {ASSAULT_ACTOR}, audio set rifle-m4, ammo {ASSAULT_AMMO if ASSAULT_AMMO_ON else ASSAULT_AMMO_SRC}): {interval} s, magazine {mag}")
 
 
 # 2013 Launcher (DLC; wiki "Area of effect weapon that downs an enemy in 2 shots (3 LP) [375]", start 3, magazine 1, ammo 3 [450]) = the EXPLOSIVE BOW

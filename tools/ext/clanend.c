@@ -223,7 +223,10 @@ static void ce_enter(const clan_t *c, int test) {
     CE.key = key; CE.test = test;
     CE.win = c->st == 3; CE.fac = c->fac == 2; CE.si = (CE.win ? 0 : 2) + CE.fac;
     CE.rw = c->rw; CE.rl = c->rl; CE.mx = c->mx; CE.alive = c->h + c->hu + c->s; CE.day = c->day;
-    CE.rank = c->rw < 1 ? 1 : c->rw; CE.old = CE.rank - 1;
+    // the rank = 1 + clans survived, one number with the badge and the unlocks (rank13.h symbol = clans won, customize.c CZK_RANK = rk + 1): a new
+    // player is RANK 1 ("//", ce-r1); the first clan to survive makes RANK 2 (dot + "//", ce-r2). It was the clans survived itself, one behind
+    // .
+    CE.rank = (c->rw < 1 ? 1 : c->rw) + 1; CE.old = CE.rank - 1;
     { FILE *f = exe_side_open("t2r-ce-nomask.txt", "r"); CE.nomask = f != NULL; if (f) fclose(f); }
     CE.t0 = GetTickCount64(); CE.ph = CE_ART; CE.h_sel = CE.h_act = CE.h_back = 1;
     CE.roll_wait = 1.9f;
@@ -291,7 +294,8 @@ static void ce_enter(const clan_t *c, int test) {
     ui_text("anim-group.end.ceUI.ceRollHdr", CE.win ? "THEY MADE IT" : "THE LAST OF THEM");
     ui_text("anim-group.end.ceUI.ceRollSub", "");
     snprintf(b, sizeof b, "RANK %d", CE.rank); ui_text("anim-group.end.cePage.ceRank.ceRankT", b);
-    if (CE.rank <= 10) snprintf(b, sizeof b, "YOUR %s CLAN TO SURVIVE", CE_ORD[CE.rank - 1]); else snprintf(b, sizeof b, "YOUR %dTH CLAN TO SURVIVE", CE.rank);
+    { int nth = CE.rw < 1 ? 1 : CE.rw;                              // the ordinal counts clans survived (= rank - 1)
+      if (nth <= 10) snprintf(b, sizeof b, "YOUR %s CLAN TO SURVIVE", CE_ORD[nth - 1]); else snprintf(b, sizeof b, "YOUR %dTH CLAN TO SURVIVE", nth); }
     ui_text("anim-group.end.cePage.ceRank.ceRankS", b);
     snprintf(b, sizeof b, "RANK %d", CE.old); ui_text("anim-group.end.cePage.ceRank.ceOldT", CE.old >= 1 ? b : "");
     snprintf(b, sizeof b, "WEEK %d OF 12", CE.day / 7 + 1 > 12 ? 12 : CE.day / 7 + 1); ui_text("anim-group.end.cePage.ceTally.ceWk", b);
@@ -635,8 +639,9 @@ static void ce_winmm_refire_hold(uint64_t now) {
     if (ok < 0) {
         static const uint8_t rd[] = { 0x48, 0x2b, 0x05, 0x74, 0x69, 0x12, 0x00 };   // sub rax,[rip+..] -> 0x180189BD0
         static const uint8_t wr[] = { 0x48, 0x89, 0x05, 0xbf, 0x68, 0x12, 0x00 };   // mov [rip+..],rax -> 0x180189BD0
-        ok = !memcmp((const void *)VMA(0x180063255), rd, sizeof rd) && !memcmp((const void *)VMA(0x18006330A), wr, sizeof wr);
-        xlog("clan end page: winmm lobby re-fire stamp %s", ok ? "found (held while the page runs)" : "NOT found (other winmm build) - lobby music may come back");
+        // Source winmm: the stamp is a mapped DATA row (abi_map 0x180189BD0); the two v1.08 code sites have no mapping, so no byte check there.
+        ok = t2r_abi_source() || (!memcmp((const void *)VMA(0x180063255), rd, sizeof rd) && !memcmp((const void *)VMA(0x18006330A), wr, sizeof wr));
+        xlog("clan end page: winmm lobby re-fire stamp %s", !ok ? "NOT found (other winmm build) - lobby music may come back" : t2r_abi_source() ? "found (source winmm variable, held while the page runs)" : "found (held while the page runs)");
     }
     if (ok) *(volatile uint64_t *)VMA(0x180189BD0) = now;
 }

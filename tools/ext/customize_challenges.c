@@ -52,7 +52,7 @@ static int czc_rows_of(int fac, int sex, int *rcat, int *rn, int rk[][CZC_MAXIT]
         int n = 0;
         for (int k = 0; k < cz_count(fac, sex, c) && n < CZC_MAXIT; k++) {
             const cz_item_t *it = cz_item(fac, sex, c, k);
-            if (it && it->uk && it->uk < CZ_NCHAL && !cz_plain_kind(CZ_CHAL[it->uk].kind) && !cz_story_mask_off(it)) rk[nr][n++] = k;     // (OG / KELLIE: not a challenge)
+            if (it && it->uk && it->uk < CZ_NCHAL && (!cz_plain_kind(CZ_CHAL[it->uk].kind) || CZ_CHAL[it->uk].kind == CZK_ACH) && !cz_story_mask_off(it) && !cz_tier_hidden(it)) rk[nr][n++] = k;     // (OG / KELLIE: not a challenge; an achievement item is)
         }
         if (n) { rcat[nr] = c; rn[nr] = n; nr++; }
     }
@@ -84,6 +84,13 @@ static void czc_lower(char *s) {
 }
 static void czc_title_case(char *s, size_t n) {    // "capitol hill shops" -> "Capitol Hill Shops" (n bytes from s)
     for (size_t i = 0; i < n; i++) if ((i == 0 || s[i - 1] == ' ') && s[i] >= 'a' && s[i] <= 'z') s[i] -= 32;
+}
+// progress / target of item it: the CUSTOMIZE counter, or for an achievement item the achievement's own (an open item reads full)
+static void czc_prog(const cz_item_t *it, unsigned *pr, unsigned *n) {
+    uint32_t p = cz_progress(&g_cz, it);
+    *n = it->un; *pr = (unsigned)(p < it->un ? p : it->un);
+    if (CZ_CHAL[it->uk].kind == CZK_ACH) cz_ach_bar(it, pr, n);
+    if (cz_unlocked(&g_cz, it)) *pr = *n;
 }
 // the challenge line of item it: translated, sentence case, map names keep their capitals, a full stop
 static void czc_line(const cz_item_t *it, char *out, int cap) {
@@ -217,6 +224,9 @@ static void czc_fill(void) {
     uint64_t key = (uint64_t)fac | (uint64_t)CZC.fr << 2 | (uint64_t)(CZC.fc & 0xff) << 6 | (uint64_t)CZC.row0 << 14 | (uint64_t)(CZC.hv_tab + 1) << 18 |
                    (uint64_t)(CZC.hv_pb + 1 & 7) << 20 | (uint64_t)(g_pad_mode & 1) << 23 | (uint64_t)(g_cz_gen & 0xff) << 24 | (uint64_t)(CZC.hv_q | CZC.hv_e << 1) << 32 | 1ULL << 63;
     for (int r = 0; r < CZ_NWEAR; r++) key ^= (uint64_t)(CZC.off[r] & 0x3f) << (36 + 4 * r % 24);
+#ifdef T2R_ACH_PROGRESS
+    key ^= (uint64_t)(uint32_t)g_ach_ver * 0x9E3779B97F4A7C15ULL;   // a new achievements table: the achievement bars redraw
+#endif
     key ^= (uint64_t)g_cz.it[fac][sex][0] * 0x9E3779B97F4A7C15ULL ^ (uint64_t)g_cz.it[fac][sex][1] * 0xC2B2AE3D27D4EB4FULL ^ (uint64_t)g_cz.it[fac][sex][2] << 40 ^
            (uint64_t)g_cz.it[fac][sex][3] << 48 ^ (uint64_t)g_cz.it[fac][sex][4] << 56 ^ (uint64_t)g_cz.it[fac][sex][5] << 44;
     if (key == CZC.key) return;
@@ -272,8 +282,8 @@ static void czc_fill(void) {
             const cz_item_t *it = cz_item(fac, sex, cat, ki);
             const int lk = !cz_unlocked(&g_cz, it), f = ri == CZC.fr && k == CZC.fc;
             float x, y; czc_tile_xy(r, c, &x, &y);
-            uint32_t pr = cz_progress(&g_cz, it);
-            nr_bar(p, x, x + CZC_TW, y + CZC_BAR_DY + 2.0f, it->un ? (float)(pr < it->un ? pr : it->un) / (float)it->un : 1.0f);
+            unsigned pr = 0, un = 0; czc_prog(it, &pr, &un);
+            nr_bar(p, x, x + CZC_TW, y + CZC_BAR_DY + 2.0f, un ? (float)pr / (float)un : 1.0f);
             w_alpha(ui_w(p), f ? 1.0f : 150.0f / 255.0f);
             snprintf(p, sizeof p, "%s.t%d_%dP", g, r, c); ui_visible(p, it->pic != NULL);
             if (it->pic) {
@@ -312,11 +322,17 @@ static void czc_fill(void) {
             snprintf(b, sizeof b, "streaming/t2r/icons/%s.png", ic); ui_image("anim-group.det.dIc", b);
         }
         ui_visible("anim-group.det.dLock", 0);
-        nr_fit("anim-group.det.dTitle", loc_tr(CZ_CHAL[it->uk].title), CZC_D_X1 - CZC_D_X0, NR_HEAD_PT);
-        czc_line(it, b, sizeof b); ui_text("anim-group.det.dDesc", b);
-        uint32_t pr = cz_progress(&g_cz, it); if (pr > it->un) pr = it->un;
-        nr_bar("anim-group.det.dBarF", CZC_D_X0, CZC_D_X1 - 260.0f, CZC_D_TITLE_Y + 210.0f + 3.0f, it->un ? (float)pr / (float)it->un : 1.0f);
-        snprintf(b, sizeof b, "%u | %u", (unsigned)pr, (unsigned)it->un); ui_text("anim-group.det.dCnt", b);
+        char ati[48], ads[112];
+        if (CZ_CHAL[it->uk].kind == CZK_ACH && cz_ach_words(it, ati, sizeof ati, ads, sizeof ads)) {     // the achievement's name + task
+            nr_fit("anim-group.det.dTitle", ati, CZC_D_X1 - CZC_D_X0, NR_HEAD_PT);
+            ui_text("anim-group.det.dDesc", ads);
+        } else {
+            nr_fit("anim-group.det.dTitle", loc_tr(CZ_CHAL[it->uk].title), CZC_D_X1 - CZC_D_X0, NR_HEAD_PT);
+            czc_line(it, b, sizeof b); ui_text("anim-group.det.dDesc", b);
+        }
+        unsigned pr = 0, un = 0; czc_prog(it, &pr, &un);
+        nr_bar("anim-group.det.dBarF", CZC_D_X0, CZC_D_X1 - 260.0f, CZC_D_TITLE_Y + 210.0f + 3.0f, un ? (float)pr / (float)un : 1.0f);
+        snprintf(b, sizeof b, "%u | %u", pr, un); ui_text("anim-group.det.dCnt", b);
         ui_text("anim-group.det.dUnl", loc_tr("Unlocks:"));
         czc_chip_text(cat, it, b, sizeof b);
         float cx0 = CZC_D_X0 + nr_tw(loc_tr("Unlocks:"), 33.0f) + 30.0f;
@@ -371,8 +387,8 @@ static void czc_tick(void) {
     int esc_now = game_focused() && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0, esc = esc_now && !CZC.h_esc;
     CZC.h_esc = esc_now;
     int kq = game_focused() && (GetAsyncKeyState('Q') & 0x8000) != 0, ke = game_focused() && (GetAsyncKeyState('E') & 0x8000) != 0;
-    int tab_l = (kq && !CZC.h_q) || MENU_PREV_TAB(&CZC.h_pv), tab_r = (ke && !CZC.h_e) || MENU_NEXT_TAB(&CZC.h_nx);
-    CZC.h_q = kq; CZC.h_e = ke;
+    static int own_pv, own_nx;                       // R-EJ53: the Q / E key and the engine tab command are one press (tab_edge_kc)
+    int tab_l = tab_edge_kc(kq, &CZC.h_q, "menu-prev-tab", &CZC.h_pv, &own_pv), tab_r = tab_edge_kc(ke, &CZC.h_e, "menu-next-tab", &CZC.h_nx, &own_nx);
     int wn = wheel_notches();
     czc_scan();
     int click = g_click_edge;

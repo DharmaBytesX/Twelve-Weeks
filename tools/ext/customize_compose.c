@@ -54,6 +54,19 @@ static void cz_slot_name(uint32_t slot, char *nm) {
     nm[0] = 0;
     if (p && !IsBadReadPtr(p, 0x20)) { memcpy(nm, p + 6, 0x18); nm[0x18] = 0; }
 }
+// the server's owner mark of `slot` in the match record (see cz_outfit); 0 = none / no record
+static int cz_slot_owner(uint32_t slot) {
+    typedef uint8_t *(*fn_obj)(void);
+    uint8_t *o = ((fn_obj)VMA(0x18004BF70))();
+    if (!o || IsBadReadPtr(o, 0x1d)) return 0;
+    int n = o[0x1a] > T2R_MAX_PEERS ? T2R_MAX_PEERS : o[0x1a];
+    if (IsBadReadPtr(o + 0x1d, (size_t)n * 0x32)) return 0;
+    for (int i = 0; i < n; i++) {
+        const uint8_t *e = o + 0x1d + i * 0x32;
+        if (e[0] == slot) return e[0x30] == 'K';
+    }
+    return 0;
+}
 static int cz_wire_current(int body) {
     char nm[0x19];
     cz_slot_name((uint32_t)body, nm);
@@ -372,6 +385,19 @@ static int cz_outfit(int body, int fac, int *sex, uint8_t *it) {
         return 1;
     }
     memcpy(it, g_czw[body].w.it[fac], CZ_NWEAR);
+    // the owner-only items (KELLIE rows, hid items) of another
+    // player's outfit are worn only when the SERVER marks that slot as the owner's account. The daemon checks the Steam id and sets byte
+    // +0x30 of the slot's roster entry in the 0x04 match record (lobby object +0x1d, 0x32 bytes each) to 'K'. A changed name or an edited
+    // client can not set that byte for others; without it those items fall back to the defaults.
+    if (!cz_slot_owner((uint32_t)body)) {
+        for (int c = 0; c < CZ_NWEAR; c++) {
+            const cz_item_t *x = cz_item(fac, *sex, c, it[c]);
+            if (x && (x->hid || (x->uk && CZ_CHAL[x->uk].kind == CZK_KELLIE))) {
+                static int nl; if (nl++ < 20) CZ_LOG("customize look: slot %d wears an owner-only item (%s) but is not the owner's account - default", body, x->label);
+                it[c] = (uint8_t)CZ_DEFAULT[fac][*sex][c];
+            }
+        }
+    }
     return 1;
 }
 // MELEE STYLE decides the unarmed melee (FISTS / KNIFE) for both sexes (own_knife, t2r-ext.c). The pick of the faction and sex this
@@ -384,6 +410,15 @@ static int cz_body_knife(int body) {
     if (own) lk = fl_name(g_fl.team, g_fl.seq ? g_fl.cur : g_fl.next);
     else if (body >= 0 && body < T2R_MAX_PEERS) { int team, idx = fl_core_shown(&g_fl, (uint32_t)body, &team); lk = idx >= 0 ? fl_name(team, idx) : NULL; }
     int fac = cz_fac_of_look(lk), sex = 0;
+    // R-TG2F (Supermarket): the WLF winter looks are named wlf-winter-NN (FACTION_LOOKS_WINTER), not militia-*, so cz_fac_of_look gave -1:
+    // 'melee style: FISTS (CUSTOMIZE pick of no faction, male body, look wlf-winter-13)' for every WLF winter look (-01 -05 -14 -02 too) - the picked KNIFE was
+    // ignored on the winter map. (scar-winter-* already starts with scar-: Seraphites.) Only the melee style asks here: the spawn composer
+    // (cz_spawn_name) keeps its own rule, the winter garments are other paks. t2r-winter-knife-old.txt next to the exe = old, re-read every 2 s.
+    if (fac < 0 && lk && !strncmp(lk, "wlf-winter-", 11)) {
+        static int wold = -1; static uint64_t wold_at;
+        if (wold < 0 || GetTickCount64() - wold_at > 2000) { wold_at = GetTickCount64(); FILE *wf = exe_side_open("t2r-winter-knife-old.txt", "r"); wold = wf != NULL; if (wf) fclose(wf); }
+        if (!wold) fac = 0;
+    }
     uint8_t it[CZ_NWEAR];
     if (fac >= 0 && cz_outfit(own ? T2R_US : body, fac, &sex, it)) {
         const cz_item_t *ci = cz_item(fac, sex, CZ_MELEE, it[CZ_MELEE]);

@@ -387,6 +387,19 @@ def stage_modfs(salt=0):
     # skinned armour (re/armor-rig.md): armoured twins "<look>-t2r-arm" of the pool looks in the mod's
     # look2/characters.bin (+ its modules.bin exports / size); t2r-ext spawns players with them
     _prof.lap('overlay copy into stage + modules.bin sizes')
+    if os.environ.get("T2R_VZ58_AS_BURST") == "1" or dc_data_patches.VZ58_ON:
+        # A/B (re/vburst-1128.md): the vz58's own sling look (tools/models/vz58_strap.py): look2/props.bin + its exports, its strap skeleton actor in the level
+        import vz58_strap
+        _lp = "bin/dc1/look2/props.bin"
+        if not os.path.exists(os.path.join(STAGE, _lp)):
+            os.makedirs(os.path.dirname(os.path.join(STAGE, _lp)), exist_ok=True)
+            shutil.copyfile(os.path.join(ROOT, "re", "gamebin", "dc1", "look2", "props.bin"), os.path.join(STAGE, _lp))
+            for lst in (paths, order):
+                if _lp not in lst:
+                    lst.insert(max(i for i, x in enumerate(lst) if x.startswith("bin/dc1/")) + 1, _lp)
+        vz58_strap.patch_look(os.path.join(STAGE, _lp), modules)
+        vz58_strap.verify_look(os.path.join(STAGE, _lp))
+        dc_data_patches.MP_LEVEL_ADDS += ["actor " + vz58_strap.ACTOR, "actor " + vz58_strap.MESH_VZ, "symbol " + vz58_strap.LOOK]
     chars = os.path.join(STAGE, "bin", "dc1", "look2", "characters.bin")
     # part swaps first (the twins copy the base's parts): player-style rigged backpacks
     # (re/backpack-rig.md) + scar-male-01's head; then the twins; then the Seraphite skin tint
@@ -571,6 +584,8 @@ def stage_modfs(salt=0):
     dc_data_patches.patch_satchel_item_name(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))   # the supply satchel pickup (parts item) reads 'Supply Satchel'
     if os.environ.get("T2R_GIFT", "1") != "0":
         dc_data_patches.add_gift_item(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))      # Crafter gift item (gift.c)
+    if dc_data_patches.ASSAULT_AMMO_ON:
+        dc_data_patches.patch_assault_ammo_item(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))   # the Assault Rifle's own ammo item (M4 icon, 2013 cap)
     mdata = bytearray(open(modules, "rb").read())        # the file grew: modules.bin lists sizes
     dc_modules.set_size(mdata, "weapon-upgrades", os.path.getsize(wu))
     dc_modules.set_size(mdata, "player-inventory", os.path.getsize(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin")))   # the satchel icon repoint (T2R_SATCHEL_ICON) appends a string: modules.bin must list the new size (the missing entry = a startup crash, exe+14bf383, suspected)
@@ -700,6 +715,14 @@ def stage_modfs(salt=0):
                 last = max(i for i, x in enumerate(lst) if x.startswith("gtex1/") or x.startswith("soundbank4/"))
                 lst.insert(last + 1, f"soundbank4/{mb}.bnk")
         print(f"sound: {mb} rebuilt for the Military Sniper (M24 booms in {len(dc_data_patches.MILSNIPER_WAVES)} layers)")
+    if dc_data_patches.VZ58_ON:
+        # vz58 shot: Dina's rifle bank (wpn-rifle-dina, event sfx-rifle-dina-npc) with the "A ak-crack" layers (dc_data_patches.VZ58_*)
+        vb = dc_data_patches.VZ58_BANK
+        open(os.path.join(STAGE, "soundbank4", vb + ".bnk"), "wb").write(dc_data_patches.vz58_bank(ROOT))
+        for lst in (paths, order):
+            if f"soundbank4/{vb}.bnk" not in lst:
+                last = max(i for i, x in enumerate(lst) if x.startswith("gtex1/") or x.startswith("soundbank4/"))
+                lst.insert(last + 1, f"soundbank4/{vb}.bnk")
     if dc_data_patches.ASSAULT_ON:
         stage_assault(paths, order)
     if dc_data_patches.SP_BAG_FOLEY:
@@ -773,11 +796,27 @@ def stage_modfs(salt=0):
                               dc_data_patches.BURST_ACTOR, muzzle_dz=dc_data_patches.BURST_MUZZLE_DZ)
     dc_data_patches.patch_m14_gameplay(wg, dc_data_patches.BURST, dc_data_patches.BURST_STATS)
     dc_data_patches.patch_burst_fire(wg)
+    if os.environ.get("T2R_VZ58_AS_BURST") == "1":
+        vz58_strap.set_art_strap(os.path.join(STAGE, "bin", "dc1", "weapon-art.bin"), dc_data_patches.BURST)
+    if dc_data_patches.VZ58_ON:
+        # vz58 purchasable (re/vburst-1128.md): the Vepr's clone (clips, overlays, reload, ammo) on its own model, semi-auto 0.33 s, magazine 10,
+        # own shot event (dc_data_patches.VZ58_SFX: Dina's rifle event, its bank rebuilt above) and its own sling look. upgrades=False: no scope
+        # bundle, no upgrade parts (a purchasable)
+        weapon_clone.clone_weapon(os.path.join(STAGE, "bin", "dc1"), dc_data_patches.VZ58_SRC, dc_data_patches.VZ58, dc_data_patches.VZ58_SFX, None, None,
+                                  dc_data_patches.VZ58_ACTOR, upgrades=False)
+        dc_data_patches.patch_m14_gameplay(wg, dc_data_patches.VZ58, dc_data_patches.VZ58_STATS)
+        if dc_data_patches.VZ58_SLING:
+            vz58_strap.set_art_strap(os.path.join(STAGE, "bin", "dc1", "weapon-art.bin"), dc_data_patches.VZ58)
+        else:
+            # 202 ships the Combat Rifle without a sling (it sometimes stayed wrapped over the shoulder with the gun in hand)
+            vz58_strap.clear_art_strap(os.path.join(STAGE, "bin", "dc1", "weapon-art.bin"), dc_data_patches.VZ58)
     if dc_data_patches.ASSAULT_ON:
         # 2013 Assault Rifle = the game's own No Return rifle (Marlene's, rifle-assault-firefly-ellie-player): NO clone - its firearm def gets
         # net10's assault-rifle-automatic numbers in place (own copy); model / sounds / hold / HUD icon / ammo are the game's (see the
         # ASSAULT block in dc_data_patches; stage_assault ships the actor pak + the M4 bank), no upgrade rows, no bundles entry
         dc_data_patches.patch_m14_gameplay(wg, dc_data_patches.ASSAULT, dc_data_patches.ASSAULT_STATS)
+        if dc_data_patches.ASSAULT_AMMO_ON:
+            dc_data_patches.patch_assault_ammo(wg)          # its own ammo pool (2013 018e9b2e), not the Full-Auto Rifle's
         dc_data_patches.verify_assault(os.path.join(STAGE, "bin", "dc1"))
     if dc_data_patches.EXPBOW_ON:
         # 2013 Launcher = the EXPLOSIVE BOW (GEAR UP purchasable row 9): a clone of Ellie's bow bound to the game's own explosive arrow (ammo-arrow-explosive:
@@ -1057,14 +1096,39 @@ def stage_modfs(salt=0):
     import burst_rifle
     assert burst_rifle.BURST_ACTOR == dc_data_patches.BURST_ACTOR, "burst_rifle actor != dc_data_patches.BURST_ACTOR"
     assert round(burst_rifle.BARREL_SHORTEN, 4) == round(dc_data_patches.BURST_MUZZLE_DZ, 4), "burst_rifle barrel != BURST_MUZZLE_DZ"
-    burst_pak = burst_rifle.build(os.path.join(STAGE, "actor97", dc_data_patches.BURST_ACTOR + ".pak"))
-    burst_rifle.verify(burst_pak)
+    if os.environ.get("T2R_VZ58_AS_BURST") == "1":
+        # A/B look test only (re/vburst-1128.md): the vz58 model (tools/models/vz58_pak.py) in the Burst Rifle's place
+        import vz58_pak
+        burst_pak = vz58_pak.build(os.path.join(STAGE, "actor97", dc_data_patches.BURST_ACTOR + ".pak"), dc_data_patches.BURST_ACTOR)
+        vz58_pak.verify(burst_pak)
+    else:
+        burst_pak = burst_rifle.build(os.path.join(STAGE, "actor97", dc_data_patches.BURST_ACTOR + ".pak"))
+        burst_rifle.verify(burst_pak)
     p = "actor97/" + dc_data_patches.BURST_ACTOR + ".pak"
     for lst in (paths, order):
         if p not in lst:
             anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
             lst.insert(lst.index(anchor) + 1, p)
     _prof.lap('model: burst_rifle')
+    vz58_paks = []
+    if dc_data_patches.VZ58_ON:
+        import vz58_pak
+        vp = vz58_pak.build(os.path.join(STAGE, "actor97", dc_data_patches.VZ58_ACTOR + ".pak"), dc_data_patches.VZ58_ACTOR)
+        vz58_pak.verify(vp)
+        vz58_paks.append(vp)
+    if os.environ.get("T2R_VZ58_AS_BURST") == "1" or dc_data_patches.VZ58_ON:
+        # the vz58 sling's strap skeleton (tools/models/vz58_strap.py: rifle-strap with the joints moved to the vz58's swivels)
+        _sp = os.path.join(STAGE, "actor97", vz58_strap.ACTOR + ".pak")
+        vz58_strap.build(_sp)
+        vz58_strap.verify(_sp)
+        vz58_paks.append(_sp)
+        vz58_paks.append(vz58_strap.build_mesh(os.path.join(STAGE, "actor97", vz58_strap.MESH_VZ + ".pak")))      # its own strap mesh (own hierarchy id)
+    for _vp in vz58_paks:
+        p = "actor97/" + os.path.basename(_vp)
+        for lst in (paths, order):
+            if p not in lst:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
+                lst.insert(lst.index(anchor) + 1, p)
     # Military Sniper model (actor rifle-milsniper-mazr: the hunting rifle's pak with the UC4 Mazur LDR, tools/models/mazur.py)
     mil_pak = None
     if dc_data_patches.MILSNIPER_ON:
@@ -1237,6 +1301,22 @@ def stage_modfs(salt=0):
                     lst.insert(lst.index(anchor) + 1, p)
         print(f"model: female Rattler armour {', '.join(frat)} + {len(fcopies)} pushed copies {f_rep}")
     _prof.lap('model: armour_female')
+    # broken face shield : the helmets with their visor triangles collapsed, one more hidden part of every twin
+    # (tools/models/armour_visor.py; t2r-ext ARMOR_RIG_NV swaps to it while the shield is broken)
+    if dc_data_patches.ARMOUR_RIG_NV_ON:
+        import armour_visor
+        assert (dc_data_patches.ARMOUR_RIG_NV_HELMET, dc_data_patches.ARMOUR_RIG_F_NV_HELMET, dc_data_patches.ARMOUR_RIG_F_NV_ACTOR) ==             (armour_visor.MALE_NV, armour_visor.F_NV_PART, armour_visor.F_NV_ACTOR), "armour_visor names != dc_data_patches"
+        vis = armour_visor.build(os.path.join(STAGE, "actor97"),
+                                 frat[dc_data_patches.ARMOUR_RIG_F_HELMET_ACTOR] if dc_data_patches.ARMOUR_RIG_FEMALE_ON else None)
+        armour_visor.verify(vis)
+        for actor in vis:
+            p = "actor97/" + actor + ".pak"
+            for lst in (paths, order):
+                if p not in lst:
+                    anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
+                    lst.insert(lst.index(anchor) + 1, p)
+        print(f"model: no-visor helmets {', '.join(vis)}")
+    _prof.lap('model: armour_visor')
     # player-style rigged look backpacks (tools/models/backpack_rig.py, re/backpack-rig.md)
     if dc_data_patches.BACKPACK_RIG_ON:
         import backpack_rig
@@ -1738,8 +1818,8 @@ def stage_modfs(salt=0):
     _prof.lap('stage_mp_snow (snow-capable garment material, T2R_MP_SNOW=1)')
     stage_glint_part(paths, order)
     _prof.lap('stage_glint_part (scope glint particle module)')
-    dc_data_patches.EXTRA_ACTORS[:] = list(dc_data_patches.SUPP_MODELS) + [dc_data_patches.TAC_SUPP_ACTOR, dc_data_patches.BURST_ACTOR] + ([dc_data_patches.FRONTIER_SUPP_ACTOR] if dc_data_patches.FRONTIER_ON else []) + ([dc_data_patches.MILSNIPER_ACTOR] if dc_data_patches.MILSNIPER_ON else []) +         ([dc_data_patches.DEAGLE_ACTOR] if DEAGLE else []) + ([dc_data_patches.DIABLO_ACTOR, dc_data_patches.SHORTY_ACTOR] if dc_data_patches.FACTION_GUNS else []) +         [dc_data_patches.ARMOUR_HELMET_ACTOR, dc_data_patches.ARMOUR_TORSO_ACTOR, dc_data_patches.SATCHEL_ACTOR] + dc_data_patches.HELD_BAG_ACTORS + (dc_data_patches.JOEL_MM_ACTORS if dc_data_patches.JOEL_MM_ON else []) + \
-        (dc_data_patches.WINTER_ACTORS if dc_data_patches.WINTER_ON else []) + (dc_data_patches.WINTER_GLOVE_ACTORS if dc_data_patches.WINTER_GLOVES_ON else []) + dc_data_patches.WINTER_FSCAR_ACTORS + [dc_data_patches.ARMOUR_RIG_VEST_ACTOR] +         (list(dc_data_patches.BACKPACK_RIG.values()) if dc_data_patches.BACKPACK_RIG_ON else []) + \
+    dc_data_patches.EXTRA_ACTORS[:] = list(dc_data_patches.SUPP_MODELS) + [dc_data_patches.TAC_SUPP_ACTOR, dc_data_patches.BURST_ACTOR] + ([dc_data_patches.FRONTIER_SUPP_ACTOR] if dc_data_patches.FRONTIER_ON else []) + ([dc_data_patches.MILSNIPER_ACTOR] if dc_data_patches.MILSNIPER_ON else []) + ([dc_data_patches.VZ58_ACTOR, vz58_strap.ACTOR, vz58_strap.MESH_VZ] if dc_data_patches.VZ58_ON else []) +         ([dc_data_patches.DEAGLE_ACTOR] if DEAGLE else []) + ([dc_data_patches.DIABLO_ACTOR, dc_data_patches.SHORTY_ACTOR] if dc_data_patches.FACTION_GUNS else []) +         [dc_data_patches.ARMOUR_HELMET_ACTOR, dc_data_patches.ARMOUR_TORSO_ACTOR, dc_data_patches.SATCHEL_ACTOR] + dc_data_patches.HELD_BAG_ACTORS + (dc_data_patches.JOEL_MM_ACTORS if dc_data_patches.JOEL_MM_ON else []) + \
+        (dc_data_patches.WINTER_ACTORS if dc_data_patches.WINTER_ON else []) + (dc_data_patches.WINTER_GLOVE_ACTORS if dc_data_patches.WINTER_GLOVES_ON else []) + dc_data_patches.WINTER_FSCAR_ACTORS + [dc_data_patches.ARMOUR_RIG_VEST_ACTOR] + ([dc_data_patches.ARMOUR_RIG_NV_HELMET] if dc_data_patches.ARMOUR_RIG_NV_ON else []) +         (list(dc_data_patches.BACKPACK_RIG.values()) if dc_data_patches.BACKPACK_RIG_ON else []) + \
         (list(dc_data_patches.BACKPACK_PROPS.values()) if dc_data_patches.BACKPACK_PROPS_ON else []) + \
         (dc_data_patches.ARMOUR_UNDER_COPIES if dc_data_patches.ARMOUR_UNDER_ON else []) +         (dc_data_patches.ARMOUR_FEMALE_ACTORS + (dc_data_patches.ARMOUR_UNDER_COPIES_F if dc_data_patches.ARMOUR_UNDER_ON else []) if dc_data_patches.ARMOUR_RIG_FEMALE_ON else [])
     if dc_data_patches.WINTER_ON and dc_data_patches.ARMOUR_UNDER_ON and dc_data_patches.ARMOUR_RIG_FEMALE_ON:      # stage_winter_under's copies
@@ -3247,7 +3327,7 @@ def _vbl_prepare():
 
 
 def stage_vintage_bolt(paths, order, wa, mdata):
-    """Vintage Rifle bolt cycle 0.95 / 0.85 / 0.75 s per upgrade level (vintage_bolt.CYCLE: re-timed copies, the bolt's motion x1.6 .. x2.1).  The RechamberWeapon state plays the hunting rifle's rechamber clips at
+    """Vintage Rifle bolt cycle 1.15 / 1.05 / 0.95 s per upgrade level (was 0.95 / 0.85 / 0.75; vintage_bolt.CYCLE: re-timed copies).  The RechamberWeapon state plays the hunting rifle's rechamber clips at
     x1 whatever def +0x2c says (A/B: 1.97 s shot to shot), the next shot waits for the weapon-rechamber event inside the arms clip.  As the Frontier's
     lever (frontier_anims.level_clip): re-timed copies of the rechamber-arms / -gun clips (tools/part1/vintage_bolt.py bake, committed in tools/features/data/vintage-bolt) on carrier slots, the
     Vintage's own player overlay module player-specific-weapon-overlays/rifle-hunting-bolt (in modules.bin, used by no gun: the hunting rifle's

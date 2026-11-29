@@ -321,6 +321,13 @@ static void fr_act_queue(int code, int sub, const char *arg) {
 #define FT_Y 1760.0f
 #define FT_W 1240.0f
 #define FT_H 180.0f
+// the MP menu / FIND MATCH chat panel (mnChat,
+// x 2500..3682, y 1554..1956) now covers the bottom right, so the menu card sits bottom centre instead: in the gap between the clan box (ends
+// near x 1050) and the chat panel, above the clan line under the clan box (y ~1904). It rises from below instead of sliding in from the right.
+// The HUD copy (FT_X, FT_HY) keeps its place and its slide. The authored widget position (friends13_widgets TOAST_X / TOAST_Y) is not used:
+// w_pivot places the group every time it shows.
+#define FT_MX 1155.0f
+#define FT_MY 1690.0f
 #define FT_IN_MS 260.0f
 #define FT_OUT_MS 220.0f
 // FT_REQ, FT_PINV, FT_GOOD, FT_BAD, FT_INFO (enum above) = the order of the accent bars tAc0..4
@@ -357,7 +364,10 @@ static void ft_fit(const char *leaf, const char *t, float box, float pt) {     /
     chw_set_hud(w, src);
     w_scale(w, sc, sc);
 }
-static float ft_y(void) { return g_ft_hud ? FT_HY : FT_Y; }
+static void ft_place(uint64_t gw, float d) {             // d = the slide offset (0 = resting): HUD copy from the right, menu card from below
+    if (g_ft_hud) w_pivot(gw, FT_X + d, FT_HY);
+    else w_pivot(gw, FT_MX, FT_MY + d * 0.5f);
+}
 static int fr_menu_vis(void) { return !g_veil_on && !g_pm.pending && g_lo_state == LO_NONE && ms_on_menu() && g_mf_code_now < 100 && !g_mh_load && !g_mh_st && !g_ls_own; }
 static int ft_act(int kind) { return kind == FT_REQ || kind == FT_PINV; }
 static int ft_pending(const ft_item_t *it) {              // an actionable card is only worth showing while the request / invite still waits on the server
@@ -442,7 +452,7 @@ static void ft_fill(void) {                               // the card's texts / 
 static int ft_cursor(float *rx0, float *ry0) {            // the cursor relative to the card's resting place (canvas units); 0 = no cursor in the window
     float cx, cy;
     if (g_ft_hud || !ui_cursor_canvas(&cx, &cy)) return 0;      // (no cursor on the HUD copy)
-    *rx0 = cx - FT_X; *ry0 = cy - FT_Y;
+    *rx0 = cx - FT_MX; *ry0 = cy - FT_MY;
     return 1;
 }
 static int fr_toast_hit(void) {                           // the cursor is on a showing actionable card (a click there is not for the menu button under it)
@@ -508,7 +518,7 @@ static void ft_tick(uint64_t now, int panel, int on_page, int hud) {
         T13.hky = (GetAsyncKeyState('Y') & 0x8000) != 0; T13.hkn = (GetAsyncKeyState('N') & 0x8000) != 0;     // held on arrival = no press
         ft_fill();
         w_alpha(gw, 0.0f);
-        w_pivot(gw, FT_X + 85.0f, ft_y());                  // (the slide-in's first place; the HUD copy's group is not where the menu one is)
+        ft_place(gw, 85.0f);                                // (the slide-in's first place; the HUD copy's group is not where the menu one is)
         ft_vis(NULL, 1);
         ntf_sound();
         xlog("friendsui: toast shown kind %d \"%s\" %.1f s%s", T13.it.kind, T13.it.name[0] ? T13.it.name : T13.it.text, (double)T13.it.secs, hud ? " (HUD, in a match)" : "");
@@ -549,7 +559,7 @@ static void ft_tick(uint64_t now, int panel, int on_page, int hud) {
     }
     int qa = (int)(a * 32.0f + 0.5f), qx = (int)(dx * 2.0f + 0.5f);
     if (qa != T13.qa) { T13.qa = qa; w_alpha(gw, (float)qa / 32.0f); }
-    if (qx != T13.qx) { T13.qx = qx; w_pivot(gw, FT_X + (float)qx * 0.5f, ft_y()); }
+    if (qx != T13.qx) { T13.qx = qx; ft_place(gw, (float)qx * 0.5f); }
     float frac = T13.total_ms > 0.0f ? T13.left_ms / T13.total_ms : 0.0f;
     if (frac < 0.0f) frac = 0.0f;
     int qb = (int)(frac * 200.0f + 0.5f);
@@ -917,6 +927,12 @@ static void fr_typing_tick(uint64_t now) {
     if (ne_key_edge(0xDB, &F13.hk[0xDB]) && !shift) fr_buf_add('[');
     if (ne_key_edge(0xDD, &F13.hk[0xDD]) && !shift) fr_buf_add(']');
     if ((GetAsyncKeyState(VK_BACK) & 0x8000)) F13.bs_ms = now;
+    // R-J9TL (typing a name with a C in the add friend box exited it when escape was rebound to C): the engine's menu-back is whatever key the
+    // player bound to it, so a typed letter of that key reads as menu-back and fr_page_tick took it for the pad's B (cancel typing, page popped). Every
+    // typing key held now stamps bs_ms too, so only a menu-back with no typing key down (pad B, a right click) cancels, as for Backspace.
+    for (int vk = 0x30; vk <= 0x6F; vk++) if (((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5A) || (vk >= 0x60 && vk <= 0x6F)) && (GetAsyncKeyState(vk) & 0x8000)) { F13.bs_ms = now; break; }
+    for (int vk = 0xBA; vk <= 0xDF; vk++) if ((vk <= 0xC0 || vk >= 0xDB) && (GetAsyncKeyState(vk) & 0x8000)) { F13.bs_ms = now; break; }
+    if ((GetAsyncKeyState(VK_SPACE) & 0x8000)) F13.bs_ms = now;
     if (fr_krep(VK_BACK, 2, now)) {
         if (ctrl) { int to = F13.caret; while (to > 0 && F13.buf[to - 1] == ' ') to--; while (to > 0 && F13.buf[to - 1] != ' ') to--; fr_cut(to, F13.caret); }
         else fr_cut(fr_prev_ch(F13.caret), F13.caret);
@@ -1585,17 +1601,37 @@ static void fr_party_tick(uint64_t now, uint64_t top, uint64_t p_main) {
         const char *t = mem ? (fr_my_ready() ? FRT("UNREADY", "NIEGOTOWY") : FRT("READY UP", "GOTOWY")) : "FIND MATCH";
         if (top == p_main) { ui_text("anim-group.menuList.FindMatch.label0", t); lab_set = mem; }
     }
-    // The party did not queue people: the daemon acks every FIND MATCH with the SEARCHING state before its party gate decides, so a request it then refuses
-    // (member while the leader is not queued yet, leader while its ready flags differ) left the page up as a fake search: rows "<name>
+    // 11-06 ("the party system does not queue people"): the daemon acks every FIND MATCH with the SEARCHING state before its party gate decides, so a request it then refuses
+    // (member while the leader is not queued yet, leader while its ready flags differ) left the page up as a fake search: rows "Andy (party lead - not searching)" for ever, nobody queued.
+    // Our own status in the party state says we are NOT searching while that page is up for 9 s: pop it, and let the follow-the-leader push try again.
+    // (R-N74M / R-AQF9, a party leader's search popped again and again until he left the party): the leader is never held since the rework (the daemon queues
+    // it and PARTY-WAIT holds the match), so its page is never a fake search. On a busy server the daemon read the leader's FIND MATCH 8 s late (one read batch held
+    // 0x01, three 0x15 polls and the 0x02 of this pop), the party state still said "not searching" at 9 s, and the pop sent the cancel of a real search. A member is still popped.
     {
         static uint64_t fake_t0;
         int me_p = -1;
         for (int i = 0; i < g_f13.nm; i++) if (g_f13.m[i].me) me_p = fr13_presence(g_f13.m[i].status);
         static uint64_t P_FM; if (!P_FM) P_FM = page_id("find-match-menu");
-        if (fr_in_party() && top == P_FM && me_p >= 0 && me_p < 3 && now - g_pq_auto > 9000) {
+        if (fr_in_party() && !g_f13.me_leader && top == P_FM && me_p >= 0 && me_p < 3 && now - g_pq_auto > 9000) {
             if (!fake_t0) fake_t0 = now;
             else if (now - fake_t0 > 9000) { fake_t0 = 0; g_mm_back = 1; lat = 0; in = 0; xlog("friendsui: search page up for 9 s but the daemon has us queued nowhere - popped (a retry follows if the leader searches)"); }
         } else fake_t0 = 0;
+    }
+    // a member that followed the leader into a search - the lobby after a
+    // match too - goes back to the MP menu with the leader when the leader leaves that search (its presence turns from search to menu / launcher /
+    // off). The daemon would hold us there anyway (PARTY-WAIT: every member must be searching). Ready stays: the leader's next FIND MATCH takes us
+    // along again. A match found is not a leave (the presence turns to match).
+    {
+        static int lp = -1;
+        int lpn = -1;
+        if (fr_in_party() && !g_f13.me_leader)
+            for (int i = 0; i < g_f13.nm; i++) if (g_f13.m[i].leader && !g_f13.m[i].me) lpn = fr13_presence(g_f13.m[i].status);
+        static uint64_t P_FM; if (!P_FM) P_FM = page_id("find-match-menu");
+        if (lp == 3 && lpn >= 0 && lpn < 3 && top == P_FM && *(volatile int *)VMA(0x180167968) == 3 && match_substate() != 6 && !g_mm_back) {
+            g_mm_back = 1; lat = 0; in = 0;
+            xlog("friendsui: the party leader left the search (now %s) - back to the MP menu with the party, ready kept", lpn == 2 ? "on the menu" : "out of the game");
+        }
+        lp = lpn;
     }
     int r = fr_my_ready();
     if (r && !pr) lat = 0;
@@ -1620,7 +1656,9 @@ static void fr_lobby_tabs(void) {
     int kind[8] = {0};
     int st = *(volatile int *)VMA(0x180167968);
     uint8_t *lo = lobby_obj();
-    int fidx[8], fen[8], fn = st >= 3 && top_page() != page_id("main-menu") ? lobby_rows_sorted(lo, fidx, fen) : -1;
+    int fidx[8], fen[8], fn = st == 4 && top_page() != page_id("main-menu") ? lobby_rows_sorted(lo, fidx, fen) : -1;     // MATCH FOUND (never on the main MP menu): rows = our team first (blue), the enemy after (red).
+    // was st >= 3. State 3 = searching, and after a match winmm's lobby record still holds the LAST
+    // match's roster (uneven after joins / leaves), so a persistent lobby was painted with the old teams instead of the daemon's relative [T1] / [T2].
     if (fn >= 0) {
         kind[0] = TB_BLUE;
         for (int k = 0; k < fn; k++) kind[k + 1] = fen[k] ? TB_RED : TB_BLUE;
@@ -1650,7 +1688,7 @@ static void fr_lobby_tabs(void) {
 }
 static void fr_lobby_names(void) {
     int idx[8], en[8], st = *(volatile int *)VMA(0x180167968);
-    int n = st >= 3 && top_page() != page_id("main-menu") ? lobby_rows_sorted(lobby_obj(), idx, en) : -1;
+    int n = st == 4 && top_page() != page_id("main-menu") ? lobby_rows_sorted(lobby_obj(), idx, en) : -1;           // (matched only: fr_lobby_tabs)
     if (n <= 0) return;
     uint8_t *lo = lobby_obj();
     for (int k = 0; k < n; k++) {
@@ -1664,7 +1702,7 @@ static int fr_row_names(char nm[8][48], int me[8]) {
     int used = 0;
     int st = *(volatile int *)VMA(0x180167968);
     uint8_t *lo = lobby_obj();
-    int fidx[8], fen[8], fn = st >= 3 ? lobby_rows_sorted(lo, fidx, fen) : -1;
+    int fidx[8], fen[8], fn = st == 4 ? lobby_rows_sorted(lo, fidx, fen) : -1;           // MATCH FOUND (matched only: fr_lobby_tabs): the same our-team-first order as the names and the tabs
     if (fn >= 0) {
         me[0] = 1;
         for (int k = 0; k < fn; k++) snprintf(nm[k + 1], sizeof nm[0], "%.40s", (const char *)lo + 0x1d + fidx[k] * 0x32 + 1);
@@ -1734,7 +1772,7 @@ static void fr_lobby_party_marks(void) {
     if (fr_in_party()) {
         char nm[8][48] = {{0}}; int me[8] = {0};
         int used = fr_row_names(nm, me), st = *(volatile int *)VMA(0x180167968);
-        int found = st >= 3 && top_page() != page_id("main-menu") && lobby_rows_sorted(lobby_obj(), (int[8]){0}, (int[8]){0}) >= 0;
+        int found = st == 4 && top_page() != page_id("main-menu") && lobby_rows_sorted(lobby_obj(), (int[8]){0}, (int[8]){0}) >= 0;
         for (int r = 0; r < used && r < 8; r++) {
             const fr_m_t *m = NULL;
             if (me[r]) { for (int i = 0; i < g_f13.nm; i++) if (g_f13.m[i].me) m = &g_f13.m[i]; }

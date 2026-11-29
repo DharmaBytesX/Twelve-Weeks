@@ -89,6 +89,33 @@ class Pak(unittest.TestCase):
             V.assign(self.host, self.host, [str(i) for i in range(len(V.candidates(self.host)) + 1)])
 
 
+SRC = V.src_dir()
+
+
+@unittest.skipUnless(SRC and os.path.exists(os.path.join(os.path.dirname(SRC), "t2rot.py")), "no baked halves with the bake's decoder")
+class Rows(unittest.TestCase):
+    """every baked half writes whole joint rows only (scale + rotation + translation): a part left out reads as zero in game
+    (build #22: rotation-only rows on 379 face / prop / mover-offset joints blew coats up and left the reviver in a bind pose)"""
+    def test_no_half_written_joint_row(self):
+        for name in V.SETS:
+            if os.path.exists(os.path.join(SRC, name, "manifest.json")):
+                V.load_set(SRC, name)                      # check_rows: SystemExit on a half-written row
+
+    def test_a_half_written_row_is_refused(self):
+        sys.path.insert(0, os.path.dirname(SRC))
+        import numpy as np
+        import t2rot
+        rig = t2rot.Rig("base-female")
+        have = np.zeros(rig.nj, bool)
+        have[rig.bm] = True
+        Q, T = np.tile(rig.bq, (2, 1, 1)), np.tile(rig.bt, (2, 1, 1))
+        bad = t2rot._encode(rig, Q, T, 15.0, have, None)  # the old encode: a rotation row for every boneMap joint
+        self.assertTrue(t2rot.half_rows(rig, bad))
+        with self.assertRaises(SystemExit):
+            V.check_rows(SRC, "test", [({"role": "bad"}, bad, None, None)])
+        self.assertEqual(t2rot.half_rows(rig, t2rot.encode(rig, Q, T, 15.0)), [])
+
+
 class Header(unittest.TestCase):
     def test_empty_header(self):
         with tempfile.TemporaryDirectory() as d:

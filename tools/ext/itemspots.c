@@ -69,7 +69,7 @@ static float isp_up(const char *item) {
     static const struct { const char *id; float up; } MEAS[] = {{"molotov", 0.090f}, {"smoke-bomb", 0.005f}, {"pipe-bomb", 0.046f}, {"stun-bomb", 0.046f},
         {"trap-mine", 0.003f}, {"shiv", 0.038f}};
     static const char *const FLUSH[] = {"health-kit", "health-small", "alcohol", "rag", "canister", "explosive", "binding", "blade", "ammo-pistol", "ammo-revolver",
-        "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-shotgun", "ammo-shotgun-baserri"};
+        "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-rifle-tommy", "ammo-shotgun", "ammo-shotgun-baserri"};
     if (!item) return 0.06f;
     for (size_t i = 0; i < sizeof FLUSH / sizeof *FLUSH; i++) if (!strcmp(item, FLUSH[i])) return 0.003f;
     if (!strcmp(item, "ammo-arrow") || !strcmp(item, "ammo-crossbow")) return 0.017f;
@@ -150,7 +150,7 @@ static int isp_roll(int si, int n) {
 }
 // item spawner: a pickup count for an item (ammo = the box pickup size, ingredients 2, melee = durability by the caller, everything else 1)
 static uint64_t isp_count(const char *it) {
-    static const struct { const char *n; int c; } T[] = {{"ammo-pistol", 6}, {"ammo-revolver", 5}, {"ammo-revolver-joel", 5}, {"ammo-rifle", 4}, {"ammo-rifle-vepr", 5}, {"ammo-rifle-mpx5", 8},
+    static const struct { const char *n; int c; } T[] = {{"ammo-pistol", 6}, {"ammo-revolver", 5}, {"ammo-revolver-joel", 5}, {"ammo-rifle", 4}, {"ammo-rifle-vepr", 5}, {"ammo-rifle-mpx5", 8}, {"ammo-rifle-tommy", 3},
         {"ammo-shotgun", 4}, {"ammo-shotgun-baserri", 4}, {"ammo-arrow", 3}, {"ammo-crossbow", 3}, {"alcohol", 2}, {"rag", 2}, {"canister", 2}, {"explosive", 2}, {"binding", 2}, {"blade", 2},
         {"parts", 2}};   // the map satchel pays 100 clan parts = +2 supplies, so its native prompt / pickup count reads 2 (the execution drop spawns its own count 1 = 1 supply)
     for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (!strcmp(T[i].n, it)) return (uint64_t)T[i].c;
@@ -393,7 +393,7 @@ static void isp_taken_local(int si, uint64_t now) {
 // 2013 (ss-respawn-intro): an execution spawns a supply bottle at the body (event 0xf1f52995); a bottle is
 // worth ONE supply (ProcessClanDay: supplies = bottles + trunc(parts * 0.02)) = SD_PARTS (50) clan parts here. The mod has no Survivors mode (rounds), so the
 // "cleared at each round start" rule never applies: a satchel stays until somebody picks it up or the match ends.
-// Net (MSG_ISPOT ops 5..7, independent of the map's item spots): the EXECUTIONER's client originates a DROP [id][x][y][z] (id = slot << 5 | seq) when its own
+// Net (MSG_ISPOT ops 5..7, independent of the map's item spots): the EXECUTIONER's client originates a DROP [id][x][y][z] (id = slot << SD_SLOT_SHIFT | seq) when its own
 // execution kills; every client (the executioner too) spawns the same physical satchel (the map satchel's parts pickup + bag) as soon as the post-death weapon
 // sweep (feature_no_puppet_drops, kill-dropped-weapons-in-sphere around the victim's body) has run its first pass on that body; from then on the sweep leaves
 // that body alone (sd_sweep_hold, like melee_drop.c's mown_sweep_hold), so it can never remove the satchel (which would read as a pickup). A pickup (entity gone) -> CLAIM [id] to the host, the
@@ -403,6 +403,8 @@ static void isp_taken_local(int si, uint64_t now) {
 #define SD_MAX 32                      // Was 16; a lockbox-phase death drops two bottles
 #define SD_PARTS 50
 #define SD_KEEP_MS 30000
+#define SD_SLOT_SHIFT (T2R_MAX_PEERS > 8 ? 4 : 5)   // satchel id = slot << shift | seq: 3 slot bits hold 0..7; the 9-slot (dedicated 4v4) build uses 4 bits (slot 8 = 0x80..0x8F)
+#define SD_SEQ_MASK ((1 << SD_SLOT_SHIFT) - 1)
 #define SD_RADAR_M 45.0f                // guess: the metres at which a blip reaches the radar's rim (not measured; blips beyond are pinned there)
 enum { SD_PEND, SD_HOLD, SD_CLAIM, SD_DONE };
 static struct {
@@ -423,6 +425,13 @@ static int sd_sweep_hold(int s) {      // feature_no_puppet_drops: our satchel l
     return 0;
 }
 static void sd_swept(int s) { if (s >= 0 && s < T2R_MAX_PEERS) g_sd_swept_t60[s] = g_t60 ? g_t60 : 1; }
+#define SD_LONG_RAY 30.0f              // R-ZAM9: the third surface ray, for a body well above the floor (ladder, ledge)
+static int sd_longray_off(void) {
+    static int off = -1; static uint64_t chk;
+    uint64_t now = GetTickCount64();
+    if (off < 0 || now - chk > 3000) { chk = now; FILE *f = exe_side_open("t2r-no-sd-longray.txt", "r"); off = f != NULL; if (f) fclose(f); }
+    return off;
+}
 static int sdrop_off(void) {
     if (g_sd_off < 0) { FILE *f = exe_side_open("t2r-no-supply-drop.txt", "r"); g_sd_off = f != NULL; if (f) fclose(f); xlog("supply drop: %s", g_sd_off ? "OFF (t2r-no-supply-drop.txt)" : "ON"); }
     return g_sd_off;                    // the execution drop is independent of the map satchels (off by default)
@@ -479,6 +488,25 @@ static uint64_t sd_bag_spawn(int i) {
     isp_bag_place(o, e->p4);
     return o;
 }
+// Satchel drops scale with the player amount in the match. Live match_stats..26 (players who
+// stayed, by enemies on the roster): 1 enemy = median 6 downs / 1600 parts; 2..7 enemies = 9-10 downs / 1950-2200 parts. Only the lone-enemy match earns
+// less, so a down / execution satchel there pays SD_SCALE_1V percent (6 -> 9 downs' worth). 0 enemies = the daemon's clan-fair day already protects it.
+// Box satchels and bottle bags keep their amounts. t2r-no-satchel-scale.txt = off.
+#define SD_SCALE_1V 150
+static int sd_enemies(void) {         // enemy entries on the match roster right now (-1 = no roster)
+    typedef uint8_t *(*fn_obj)(void);
+    uint8_t *o = ((fn_obj)VMA(0x18004BF70))();
+    if (!o || IsBadReadPtr(o, 0x1d + 8 * 0x32)) return -1;
+    uint32_t me = *(uint32_t *)VMA(0x180138090);
+    int n = o[0x1a] > 8 ? 8 : o[0x1a], mine = team_of_slot(me), en = 0;
+    for (int k = 0; k < n; k++) { const uint8_t *e = o + 0x1d + k * 0x32; if (e[0] != me && (e[0x31] & 1) != mine) en++; }
+    return en;
+}
+static int sd_scale_pct(void) {
+    static int off = -1;
+    if (off < 0) off = GetFileAttributesA("t2r-no-satchel-scale.txt") != INVALID_FILE_ATTRIBUTES;
+    return !off && sd_enemies() == 1 ? SD_SCALE_1V : 100;
+}
 static void sd_grant_us(int i) {       // we won the claim: one supply for the clan (a box satchel: the box's in-game parts)
     if (g_sd[i].bottle) {              // 2013 pickup = 1 supply bottle (clan supplies = bottles + parts/50), no parts, no award popup; reported as 0xE2 label 33
         int nb = g_sd[i].amt > 0 ? g_sd[i].amt : SD_BAG_BOTTLES;
@@ -488,6 +516,10 @@ static void sd_grant_us(int i) {       // we won the claim: one supply for the c
         return;
     }
     int sup = g_sd[i].amt > 0 ? g_sd[i].amt : 1, parts = sup * SD_PARTS;
+    if (g_sd[i].amt <= 0) {            // a down / execution satchel: scaled for a lone enemy (sd_scale_pct)
+        int pct = sd_scale_pct();
+        if (pct != 100) { parts = parts * pct / 100; xlog("supply drop: %02x lone enemy on the roster - satchel pays %d%% = %d parts", g_sd[i].id, pct, parts); }
+    }
     // The pickup message shows the supply count (2), not the parts value (100):
         // a box satchel books like an execution satchel - its supplies in the clan counter, no parts award / +100 popup
     g_clan_parts += parts;
@@ -526,7 +558,7 @@ static void sd_originate(uint32_t victim, const float *pos) {
     if (!kill_pos_ok(pos)) { xlog("supply drop: execution of slot %u - no body position, nothing dropped", victim); return; }
     uint32_t me = isp_me();
     if (me >= T2R_MAX_PEERS) return;
-    uint8_t id = (uint8_t)((me << 5) | (g_sd_seq++ & 31));
+    uint8_t id = (uint8_t)((me << SD_SLOT_SHIFT) | (g_sd_seq++ & SD_SEQ_MASK));
     if (sd_find(id) >= 0) return;
     int i = sd_add(id, pos, (int)victim);
     // Supplies dropped by teammate kills are not shared: the satchel is the
@@ -546,7 +578,7 @@ static void sd_originate(uint32_t victim, const float *pos) {
     xlog("supply drop: execution of slot %u -> satchel %02x at %.1f %.1f %.1f (spawns on every screen after the body's first weapon sweep)", victim, id, pos[0], pos[1], pos[2]);
 }
 // Interrogation, lockbox phase: a player killed (downed + finished, or killed outright) drops 2 supply bottles at the body, anyone can take them. The VICTIM's client
-// originates (kill_drop_gate, it knows its own death), op 8 to everyone, same pickup / bag / radar blip / first-claim-wins as the execution satchel; each pickup is worth 1 supply bottle
+// originates (kill_drop_gate, it knows its own death), op 9 to everyone (was op 8, the roll table chunk opcode), same pickup / bag / radar blip / first-claim-wins as the execution satchel; each pickup is worth 1 supply bottle
 // (g_clan_bottles -> 0xE2 label 33 -> clan.apply_match bottles=), NOT parts. t2r-no-supply-drop.txt = off.
 static void sd_bottles_originate(uint32_t victim, const float *pos) {
     static uint64_t last_ms;
@@ -559,12 +591,12 @@ static void sd_bottles_originate(uint32_t victim, const float *pos) {
     if (me >= T2R_MAX_PEERS) return;
     {   // ONE supply bag with 2 supplies (not two bags)
         const float *p = pos;
-        uint8_t id = (uint8_t)((me << 5) | (g_sd_seq++ & 31));
+        uint8_t id = (uint8_t)((me << SD_SLOT_SHIFT) | (g_sd_seq++ & SD_SEQ_MASK));
         if (sd_find(id) >= 0) return;
         int i = sd_add(id, p, (int)victim);
         if (i < 0) return;
         g_sd[i].bottle = 1; g_sd[i].amt = SD_BAG_BOTTLES;
-        uint8_t m[15] = {8, id}; memcpy(m + 2, p, 12); m[14] = (uint8_t)victim; sd_queue(m, 15);
+        uint8_t m[15] = {9, id}; memcpy(m + 2, p, 12); m[14] = (uint8_t)victim; sd_queue(m, 15);
         xlog("supply drop: lockbox-phase death of slot %u -> bag %02x (%d supplies) at %.1f %.1f %.1f (spawns on every screen)", victim, id, SD_BAG_BOTTLES, p[0], p[1], p[2]);
     }
 }
@@ -582,7 +614,7 @@ static int bsat_add(const float *pos, int supplies) {   // 1 = queued (the calle
     if (bsat_off() || sdrop_off() || !g_spawn_pickup_orig || supplies < 1 || match_substate() != 6) return 0;
     uint32_t me = isp_me();
     if (me >= T2R_MAX_PEERS) return 0;
-    uint8_t id = (uint8_t)((me << 5) | (g_sd_seq++ & 31));
+    uint8_t id = (uint8_t)((me << SD_SLOT_SHIFT) | (g_sd_seq++ & SD_SEQ_MASK));
     if (sd_find(id) >= 0) return 0;
     int i = sd_add(id, pos, -1);
     g_sd[i].amt = supplies; g_sd[i].local = 1;
@@ -594,7 +626,7 @@ static void sd_resync(uint32_t to) {   // host: the live satchels to a newcomer
     if (!isp_host() || !g_send_tramp || to >= T2R_MAX_PEERS) return;
     for (int i = 0; i < SD_MAX; i++) {
         if (!g_sd[i].on || g_sd[i].st == SD_DONE || g_sd[i].local) continue;
-        uint8_t m[15] = {(uint8_t)(g_sd[i].bottle ? 8 : 5), g_sd[i].id}; memcpy(m + 2, g_sd[i].pos, 12); m[14] = (uint8_t)g_sd[i].vic;
+        uint8_t m[15] = {(uint8_t)(g_sd[i].bottle ? 9 : 5), g_sd[i].id}; memcpy(m + 2, g_sd[i].pos, 12); m[14] = (uint8_t)g_sd[i].vic;
         g_send_tramp(MSG_ISPOT, m, 15, (uint8_t)to);
     }
 }
@@ -604,13 +636,14 @@ static void sd_recv(uint32_t slot, const uint8_t *b, uint64_t len) {
         xlog("supply drop: satchel %02x from slot %u ignored ( execution satchels are the executioner's own)", b[1], slot);
     } else if (b[0] == 5 && len >= 14) {
         float p[3]; memcpy(p, b + 2, 12);
-        if ((uint32_t)(b[1] >> 5) != slot && !pt_host_slot_ok(slot) && pt_deny(PTK_wire, slot)) return;       // only the executioner's own id (or the host's resync)
+        if ((uint32_t)(b[1] >> SD_SLOT_SHIFT) != slot && !pt_host_slot_ok(slot) && pt_deny(PTK_wire, slot)) return;       // only the executioner's own id (or the host's resync)
         if (!kill_pos_ok(p) || sd_find(b[1]) >= 0) return;
         sd_add(b[1], p, len >= 15 && b[14] < T2R_MAX_PEERS ? b[14] : -1);
         xlog("supply drop: satchel %02x from slot %u at %.1f %.1f %.1f", b[1], slot, p[0], p[1], p[2]);
-    } else if (b[0] == 8 && len >= 14) {                  // A bottle of a lockbox-phase death: [8][id][x y z][victim], shared like the old op 5 satchel
+    } else if (b[0] == 9 && len >= 14) {                  // a bottle of a lockbox-phase death: [9][id][x y z][victim], shared like the old op 5 satchel
+        // (op 9, was op 8 = the host's roll table chunk: isp_recv took every bag for a chunk, so no bag reached anyone and clients read its bytes as roll rows)
         float p[3]; memcpy(p, b + 2, 12);
-        if ((uint32_t)(b[1] >> 5) != slot && !pt_host_slot_ok(slot) && pt_deny(PTK_wire, slot)) return;
+        if ((uint32_t)(b[1] >> SD_SLOT_SHIFT) != slot && !pt_host_slot_ok(slot) && pt_deny(PTK_wire, slot)) return;
         if (!kill_pos_ok(p) || sd_find(b[1]) >= 0) return;
         int bi = sd_add(b[1], p, len >= 15 && b[14] < T2R_MAX_PEERS ? b[14] : -1);
         if (bi < 0) return;
@@ -634,16 +667,22 @@ static void sd_tick(uint64_t now) {
         if (e->st == SD_DONE) { if (now - e->done_ms > SD_KEEP_MS) e->on = 0; continue; }
         if (e->st == SD_PEND) {
             if (!sd_due(e->vic, e->due_t60)) continue;
-            if (!e->have_gy && e->rays < 2) {          // the surface under the body (static-world ray, answered on the next frame like the item spots)
+            // R-ZAM9 (a kill on a ladder: the supplies and ammo could not be collected): the body hangs on the ladder metres above the floor, the 2.0 m
+            // surface ray finds nothing under it and the satchel + its bag were placed at the body's own height, out of reach. After the two short tries one
+            // long ray (SD_LONG_RAY m) finds the floor the body falls to. t2r-no-sd-longray.txt next to the exe = the old two tries only.
+            int sd_tries = sd_longray_off() ? 2 : 3;
+            if (!e->have_gy && e->rays < sd_tries) {   // the surface under the body (static-world ray, answered on the next frame like the item spots)
+                float ray_len = e->rays < 2 ? 2.0f : SD_LONG_RAY;
                 if (!e->job) {
-                    float top = e->pos[1] + 0.4f, a[3] = {e->pos[0], top, e->pos[2]}, b[3] = {e->pos[0], top - 2.0f, e->pos[2]};
+                    float top = e->pos[1] + 0.4f, a[3] = {e->pos[0], top, e->pos[2]}, b[3] = {e->pos[0], top - ray_len, e->pos[2]};
                     e->job = world_ray_kick(a, b); e->job_frame = g_frame;
                     if (!e->job) e->rays++;
                     continue;
                 }
                 if (g_frame == e->job_frame) continue;
                 float t = ray_t(e->job); e->job = 0; e->rays++;
-                if (t > 0.005f && t < 0.999f) { e->gy = e->pos[1] + 0.4f - 2.0f * t; e->have_gy = 1; xlog("supply drop: %02x surface y %.3f (body %.3f)", e->id, e->gy, e->pos[1]); }
+                if (t > 0.005f && t < 0.999f) { e->gy = e->pos[1] + 0.4f - ray_len * t; e->have_gy = 1; xlog("supply drop: %02x surface y %.3f (body %.3f)%s", e->id, e->gy, e->pos[1], ray_len > 2.0f ? " - long ray (body well above the floor)" : ""); }
+                else if (ray_len > 2.0f) xlog("supply drop: %02x no surface within %.0f m under the body (y %.3f) - the satchel stays at the body's height", e->id, (double)ray_len, e->pos[1]);
                 continue;
             }
             float pos[3] = {e->pos[0], (e->have_gy ? e->gy : e->pos[1]) + 0.06f, e->pos[2]};
@@ -709,7 +748,7 @@ static void isp_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
         return;
     }
     if (buf[0] == 8) { if (len >= 7 && g_isp.active && !isp_host()) isp_apply_snapshot(buf, len); return; }   // a later chunk of the host's roll table
-    if (buf[0] >= 5) { sd_recv(slot, buf, len); return; }      // execution supply satchels (ops 5 DROP, 6 CLAIM, 7 GRANT)
+    if (buf[0] >= 5) { sd_recv(slot, buf, len); return; }      // execution supply satchels (ops 5 DROP, 6 CLAIM, 7 GRANT) + lockbox bags (op 9 DROP)
     if (buf[0] == 0) {                                   // a client asks for the seed
         if (g_isp.seed && isp_host()) { isp_send_seed(); xlog("item spots: seed %08x sent to slot %u (asked)", g_isp.seed, slot); }
     } else if (buf[0] == 1 && len >= 5) {

@@ -131,6 +131,27 @@ static int ach_earned(const char *id) {           // any thread (customize unloc
     LeaveCriticalSection(&g_clan_cs);
     return r;
 }
+#define T2R_ACH_PROGRESS 1                        // customize.c: ach_progress() exists (the bar under an achievement unlock)
+static int ach_progress(const char *id, int *prog, int *goal) {   // any thread: 1 = the table has the row (an unlocked one reads goal / goal), 0 = not (yet)
+    int ok = 0;
+    EnterCriticalSection(&g_clan_cs);
+    if (g_ach.ok) { const ach_row_t *e = ach_row(id); if (e) { *goal = e->goal; *prog = e->t ? e->goal : e->prog; ok = 1; } }
+    LeaveCriticalSection(&g_clan_cs);
+    return ok;
+}
+// the row's title + task line, translated (ach.<id>.title / .desc, else the table's English): 1 = known. A hidden one still locked: 0.
+static int ach_text(const char *id, char *ti, size_t tn, char *ds, size_t dn) {   // any thread
+    char t[48], d[112], k[96]; int ok = 0;
+    EnterCriticalSection(&g_clan_cs);
+    if (g_ach.ok) { const ach_row_t *e = ach_row(id); if (e && !(e->hidden && !e->t)) { memcpy(t, e->title, sizeof t); memcpy(d, e->desc, sizeof d); ok = 1; } }
+    LeaveCriticalSection(&g_clan_cs);
+    if (!ok) return 0;
+    t[sizeof t - 1] = 0; d[sizeof d - 1] = 0;
+    const char *x;
+    snprintf(k, sizeof k, "ach.%s.title", id); x = loc_tr(k); snprintf(ti, tn, "%s", x && strcmp(x, k) ? x : t);
+    snprintf(k, sizeof k, "ach.%s.desc", id);  x = loc_tr(k); snprintf(ds, dn, "%s", x && strcmp(x, k) ? x : d);
+    return 1;
+}
 static int ach_live_hit(int i) {                  // under g_clan_cs: rule i of ach_live.h is reached by the table + this match (and still locked)
     const ach_row_t *r = ach_row(ACH_LIVE[i].id);
     if (!r || r->t) return 0;

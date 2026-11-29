@@ -134,6 +134,10 @@ def prompt_slots(b, a, n=NPROMPT):
     g0 = b.group("pbar", a, b.tl(0, 0, 3840, 2160))["guid"]
     for k in range(n):
         g = b.group(f"pb{k}", g0, b.tl(R1 - 420 * (k + 1), PROMPT_Y - PROMPT_H / 2, PB_W0, PROMPT_H), visible=0)["guid"]
+        # the hover fill (our hints hover like the native legend): the native legend slot's hover-bg.widget hoverBgFilling
+        # is the palette tint t2-slot-bg-white at full alpha. Hidden; nrui.c nr_prompt_hover_fx shows it under the mouse.
+        b.add("Image", f"pb{k}Hv", g, **b.fill(), path="general-textures/square-32px.png", scaleMode="Stretch",
+              **{"tint.start": "t2-slot-bg-white", "tint.end": "t2-slot-bg-white", "color.a": 255}, visible=0)
         b.rect(f"pb{k}T", g, lpiv(0, 0, PB_W0, HAIR), WHITE, 70)
         b.rect(f"pb{k}B", g, lpiv(0, PROMPT_H - HAIR, PB_W0, HAIR), WHITE, 70)
         b.rect(f"pb{k}L", g, b.tl(0, 0, HAIR, PROMPT_H), WHITE, 70)

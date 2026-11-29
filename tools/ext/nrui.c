@@ -256,6 +256,10 @@ static void nr_week_visible(int on) {
 typedef struct { const char *kb, *pad, *label; int on; } nr_prompt_t;
 static float g_nr_pb_x0[NR_NPROMPT], g_nr_pb_x1[NR_NPROMPT];   // laid out boxes (canvas x), for the hover test
 static int g_nr_pb_n;
+static uint8_t g_nr_pb_on[NR_NPROMPT];                          // the box's action is available now (a dimmed hint takes no hover box)
+static int g_nr_pb_hv = -1;                                     // the box drawn hovered (box index k, -1 = none) - nr_prompt_hover_fx
+// the outline alpha: hovered + available = full white (the native legend's hover box), else 70 (available) / 30 (dimmed)
+static float nr_pb_edge_a(int k) { return k == g_nr_pb_hv && g_nr_pb_on[k] ? 1.0f : g_nr_pb_on[k] ? 70.0f / 255.0f : 30.0f / 255.0f; }
 static void nr_prompts(const nr_prompt_t *it, int n) {
     char p[64];
     float x = NR_R1;
@@ -280,7 +284,8 @@ static void nr_prompts(const nr_prompt_t *it, int n) {
         ui_visible(p, 1);
         w_pivot(ui_w(p), x - tot, NR_PROMPT_Y - NR_PROMPT_H / 2.0f);
         g_nr_pb_x0[k] = x - tot; g_nr_pb_x1[k] = x;
-        float ea = q->on ? 70.0f / 255.0f : 30.0f / 255.0f;
+        g_nr_pb_on[k] = q->on ? 1 : 0;
+        float ea = nr_pb_edge_a(k);
         static const char *const S4[4] = {"T", "B", "L", "R"};
         for (int s = 0; s < 4; s++) {
             snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%d%s", k, k, S4[s]);
@@ -290,6 +295,8 @@ static void nr_prompts(const nr_prompt_t *it, int n) {
             if (s < 2) w_scale(w, tot / NR_PB_W0, 1.0f);
             if (s == 3) w_pivot(w, tot - NR_HAIR, 0.0f);
         }
+        snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dHv", k, k);  // (the hover fill, nr_style.py - absent in data built before)
+        ui_visible(p, k == g_nr_pb_hv && q->on);
         snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dKg", k, k);  ui_visible(p, glyph); if (glyph) { ui_image(p, k1); w_alpha(ui_w(p), q->on ? 1.0f : 0.4f); }
         snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dKg2", k, k); ui_visible(p, glyph && k2[0]); if (glyph && k2[0]) { ui_image(p, k2); w_alpha(ui_w(p), q->on ? 1.0f : 0.4f); }
         snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dKb", k, k);
@@ -305,7 +312,7 @@ static void nr_prompts(const nr_prompt_t *it, int n) {
         snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dTx", k, k);
         {
             char lb[96];
-            snprintf(lb, sizeof lb, q->on ? "%s" : "<font color=\"#585858\">%s</font>", q->label ? q->label : "");
+            snprintf(lb, sizeof lb, q->on ? "%s" : "<font color=\"t2-white-medium-alpha\">%s</font>", q->label ? q->label : "");   // (the native legend's dim)
             ui_text(p, lb);
             w_pivot(ui_w(p), 18.0f + kw + 22.0f, NR_PROMPT_H / 2.0f);
         }
@@ -319,6 +326,30 @@ static int nr_prompt_hover(void) {
     if (cy < NR_PROMPT_Y - NR_PROMPT_H / 2.0f - 6.0f || cy > NR_PROMPT_Y + NR_PROMPT_H / 2.0f + 6.0f) return -1;
     for (int k = 0; k < g_nr_pb_n; k++) if (cx >= g_nr_pb_x0[k] && cx <= g_nr_pb_x1[k]) return g_nr_pb_n - 1 - k;
     return -1;
+}
+// every frame (our hints must hover like the native legend): the available box under the mouse gets a full white outline
+// (+ the faint fill pbNHv where the data has it); the box the mouse left goes back to its plain alpha. nr_prompts reads g_nr_pb_hv too,
+// so a redraw keeps the hovered look.
+static void nr_pb_paint(int k) {
+    char p[64];
+    static const char *const S4[4] = {"T", "B", "L", "R"};
+    if (k < 0 || k >= g_nr_pb_n) return;
+    for (int s = 0; s < 4; s++) {
+        snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%d%s", k, k, S4[s]);
+        uint64_t w = ui_w(p);
+        if (w) w_alpha(w, nr_pb_edge_a(k));
+    }
+    snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dHv", k, k);
+    if (ui_w(p)) ui_visible(p, k == g_nr_pb_hv && g_nr_pb_on[k]);
+}
+static void nr_prompt_hover_fx(void) {
+    if (!ui_w("anim-group.pbar")) { g_nr_pb_hv = -1; return; }   // (no NR page up)
+    const int h = nr_prompt_hover(), k = h >= 0 ? g_nr_pb_n - 1 - h : -1;
+    if (k == g_nr_pb_hv) return;
+    const int old = g_nr_pb_hv;
+    g_nr_pb_hv = k;
+    nr_pb_paint(old);
+    nr_pb_paint(k);
 }
 
 // ------------------------------------------------------------------ section header (nr_style.section): the rule between the title and the right text

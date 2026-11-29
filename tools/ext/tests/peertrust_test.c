@@ -32,7 +32,7 @@ int main(void) {
     CHECK(!pt_f_ok(NAN, 1e5f)); CHECK(!pt_f_ok(INFINITY, 1e5f)); CHECK(!pt_f_ok(-INFINITY, 1e5f)); CHECK(pt_f_ok(0.0f, 1e5f)); CHECK(pt_f_ok(-99999.0f, 1e5f));
     { float z[4] = {0, 0, 0, 0}; CHECK(!pt_quat_ok(z)); float id[4] = {0, 0, 0, 1}; CHECK(pt_quat_ok(id)); }
     // ---- slots: anything >= 8 is refused, 0xff only where "none" is allowed
-    for (uint32_t s = 0; s < 1000; s++) { CHECK(pt_slot_ok(s) == (s < 8)); CHECK(pt_slot_or_none(s) == (s < 8 || s == 255)); }
+    for (uint32_t s = 0; s < 1000; s++) { CHECK(pt_slot_ok(s) == (s < PT_SLOTS)); CHECK(pt_slot_or_none(s) == (s < PT_SLOTS || s == 255)); }
     // ---- counts: n * per + hdr never exceeds the message nor the table, whatever len / claimed are (including len < hdr: no unsigned underflow)
     for (int i = 0; i < 2000000; i++) {
         uint32_t claimed = rnd() % 300, tmax = rnd() % 40, hdr = rnd() % 8, per = 1 + rnd() % 16;
@@ -49,7 +49,7 @@ int main(void) {
     CHECK(pt_host_ok(0, 0, 2, 3));  CHECK(!pt_host_ok(1, 0, 2, 3));  CHECK(pt_host_ok(4, 4, 2, 3));  CHECK(!pt_host_ok(0, 4, 2, 3));   // client: only the host slot
     CHECK(!pt_host_ok(0, 0, 1, 0)); CHECK(!pt_host_ok(5, 0, 1, 0));                                                                    // the host takes none
     CHECK(pt_host_ok(1, 0, 0, 0));  CHECK(!pt_host_ok(0, 0, 0, 0));                                                                    // solo test
-    for (int i = 0; i < 100000; i++) { uint32_t s = rnd() % 300; int ch = (int)(rnd() % 20) - 5; if (pt_host_ok(s, ch, 2, 1)) CHECK(s < 8 && (int)s == ch); }
+    for (int i = 0; i < 100000; i++) { uint32_t s = rnd() % 300; int ch = (int)(rnd() % 20) - 5; if (pt_host_ok(s, ch, 2, 1)) CHECK(s < PT_SLOTS && (int)s == ch); }
     // ---- within
     CHECK(pt_within(0, 1e9f, 1e9f, 1e9f, 1, 1));       // position unknown: passes (the caller's other checks decide)
     CHECK(!pt_within(1, NAN, 0, 0, 5, 5)); CHECK(!pt_within(1, 0, INFINITY, 0, 5, 5)); CHECK(!pt_within(1, 6, 0, 0, 5, 5)); CHECK(pt_within(1, 3, 2, 3, 5, 5));
@@ -81,7 +81,7 @@ int main(void) {
       float big[3] = {0, 1e7f, 0}; CHECK(!pt_mine_place_ok(3, id, big, 0, 3)); CHECK(!pt_mine_place_ok(9, (uint16_t)(9 << 8), p, 0, 3)); }
     for (int i = 0; i < 1000000; i++) {
         float p[3] = {rnd_float(), rnd_float(), rnd_float()}; uint32_t from = rnd() % 300; uint16_t id = (uint16_t)rnd();
-        if (pt_mine_place_ok(from, id, p, (int)(rnd() % 20), 3)) CHECK(from < 8 && (uint32_t)(id >> 8) == from && isfinite(p[0] + p[1] + p[2]));
+        if (pt_mine_place_ok(from, id, p, (int)(rnd() % 20), 3)) CHECK(from < PT_SLOTS && (uint32_t)(id >> 8) == from && isfinite(p[0] + p[1] + p[2]));
     }
     // ---- roll numbers
     CHECK(pt_roll_ok(0, 0)); CHECK(pt_roll_ok(5, 5)); CHECK(pt_roll_ok(6, 5)); CHECK(!pt_roll_ok(7, 5)); CHECK(!pt_roll_ok(-1, 5)); CHECK(!pt_roll_ok(251, 255));
@@ -104,7 +104,7 @@ int main(void) {
       CHECK(pt_mine_id_ok(3, id, p)); CHECK(!pt_mine_id_ok(2, id, p)); CHECK(pt_mine_cap_ok(4, 3)); CHECK(!pt_mine_cap_ok(5, 3)); }
     // ---- UC4 reach: a stop with the 'no target' 99 is honest (uc4_reach(99, 0)), a start for a non-slot / for the sender is not
     CHECK(!pt_reach_wire_bad(3, 1, 0) && !pt_reach_wire_bad(99, 0, 2) && !pt_reach_wire_bad(0xff, 0, 5) && !pt_reach_wire_bad(3, 0, 0));
-    CHECK(pt_reach_wire_bad(99, 1, 2) && pt_reach_wire_bad(8, 1, 2) && pt_reach_wire_bad(2, 1, 2) && pt_reach_wire_bad(2, 0, 2));
+    CHECK(pt_reach_wire_bad(99, 1, 2) && pt_reach_wire_bad(PT_SLOTS, 1, 2) && pt_reach_wire_bad(2, 1, 2) && pt_reach_wire_bad(2, 0, 2));
     // ---- switches: defaults, parser, decision
     { pt_cfg_t c; pt_cfg_default(&c); int lg;
       // the enforced-by-default set is exactly the pure-wire checks: nothing that needs the receiver's picture of teams / positions / host / rolls may be PT_DROP

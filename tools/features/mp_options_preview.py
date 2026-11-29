@@ -187,7 +187,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     for pl in (False, True):
         sfx = "-pl" if pl else ""
-        print(render(pak, os.path.join(a.out, f"mp-options{sfx}.png"), pl, "selectorRegionPref"))
+        print(render(pak, os.path.join(a.out, f"mp-options{sfx}.png"), pl, "selectorInputPref"))
         print(render(pak, os.path.join(a.out, f"mp-options-focus-bow{sfx}.png"), pl, "selectorBowAimArc"))
         print(render(pak, os.path.join(a.out, f"mp-options-p1-always{sfx}.png"), pl, "selectorPartIMaps", p1="always"))
         print(render(pak, os.path.join(a.out, f"mp-options-p1-locked{sfx}.png"), pl, "selectorPartIMaps", p1="locked"))

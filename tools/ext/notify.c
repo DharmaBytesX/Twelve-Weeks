@@ -81,6 +81,9 @@ static int g_ntfqn;
 static volatile LONG g_ntf_lock;
 static uint64_t g_ntfw[4];                      // t2rNtL, t2rNtM, t2rNtR, t2rNtIc
 static int g_ntf_ok;                            // widgets resolved for this match
+// ntf_push_over_menu (imctl_tick, t2r-ext.c): until then a server-kind toast in a match is drawn with the menu page's widgets while a menu
+// (pause / OPTIONS) is over the HUD - the HUD's own toast is hidden under a menu (hud_menu_up), and the line is about that menu
+static uint64_t g_ntf_over_menu_until;
 static int g_ntf_old_flag; static uint64_t g_ntf_old_chk;
 static struct { int st, kind, nl, banner; char text[200], line[2][160]; float lw[2], tbw, size, th, innerw, boxh, cy, tcy, a, la; int up; uint64_t t0, until, set_frame, key; int menu; ntf_item_t it; } g_ntf;   // st 0 idle, 1 written (hidden, waits a frame), 2 shown
 static void ntf_lock(void) { while (__sync_lock_test_and_set(&g_ntf_lock, 1)) YieldProcessor(); }
@@ -95,6 +98,8 @@ static int ntf_kind_of(const char *t) {
     // checked in this order, first match wins
     if (!t) return NTF_INFO;
     if (!_stricmp(t, "Last One Standing")) return NTF_LAST;                         // lms.c's popup: the 2013 figure over the text
+    if (!_stricmp(t, "One vs One!") || !_stricmp(t, "Sudden Death") || !_stricmp(t, "Last enemy left, hunt them down!"))
+        return NTF_LAST;                                                           // lms.c's other end-state popups: the same figure 
     if (!_strnicmp(t, "Gift:", 5) || ntf_has(t, "crafted a gift")) return NTF_CRAFT;       // Crafter gifts (gift.c)
     if (ntf_has(t, "Covert")) return NTF_COVERT;                                   // "Player can't be marked due to Covert Training III"
     if (ntf_has(t, "been marked")) return NTF_WARN;                                // "You've been marked!"
@@ -141,10 +146,10 @@ static int ntf_push2(int kind, const char *text, float secs, int banner) {
     if (!text || !text[0] || IsBadReadPtr(text, 2)) return 0;
     if (ov_off("t2r-old-notify.txt", &g_ntf_old_flag, &g_ntf_old_chk)) return 0;
     // in the match HUD every kind; on the menu pages server notices only - the other callers keep their menu paths (picker panel, plain line)
-    if (match_substate() == 6 ? !g_ntf_ok : kind != NTF_SERVER) return 0;
+    uint64_t now = GetTickCount64();
+    if (match_substate() == 6 ? !(g_ntf_ok || now < g_ntf_over_menu_until) : kind != NTF_SERVER) return 0;
     if (kind < 0 || kind >= NTF_N) kind = ntf_kind_of(text);
     ntf_lock();
-    uint64_t now = GetTickCount64();
     int dup = g_ntf.st && !strncmp(g_ntf.text, text, sizeof g_ntf.text - 1) && now + 500 < g_ntf.until;
     for (int i = 0; i < g_ntfqn && !dup; i++) dup = !strncmp(g_ntfq[i].text, text, sizeof g_ntfq[i].text - 1);
     if (!dup) {
@@ -342,9 +347,14 @@ static void ntf_drop_nonserver(void) {
     g_ntfqn = k;
     ntf_unlock();
 }
+static int ntf_push_over_menu(const char *text, float secs) {
+    g_ntf_over_menu_until = GetTickCount64() + (uint64_t)(secs * 1000.0f) + 1000;
+    return ntf_push(NTF_SERVER, text, secs);
+}
 static void feature_notify(void) {
     uint64_t now = GetTickCount64();
-    int hud = match_substate() == 6;
+    // (an over-menu toast: the menu-page path below while the menu is up; the HUD widgets are re-resolved when the HUD is back)
+    int hud = match_substate() == 6 && !(now < g_ntf_over_menu_until && hud_menu_up());
     if (!hud && g_ntf_ok) {
         g_ntf_ok = 0;
         if (g_ntf.st && !g_ntf.menu) {

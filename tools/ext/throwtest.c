@@ -260,7 +260,7 @@ static void tt_target_tick(void) {
     if (hp > maxhp) maxhp = hp;
     if (g_downed && hp > 0.0f && now - g_tt_last_ms > 3000) {     // (a downed target bled out and respawned mid-run - every throw after a
         static uint64_t upd;                                         // down hit a dead / respawning target): get up again like a revive
-        if (now - upd > 3000) { upd = now; uint32_t me = *(uint32_t *)VMA(0x180138090); revived_recv(me ^ 1u); xlog("throwtest: target got up after the down (revived_recv)"); }
+        if (now - upd > 3000) { upd = now; uint32_t me = *(uint32_t *)VMA(0x180138090); revived_recv(me ^ 1u, 0); xlog("throwtest: target got up after the down (revived_recv)"); }
         return;
     }
     if (!(hp > 0.0f) || g_downed || maxhp < 1.0f) return;

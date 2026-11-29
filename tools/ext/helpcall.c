@@ -270,7 +270,42 @@ static int hc_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
     return 1;
 }
 
-// ---- drawing: the marker over the downed body, the call prompt at the bottom
+// ---- the glow (the old plain yellow text was replaced): while a marker is up, the downed teammate's name glows amber with a heartbeat (two quick beats, rest)
+// and a small "+ 23 m" sits above it (t2r-ext.c feature_nametags_draw), and its body outline beats with it (highlight_hook, through walls too).
+// Its own call for help: red, faster. The old "REVIVE NEEDED  23 m" text stays only with the nametags off (t2r-no-tags).
+static float hc_beat(float t) {                                   // t = seconds into the cycle phase 0..1: two beats then rest, 0..1
+    float d1 = (t - 0.04f) / 0.055f, d2 = (t - 0.20f) / 0.055f;
+    float b1 = __builtin_expf(-d1 * d1), b2 = 0.75f * __builtin_expf(-d2 * d2);
+    return b1 > b2 ? b1 : b2;
+}
+static int hc_glow_of(uint32_t slot, float *pulse, int *help) {
+    if (slot >= T2R_MAX_PEERS || match_substate() != 6) return 0;
+    uint64_t now = GetTickCount64();
+    if (!g_hc_mark[slot].until || now >= g_hc_mark[slot].until || !hc_downed_mate(slot)) return 0;
+    float age = (float)(now - g_hc_mark[slot].start) / 1000.0f, left = (float)(g_hc_mark[slot].until - now), fade = 1.0f;
+    if (age < 0.15f) fade = age / 0.15f;
+    if (left < 500.0f) fade = left / 500.0f;
+    float per = g_hc_mark[slot].help ? 1.1f : 1.4f, ph = age / per;
+    ph -= (float)(int)ph;
+    if (pulse) *pulse = fade * (0.35f + 0.65f * hc_beat(ph));
+    if (help) *help = g_hc_mark[slot].help;
+    return 1;
+}
+static float hc_text_w(const char *s, float size);
+static void hc_text_c(float cx, float y, float size, uint32_t argb, const char *s);
+// the small line above the glowing name: "+ 23 m" ("+ CALLING FOR HELP  23 m" for a call), in the name's colour (cx = the name's centre, top = its top)
+static void hc_tag_line(float cx, float top, float size, uint32_t color, float dist, int help) {
+    char t[64];
+    if (help) snprintf(t, sizeof t, "+ %s  %.0f m", loc_tr_draw("CALLING FOR HELP"), dist);
+    else snprintf(t, sizeof t, "+ %.0f m", dist);
+    float s = size * 0.72f, h = 0.0f;
+    uint64_t m = ((fn_measure)VMA(0x1800051B0))("Mg", s);
+    uint32_t hi = (uint32_t)(m >> 32); memcpy(&h, &hi, 4);
+    if (!(h > 0.0f && h < 200.0f)) h = 28.0f * s;
+    hc_text_c(cx, top - h * 0.95f, s, color, t);
+}
+
+// ---- drawing: the marker over the downed body (only with the nametags off), the call prompt at the bottom
 static float hc_text_w(const char *s, float size) {
     uint64_t wh = ((fn_measure)VMA(0x1800051B0))(s, size);
     uint32_t lo = (uint32_t)wh; float w; memcpy(&w, &lo, 4);
@@ -288,6 +323,7 @@ static void hc_draw(void) {
     const float *pl = player_locator(pb);
     for (uint32_t s = 0; s < T2R_MAX_PEERS; s++) {
         if (!g_hc_mark[s].until || now >= g_hc_mark[s].until || !hc_downed_mate(s)) continue;
+        if (!g_no_tags) continue;                                            // (the name tag glows instead, hc_glow_of)
         float b[16];
         const float *l = sk_peer_pos(s, b);
         if (!l) continue;
