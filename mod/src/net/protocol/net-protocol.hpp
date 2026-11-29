@@ -225,6 +225,12 @@ enum NetEventType : uint8_t {
     NEVT_DODGE_RES   = 0x98,   // ext MSG_DODGE_RES: a blow was dodged, play the miss
     NEVT_DODGE_PRESS = 0x99,   // ext MSG_DODGE_PRESS: dodge pressed (immune / dir / clip sid)
     NEVT_HITREACT2   = 0x9A,   // ext MSG_HITREACT2: [u8 flags][u64 clip][u16 cut ms]
+    // ext MSG_DEATHREACT 0x72 (tools/ext/deathreact.c): [u8 kind][u8 dir][u8 weaponClass]
+    // [u8 epoch][u8 prone], broadcast 3x by the lethal-hit owner. Pinned to the ext byte.
+    NEVT_DEATHREACT  = 0x72,   // net/match/death-react.hpp
+    // ext MSG_HITREACT 0x73 (tools/ext/feel.c): [u8 clip 0..18][u8 flags, bit0 heavy].
+    // Distinct from NEVT_HITREACT2 above (the melee 0x9A bridge). Pinned to the ext byte.
+    NEVT_HITREACT    = 0x73,   // net/match/feel.hpp
     // ext MSG_KFWEAPON 0x94 (killfeed.c): [u8 victimSlot][u64 LE weaponSID]
     // [u8 1 = downing weapon]. Broadcast by the victim so a peer can resolve the
     // weapon icon for its kill / down row (net/ui/kill-feed-icons.cpp).

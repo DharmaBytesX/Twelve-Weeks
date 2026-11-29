@@ -44,6 +44,19 @@ namespace net::anim::paired {
         uint64_t weapon = 0;    // the attacker's held weapon
         uint64_t move = 0;      // the melee move id (a t1mx-* 2013 id, or the mod's action sid)
         float    killS = 0.0f;  // move time of the kill / effect (s); <= 0 = none known here
+        // ext g_ps.t0 / att_dur / vic_dur: the bridge stamps the start on the same
+        // clock as Ms(); durations are filled when the clip lengths are known
+        // (0 = unknown, the hold core falls back to killS + the victim tail).
+        double   t0Ms = 0.0;
+        uint64_t startFrame = 0;
+        float    attDur = 0.0f;
+        float    vicDur = 0.0f;
+        // The gun-exec shot schedule (ext g_gx.shot / GUNEXEC_AIM). Published by
+        // a gun-exec producer; empty (nshot == 0) for the mod's melee pairs.
+        uint16_t shots[6] = {}; // ms into the move; bit 0x8000 = an arrow (ext GXS_ARROW)
+        uint8_t  aim[6] = {};   // ext GXA_* mapped by the hold/gore cores
+        int      nshot = 0;
+        int      shotI = 0;
     };
 
     // The current paired move (ext g_ps). role == 0 when none.
@@ -74,6 +87,31 @@ namespace net::anim::paired {
                               uint64_t uid, uint64_t move);
     void BeginPulloutVictim(int attSlot, int vicSlot, uint64_t attSid,
                             uint64_t uid, uint64_t move);
+
+    // The gun-execution feed the absent gunexec_aim.h producer would call. It is the
+    // same State as BeginAttacker with kind kGunExec plus the filtered (non-arrow)
+    // shot schedule: `shots[i]` is ms into the move and `aim[i]` is the port's
+    // GoreAim encoding (0 head, 1 torso, 2 knee). `nshot` is capped at 6.
+    // No native producer exists yet, so a gun exec is inert until one stamps it.
+    void BeginGunExec(int attSlot, int vicSlot, uint64_t vicSid, uint64_t weapon,
+                      uint64_t move, float killS,
+                      const uint16_t* shots, const uint8_t* aim, int nshot);
+
+    // Victim-side counterpart: our body plays the victim half of a gun exec.
+    void BeginGunExecVictim(int attSlot, int vicSlot, uint64_t attSid, uint64_t move,
+                            float killS,
+                            const uint16_t* shots, const uint8_t* aim, int nshot);
+
+    // Clip lengths are filled when the producer knows them; 0 means unknown and the
+    // paired hold core falls back to killS + the ext's victim tail.
+    void SetDurations(float attDur, float vicDur) noexcept;
+
+    // Copy a shot schedule into the live state (the BeginGunExec* helpers call it).
+    void SetShotSchedule(const uint16_t* shots, const uint8_t* aim, int nshot);
+
+    // Next non-arrow shot index for the exec-gore owner, advancing shotI. -1 when
+    // the schedule is exhausted (arrow rows are skipped, as in ext exec_gore).
+    int NextShot();
 
     // The move is over here (either role). `aborted` is true when it ended before its kill
     // frame (a dodge / a gone puppet / a timeout), so a consumer can cancel what it queued

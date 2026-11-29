@@ -12,10 +12,11 @@
 
 #include "boot.hpp"
 #include "engine/flag.hpp"
+#include "log.hpp"          // TO1_LOG must precede engine/script.hpp (it uses it in a template)
 #include "engine/script.hpp"
 #include "gameplay/melee2013.hpp"
-#include "log.hpp"
 #include "net/anim/paired.hpp"
+#include "net/match/bloodbuild.hpp"
 #include "net/match/net-player.hpp"
 #include "net/protocol/net-protocol.hpp"
 #include "net/ui/customize-compose.hpp"
@@ -195,7 +196,12 @@ namespace net::audio::intvox {
         void SlamHit(const core::Cue& cue)
         {
             const uint64_t ent = g_state.ent[1];
-            if (!ent || ent == ~0ULL || !OldSlams())
+            if (!ent || ent == ~0ULL)
+                return;
+            // ext ivx_slam: the SP blood runs on BOTH slams even when the old PS4
+            // slam sounds are switched off by the sidecar. `second` 1 is the final smash.
+            net::match::bloodbuild::IgSlam(ent, cue.second ? 1 : 0);
+            if (!OldSlams())
                 return;
             static constexpr const char* const kEvents[2] = {
                 "sfx-unarmed-finisher-headslam-skin", "sfx-wall-impact-sweetener"

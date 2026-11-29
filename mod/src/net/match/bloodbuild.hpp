@@ -33,11 +33,12 @@ namespace net::match::bloodbuild {
     // A body just took a MELEE blow: record it so a wound within 1.2 s is stamped where SP's
     // blunt / fist clips stamp their victim (the head), never a torso knife cut (ext
     // BbMeleeNote). `who` is a slot 0..kMaxNetPlayers-1, or kMaxNetPlayers for ourselves.
-    // `blade` = a blade dealt the blow. Called by the (unported) melee hit-reaction / duel-pin
-    // features; until they land the "melee cuts" branch stays inert.
+    // `blade` = a blade dealt the blow. Fed from NEVT_TAKE_DAMAGE on the victim's screen and
+    // from the attacker's puppet-hit hook in net-hooks.cpp; wound rows still need the private
+    // generated table (T2R_DATA_CTX_FX).
     void NoteMeleeBlow(int who, bool blade);
 
-    // The Interrogation head slams (ext BbIgSlam, called by the (unported) intvox feature):
+    // The Interrogation head slams (ext BbIgSlam, fed by the native intvox owner):
     // `second` 0 = the slam into the ground (a small hit), 1 = the final smash (the whole
     // head-smash effect set). Returns the number of part-effects queued.
     int  IgSlam(uint64_t ent, int second);

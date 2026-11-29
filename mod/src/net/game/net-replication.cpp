@@ -1,3 +1,4 @@
+#include "log.hpp"            // TO1_LOG must precede net-common.hpp -> engine/script.hpp
 #include "net-replication.hpp"
 #include "net-player.hpp"
 #include "anim.hpp"
@@ -29,10 +30,19 @@
 #include "net/match/melee-pullout-bridge.hpp"
 #include "net/gift/gift.hpp"
 #include "engine/frame.hpp"
+#include "engine/local-player.hpp"
 #include "engine/text-input.hpp"
 #include "gameplay/melee-hit-react.hpp"
 #include "gameplay/melee-dodge.hpp"
 #include "net/match/downed-bridge.hpp"
+#include "net/match/bloodbuild.hpp"
+#include "net/match/bloodbuild-core.hpp"
+#include "net/match/exec-gore.hpp"
+#include "net/match/paired-hooks.hpp"
+#include "net/match/death-react.hpp"
+#include "net/match/feel.hpp"
+#include "engine/clipfx.hpp"
+#include "engine/down-cam.hpp"
 #include "net/match/skill-sync.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/game/net-smooth-bridge.hpp"
@@ -1941,6 +1951,18 @@ namespace net::replication {
                     sender.name, senderSlot);
             }
 
+            // ext recv_hit_hook notes a melee blow on the victim's screen BEFORE the
+            // engine damage / down cut. bloodbuild uses it to place a wound where SP's
+            // blunt / fist clips stamp their victim. `feel` repeats this note on its
+            // accepted hit path; the same timestamp twice in one frame is idempotent.
+            {
+                const int kind = net::match::bloodbuild::core::MeleeKind(
+                    evt.weaponSID, evt.damage);
+                if (kind >= 0)
+                    net::match::bloodbuild::NoteMeleeBlow(
+                        static_cast<int>(kMaxNetPlayers), kind != 0);
+            }
+
             // Native downed cutover: a would-kill hit becomes a 50 hp down, a lethal hit
             // while down only feeds the existing Death-edge path, and pool hits are
             // absorbed by the downed core. Everything else keeps the original hit path.
@@ -1949,9 +1971,16 @@ namespace net::replication {
             float applyDamage = damageDecision.applyDamage;
             if (applyDamage <= 0.0f)
                 applyDamage = 0.0f;
+
+            const float hpBefore = ::engine::local_player::Health();
             if (applyDamage > 0.0f)
                 net::engine::FireAttack(local, attacker, evt.weaponSID,
                                         evt.weaponAmmoSID, applyDamage);
+            float hpAfter = ::engine::local_player::Health();
+            // The engine normally answers synchronously; fall back to the predicted
+            // post-hit value if this build's health read lags the damage call.
+            if (!(hpAfter > 0.0f) || hpAfter >= hpBefore)
+                hpAfter = hpBefore - applyDamage;
             if (damageDecision.outcome ==
                 net::match::downed_bridge::DamageOutcome::kDowned)
                 net::match::downed_bridge::CommitDownPool();
@@ -1969,6 +1998,15 @@ namespace net::replication {
                 blow.weapon = evt.weaponSID;
                 gameplay::melee_hit_react::OnBlowTaken(static_cast<int>(senderSlot), blow,
                                                        gameplay::melee_hit_react::VictimGates{});
+            }
+
+            // ext feel.c hrx_victim_hit: the victim owns the visual-only reaction and
+            // the additive clip is chosen on the tick from its own locator / stance.
+            // A downing blow returns before that call in the ext, so do not feed one.
+            if (damageDecision.outcome !=
+                net::match::downed_bridge::DamageOutcome::kDowned) {
+                net::match::feel::NoteVictimHit(senderSlot, evt.weaponSID, evt.damage,
+                                                hpBefore, hpAfter);
             }
             break;
         }
@@ -2202,6 +2240,19 @@ namespace net::replication {
             break;
         }
 
+        // ext MSG_DEATHREACT 0x72 / MSG_HITREACT 0x73: the native sole owners. Both
+        // validate their own 5-byte / 2-byte bodies and yield while the ext is loaded,
+        // so an ext client's announcement is still consumed by its own hook in cutover.
+        case NEVT_DEATHREACT: {
+            net::match::death_react::Handle(senderSlot, data, size);
+            break;
+        }
+
+        case NEVT_HITREACT: {
+            net::match::feel::Handle(senderSlot, data, size);
+            break;
+        }
+
         // ---- reserved ext melee opcodes ---------------------------------------------------
         // One live bridge fans these out to the ported cores; its still-gated branches (MV3,
         // PSYNC) no-op, so an ext client on the wire keeps its own behaviour (no cutover).
@@ -2371,6 +2422,11 @@ namespace net::replication {
             net::match::melee_bridge::Reset();
             net::match::melee_pullout_bridge::Reset();
             net::match::downed_bridge::Reset();
+            net::match::bloodbuild::Reset();
+            net::anim::paired::hold::Reset();  // clears the deferred clear / held hp / limp latches
+            net::match::exec_gore::Reset();    // drops the armed gun exec + latched weapon SID
+            net::match::death_react::Reset();
+            net::match::feel::Reset();
             net::gift::Reset();
             net::match::skill_sync::Reset();
             net::netsmooth::bridge::ResetAll();
@@ -2399,6 +2455,8 @@ namespace net::replication {
             net::audio::music_tier::Reset();
             net::audio::music_sight::Reset();
             ::engine::render_camera::Reset();
+            ::engine::clipfx::Reset();       // keeps the installed watch, clears its verdict / replay state
+            ::engine::down_cam::Reset();     // clears the authored camera hold / blend
             net::audio::near_miss::Reset();
             net::audio::alertsting::Reset();  // alert-sting quiet / gap / delayed-play clocks
             net::audio::stun_tone::Reset();

@@ -6,6 +6,7 @@
 #include "engine/pad.hpp"
 #include "engine/gameinfo.hpp"
 #include "engine/archive.hpp"
+#include "log.hpp"            // TO1_LOG must precede engine/script.hpp
 #include "engine/script.hpp"
 #include "engine/draw.hpp"
 #include "engine/debugdraw.hpp"
@@ -14,6 +15,8 @@
 #include "engine/text-input.hpp"
 #include "engine/menu-input.hpp"
 #include "engine/render-camera.hpp"
+#include "engine/clipfx.hpp"
+#include "engine/down-cam.hpp"
 #include "engine/vfx.hpp"
 #include "sid/sidbase.hpp"
 #include "menu/net-menu.hpp"
@@ -71,6 +74,8 @@
 #include "net/match/melee-bridge.hpp"
 #include "net/match/melee-pullout-bridge.hpp"
 #include "net/match/downed-bridge.hpp"
+#include "net/match/exec-gore.hpp"
+#include "net/match/paired-hooks.hpp"
 #include "net/match/skill-sync.hpp"
 #include "net/gift/gift.hpp"
 #include "net/match/match-liveness.hpp"
@@ -93,6 +98,8 @@
 #include "net/online/requeue.hpp"
 #include "net/match/backpack.hpp"
 #include "net/match/bloodbuild.hpp"
+#include "net/match/death-react.hpp"
+#include "net/match/feel.hpp"
 #include "hwid.hpp"
 #include "log.hpp"
 
@@ -299,6 +306,14 @@ namespace boot {
 			NetMenuTick();            // net debug menu (toggle/input/render)
 #endif
 			NetTick();                // the entire MP driver (also ticks t2r-ext via UpdateMenu)
+			// Hook installs that need the settled ExtLoaded() answer go AFTER NetTick:
+			// UpdateMenu ticks t2r-ext inside it, so PreNet is one frame too early here.
+			// Each owner is idempotent and yields completely when the ext is loaded.
+			engine::clipfx::Install();       // FireEffect watch (Tick calls this too; first frame only)
+			engine::down_cam::Install();     // new write-capable render-camera filter
+			net::match::death_react::Install(); // Health::ApplyDamage watch (opcode 0x72)
+			net::match::feel::Install();     // walk-key watches + hit-reaction owner (opcode 0x73)
+			net::anim::paired::hold::Install(); // death-anim / clear-all / held-hp / peer-dead gates (ext paired.c)
 			net::match::skill_sync::Tick(); // MSG_SK_SYNC 0x50 keep-alive (after replication settles slots)
 			net::match::melee_pullout_bridge::PostNetTick(); // SP camera / pair placement after replication
 			net::audio::xcam_bridge::Tick(); // paired-move victim edge -> exec music / shiv sting (ext xcam_start routing)
@@ -378,8 +393,14 @@ namespace boot {
 			menu::titlebg::Tick(now);  // title background: Hillcrest camera, FOV and boot cover
 			net::ui::nrui::Tick(now); // shared No Return frame glides (after page writers)
 			net::requeue::Tick();     // post-match requeue 0xBC poll / WAITING FOR PLAYERS label
+			net::anim::paired::hold::Tick(); // limp / deferred clear / held lethal hp at the pair's end
+			net::match::exec_gore::Tick();  // gun-exec shot wound / pool producer (before bloodbuild drains them)
 			net::match::backpack::Tick();  // TAB backpack puppet state (ported from tools/ext/backpack.c)
 			net::match::bloodbuild::Tick();  // per-life blood / dirt build-up (ported from tools/ext/bloodbuild.c)
+			engine::clipfx::Tick();          // part-effect verdict + sidearm sound replay (ext clipfx.c)
+			engine::down_cam::Tick();        // authored down-cam hold / springs / lens (ext downcam.c)
+			net::match::death_react::Tick(); // directional death clips / camera / ragdoll gates (ext deathreact.c)
+			net::match::feel::Tick();        // blood trails / pools, wounded gait, walk key, hit reactions (ext feel.c)
 		}
 
 		static void Late()

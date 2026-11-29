@@ -306,20 +306,28 @@ the camera.
 
 **Mod today** (`src/engine/script.hpp` `CAMERA`): `GET_CAMERA_LOCATOR`, `SET_OVERLAY`,
 `OVERRIDE_FOV`, `SET_CAMERA_POSITION`; used in `net-replication.cpp` (spectate) and `net-gui2.cpp`.
-The new `engine/render-camera.*` is a **read-only** capture of the final render camera: a
-safetyhook mid-hook at `FUN_141477750 + 15` (past the ext's 15-byte prologue detour) snapshots the
-final position + quaternion forward into a seqlock that `engine::pcm` and `net::audio::music_sight`
-consume. It never writes the camera, so the ext stays the behaviour owner; opt out with
-`t2r-no-render-camera.txt`.
+`engine/render-camera.*` is a **read-only** capture of the final render camera: a safetyhook
+mid-hook at `FUN_141477750 + 15` (past the ext's 15-byte prologue detour) snapshots the final
+position + quaternion forward into a seqlock that `engine::pcm` and `net::audio::music_sight`
+consume; opt out with `t2r-no-render-camera.txt`. `engine/down-cam.*` now adds the **write** path:
+a prologue-checked safetyhook filter at `FUN_141477750` (`exe+0x1477750`, before the observer's
+`+15` site) writes the final camera from the pure `CameraTrack` evaluator, including the hold,
+springs / lens and smoothstep hand-back. The observer keeps sampling the native result. The
+authored table lives in the guarded `down-cam-tracks.hpp` behind `TO1_DATA_DOWN_CAM_TRACKS`; with
+no private table the owner installs / ticks but holds no camera, so the default shake / torso-dip
+chain is unchanged. `t2r-sp-down-cam.txt` opts in, `t2r-no-down-cam.txt` disables; every entry
+yields while the ext is loaded.
 
-**Gap.** The render-camera *write* path the ext needs (modifying the final camera, not the script
-camera) and a track evaluator that can play a generated track and blend back. FOV continuity. The
-read-only observer does not close this gap.
+**Gap.** Authored track data and replay parity for the other camera features (`xcam`, `meleefov`,
+pull-out, pinesc); FOV continuity and one-frame cut avoidance outside downcam. The read-only
+observer does not close those gaps by itself.
 
-**Deliverable.** Extend `CAMERA` with the render-camera hook (safetyhook mid-hook on the camera
-update) + a `CameraTrack` evaluator that consumes generated tracks. Keep the DC wrappers as-is.
+**Deliverable.** `CAMERA` plus `engine/render-camera.*` / `engine/down-cam.*` now cover the
+write-capable filter and a `CameraTrack` evaluator for downcam. Keep the DC wrappers as-is; supply
+the private tracks when available.
 
-**Gate.** Port one camera feature (`meleefov` — FOV only — or `downcam`) and match the ext's framing.
+**Gate.** `downcam` is ported but inert without its private tracks; `meleefov` and the remaining
+generated track owners are still open.
 
 ---
 
@@ -785,9 +793,13 @@ to state 0) and `g_uc4DyingUntil` (the UC4 death-clip frame window). `SetLocalDy
 `SetDyingUntilFrame()` feed them, a fresh down clears them and a revive ends them, and
 `LocalState()` / `PuppetDownState()` answer the exact `bloodbuild.c` distinction: 0 up, 1 down
 (crawling), 2 dying. `bloodbuild.cpp` now reads those accessors instead of hard-coding `1` for
-a downed body. No death-clip / lethal-hit producer is cut over yet, so the local latch stays
-clear and the answer is 1 while down — the wire already carries 2 for a peer whenever the
-downed bridge feeds `NEVT_DOWNED`.
+a downed body. `death-react` now owns the standing lethal-hit / directional death-clip path
+(`0x72`) and only hands death back to the engine when its clip fails or is released; it does not
+set `SetLocalDying()`. The paired gates that withhold the engine Death anim, the two clear-alls,
+a puppet's lethal HP and its dead query are now native (`net/match/paired-hooks.{hpp,cpp}`, five
+`create_inline` hooks at the pinned base functions), so the local latch stays clear and the answer
+is 1 while down — the wire already carries 2 for a peer whenever the downed bridge feeds
+`NEVT_DOWNED`.
 
 ---
 
@@ -1014,7 +1026,7 @@ which is the Phase-2 cutover pattern in miniature.
 | `mod/src/engine/script.hpp` | `DC::Native` cached helper; extend `GUI2` (find/child/transform); camera track hook |
 | `mod/src/engine/pcm.hpp` + `.cpp` | **new** — PCM mixer |
 | `mod/src/engine/pad.hpp` + `.cpp` | **new** — pad injection (safetyhook) |
-| `mod/src/net/protocol/net-protocol.hpp` | ext `NEVT_*` slot values + payload structs + central `NetDirectOp` / `NetDaemonOp` / `NetBackpackPayload` opcodes (all ported wire bytes, exact ext values) |
+| `mod/src/net/protocol/net-protocol.hpp` | ext `NEVT_*` slot values + payload structs + central `NetDirectOp` / `NetDaemonOp` / `NetBackpackPayload` opcodes (all ported wire bytes, exact ext values); added `NEVT_DEATHREACT 0x72` / `NEVT_HITREACT 0x73` without renumbering any slot |
 | `mod/src/net/game/net-replication.cpp` | dispatch `case`s for ported slots; **netsmooth live cutover** — `ApplyRemote` writes the smoothed transform to `LOCATOR::SET_OBJECT_LOCATOR` (native interpolation retained as unprimed fallback), `Tick()` rolls the 10 s stats window, `ResetRuntime()` clears slots |
 | `mod/src/net/game/net-smooth.hpp` + `.cpp` | **new** — pure remote-puppet playout core (ext `netsmooth.c`): 8-slot 64-sample ring, msg 5/7 pairing, rebase + 15.625 ms dequant, jitter/loss/delay, playout clock, lerp/slerp + extrapolation, error correction, stats; engine-free, single-threaded |
 | `mod/src/net/game/net-smooth-bridge.hpp` + `.cpp` | **new** — native bridge: `frame::NowMs()` clock, `PingMs()/2` lead, 10 s `[NETSMOOTH]` log, live apply; state/anim feeds wired in `net-session.cpp` |
@@ -1030,12 +1042,23 @@ which is the Phase-2 cutover pattern in miniature.
 | `mod/src/engine/backpack-prop.hpp` + `.cpp` | **new** — own-side backpack hand-off (ext `feature_backpack_prop`); build-191 `bp_look_prop` → `cz_bag_look_sid` composed-bag hook ported as an inert producer seam (`SetComposedBagLook` / `ComposedBagLook`, 16 slots; no composer registered) |
 | `mod/src/engine/armor-rig.hpp` + `.cpp` | **new** — skinned-armour tables + `look2` resolver + per-body apply (ext `ARMOR_RIG_*` / `ArmorRigApply`); the armour-visual driver is unported |
 | `mod/src/net/match/backpack.hpp` + `.cpp` | **new** — TAB backpack wire + prop state machine + engine prop spawn (ext `backpack.c` + `bp_pick`) |
-| `mod/src/engine/clipfx.hpp` + `.cpp` | **new** — engine `part-effect` anim-event fire path (ext `clipfx.c`) |
+| `mod/src/engine/clipfx-core.hpp` | **new** — pure 24-byte `part-effect` entry validation and role-aware `bm-*` mask filter (ext `clipfx.c`); standalone C++17 harness in `mod/tests/clipfx_core_test.cpp` |
+| `mod/src/engine/clipfx.hpp` + `.cpp` | **modified** — engine `part-effect` anim-event fire path (ext `clipfx.c`) plus a native `FireEffect` watch (`safetyhook::create_inline` at `exe+0x38a260`, prologue-checked) for paired-move engine/ours verdicts and an `SfxProcess` joint fallback (`safetyhook::create_mid` at `exe+0x1ddc747`, pinned bytes + sidecar gate); `FireFilter` / `FireSeen` feed `sp_parity` without a raw vtable write |
+| `mod/tests/clipfx_core_test.cpp` | **new** — standalone C++17 harness for the clip-effect entry / mask rules (`CLIPFX_CORE_TEST_OK`) |
 | `mod/src/engine/vfx.hpp` + `.cpp` | **new** — particle spawn + compute-entry / retry (ext `CfxSpawnRaw` / `ArmorFxSpawn` / `CfxRetryTick`) |
 | `mod/src/gameplay/melee2013.hpp` + `.cpp` | **new** — 2013 melee move table (ext `MELEE2013` / `MxMove` / `MxByMove`) |
 | `mod/src/gameplay/ctxdown.hpp` + `.cpp` + `ctxdown-rows/*.h` | **new** — contextual-down pair table (ext `ctxdown.c` `CD_PAIRS` + `mduel_*` / `pullout_rows.h`) |
-| `mod/src/net/anim/paired.hpp` + `.cpp` | **new** — psync paired-move surface + abort hook (ext `paired.c` `g_ps` subset), plus `BeginPulloutAttacker` / `BeginPulloutVictim` for the pull-out ctxdown pair |
-| `mod/src/net/match/bloodbuild.hpp` + `.cpp` | **new** — per-life blood / dirt build-up (ext `bloodbuild.c`) |
+| `mod/src/net/anim/paired.hpp` + `.cpp` | **new** — psync paired-move surface + abort hook (ext `paired.c` `g_ps` subset), `BeginPulloutAttacker` / `BeginPulloutVictim` for the pull-out ctxdown pair, and `BeginGunExec*` / `SetShotSchedule` / `NextShot` for the gun-exec shot bridge |
+| `mod/src/net/match/bloodbuild-core.hpp` | **new** — pure per-life blood / dirt escalation, wound / melee-kind and effect-budget rules (ext `bloodbuild.c`); standalone C++17 harness in `mod/tests/bloodbuild_core_test.cpp` |
+| `mod/src/net/match/bloodbuild.hpp` + `.cpp` | **modified** — per-life blood / dirt build-up (ext `bloodbuild.c`): melee wounds from `NEVT_TAKE_DAMAGE` and the attacker's puppet-hit hook, interrogation slam blood from `intvox::IgSlam`, gun-exec wound / pool from `net/match/exec-gore.cpp`, all effects behind `clipfx` / `vfx` / `ctxdown` / `paired`; private generated tables remain gated |
+| `mod/src/net/match/exec-gore.hpp` + `.cpp` | **new** — guarded native exec-gore producer: shot timing from the paired schedule, weapon class from `weapon+0x840`, pure gore rules feeding `bloodbuild::GunWound` / `GunPool`; inert until a `gunexec_aim.h` producer stamps the schedule |
+| `mod/src/net/match/paired-hold-core.hpp` + `paired-hooks.{hpp,cpp}` | **new** — pure paired death / hp gates plus five native `create_inline` hooks at the pinned base functions (own death anim, two clear-alls, held lethal hp, peer dead); vtable slots are checked, never written |
+| `mod/tests/bloodbuild_core_test.cpp` | **new** — standalone C++17 harness for the bloodbuild pure rules (`BLOODBUILD_CORE_TEST_OK`) |
+| `mod/src/net/match/death-react-core.hpp` | **new** — pure directional death gates, 5-byte `0x72` shape, direction / weapon class, reapply and clear timing (ext `deathreact.c`); standalone C++17 harness in `mod/tests/death_react_core_test.cpp` |
+| `mod/src/net/match/death-react.hpp` + `.cpp` | **new** — native death-reaction owner: `Health::ApplyDamage` safetyhook, own / peer directional clips, pinned `NEVT_DEATHREACT 0x72` receive with hit-ledger fallback and the engine-death failsafe; burn assets stay behind private headers |
+| `mod/src/net/match/feel-core.hpp` | **new** — pure blood trail / pool, wounded-gait hysteresis, walk-key and 19-clip hit-reaction rules (ext `feel.c`); standalone C++17 harness in `mod/tests/feel_core_test.cpp` |
+| `mod/src/net/match/feel.hpp` + `.cpp` | **new** — native feel owner: victim-damage feed from `NEVT_TAKE_DAMAGE`, pinned `MSG_HITREACT 0x73` broadcast / receive, locators / stance / particles / sidecars through existing seams; no new hook |
+| `mod/tests/death_react_core_test.cpp` / `mod/tests/feel_core_test.cpp` / `mod/tests/paired_hold_core_test.cpp` | **new** — standalone C++17 harnesses for the death-react, feel and paired-hold pure rules (`DEATH_REACT_CORE_TEST_OK` / `FEEL_CORE_TEST_OK`) |
 | `mod/src/net/audio/bladesfx.hpp` + `.cpp` | **new** — TLOU2 blade cues (ext `blade_sfx.h`) |
 | `mod/src/net/audio/music-tier.hpp` + `.cpp` | extend — combat music tier STATE + floors + `g_msDead` (ext `MusicEvent` / `FeatureCombatMusic`), injectable sight / forward-cone samplers, all enemy-aware event inputs (hit / spot / shot / fire / down / revive / stun) and event-value helpers; playback stays in the ext |
 | `mod/src/net/audio/music-sight.hpp` + `.cpp` | **new** — native `MusicSlotSeen` / `MusicSlotCos` producer (final render camera + reticle fallback = ext's `CamPosDir()`; exact puppet locator chest, ext's tag body-visibility `g_tagHidden` + `TagScreen` on-screen box); enabled by default, `t2r-no-music-sight.txt` opt-out |
@@ -1090,8 +1113,11 @@ which is the Phase-2 cutover pattern in miniature.
 | `mod/src/engine/widget.hpp` + `.cpp` | extend — mouse navigation (ext `UiRectSs` / `UiMouseOver` / `UiOverViewport`): transform-rect "escape bounds" hover fallback, prologue-checked pinned RVA, `t2r-no-mouse-nav.txt` opt-out |
 | `mod/src/engine/window.hpp` + `.cpp` | extend — `KeyDown` / `CursorCanvas` helpers (ext `GetAsyncKeyState` / `UiCursorCanvas`) |
 | `mod/src/engine/exe.hpp` | **new** — raw exe-RVA call + prologue-checked safetyhook mid-hook helper (ext pinned-RVA calls / RWX trampolines) |
-| `mod/src/engine/render-camera.hpp` + `.cpp` | **new** — read-only final render camera observer (ext icam capture): safetyhook mid-hook at `FUN_141477750 + 15` snapshots position + quaternion forward into a seqlock for `pcm` / `music-sight`; pure `ForwardFromQuaternion` / `QuaternionOk` / `Fresh` core; `t2r-no-render-camera.txt` opt-out; camera write path / track evaluator stay in the ext |
-| `mod/tests/render_camera_core_test.cpp` | **new** — standalone C++17 harness for the render-camera pure helpers (`RENDER_CAMERA_CORE_TEST_OK`); no game headers |
+| `mod/src/engine/render-camera.hpp` + `.cpp` | **new** — read-only final render camera observer (ext icam capture): safetyhook mid-hook at `FUN_141477750 + 15` snapshots position + quaternion forward into a seqlock for `pcm` / `music-sight`; pure `ForwardFromQuaternion` / `QuaternionOk` / `Fresh` core; `t2r-no-render-camera.txt` opt-out; the write path now lives in `engine/down-cam` |
+| `mod/src/engine/down-cam-core.hpp` | **new** — pure down-cam candidate / hold / spring / lens / smoothstep hand-back rules (ext `downcam.c`); standalone C++17 harness in `mod/tests/downcam_core_test.cpp` |
+| `mod/src/engine/down-cam-tracks.hpp` | **new** — guarded authored track table surface (`TO1_DATA_DOWN_CAM_TRACKS`); no private data in this tree, so the camera hold stays inert by default |
+| `mod/src/engine/down-cam.hpp` + `.cpp` | **new** — native authored down-cam owner with a write-capable camera filter (`safetyhook` at `FUN_141477750` / `exe+0x1477750`); the read-only `+15` observer keeps sampling its result; `t2r-sp-down-cam.txt` opts in, `t2r-no-down-cam.txt` disables |
+| `mod/tests/render_camera_core_test.cpp` / `mod/tests/downcam_core_test.cpp` | **new** — standalone C++17 harnesses for the render-camera observer helpers and the down-cam track / blend rules (`RENDER_CAMERA_CORE_TEST_OK` / `DOWNCAM_CORE_TEST_OK`); no game headers |
 | `mod/PORTING.md` | mechanisms section: DC mapping, `MSG_*`⇄`NEVT_*` table, toggle/log/hook conventions |
 | `mod/FEATURES.md` | data-table column: generator availability; build-191 inventory — 154 direct modules (+3 nested `customize_*`), 12 new headers / 6 private generated rows, deleted `t2r-engine.*`, and `build 191:` flags on every ported row with new work; build-199/200/201 inventory — 156 direct modules, `chat.c` / `loadheap.c`, `chat.h` / `padact.h` + 2 tests, 7 more private generated rows, 11 new toggles and the new wire items, with per-row notes on reworked features |
 | `mod/src/engine/loc_table_pl.hpp` | regenerate from `main:tools/ext/loc_pl.h` (build 191: `12-customize`, `13-achievements`, restored lines, Spanish melee skills); keep the registry API unchanged |

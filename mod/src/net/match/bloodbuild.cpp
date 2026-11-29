@@ -9,6 +9,7 @@
 // T2R_DATA_CTX_FX (see bloodbuild.hpp).
 
 #include "bloodbuild.hpp"
+#include "bloodbuild-core.hpp"   // the deterministic rules (pure C++17, no engine state)
 
 #include "log.hpp"          // TO1_LOG must precede engine/script.hpp (it uses it in a template)
 
@@ -52,12 +53,9 @@ namespace net::match::bloodbuild {
         constexpr int kMaxShivFx = 12;                    // ext BB_SHIVN
         constexpr int kQueue     = 24;                    // ext g_bbQ size
 
-        // ext BB_WJ / BB_WW: the bm-knife-wound-cloth joints, zone order + zone weights
-        // (the head is rarer than the torso).
-        const char* const kZoneJoint[kMaxWounds] = {
-            "headb", "spineb", "spinec", "spined", "l_clavicle", "l_deltoid_helper"
-        };
-        const uint8_t kZoneWeight[kMaxWounds] = { 2, 3, 3, 3, 2, 2 };
+        // ext BB_WJ / BB_WW are pinned in bloodbuild-core.hpp (with their rules);
+        // only the engine-facing joint name is needed here.
+        using core::kZoneJoint;
 
         // ext BB_MODS: the modules held while in a match (the mud interaction groups, the wipe).
         const char* const kBbMods[2] = {
@@ -222,29 +220,7 @@ namespace net::match::bloodbuild {
             return o;
         }
 
-        uint32_t BbHash(uint32_t x)
-        {
-            x ^= x >> 16;
-            x *= 0x7feb352dU;
-            x ^= x >> 15;
-            x *= 0x846ca68bU;
-            x ^= x >> 16;
-            return x;
-        }
-
-        int BbZone(uint32_t seed)
-        {
-            int tot = 0;
-            for (int k = 0; k < kMaxWounds; k++)
-                tot += kZoneWeight[k];
-            int r = static_cast<int>(BbHash(seed) % static_cast<uint32_t>(tot));
-            for (int k = 0; k < kMaxWounds; k++) {
-                if (r < kZoneWeight[k])
-                    return k;
-                r -= kZoneWeight[k];
-            }
-            return 1;
-        }
+        // BbHash / BbZone now live in the pure core (core::Hash / core::PickZone).
 
         uint64_t BbEnt(int who)
         {
@@ -430,19 +406,22 @@ namespace net::match::bloodbuild {
         void BbEscalate(int who)
         {
             BbBody* b = &g_bb[who];
-            if (b->blood > 100.0f)
-                b->blood = 100.0f;
-            if (b->blood >= 45.0f && !b->body) {
+            // The clamp / thresholds are pure; the flags, queue slots and delays
+            // stay here with the engine-facing owner.
+            const core::Escalation e = core::Escalate(b->blood, b->body != 0,
+                                                      b->mouth != 0, b->hand != 0);
+            b->blood = e.blood;
+            if (e.body) {
                 b->body = 1;
-                BbQueue(who, kBkBody, 0, 120.0);
+                BbQueue(who, kBkBody, 0, core::kBodyDelayMs);
             }
-            if (b->blood >= 75.0f && !b->mouth) {
+            if (e.mouth) {
                 b->mouth = 1;
-                BbQueue(who, kBkMouth, 0, 300.0);
+                BbQueue(who, kBkMouth, 0, core::kMouthDelayMs);
             }
-            if (b->blood >= 75.0f && !b->hand) {
+            if (e.hand) {
                 b->hand = 1;
-                BbQueue(who, kBkHand, 0, 500.0);
+                BbQueue(who, kBkHand, 0, core::kHandDelayMs);
             }
         }
 
@@ -450,15 +429,14 @@ namespace net::match::bloodbuild {
         void BbHit(int who, float drop, float hpAfter)
         {
             BbBody* b = &g_bb[who];
-            b->blood += drop * 0.5f;
+            b->blood += drop * core::kBloodPerDamage;
             static int nl;
-            const int n = drop >= 35.0f ? 2 : drop >= 6.0f ? 1 : 0;
+            const int n = core::HitWoundCount(drop, b->wounds);
             for (int i = 0; i < n && b->wounds < kWoundMax; i++) {
-                const int z = BbZone(static_cast<uint32_t>(hpAfter * 16.0f) * 2654435761u
-                    + static_cast<uint32_t>(i) * 40503u);
+                const int z = core::PickZone(core::HitZoneSeed(hpAfter, i));
                 if (g_bbW[z].ok) {
                     b->wounds++;
-                    BbQueue(who, kBkWound, z, 250.0 + 90.0 * i);
+                    BbQueue(who, kBkWound, z, core::HitWoundDelay(i));
                 }                   // 250 ms: the melee blow note lands first
             }
             if (LogCap(nl, 60))
@@ -490,12 +468,12 @@ namespace net::match::bloodbuild {
                 if (!op)
                     continue;
                 const float dx = op[0] - sp[0], dz = op[2] - sp[2];
-                if (dx * dx + dz * dz > 5.0f * 5.0f)
+                if (!core::NearbyHit(dx, dz))
                     continue;
-                g_bb[w].blood += 8.0f;
+                g_bb[w].blood += core::kNearbyBlood;
                 if (!g_bb[w].bysplat) {
                     g_bb[w].bysplat = 1;
-                    BbQueue(w, kBkBody, 0, 200.0);
+                    BbQueue(w, kBkBody, 0, core::kNearbyBodyDelayMs);
                     g_bb[w].body = 1;
                 }
                 BbEscalate(w);
@@ -708,7 +686,7 @@ namespace net::match::bloodbuild {
                 return 0;
             }
             if (!second) {
-                g_bb[who].blood += 3.0f;
+                g_bb[who].blood += core::kInterrogateSlam1Blood;
                 return 0;   // the blood belongs to the KILLING head smash, not the first slam
             }
             for (int k = 0; k < g_bbNig; k++) {
@@ -721,7 +699,7 @@ namespace net::match::bloodbuild {
                 BbDo(&p);
                 n++;
             }
-            g_bb[who].blood += 25.0f;
+            g_bb[who].blood += core::kInterrogateSlam2Blood;
             return n;
         }
 
@@ -734,7 +712,7 @@ namespace net::match::bloodbuild {
             const double now = PsyncMs();
             int n = 0;
             for (int i = 0; i < kQueue; i++)
-                if (g_bbQ[i].kind && g_bbQ[i].due > now + 60.0
+                if (g_bbQ[i].kind && core::AbortDue(g_bbQ[i].due, now)
                     && (g_bbQ[i].who == a || g_bbQ[i].who == v)) {
                     g_bbQ[i].kind = 0;
                     n++;
@@ -770,9 +748,7 @@ namespace net::match::bloodbuild {
                     && !engine::exe_side::Exists("t2r-melee-down-revivable.txt"))
                     lethal = 1;
             }
-            const double at = ps.killS > 0.2f
-                ? (ps.killS > 3.5f ? 3500.0 : static_cast<double>(ps.killS) * 1000.0)
-                : 1200.0;
+            const double at = core::KillFrameDelayMs(ps.killS);
             static int nl;
             if (LogCap(nl, 40))
                 TO1_LOG("[BLOOD] execution kind %d %s: attacker %s victim %s, masks at +%.0f ms\n",
@@ -800,15 +776,16 @@ namespace net::match::bloodbuild {
                 if (sat > 0)
                     tat = sat;
                 BbQueue(v, kBkThroat, 0, tat);
-                g_bb[v].blood += 12.0f;
+                g_bb[v].blood += core::kThroatBlood;
                 TO1_LOG("[BLOOD] throat slash on %s (move %016llx), mask at +%.0f ms\n",
                     BbName(v), static_cast<unsigned long long>(ps.move), tat);
             }
+            const core::PairAmounts amounts = core::PairAmountsFor(lethal);
             if (v >= 0) {
                 BbBody* b = &g_bb[v];
-                b->blood += lethal ? 40.0f : 14.0f;
+                b->blood += amounts.victimBlood;
                 if (b->wounds < kWoundMax) {
-                    const int z = BbZone(ps.uid * 2654435761u + 7u);
+                    const int z = core::PickZone(core::PairZoneSeed(ps.uid));
                     if (g_bbW[z].ok) {
                         b->wounds++;
                         BbQueue(v, kBkWound, z, at);
@@ -817,25 +794,25 @@ namespace net::match::bloodbuild {
                 if (lethal) {
                     if (!b->body) {
                         b->body = 1;
-                        BbQueue(v, kBkBody, 0, at + 80.0);
+                        BbQueue(v, kBkBody, 0, at + core::kPairBodyDelayMs);
                     }
                     if (!b->mouth) {
                         b->mouth = 1;
-                        BbQueue(v, kBkMouth, 0, at + 160.0);
+                        BbQueue(v, kBkMouth, 0, at + core::kPairMouthDelayMs);
                     }
                 }
                 BbEscalate(v);
             }
             if (a >= 0 && lethal) {
                 BbBody* b = &g_bb[a];
-                b->blood += 22.0f;
+                b->blood += amounts.attackerBlood;
                 if (!b->body) {
                     b->body = 1;
-                    BbQueue(a, kBkBody, 0, at + 100.0);
+                    BbQueue(a, kBkBody, 0, at + core::kPairAttackerBodyDelayMs);
                 }                   // the executioner is splattered
                 if (!b->hand) {
                     b->hand = 1;
-                    BbQueue(a, kBkHand, 0, at + 200.0);
+                    BbQueue(a, kBkHand, 0, at + core::kPairAttackerHandDelayMs);
                 }                   // bloody hands
                 BbEscalate(a);
             }
@@ -928,7 +905,7 @@ namespace net::match::bloodbuild {
                 b->hpOk = 0;
             // down / death: blood on the body, bystanders sprayed by a kill.
             if (st == 1 && !b->downed) {
-                b->blood += 12.0f;
+                b->blood += core::kDownBlood;
                 if (!b->body) {
                     b->body = 1;
                     BbQueue(who, kBkBody, 0, 150.0);
@@ -944,25 +921,23 @@ namespace net::match::bloodbuild {
             // downed crawl: dirt (+ a little blood) per metre of drag.
             if (pos) {
                 if (b->posOk) {
-                    const float dx = pos[0] - b->px, dz = pos[2] - b->pz;
-                    float v = std::sqrt(dx * dx + dz * dz) * 1000.0f / FrameMsC();
-                    if (v > 8.0f)
-                        v = 0;      // teleport / net snap
-                    b->speed += (v - b->speed) * 0.12f;
-                    if (st == 1 && b->speed > 0.35f)
-                        b->crawlM += std::sqrt(dx * dx + dz * dz);
+                    // The EMA / teleport gate / metre gate are pure; the frame
+                    // clock, position cache and mud sidecar stay with the owner.
+                    const core::CrawlStep step = core::StepCrawl(
+                        b->speed, b->crawlM, pos[0] - b->px, pos[2] - b->pz,
+                        FrameMsC(), st == 1);
+                    b->speed = step.speed;
+                    b->crawlM = step.crawlM;
                 }
                 b->px = pos[0];
                 b->pz = pos[2];
                 b->posOk = 1;
             }
-            while (st == 1 && b->crawlM >= 2.0f) {
-                b->crawlM -= 2.0f;
-                b->dirt += 12.5f;
-                b->blood += 4.0f;
-                if (b->dirt > 100.0f)
-                    b->dirt = 100.0f;
-                if (b->mud < 8 && !BbNoDirt()) {
+            while (st == 1 && core::CrawlDue(b->crawlM)) {
+                b->crawlM -= core::kCrawlStepM;
+                b->dirt = core::CrawlDirt(b->dirt);
+                b->blood = core::CrawlBlood(b->blood);
+                if (core::MudAllowed(b->mud) && !BbNoDirt()) {
                     b->mud++;
                     BbQueue(who, kBkMud, 0, 0.0);
                 }
@@ -981,8 +956,8 @@ namespace net::match::bloodbuild {
             if (!g_bbW[zone].ok || b->wounds >= kWoundMax || (who != kUs && !b->h))
                 return;
             b->wounds++;
-            b->blood += 12.0f;
-            BbQueue(who, kBkWound, zone, 30.0);
+            b->blood += core::kGxbWoundBlood;
+            BbQueue(who, kBkWound, zone, core::kGxbWoundDelayMs);
             BbEscalate(who);
         }
 
@@ -994,7 +969,7 @@ namespace net::match::bloodbuild {
                 if (!g_gxbPool[i].ent) {
                     g_gxbPool[i].ent = ent;
                     g_gxbPool[i].who = who;
-                    g_gxbPool[i].due = PsyncMs() + delayMs;
+                    g_gxbPool[i].due = core::DueTime(PsyncMs(), delayMs);
                     return;
                 }
         }
@@ -1020,8 +995,7 @@ namespace net::match::bloodbuild {
                 }
                 char nm[24];
                 std::snprintf(nm, sizeof nm, "blood-pool-%02u",
-                    1u + BbHash(static_cast<uint32_t>(engine::frame::Count() * 2654435761u)
-                        + pick++) % 8u);
+                    core::PoolVariant(engine::frame::Count(), pick++));
                 const uint64_t r = engine::vfx::ArmorFxSpawn(SID(nm), ent, "root");
                 if (LogCap(nl, 40))
                     TO1_LOG("[BLOOD] exec gore: blood pool %s under %s (1.4 s after the killing "
@@ -1210,6 +1184,9 @@ namespace net::match::bloodbuild {
         }
     }
 
+    // ext bb_melee_kind(w, dmg) (-1 / 0 / 1) is pure and lives in the core as
+    // core::MeleeKind. The unported melee hooks still hand us the already
+    // classified `blade` flag, so no weapon/damage decision remains here.
     void NoteMeleeBlow(int who, bool blade)
     {
         if (who >= 0 && who <= kMaxNetPlayers) {

@@ -152,9 +152,10 @@ OVERLAP = {
                     "net/ui/death-ui.cpp, loader/boot.cpp, net/game/net-replication.cpp, "
                     "tests/shivsting_core_test.cpp"),
     "sp_parity": ("net/audio/sp-parity-core.hpp, net/audio/sp-parity-data.hpp, "
-                   "net/audio/sp-parity.{hpp,cpp}, engine/clipfx.{hpp,cpp}, "
-                   "net/audio/footsteps.{hpp,cpp}, loader/boot.cpp, "
-                   "net/game/net-replication.cpp, tests/sp_parity_core_test.cpp"),
+                   "net/audio/sp-parity.{hpp,cpp}, engine/clipfx-core.hpp, "
+                   "engine/clipfx.{hpp,cpp}, net/audio/footsteps.{hpp,cpp}, "
+                   "loader/boot.cpp, net/game/net-replication.cpp, "
+                   "tests/sp_parity_core_test.cpp"),
     "vintage": ("net/audio/vintage-core.hpp, net/audio/vintage-pcm.hpp, "
                  "net/audio/vintage-data.hpp, net/audio/vintage.{hpp,cpp}, "
                  "engine/pcm.{hpp,cpp}, loader/boot.cpp, net/game/net-replication.cpp, "
@@ -193,9 +194,22 @@ OVERLAP = {
                    "net/game/net-replication.cpp, tests/exec_music_core_test.cpp"),
     "afk": "net/match/afk.cpp, engine/pad.cpp",
     "padinject": "engine/pad.cpp (activity only)",
-    "bloodbuild": "net/match/bloodbuild.cpp, engine/clipfx.cpp, engine/vfx.cpp, "
-                  "gameplay/ctxdown.cpp, gameplay/melee2013.cpp",
-    "clipfx": "engine/clipfx.cpp",
+    "bloodbuild": ("net/match/bloodbuild-core.hpp, net/match/bloodbuild.{hpp,cpp}, "
+                   "engine/clipfx.cpp, engine/vfx.cpp, gameplay/ctxdown.cpp, "
+                   "gameplay/melee2013.cpp, net/game/net-hooks.cpp, "
+                   "net/game/net-replication.cpp, net/audio/intvox.cpp, loader/boot.cpp, "
+                   "tests/bloodbuild_core_test.cpp"),
+    "clipfx": ("engine/clipfx-core.hpp, engine/clipfx.{hpp,cpp}, "
+               "net/game/net-replication.cpp, loader/boot.cpp, tests/clipfx_core_test.cpp"),
+    "deathreact": ("net/match/death-react-core.hpp, net/match/death-react.{hpp,cpp}, "
+                   "net/protocol/net-protocol.hpp, net/game/net-replication.cpp, "
+                   "loader/boot.cpp, tests/death_react_core_test.cpp"),
+    "downcam": ("engine/down-cam-core.hpp, engine/down-cam-tracks.hpp, "
+                "engine/down-cam.{hpp,cpp}, engine/render-camera.hpp, loader/boot.cpp, "
+                "net/game/net-replication.cpp, tests/downcam_core_test.cpp"),
+    "feel": ("net/match/feel-core.hpp, net/match/feel.{hpp,cpp}, "
+             "net/protocol/net-protocol.hpp, net/game/net-replication.cpp, "
+             "loader/boot.cpp, tests/feel_core_test.cpp"),
     # Pinned so the heuristic's "sting" token does not match every audio module.
     "pullout_sting": ("net/audio/pullout-sting-core.hpp, net/audio/pullout-sting-pcm.hpp, "
                       "net/audio/pullout-sting.{hpp,cpp}, "
@@ -231,7 +245,8 @@ STATUS = {
     # sp_parity / vintage / voxchar are native sole owners with pure cores: mesh-config
     # swaps + Agility quiet / sound census, the Part I rifle shot with a guarded bolt
     # carrier, and the SetCharacter faction fallback. Private PCM / generated data,
-    # the ext FireEffect watch hook and live A/B remain honest gaps; see FEATURES.md.
+    # clipfx's native FireEffect watch now covers the ext's event-record hook; private PCM /
+    # generated data and live A/B remain honest gaps; see FEATURES.md.
     "sp_parity": "completed", "vintage": "completed", "voxchar": "completed",
     "alert_sting_stun_tone": "ported",
     "alert_sting_crossbow_hud": "ported",
@@ -296,13 +311,16 @@ STATUS = {
     # g_flSpawnStr (puppet pool row) and the puppet body craft clips (left to net/anim) are
     # gated/dropped, so it is in progress, not ported.
     "backpack": "in progress",
-    # The whole tick, the escalation, the downed crawl, the gun-execution wound / pool hooks
-    # and the module pin are ported (net/match/bloodbuild + engine/clipfx, engine/vfx,
-    # gameplay/ctxdown, gameplay/melee2013, net/anim/paired). The three private generated
-    # tables (CTX_FX / KNIFE_HIT_FX / FIN_ANIMS) are absent, so the ext's faithful early-out
-    # keeps the feature inert behind T2R_DATA_CTX_FX; MeleeBladeKills and the downed-state
-    # read are honest TODO gates, so it is in progress, not ported.
-    "bloodbuild": "in progress",
+    # These five feel / cosmetics modules are now native sole owners with pure cores and
+    # wired producers, hooks and pinned wire receives. Private generated data stays behind
+    # guarded headers (T2R_DATA_CTX_FX, TO1_DATA_DOWN_CAM_TRACKS, deathreact burn assets),
+    # so those branches are inert without it; no ext toggle is flipped, state resets with
+    # the match and every entry yields while the ext is loaded. The paired-move engine
+    # gates (net/match/paired-hooks.cpp), the exec-gore producer (net/match/exec-gore.cpp)
+    # and the SfxProcess joint fallback (engine/clipfx.cpp) are native too; only the
+    # private gunexec_aim.h producer and live-A/B gaps remain.
+    "bloodbuild": "completed", "clipfx": "completed", "deathreact": "completed",
+    "downcam": "completed", "feel": "completed",
 }
 
 # Curated notes for the logic / contract headers (the header table has no status column;
@@ -476,6 +494,37 @@ AUDIO_DETAIL = {
 }
 for r in rows:
     detail = AUDIO_DETAIL.get(r["base"])
+    if detail:
+        r["feature"], r["deps"] = detail
+        r["overlap"] = OVERLAP[r["base"]]
+
+# Keep the native-owner descriptions for the feel / cosmetics rows when the ext's short
+# comments (downcam is just "—") are regenerated; pure cores and guarded data stay documented
+# in FEATURES.md, not guessed from token matches.
+FEEL_DETAIL = {
+    "clipfx": (
+        "TLOU2 clip part-effect events through the engine's event path (blood of the "
+        "takedown clips, SP-exact), watched natively at FireEffect",
+        "audio, pad, hook",
+    ),
+    "deathreact": (
+        "directional TLOU2 death clips: a downed player shot dead / a standing player "
+        "killed by the Military Sniper, with the pinned 0x72 peer announcement",
+        "net, audio, hook, data",
+    ),
+    "downcam": (
+        "authored SP down-cam: pick the downed body, hold it, spring the lens and blend "
+        "the final render camera back (TO1_DATA_DOWN_CAM_TRACKS)",
+        "camera, hook, data",
+    ),
+    "feel": (
+        "TLOU2 SP feel: blood trail + pools, wounded gait, walk key and visual-only "
+        "additive hit reactions (0x73)",
+        "net, camera, pad",
+    ),
+}
+for r in rows:
+    detail = FEEL_DETAIL.get(r["base"])
     if detail:
         r["feature"], r["deps"] = detail
         r["overlap"] = OVERLAP[r["base"]]

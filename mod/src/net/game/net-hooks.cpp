@@ -1,3 +1,4 @@
+#include "log.hpp"            // TO1_LOG must precede net-common.hpp -> engine/script.hpp
 #include "net-hooks.hpp"
 #include "net-player.hpp"
 #include "net-engine.hpp"
@@ -14,7 +15,11 @@
 #include "gameplay/barrel-check.hpp"
 #include "gameplay/melee.hpp"
 #include "gameplay/melee-hit-react.hpp"
+#include "net/match/bloodbuild.hpp"
+#include "net/match/bloodbuild-core.hpp"
+#include "net/match/exec-gore.hpp"
 #include "net/match/melee-bridge.hpp"
+#include "engine/ptr.hpp"
 #include "music-tier.hpp"
 #include "downed-vox.hpp"
 
@@ -70,6 +75,10 @@ namespace net::hooks {
         if (*reinterpret_cast<uint32_t*>(fireArgs + 0x48) !=
             *reinterpret_cast<uint32_t*>(local + 0x94))
             return;   // not our shot (e.g. a remote puppet re-firing)
+
+        // The exec-gore producer learns the held weapon SID here (weapon+0x840,
+        // guarded in NoteShot); the paired schedule supplies shot timing on its own.
+        net::match::exec_gore::NoteShot(weapon);
 
         FireShotEvent evt{ 0 };
         // note: evt.ori and evt.org are never read back so its fine to pass a "dummy" empty event over the network. in the future, should anyone read back evt.ori and evt.org,
@@ -194,6 +203,17 @@ namespace net::hooks {
             static_cast<int>(hit.beforeHp), static_cast<int>(hit.afterHp),
             static_cast<int>(ownerHp),
             headshot ? " HEADSHOT" : "", predictedLethal ? " KILL?" : "");
+
+        // ext bloodbuild bb_melee_note on the ATTACKER's screen (directhit / hitsend):
+        // guns / bombs / knives classify as -1 and are ignored; fists / blunt / blade
+        // stamp where the victim's later wound is placed. The victim's own screen is
+        // fed from NEVT_TAKE_DAMAGE in net-replication.cpp.
+        {
+            const int kind = net::match::bloodbuild::core::MeleeKind(weapon, damage);
+            if (kind >= 0)
+                net::match::bloodbuild::NoteMeleeBlow(
+                    static_cast<int>(puppet.netSlot), kind != 0);
+        }
 
         // ext hs_mark / hs_unmark on the victim of our shot: a head pellet arms the
         // gargle, a later body pellet cancels it. The owner keys by npcSid and yields
