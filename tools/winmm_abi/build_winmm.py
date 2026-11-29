@@ -1,6 +1,6 @@
 """Build winmm.dll from source with a portable clang-cl toolchain (re/winmm-source-build.md, step 1).
 
-  python tools/winmm_abi/build_winmm.py --slots 8 [--out <dir>] [--configure-only] [--debug-info]
+  python tools/winmm_abi/build_winmm.py --slots 8 [--out <dir>] [--configure-only] [--no-abi-rows]
 
 Toolchain (nothing on PATH, no installer): T2R_TOOLS (default C:/t2r-tools) holds
   llvm/clang+llvm-19.1.7-x86_64-pc-windows-msvc/bin   clang-cl, lld-link, llvm-rc, llvm-ml, llvm-mt
@@ -44,7 +44,10 @@ def main():
     ap.add_argument("--slots", type=int, default=8)
     ap.add_argument("--out", help="build directory (default <T2R_TOOLS>/build/winmm-n<slots>)")
     ap.add_argument("--configure-only", action="store_true")
-    ap.add_argument("--debug-info", action="store_true")
+    ap.add_argument("--debug-info", action="store_true", default=True,
+                    help="PDB + the link-time .t2rab rows (default: on; a DLL without them gives the ext no address for 200+ hooks)")
+    ap.add_argument("--no-abi-rows", dest="debug_info", action="store_false",
+                    help="no PDB and no .t2rab link rows (the ext then logs HOOK FAIL for every link-time row): never ship this")
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("--embedded-pack", action="store_true", help="payload inside the DLL (t2r_pack write_dll_stub) instead of t2r-data.bin")
     ap.add_argument("--no-level-heap", action="store_true", help="stock level heap / render buffer sizes")
@@ -90,6 +93,8 @@ def main():
         pdb = os.path.join(out, "bin", "winmm.pdb")
         if a.debug_info and os.path.exists(pdb):
             r = subprocess.run([sys.executable, os.path.join(HERE, "link_abi.py"), dll, pdb])
+        elif not a.debug_info:
+            print("WARNING: --no-abi-rows: .t2rab link rows left empty - not a shippable winmm (the ext finds none of those addresses)")
     return r.returncode
 
 
