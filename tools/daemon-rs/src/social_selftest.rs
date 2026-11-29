@@ -57,12 +57,17 @@ impl SocialHost for Host {
     fn alive_tokens(&self) -> HashSet<String> {
         self.w.lock().alive.iter().cloned().collect()
     }
-    fn mm_state(&self, token: &str) -> Option<&'static str> {
-        match self.w.lock().mm.get(token).map(|s| s.as_str()) {
-            Some("match") => Some("match"),
-            Some("search") => Some("search"),
-            _ => None,
-        }
+    fn mm_states(&self) -> Option<HashMap<String, &'static str>> {
+        let w = self.w.lock();
+        Some(
+            w.mm.iter()
+                .filter_map(|(t, s)| match s.as_str() {
+                    "match" => Some((t.clone(), "match")),
+                    "search" => Some((t.clone(), "search")),
+                    _ => None,
+                })
+                .collect(),
+        )
     }
 }
 

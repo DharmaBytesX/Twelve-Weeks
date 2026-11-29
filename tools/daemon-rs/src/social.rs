@@ -1108,8 +1108,11 @@ pub trait SocialHost: Send + Sync {
     fn game_tokens(&self) -> Vec<String>;
     /// game + queued + in a match
     fn alive_tokens(&self) -> HashSet<String>;
-    /// "match" | "search" | None
-    fn mm_state(&self, token: &str) -> Option<&'static str>;
+    /// {token: "match" | "search"} of every token in a match or the queue; None = the matchmaker is busy (the last view stays)
+    fn mm_states(&self) -> Option<HashMap<String, &'static str>>;
+    fn read_db(&self, _f: &mut dyn FnMut(&Connection) -> rusqlite::Result<()>) -> bool {
+        false
+    }
 }
 
 #[derive(Clone)]
@@ -1152,6 +1155,18 @@ pub struct Om {
     pub g: HashSet<String>,
 }
 
+pub struct View {
+    om: Arc<Om>,
+    mm: Arc<HashMap<String, &'static str>>,
+}
+
+impl std::ops::Deref for View {
+    type Target = Om;
+    fn deref(&self) -> &Om {
+        &self.om
+    }
+}
+
 #[derive(Clone, Copy)]
 enum RateTab {
     Rate,
@@ -1186,6 +1201,7 @@ struct St {
     clog_gc: f64,
     qnote: HashMap<(String, String), f64>,
     om: (f64, Arc<Om>),
+    mm: Arc<HashMap<String, &'static str>>,
     acct_c: HashMap<String, (f64, String)>,
     ensured: bool,
     tick_at: f64,
@@ -1257,6 +1273,7 @@ impl Social {
                 clog_gc: 0.0,
                 qnote: HashMap::new(),
                 om: (0.0, Arc::new(Om { m: IndexMap::new(), g: HashSet::new() })),
+                mm: Arc::new(HashMap::new()),
                 acct_c: HashMap::new(),
                 ensured: false,
                 tick_at: 0.0,
@@ -1346,13 +1363,26 @@ impl Social {
         om
     }
 
+    fn view(&self) -> View {
+        let om = self.online_map();
+        let mm = match self.h.mm_states() {
+            Some(m) => {
+                let m = Arc::new(m);
+                self.st.lock().mm = m.clone();
+                m
+            }
+            None => self.st.lock().mm.clone(),
+        };
+        View { om, mm }
+    }
+
     // py: social.py:631 Social.status_of
-    pub fn status_of(&self, key: &str, om: Option<&Om>) -> &'static str {
+    pub fn status_of(&self, key: &str, om: Option<&View>) -> &'static str {
         let own;
         let om = match om {
             Some(o) => o,
             None => {
-                own = self.online_map();
+                own = self.view();
                 &own
             }
         };
@@ -1362,7 +1392,7 @@ impl Social {
         }
         let mut best = "launcher";
         for t in toks {
-            let s = self.h.mm_state(t);
+            let s = om.mm.get(t).copied();
             if s == Some("match") {
                 return "match";
             }
@@ -2248,22 +2278,26 @@ impl Social {
         let mut res: Map<String, Value> = Map::new();
         res.insert("ok".into(), json!(1));
         res.insert("err".into(), json!(""));
+        let me = self.acct(token);
+        self.touch(token);
+        let mut om = self.view();
+        if !om.m.get(&me).map(|v| v.iter().any(|t| t == token)).unwrap_or(false) {
+            {
+                let mut s = self.st.lock();
+                s.acct_c.remove(token);
+                s.om = (0.0, Arc::new(Om { m: IndexMap::new(), g: HashSet::new() }));
+            }
+            om = self.view();
+        }
+        let nm = self.h.name(token);
+        let name = if nm.is_empty() { token_name_fallback(token) } else { nm };
+        if sub == S_STATE && self.state_unlocked(token, &me, &name, lang, &om, &mut res) {
+            return Some(Value::Object(res));
+        }
         let r = self.h.with_db(&mut |c| {
             self.ensure(c)?;
-            let me = self.acct(token);
             self.adopt_once(c, token, &me);
-            self.touch(token);
-            let mut om = self.online_map();
-            if !om.m.get(&me).map(|v| v.iter().any(|t| t == token)).unwrap_or(false) {
-                {
-                    let mut s = self.st.lock();
-                    s.acct_c.remove(token);
-                    s.om = (0.0, Arc::new(Om { m: IndexMap::new(), g: HashSet::new() }));
-                }
-                om = self.online_map();
-            }
-            let nm = self.h.name(token);
-            self.seen(c, &me, &if nm.is_empty() { token_name_fallback(token) } else { nm }, self.h.now(), false)?;
+            self.seen(c, &me, &name, self.h.now(), false)?;
             let mut err: Option<String> = None;
             if is_write_sub(sub) && self.limited(&me, RateTab::Rate, OPS_PER_MIN) {
                 err = Some("rate".to_string());
@@ -2322,7 +2356,7 @@ impl Social {
                 res.insert("ok".into(), json!(0));
                 res.insert("err".into(), json!(e));
             }
-            for (k, v) in self.state(c, token, &me, lang)? {
+            for (k, v) in self.state(c, token, &me, lang, &om)? {
                 res.insert(k, v);
             }
             res.insert("mute".into(), json!(self.mute_left(&me)));
@@ -2337,6 +2371,35 @@ impl Social {
                 Some(json!({"ok": 0, "err": "db"}))
             }
         }
+    }
+
+    fn state_unlocked(&self, token: &str, me: &str, name: &str, lang: i64, om: &View, res: &mut Map<String, Value>) -> bool {
+        let now = self.h.now();
+        let seen_due = {
+            let s = self.st.lock();
+            if !s.ensured || (me.starts_with("s:") && !s.adopt.contains(token)) {
+                return false;
+            }
+            now - s.seen_w.get(me).copied().unwrap_or(0.0) >= SEEN_WRITE_S
+        };
+        self.drain();
+        let mut rows = Vec::new();
+        let read = self.h.read_db(&mut |c| {
+            rows = self.state(c, token, me, lang, om)?;
+            Ok(())
+        });
+        if !read {
+            return false;
+        }
+        if seen_due {
+            if let Err(ex) = self.h.with_db(&mut |c| self.seen(c, me, name, now, false)) {
+                self.log(&["SOCIAL db error", &exc_repr(&ex)]);
+            }
+        }
+        res.extend(rows);
+        res.insert("mute".into(), json!(self.mute_left(me)));
+        self.clog_flush(None, false);
+        true
     }
 
     // --- party chat + match / team log (memory only)
@@ -2626,7 +2689,7 @@ impl Social {
 
     // py: social.py:1151 Social._resolve
     /// A friend target typed or clicked: an account id, a 17 digit Steam id or an exact player name -> Ok(account) or Err(error code).
-    fn resolve(&self, c: &Connection, text: &str, om: &Om) -> Res<Result<String, String>> {
+    fn resolve(&self, c: &Connection, text: &str, om: &View) -> Res<Result<String, String>> {
         let text = strip(text);
         if is_acct_key(text) {
             if text.starts_with("s:") {
@@ -2664,7 +2727,7 @@ impl Social {
 
     // py: social.py:1171 Social._search
     /// The hits as (account, name, rel, status).
-    fn search_raw(&self, c: &Connection, me: &str, text: &str, om: &Om, exact: bool) -> Res<Vec<(String, String, String, String)>> {
+    fn search_raw(&self, c: &Connection, me: &str, text: &str, om: &View, exact: bool) -> Res<Vec<(String, String, String, String)>> {
         let text: String = strip(text).chars().take(31).collect();
         if text.chars().count() < 2 {
             return Ok(Vec::new());
@@ -2741,7 +2804,7 @@ impl Social {
         Ok(out)
     }
 
-    fn search(&self, c: &Connection, me: &str, text: &str, om: &Om, exact: bool) -> Res<Vec<Value>> {
+    fn search(&self, c: &Connection, me: &str, text: &str, om: &View, exact: bool) -> Res<Vec<Value>> {
         Ok(self
             .search_raw(c, me, text, om, exact)?
             .into_iter()
@@ -2750,7 +2813,7 @@ impl Social {
     }
 
     // py: social.py:1218 Social._add
-    fn add(&self, c: &Connection, token: &str, me: &str, arg: &str, om: &Om) -> Res<Option<String>> {
+    fn add(&self, c: &Connection, token: &str, me: &str, arg: &str, om: &View) -> Res<Option<String>> {
         let key = match self.resolve(c, arg, om)? {
             Ok(k) => k,
             Err(e) => return Ok(Some(e)),
@@ -2789,7 +2852,7 @@ impl Social {
     }
 
     // py: social.py:1243 Social._accept
-    fn accept(&self, c: &Connection, token: &str, me: &str, arg: &str, om: &Om) -> Res<Option<String>> {
+    fn accept(&self, c: &Connection, token: &str, me: &str, arg: &str, om: &View) -> Res<Option<String>> {
         let key = match self.resolve(c, arg, om)? {
             Ok(k) => k,
             Err(e) => return Ok(Some(e)),
@@ -2919,9 +2982,8 @@ impl Social {
 
     // --- the reply state
     // py: social.py:1336 Social._state
-    fn state(&self, c: &Connection, token: &str, me: &str, lang: i64) -> Res<Vec<(String, Value)>> {
+    fn state(&self, c: &Connection, token: &str, me: &str, lang: i64, om: &View) -> Res<Vec<(String, Value)>> {
         let _ = lang;
-        let om = self.online_map();
         let now = self.h.now();
         let mut friends: Vec<(i64, String, Value)> = Vec::new();
         let mut inc: Vec<(i64, Value)> = Vec::new();
@@ -2937,11 +2999,11 @@ impl Social {
         };
         for (a, b, st, since) in rows {
             let other = if a == me { b.clone() } else { a.clone() };
-            let name = self.name_of(c, &other, &om)?;
+            let name = self.name_of(c, &other, om)?;
             let sn = since.filter(|x| *x != 0.0);
             if st == Some(1) {
                 fset.insert(other.clone());
-                let status = self.status_of(&other, Some(&om));
+                let status = self.status_of(&other, Some(om));
                 let r: Option<Option<f64>> = c.query_row("SELECT last FROM social_seen WHERE acct=?", params![other], |r| r.get(0)).optional()?;
                 let seen = if status != "off" {
                     Value::Null
@@ -2977,12 +3039,12 @@ impl Social {
                     let n = self.h.name(t);
                     let n = if n.is_empty() { "PLAYER".to_string() } else { n };
                     let is_lead = lead.as_deref() == Some(t.as_str());
-                    let ready = is_lead || self.p.is_ready(t) || self.h.mm_state(t) == Some("search");
-                    mem.push((!is_lead, t != token, n.to_lowercase(), json!({"id": k, "name": n, "status": self.status_of(&k, Some(&om)), "leader": is_lead, "ready": ready, "me": t == token})));
+                    let ready = is_lead || self.p.is_ready(t) || om.mm.get(t).copied() == Some("search");
+                    mem.push((!is_lead, t != token, n.to_lowercase(), json!({"id": k, "name": n, "status": self.status_of(&k, Some(om)), "leader": is_lead, "ready": ready, "me": t == token})));
                 }
                 mem.sort_by(|x, y| (x.0, x.1, &x.2).cmp(&(y.0, y.1, &y.2)));
-                let searching = members.iter().any(|t| self.h.mm_state(t) == Some("search"));
-                let lsearch = lead.as_ref().map(|l| !l.is_empty() && self.h.mm_state(l) == Some("search")).unwrap_or(false);
+                let searching = members.iter().any(|t| om.mm.get(t).copied() == Some("search"));
+                let lsearch = lead.as_ref().map(|l| !l.is_empty() && om.mm.get(l).copied() == Some("search")).unwrap_or(false);
                 let lead_acct = match &lead {
                     Some(l) if !l.is_empty() => self.acct(l),
                     _ => String::new(),
@@ -3030,7 +3092,7 @@ impl Social {
                     if let Some((a, ts, body)) = last.get(mid) {
                         let t = ts.filter(|x| *x != 0.0).unwrap_or(now);
                         recent.push(json!({
-                            "id": other, "name": self.name_of(c, &other, &om)?, "t": ingame_text(body, 60), "me": a.as_deref() == Some(me),
+                            "id": other, "name": self.name_of(c, &other, om)?, "t": ingame_text(body, 60), "me": a.as_deref() == Some(me),
                             "age": std::cmp::max(0, (now - t).trunc() as i64), "unread": unread.get(&other).copied().unwrap_or(0)
                         }));
                     }

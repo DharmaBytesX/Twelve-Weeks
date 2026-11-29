@@ -1138,7 +1138,7 @@ impl SocialHost for SocialHostImpl {
         // read-to-write upgrade at once ("database is locked") or waited in SQLite's busy poll while holding DBLOCK, and every request behind
         // DBLOCK waited with them (boot replies past the client's 15 s window = the title-page loop, poll requests abandoned).
         // Safe to nest: the closure takes no lock that a DBLOCK holder waits on in the other order (MM.lock only with try_lock_for, see
-        // alive_tokens / mm_state; names / steam ids are pooled read-only reads), and the callers (social_op, Social.tick from the matchmaker
+        // alive_tokens / mm_states; names / steam ids are pooled read-only reads), and the callers (social_op, Social.tick from the matchmaker
         // loop, clog_flush) hold no other lock. A DBLOCK re-entry on this thread is refused (db::lock), never a self-deadlock.
         let mut l = db::lock().map_err(|e| match e {
             db::DbErr::Sql(e) => e,
@@ -1190,18 +1190,30 @@ impl SocialHost for SocialHostImpl {
         }
         alive
     }
-    fn mm_state(&self, token: &str) -> Option<&'static str> {
+    fn mm_states(&self) -> Option<HashMap<String, &'static str>> {
         let g = MM.lock.try_lock_for(std::time::Duration::from_millis(50))?;
-        for (mid, pl) in &g.matches {
-            if pl.iter().any(|x| x == token) && !g.departed.get(mid).is_some_and(|d| d.contains(token)) && !g.ended.contains(mid) {
-                return Some("match");
+        let now = clock::now();
+        let mut out: HashMap<String, &'static str> = HashMap::new();
+        for t in g.queue.keys() {
+            if now - g.seen.get(t).copied().unwrap_or(0.0) < MatchMaker::QUEUE_TTL {
+                out.insert(t.clone(), "search");
             }
         }
-        if g.queue.contains_key(token) && clock::now() - g.seen.get(token).copied().unwrap_or(0.0) < MatchMaker::QUEUE_TTL {
-            Some("search")
-        } else {
-            None
+        for (mid, pl) in &g.matches {
+            if g.ended.contains(mid) {
+                continue;
+            }
+            let gone = g.departed.get(mid);
+            for t in pl {
+                if !gone.is_some_and(|d| d.contains(t)) {
+                    out.insert(t.clone(), "match");
+                }
+            }
         }
+        Some(out)
+    }
+    fn read_db(&self, f: &mut dyn FnMut(&rusqlite::Connection) -> rusqlite::Result<()>) -> bool {
+        db::db_read_snapshot(|c| f(c)).is_some()
     }
 }
 
