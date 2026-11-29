@@ -32,10 +32,10 @@
 //     snapped; above 1.5 m (respawn, teleport) it snaps. Sample pairs more than 4 m apart are never
 //     interpolated. The anim replay's clock target is set to the same R (patched load at 0x180027e10),
 //     so pose and root use one timeline.
-//  3. Send cap (t2r-net-sendcap.txt = Hz, re-read every 5 s; 30 Hz by default with a winmm whose .t2r8 features have bit 0): msg 5 + 7 at most at that rate
+//  3. Send cap (t2r-net-sendcap.txt = Hz, re-read every 5 s): msg 5 + 7 at most at that rate
 //     instead of every frame (decision at 0x18005d09b, so the reliable queue / acks stay intact).
 //     Off by default: msg 5 may carry one-frame state fields that a skipped frame would lose (not
-//     verified).
+//     verified). 30 Hz by default when winmm's .t2r8 features declare the cap safe (bit 0).
 //  4. "net stats:" every 10 s: per slot rx rates, loss, jitter, delay, extrapolation, snaps, and a
 //     stutter count for winmm's formula and for the smoothed output; tx per message type.
 // All messages and their formats stay as they are: old peers are unaffected.
@@ -1154,7 +1154,7 @@ static void ns_read_switches(void) {
     // budget charged only on sent packets), events ride winmm's reliable channel, shots are a counter - a skipped frame loses
     // nothing, and the playout buffer interpolates. Halves every sender's and the host relay's traffic (4v4 stutter).
     // t2r-net-sendcap.txt: Hz (20..240), 0 = every frame (winmm's own behaviour)
-    int hz = (g_s8_features & 1u) ? 30 : 0;      // the 30 Hz cap made remote players move choppily - every frame again, 30 Hz only when winmm's .t2r8 features say every peer has the pose ring (t2r-net-sendcap.txt = a cap, 0 = every frame)
+    int hz = (g_s8_features & 1u) ? 30 : 0;      // the 30 Hz cap made remote players move choppily - every frame again, unless winmm's .t2r8 features declare the cap safe (t2r-net-sendcap.txt = a cap)
     if ((f = exe_side_open("t2r-net-sendcap.txt", "r"))) { if (fscanf(f, "%d", &hz) != 1) hz = 0; if (hz > 0 && hz < 20) hz = 20; if (hz < 0) hz = 0; fclose(f); }
     if ((f = exe_side_open("t2r-no-relay-dedup.txt", "r"))) { fclose(f); if (!g_ns_dedup_off) xlog("net smooth: host relay dedup OFF (t2r-no-relay-dedup.txt)"); g_ns_dedup_off = 1; }
     else g_ns_dedup_off = 0;
