@@ -1160,7 +1160,10 @@ namespace net::gui2 {
             }
 
             int ping = -1;
-            if (pl.netSlot == 0)                 ping = 0;
+            // A dedicated match (11-29): slot 0 is a player like any other (every client is winmm role 2, the region's matchd answers each
+            // ping as sender 0), so its row shows its own ping to the server: its client reports it in its pings, which a host never does.
+            if (pl.netSlot == 0 && isLocal && !net::session::IsHost()) ping = NetPlayers::BySlot(0).PingMs();
+            else if (pl.netSlot == 0)            ping = (!net::session::IsHost() && pl.ReportedPingMs() >= 0) ? pl.ReportedPingMs() : 0;
             else if (isLocal)                    ping = NetPlayers::BySlot(0).PingMs();
             else if (net::session::IsHost())     ping = pl.PingMs();
             else                                 ping = pl.ReportedPingMs();
