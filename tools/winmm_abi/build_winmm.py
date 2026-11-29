@@ -1,6 +1,6 @@
 """Build winmm.dll from source with a portable clang-cl toolchain (re/winmm-source-build.md, step 1).
 
-  python tools/winmm_abi/build_winmm.py --slots 8 [--out <dir>] [--configure-only] [--debug-info]
+  python tools/winmm_abi/build_winmm.py --slots 8 [--out <dir>] [--configure-only] [--no-abi-rows]
 
 Toolchain (nothing on PATH, no installer): T2R_TOOLS (default ~/t2r-tools) holds
   llvm/clang+llvm-19.1.7-x86_64-pc-windows-msvc/bin   clang-cl, lld-link, llvm-rc, llvm-ml, llvm-mt
@@ -15,7 +15,7 @@ release build: no TO1_LOG strings), the T2ME keys of tools/t2r_pack.py. --debug-
 tools/winmm_abi/link_abi.py, which then writes the link-time rows of abi_map.txt into section .t2rab (without
 --debug-info those rows stay empty and the ext finds none of them).
 
-The build runs at below-normal priority and refuses to start while a build lock file matches T2R_BUILD_LOCKS (a glob, optional).
+The build runs at below-normal priority and refuses to start while another session builds (a lock file matching the T2R_BUILD_LOCKS glob).
 """
 import argparse
 import glob
@@ -36,8 +36,7 @@ BELOW_NORMAL = 0x00004000
 
 
 def quiet_slot_busy():
-    pat = os.environ.get("T2R_BUILD_LOCKS")
-    return glob.glob(pat) if pat else []
+    return glob.glob(os.environ["T2R_BUILD_LOCKS"]) if os.environ.get("T2R_BUILD_LOCKS") else []
 
 
 def main():
@@ -45,7 +44,10 @@ def main():
     ap.add_argument("--slots", type=int, default=8)
     ap.add_argument("--out", help="build directory (default <T2R_TOOLS>/build/winmm-n<slots>)")
     ap.add_argument("--configure-only", action="store_true")
-    ap.add_argument("--debug-info", action="store_true")
+    ap.add_argument("--debug-info", action="store_true", default=True,
+                    help="PDB + the link-time .t2rab rows (default: on; a DLL without them gives the ext no address for 200+ hooks)")
+    ap.add_argument("--no-abi-rows", dest="debug_info", action="store_false",
+                    help="no PDB and no .t2rab link rows (the ext then logs HOOK FAIL for every link-time row): never ship this")
     ap.add_argument("-j", type=int, default=4)
     ap.add_argument("--embedded-pack", action="store_true", help="payload inside the DLL (t2r_pack write_dll_stub) instead of t2r-data.bin")
     ap.add_argument("--no-level-heap", action="store_true", help="stock level heap / render buffer sizes")
@@ -91,6 +93,8 @@ def main():
         pdb = os.path.join(out, "bin", "winmm.pdb")
         if a.debug_info and os.path.exists(pdb):
             r = subprocess.run([sys.executable, os.path.join(HERE, "link_abi.py"), dll, pdb])
+        elif not a.debug_info:
+            print("WARNING: --no-abi-rows: .t2rab link rows left empty - not a shippable winmm (the ext finds none of those addresses)")
     return r.returncode
 
 

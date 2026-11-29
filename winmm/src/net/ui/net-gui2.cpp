@@ -88,8 +88,10 @@ namespace {
     }
     void       sound(StringId64 sfx) { AUDIO::PLAY_SOUND(sfx); }
     void       setVis(StringId64 w, bool on) { DC::Call<"gui2-set-widget-visible">(w, on); }
-    void       setTxt(StringId64 w, const char* t) { DC::Call<"gui2-set-widget-text-devonly">(w, MEMORY::ALLOC_STRING(t)); }
-    void       setImg(StringId64 w, const char* p) { DC::Call<"gui2-set-widget-image">(w, MEMORY::ALLOC_STRING(p)); }
+    // T2R_HOOK_ENTRY (noinline): t2r-ext hooks the out-of-line setTxt / setImg (lobby tags, team tabs, name rims, rank badges, scoreboard rows,
+    // translations); inlined copies wrote the lobby rows past the hook
+    T2R_HOOK_ENTRY void setTxt(StringId64 w, const char* t) { DC::Call<"gui2-set-widget-text-devonly">(w, MEMORY::ALLOC_STRING(t)); }
+    T2R_HOOK_ENTRY void setImg(StringId64 w, const char* p) { DC::Call<"gui2-set-widget-image">(w, MEMORY::ALLOC_STRING(p)); }
     void       setPct(StringId64 w, float pct) { DC::Call<"gui2-set-progress-bar-percent">(w, pct, 0.0f, 12); }
 
 
@@ -1160,7 +1162,10 @@ namespace net::gui2 {
             }
 
             int ping = -1;
-            if (pl.netSlot == 0)                 ping = 0;
+            // A dedicated match: slot 0 is a player like any other (every client is winmm role 2, the region's matchd answers each
+            // ping as sender 0), so its row shows its own ping to the server: its client reports it in its pings, which a host never does.
+            if (pl.netSlot == 0 && isLocal && !net::session::IsHost()) ping = NetPlayers::BySlot(0).PingMs();
+            else if (pl.netSlot == 0)            ping = (!net::session::IsHost() && pl.ReportedPingMs() >= 0) ? pl.ReportedPingMs() : 0;
             else if (isLocal)                    ping = NetPlayers::BySlot(0).PingMs();
             else if (net::session::IsHost())     ping = pl.PingMs();
             else                                 ping = pl.ReportedPingMs();
