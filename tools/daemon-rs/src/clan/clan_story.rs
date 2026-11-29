@@ -2893,22 +2893,41 @@ pub fn slot_of(now: Option<f64>) -> i64 {
 // py: clan_story.py:1393 ensure_roster
 /// The clan's story state, created from the clan's current numbers when missing or of another faction (additive: an existing roster is never touched,
 /// no feed message is written). None for a player without a WLF / Seraphite clan (or an empty one). save=False (the read-only view): built in memory.
-pub fn ensure_roster(c: &Connection, tid: &str, save: bool) -> Option<Value> {
-    let cln = cl::load(c, tid).ok()?;
+enum Roster {
+    Unreadable,
+    Settled(Option<Value>),
+    Missing(Value, i64, Option<Value>),
+}
+
+fn roster_of(c: &Connection, tid: &str) -> Roster {
+    let Ok(cln) = cl::load(c, tid) else { return Roster::Unreadable };
     let faction = vi(&cln, "faction");
     if faction != cl::WLF && faction != cl::SERAPHITES {
-        return None;
+        return Roster::Settled(None);
     }
     let st0 = _load(c, tid);
     if let Some(s) = &st0 {
         if vi(s, "fac") == faction && !people_of(s).is_empty() {
-            return st0;
+            return Roster::Settled(st0);
         }
     }
-    let (h, u, s) = (vi(&cln, "healthy"), vi(&cln, "hungry"), vi(&cln, "sick"));
-    if h + u + s <= 0 {
-        return None;
+    if vi(&cln, "healthy") + vi(&cln, "hungry") + vi(&cln, "sick") <= 0 {
+        return Roster::Settled(None);
     }
+    Roster::Missing(cln, faction, st0)
+}
+
+pub fn roster_settled(c: &Connection, tid: &str) -> bool {
+    matches!(roster_of(c, tid), Roster::Settled(_))
+}
+
+pub fn ensure_roster(c: &Connection, tid: &str, save: bool) -> Option<Value> {
+    let (cln, faction, st0) = match roster_of(c, tid) {
+        Roster::Missing(cln, faction, st0) => (cln, faction, st0),
+        Roster::Settled(st) => return st,
+        Roster::Unreadable => return None,
+    };
+    let (h, u, s) = (vi(&cln, "healthy"), vi(&cln, "hungry"), vi(&cln, "sick"));
     if save {
         ensure(c).ok()?;
     }
