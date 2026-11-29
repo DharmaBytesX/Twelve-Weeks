@@ -3,6 +3,8 @@
 //!   UDP: [00][u32 sid][u8 slot] HELLO -> [01]; [02][u32 sid][u8 src][u8 dst][payload] DATA; [03][4 B nonce] PING -> [04][nonce].
 //!        Every DATA must go to dst 0 (the server); the server answers with src 0 (the host link). The sender's src is its own
 //!        player slot, 0 included: matchd is no seat, every slot 0..MAX_SLOTS-1 is a player.
+//! [05][u32 sid][u8 src][u8 dst][payload] VOICE: the ext's own voice socket. Unreliable, forwarded as is to dst's voice
+//!        address; dst 0xFF = bind only (keepalive, answered [06], nothing forwarded). Taken only from the IP of src's relay address.
 //!   Control (one JSON object per line, see main.rs for the link):
 //!        daemon -> matchd: {"op": "create", "sid", "gen", "roster": {slot: {"name", "team"}} (slots 0..N-1, all players), "map", "spawns", "mode", "duration", "lives"}
 //!                          {"op": "roster", "sid", "roster"} | {"op": "end", "sid", "winner", "why"} | {"op": "close", "sid"}
@@ -27,6 +29,8 @@ const CLOSE_AFTER_OVER_S: f64 = 20.0;
 const CLOSE_EMPTY_S: f64 = 240.0; // since the last create / update from the daemon (vote + countdown + level load can take > 90 s)
 const PING_PPS: u32 = 50; // per source address
 const MATCH_PANICS_CLOSE: u32 = 3;
+const VOICE_PPS: u32 = 400; // per (match, sender): 50 frames a second x up to 7 receivers, with room
+const VOICE_MAX: usize = 600;
 
 #[derive(Default, Clone, Debug)]
 pub struct Counters {
@@ -50,6 +54,10 @@ pub struct Server {
     pub addr: HashMap<(u32, u8), SocketAddr>,
     addr_ts: HashMap<(u32, u8), f64>,
     ping_budget: HashMap<IpAddr, (f64, u32)>,
+    /// (sid, slot) -> the ext's voice socket address (VOICE 0x05), and its per-second packet budget
+    vaddr: HashMap<(u32, u8), SocketAddr>,
+    vbudget: HashMap<(u32, u8), (f64, u32)>,
+    pub voice_fwd: u64,
     /// sid -> caught panics of its match tick
     match_panics: HashMap<u32, u32>,
     pub counters: Counters,
@@ -77,6 +85,9 @@ impl Server {
             addr: HashMap::new(),
             addr_ts: HashMap::new(),
             ping_budget: HashMap::new(),
+            vaddr: HashMap::new(),
+            vbudget: HashMap::new(),
+            voice_fwd: 0,
             match_panics: HashMap::new(),
             counters: Counters::default(),
             udp_out: Vec::new(),
@@ -150,6 +161,41 @@ impl Server {
                 let m = self.matches.get_mut(&sid).unwrap();
                 m.on_packet(src, &data[7..], now);
                 self.drain_match(sid);
+            }
+            0x05 if data.len() >= 7 && data.len() <= 7 + VOICE_MAX => {
+                let sid = u32::from_le_bytes(data[1..5].try_into().unwrap());
+                let (src, dst) = (data[5], data[6]);
+                let Some(m) = self.matches.get(&sid) else {
+                    self.counters.refused += 1;
+                    return;
+                };
+                // the voice socket is another port of the same player: only the IP of src's game (relay) address may speak for src
+                let same_ip = self.addr.get(&(sid, src)).is_some_and(|a| a.ip() == addr.ip());
+                if !m.roster.contains_key(&src) || !same_ip || (dst != 0xFF && (dst == src || !m.roster.contains_key(&dst))) {
+                    self.counters.refused += 1;
+                    return;
+                }
+                if self.vaddr.get(&(sid, src)) != Some(&addr) {
+                    self.log.line(&format!("[{:08x}] voice socket slot {} from {}", sid, src, addr));
+                    self.vaddr.insert((sid, src), addr);
+                }
+                if dst == 0xFF {
+                    self.sendto(vec![0x06], addr); // bind ack: the ext uses this socket only while matchd answers
+                    return;
+                }
+                let b = self.vbudget.entry((sid, src)).or_insert((now, 0));
+                if now - b.0 >= 1.0 {
+                    *b = (now, 0);
+                }
+                b.1 += 1;
+                if b.1 > VOICE_PPS {
+                    self.counters.refused += 1;
+                    return;
+                }
+                if let Some(&to) = self.vaddr.get(&(sid, dst)) {
+                    self.voice_fwd += 1;
+                    self.sendto(data.to_vec(), to);
+                }
             }
             _ => self.counters.bad += 1,
         }
@@ -340,6 +386,8 @@ impl Server {
         let gen = self.gen.remove(&sid).unwrap_or(0);
         self.addr.retain(|k, _| k.0 != sid);
         self.addr_ts.retain(|k, _| k.0 != sid);
+        self.vaddr.retain(|k, _| k.0 != sid);
+        self.vbudget.retain(|k, _| k.0 != sid);
         if m.is_some() {
             self.log.line(&format!("[{:08x}] closed ({})", sid, why));
             self.emit(Json::obj(vec![("ev", Json::str("closed")), ("sid", Json::Int(sid as i64)), ("gen", Json::Int(gen)), ("why", Json::str(why))]));

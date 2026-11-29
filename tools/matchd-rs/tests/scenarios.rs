@@ -658,6 +658,47 @@ fn control_requests() {
     assert_eq!(e.get("ev"), Some(&Json::str("error")));
 }
 
+// ---------------------------------------------------------------- VOICE 0x05 (the ext's own voice socket)
+#[test]
+fn voice_socket_forwards_unreliable() {
+    let mut srv = Server::new("k", BTreeMap::new(), Rng::new(1), Log::Null, 30.0);
+    srv.control(&json::parse(r#"{"op": "create", "sid": 9, "roster": {"0": {"name": "A", "team": 0}, "1": {"name": "B", "team": 1}}}"#).unwrap(), 1.0);
+    let sid = 9u32.to_le_bytes();
+    let a_game: SocketAddr = "10.0.0.1:5000".parse().unwrap();
+    let b_game: SocketAddr = "10.0.0.2:5000".parse().unwrap();
+    let a_voice: SocketAddr = "10.0.0.1:6000".parse().unwrap();
+    let b_voice: SocketAddr = "10.0.0.2:6000".parse().unwrap();
+    let hello = |slot: u8| { let mut h = vec![0x00]; h.extend_from_slice(&sid); h.push(slot); h };
+    let voice = |src: u8, dst: u8, pl: &[u8]| { let mut v = vec![0x05]; v.extend_from_slice(&sid); v.push(src); v.push(dst); v.extend_from_slice(pl); v };
+    // a voice bind before the game Hello (no relay address yet) is refused
+    srv.datagram(&voice(0, 0xFF, &[]), a_voice, 1.0);
+    assert!(srv.udp_out.is_empty(), "no bind ack without the game address");
+    srv.datagram(&hello(0), a_game, 1.0);
+    srv.datagram(&hello(1), b_game, 1.0);
+    srv.udp_out.clear();
+    // binds from the same IPs as the game addresses: acked
+    srv.datagram(&voice(0, 0xFF, &[]), a_voice, 1.1);
+    srv.datagram(&voice(1, 0xFF, &[]), b_voice, 1.1);
+    assert_eq!(srv.udp_out, vec![(a_voice, vec![0x06]), (b_voice, vec![0x06])]);
+    srv.udp_out.clear();
+    // A -> B goes to B's voice socket as sent
+    let pkt = voice(0, 1, &[0x11, 1, 0, 1, 0, 9, 9, 9]);
+    srv.datagram(&pkt, a_voice, 1.2);
+    assert_eq!(srv.udp_out, vec![(b_voice, pkt.clone())]);
+    srv.udp_out.clear();
+    // another IP speaking for slot 0, or a slot outside the roster: refused
+    srv.datagram(&pkt, "10.0.0.9:6000".parse().unwrap(), 1.3);
+    srv.datagram(&voice(0, 5, &[1, 2, 3]), a_voice, 1.3);
+    assert!(srv.udp_out.is_empty(), "forged / unknown target refused");
+    // the budget caps a flood
+    for _ in 0..1000 {
+        srv.datagram(&pkt, a_voice, 1.5);
+    }
+    assert!(srv.udp_out.len() <= 400, "flood capped ({})", srv.udp_out.len());
+    // the voice packets never reach the match's game channel
+    assert_eq!(srv.matches[&9].stats.relayed_events, 0);
+}
+
 // ---------------------------------------------------------------- new: State rate cap
 #[test]
 fn state_cap_halves_60hz() {
