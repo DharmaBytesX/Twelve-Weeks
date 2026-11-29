@@ -1910,6 +1910,8 @@ pub fn state_for_read(c: &Connection, tid: &str, st: &Value, persist: bool) -> R
         if persist {
             // the in-memory state is the same
             let _ = ensure(c).and_then(|_| save(c, tid, &mut al));
+        } else {
+            cs::note_unsaved();
         }
         Ok(Some(al))
     } else {

@@ -1623,6 +1623,9 @@ pub fn status_loop() {
             let tr = crate::heap::trim(); // (glibc: freed memory back to the kernel, once a minute)
             dlog!("MEM", format!("{}{}", crate::heap::line(), tr)); // (Rust only, once a minute: live heap vs RSS)
             dlog!("MEM-KINDS", crate::heap::kinds_line()); // (Rust only: net bytes per op / thread kind since start)
+            if let Some(s) = db::lock_stats_line() {
+                dlog!("DB-LOCK", s);
+            }
         }
         if n % 60 == 0 {
             dlog!("SIZES", py::dumps_compact(&state_sizes())); // (Rust only, every 10 min: the registry sizes of admin GET /sizes)

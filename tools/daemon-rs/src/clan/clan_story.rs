@@ -2922,6 +2922,8 @@ pub fn ensure_roster(c: &Connection, tid: &str, save: bool) -> Option<Value> {
     _populate(&mut rng, &mut st, h, u, s, day);
     if save {
         _save(c, tid, &st).ok()?;
+    } else {
+        note_unsaved();
     }
     Some(st)
 }
@@ -3394,6 +3396,24 @@ pub fn menu_lines(c: &Connection, tid: &str, n: usize, lang: &str, now: Option<f
 /// Op 0xB4 reply lines (`seen` is no longer used: the reply is a pure function of clan, time slot and language, see menu_lines).
 pub fn live_for_widget(c: &Connection, tid: &str, n: usize, lang: &str, now: Option<f64>) -> Vec<(Value, String)> {
     menu_lines(c, tid, n, lang, now, true)
+}
+
+thread_local! {
+    static UNSAVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub fn note_unsaved() {
+    UNSAVED.with(|u| u.set(true));
+}
+
+pub fn live_for_widget_ro(c: &Connection, tid: &str, n: usize, lang: &str, now: Option<f64>) -> Option<Vec<(Value, String)>> {
+    UNSAVED.with(|u| u.set(false));
+    let out = menu_lines(c, tid, n, lang, now, false);
+    if UNSAVED.with(|u| u.replace(false)) {
+        None
+    } else {
+        Some(out)
+    }
 }
 
 // py: clan_story_solo.py:22 CROWD_RE / GROUP_RE

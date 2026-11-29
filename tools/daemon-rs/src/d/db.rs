@@ -9,6 +9,7 @@
 use parking_lot::{Mutex, MutexGuard};
 use rusqlite::{Connection, OpenFlags};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
@@ -84,12 +85,21 @@ pub static ABANDONED: AtomicU64 = AtomicU64::new(0);
 /// py: RO_READS [lock-free reads, fallbacks]
 pub static RO_READS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
+#[derive(Clone, Copy, Default)]
+struct SiteStat {
+    n: u64,
+    hold_us: u64,
+    max_us: u64,
+    wait_us: u64,
+}
+
 struct Writer {
     conn: Option<Connection>,
     ident: Option<(u64, bool)>,
+    stats: HashMap<(&'static str, u32), SiteStat>,
 }
 
-static DBLOCK: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer { conn: None, ident: None }));
+static DBLOCK: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer { conn: None, ident: None, stats: HashMap::new() }));
 
 fn db_ident(path: &str) -> Option<(u64, bool)> {
     let md = std::fs::metadata(path).ok()?;
@@ -152,6 +162,7 @@ pub struct DbLock<'a> {
     g: MutexGuard<'a, Writer>,
     t0: Instant,
     at: &'static std::panic::Location<'static>,
+    wait_us: u64,
 }
 
 /// Diagnostic: T2R_DB_HOLD_LOG_MS = N logs every DB lock wait or hold of N ms or more with its call site (DB-WAIT / DB-HOLD); 0 = off.
@@ -161,6 +172,15 @@ static HOLD_LOG_MS: LazyLock<u64> = LazyLock::new(|| env_parse("T2R_DB_HOLD_LOG_
 impl Drop for DbLock<'_> {
     fn drop(&mut self) {
         HELD.with(|h| h.set(false));
+        let held_us = self.t0.elapsed().as_micros() as u64;
+        let wait_us = self.wait_us;
+        let st = self.g.stats.entry((self.at.file(), self.at.line())).or_default();
+        st.n += 1;
+        st.hold_us += held_us;
+        st.wait_us += wait_us;
+        if held_us > st.max_us {
+            st.max_us = held_us;
+        }
         if *HOLD_LOG_MS > 0 {
             let ms = self.t0.elapsed().as_millis() as u64;
             if ms >= *HOLD_LOG_MS {
@@ -173,6 +193,7 @@ impl Drop for DbLock<'_> {
 #[track_caller]
 fn locked(g: MutexGuard<'static, Writer>, w0: Instant) -> DbLock<'static> {
     let at = std::panic::Location::caller();
+    let wait_us = w0.elapsed().as_micros() as u64;
     if *HOLD_LOG_MS > 0 {
         let ms = w0.elapsed().as_millis() as u64;
         if ms >= *HOLD_LOG_MS {
@@ -180,7 +201,51 @@ fn locked(g: MutexGuard<'static, Writer>, w0: Instant) -> DbLock<'static> {
         }
     }
     HELD.with(|h| h.set(true));
-    DbLock { g, t0: Instant::now(), at }
+    DbLock { g, t0: Instant::now(), at, wait_us }
+}
+
+static LOCK_STATS_S: LazyLock<f64> = LazyLock::new(|| env_parse("T2R_DB_LOCK_STATS_S", 60.0));
+static LOCK_STATS_LAST: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn lock_stats_line() -> Option<String> {
+    if *LOCK_STATS_S <= 0.0 {
+        return None;
+    }
+    let span = {
+        let mut last = LOCK_STATS_LAST.lock();
+        let now = Instant::now();
+        match *last {
+            None => {
+                *last = Some(now);
+                return None;
+            }
+            Some(t) => {
+                let d = now.duration_since(t).as_secs_f64();
+                if d < *LOCK_STATS_S {
+                    return None;
+                }
+                d
+            }
+        }
+    };
+    let stats = {
+        let mut g = DBLOCK.try_lock_for(Duration::from_millis(200))?;
+        std::mem::take(&mut g.stats)
+    };
+    *LOCK_STATS_LAST.lock() = Some(Instant::now());
+    let mut rows: Vec<((&'static str, u32), SiteStat)> = stats.into_iter().collect();
+    if rows.is_empty() {
+        return None;
+    }
+    rows.sort_by(|a, b| b.1.hold_us.cmp(&a.1.hold_us).then(a.0.cmp(&b.0)));
+    let n: u64 = rows.iter().map(|r| r.1.n).sum();
+    let hold: u64 = rows.iter().map(|r| r.1.hold_us).sum();
+    let wait: u64 = rows.iter().map(|r| r.1.wait_us).sum();
+    let mut out = format!("{:.0} s: {} locks held {} ms ({:.0}%) waited {} ms", span, n, hold / 1000, hold as f64 / 10_000.0 / span.max(0.001), wait / 1000);
+    for (k, v) in rows.iter().take(8) {
+        out.push_str(&format!(" | {}:{} n={} held {} ms max {} ms waited {} ms", k.0, k.1, v.n, v.hold_us / 1000, v.max_us / 1000, v.wait_us / 1000));
+    }
+    Some(out)
 }
 
 impl<'a> DbLock<'a> {
@@ -320,6 +385,27 @@ pub fn db_read<R>(f: impl Fn(&Connection) -> rusqlite::Result<R>) -> DbResult<R>
         }
     }
     with_write(|c| Ok(f(c)?))
+}
+
+pub fn db_read_only<R>(f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Option<R> {
+    if !CFG.ro_reads {
+        return None;
+    }
+    let Ok(e) = ro_get() else {
+        RO_READS[1].fetch_add(1, Ordering::Relaxed);
+        return None;
+    };
+    match f(&e.conn) {
+        Ok(v) => {
+            RO_READS[0].fetch_add(1, Ordering::Relaxed);
+            ro_put(e);
+            Some(v)
+        }
+        Err(_) => {
+            RO_READS[1].fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
 }
 
 // py: daemon.py:791 _db_ok
