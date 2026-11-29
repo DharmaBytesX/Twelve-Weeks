@@ -1,0 +1,392 @@
+# t2r-ext address table: v1.08 winmm address -> source symbol (re/winmm-source-build.md, part 2).
+# tools/winmm_abi/gen_abi.py turns this file into winmm/src/loader/t2r-abi-map.inc.
+#
+# "@tu <id> <file>" names a translation unit; an entry is registered by the TU that can name its symbol (file-local
+# statics included): that file ends with `#define T2R_ABI_TU <id>` + `#include "loader/t2r-abi-tu.inc"`.
+#
+# Entry: tu | old_vma | kind | old_size | name | expr | evidence
+#   old_vma   address in the v1.08 client (tools/local/winmm-nocave-127.0.0.1-7001.dll, base 0x180000000)
+#   kind      FUNC (only the entry address maps) or DATA (old_vma .. old_vma + old_size maps, offsets kept), or
+#             SLOT: the call pointer of a function the ext hooks at its entry (loader/t2r-hook.hpp), expr T2R_SLOT(&impl),
+#             or of one call site the ext redirects (old_vma = the call / jmp instruction), expr T2R_SITE_SLOT(site, &callee)
+#   old_size  bytes the object covered in v1.08 (DATA), 0 for FUNC
+#   expr      C++ expression giving the address in the source build (t2r::abi::Addr overloads)
+#   evidence  where the v1.08 address is proven (disassembly / patch tool); no guessed rows
+#
+# Link-time rows (tu "-"): expr pdb:<symbol>[+0xOFF][@<module>] | str:<hex bytes> | imp:<dll>!<function> | sect:<section>[:end]
+#   name the source object by what the linked image and its PDB carry (anonymous-namespace functions, statics of
+#   other TUs, string literals, import slots). gen_abi.py leaves them out of the include; tools/winmm_abi/link_abi.py
+#   resolves them after linking and writes them into section .t2rab (build_winmm.py --debug-info runs it). Their
+#   evidence comes from tools/winmm_abi/map_ext.py: the v1.08 function paired with the source function through
+#   call-graph / aligned-call votes, or aligned rip-relative operands pointing at the same object.
+#
+# Not yet mapped: every other address in tools/winmm_abi/ext_uses.json (gen_abi.py --coverage lists them).
+
+@tu 0 winmm/src/loader/t2r-abi.cpp
+@tu 1 winmm/src/net/online/net-session.cpp
+@tu 2 winmm/src/net/ui/net-gui2.cpp
+@tu 3 winmm/src/net/anim/anim-rx.cpp
+@tu 4 winmm/src/gameplay/melee.cpp
+@tu 5 winmm/src/net/game/net-hooks.cpp
+@tu 6 winmm/src/net/game/net-replication.cpp
+@tu 7 winmm/src/net/match/net-player.cpp
+@tu 8 winmm/src/net/anim/anim-hooks.cpp
+@tu 9 winmm/src/net/online/net-matchmaking.cpp
+@tu 10 winmm/src/menu/net-menu.cpp
+@tu 11 winmm/src/net/ui/kill-feed.cpp
+@tu 12 winmm/src/gameplay/perks/definitions/hawk_eyed.cpp
+@tu 13 winmm/src/engine/archive.cpp
+@tu 14 winmm/src/net/game/net-engine.cpp
+@tu 15 winmm/src/gameplay/perks/definitions/agility.cpp
+@tu 16 winmm/src/net/match/match.cpp
+
+0 | 0x18000A190 | FUNC | 0 | DcManager::Lookup | &DcManager::Lookup | asserts "DcManager::Lookup_ == nullptr" / "Function pointer was not set!" with line 0x1e (engine/script.cpp:30), then tail-jumps through the pattern pointer 0x180139cd8 with edx = 0
+0 | 0x18004BF70 | FUNC | 0 | net::match::Get | &net::match::Get | lea rax,[0x180135388]; ret (match.cpp: `Match& Get() { return g_theMatch; }`)
+0 | 0x18004C030 | FUNC | 0 | net::match::Match::TeamOf | &net::match::Match::TeamOf | tools/features/slots8_players.py: TeamOf(ctx rcx, slot edx) = record +0x48, else the matchmaker roster team
+0 | 0x180050FD0 | FUNC | 0 | NetPlayers::BySlot | &NetPlayers::BySlot | tools/features/slots8_players.py: BySlot(slot) -> record, slot clamped (hooked entry S8_byslot)
+0 | 0x180051060 | FUNC | 0 | NetPlayers::Local | &NetPlayers::Local | tools/features/slots8_players.py: Local() = first record with active && isLocal (S8_local)
+0 | 0x180051120 | FUNC | 0 | NetPlayers::FromEnginePtr | &NetPlayers::FromEnginePtr | tools/features/slots8_players.py: FromEnginePtr(ptr) = record whose engine object is ptr (S8_fromptr)
+0 | 0x18005DA70 | FUNC | 0 | net::session::IsConnected | &net::session::IsConnected | disassembly: role byte 0x180177f40 == 1 -> OR of peers[1..3].active (0x18016bd60 / 0x18016fe00 / 0x180173ea0), == 2 -> byte 0x180177f41, else 0 (net-session.cpp IsConnected)
+0 | 0x180135388 | DATA | 0x2CC8 | net::match::g_theMatch | &net::match::Get() | Get() returns it; field offsets = MatchAbi static_asserts (match.hpp); next .data object at 0x180138050 = +0x2CC8 (rip references)
+0 | 0x1800A0DA4 | DATA | 0xC | gameplay::weapons::g_counts | &gameplay::weapons::g_counts | v1.08 u32[3] {4, 3, 5} in front of the primary weapon table, read by Get / FUN_180018b00 / FUN_180018c20 (Count's switch table) = g_counts; the ext reads it (gearup13.c, gunlimit.c, loadjson.c, skills.c) and writes its own table sizes
+0 | 0x180018A00 | FUNC | 0 | gameplay::weapons::Get | &gameplay::weapons::Get | v1.08 body reads the u32[3] counts 0x1800A0DA4 and the row tables from 0x1800A0DB0 and fills a returned row (hidden out pointer, slot u8, index); t2r-ext.c lo_weapon_name reads out[0] = name, out[1] = icon = weapons.hpp View Get(Slot, int); constexpr in the source, the row keeps an out-of-line copy
+0 | 0x180018ED0 | FUNC | 0 | gameplay::purchase::CanAfford | &gameplay::purchase::CanAfford | v1.08 body (0x48 bytes): net::session::MySlot, then net::match::Get() twice (stats[slot].parts - partsSpent) against the cost argument = purchase.cpp CanAfford(int) with PartsBalance inlined; the ext calls it as affordable(cost)
+0 | 0x18002CD10 | FUNC | 0 | net::hooks::ReportWithheldMeleeKill | &net::hooks::ReportWithheldMeleeKill | v1.08 body: NetPlayers::BySlot(slot), net::match::Get, the hit ledger call, SendEventRaw, gameplay::perks::NotifyDealHit = net-hooks.cpp ReportWithheldMeleeKill(int, uint64_t, float) with ReportLocalHitOnPuppet inlined; the ext calls it (slot, weapon SID, damage) for pipe bomb hits
+1 | 0x18005DB30 | FUNC | 0 | net::session::BroadcastRoster | &net::session::BroadcastRoster | tools/features/slots8_peers.py: BroadcastRoster FUN_18005DB30 (hook_entry S8_bcastroster)
+1 | 0x180167CC0 | DATA | 0x10280 | net::session::g_peers | &net::session::g_peers | 4 x 0x40A0: IsConnected reads +0x40A0 / +0x8140 / +0xC1E0 (.active of peers 1..3); slots8.py peer table; the next object g_role is at +0x10280
+1 | 0x180177F40 | DATA | 1 | net::session::g_role | &net::session::g_role | IsConnected: movzx eax, byte [0x180177f40]; cmp 2 (Client) / 1 (Host); NetRole is uint8_t
+1 | 0x180177F41 | DATA | 1 | net::session::g_welcomed | &net::session::g_welcomed | IsConnected: role == 2 (Client) returns this byte (`return g_welcomed;`)
+2 | 0x180063370 | FUNC | 0 | net::gui2::UpdateMenu | &net::gui2::UpdateMenu | 21 string literals shared with net-gui2.cpp UpdateMenu; tools/features/ext_loader.py cave site
+2 | 0x180138228 | DATA | 4 | g_reticleValue | &g_reticleValue | hk_DsGetValuePtr (0x180069170): SID to1-reticle-mode 0x1aeb38f76ffe976a -> lea 0x180138228; initial 2 = source default (winmm_patches.py reticle-marker-default)
+2 | 0x18013822C | DATA | 4 | g_menuFpsCapValue | &g_menuFpsCapValue | hk_DsGetValuePtr: SID to1-menu-fps-cap 0x3f2a5f5ce777b0c2 -> lea 0x18013822c; initial 1 = source default (NOT the radar, as winmm_patches.py's comment says)
+2 | 0x180189BC4 | DATA | 4 | g_radarValue | &g_radarValue | hk_DsGetValuePtr: SID to1-radar-mode 0x81093fffcbf10a96 -> lea 0x180189bc4 (.bss: source default 0)
+2 | 0x180064450 | FUNC | 0 | setTxt (net-gui2.cpp) | &setTxt | v1.08 body: DC call through DcManager::Lookup of SID 0x1c0bb1580702f9aa with (widget rcx, MEMORY::ALLOC_STRING(rdx)), 0x1f0 arg block, assert line 0xe3 = net-gui2.cpp setTxt ("gui2-set-widget-text-devonly"); the source out-of-line copy has the same SID and block
+2 | 0x180068260 | FUNC | 0 | setImg (net-gui2.cpp) | &setImg | v1.08 body: same DC call wrapper with SID 0xee4a9ec9dc055182 = net-gui2.cpp setImg ("gui2-set-widget-image"); the source inlines it into the menus next to setTxt (the compare lists both SIDs as only-src constants of those functions); the row forces an out-of-line copy
+3 | 0x18013B2A0 | DATA | 0x1DFA0 | s_replay | &s_replay | tools/features/slots8_misc.py: PA_SLOT 0x18013B2A0, 4 x 0x77E8 (offset loop FUN_180028C40 ends at 4 * 0x77E8)
+
+# ---- hook slots (loader/t2r-hook.hpp): functions the ext hooks at their entry. Evidence: the ext's prologue hook at
+#      old_vma, and the v1.08 rel32 / lea references to it matched against the source call sites (inlined sites call the body) ----
+4 | 0x180019980 | SLOT | 0 | melee::PuppetFrozenForExecution | T2R_SLOT(&gameplay::melee::PuppetFrozenForExecutionImpl) | melee pose fix; 4 calls (Tick x3, ApplyConfirmedDeath) = 4 source sites
+4 | 0x180019AD0 | SLOT | 0 | melee::FinishExecution | T2R_SLOT(&gameplay::melee::FinishExecutionImpl) | resolve hook; 6 refs, every source site a call (why unused in release: MSVC merged the identical calls)
+4 | 0x180019CC0 | SLOT | 0 | melee::QueueExecution | T2R_SLOT(&gameplay::melee::QueueExecutionImpl) | park hook; 1 call (hk_AttackDispatch 0x18002fb26) = 1 source site
+10 | 0x1800235F0 | SLOT | 0 | net::menu::ApplyLocalModel | T2R_SLOT(&net::menu::ApplyLocalModelImpl) | faction look match-start spawn; 1 call (UpdateMenu) = 1 release site (the other is the TO1_DEBUG menu)
+8 | 0x180026D60 | SLOT | 0 | hk_PostAnim | T2R_SLOT(&hk_PostAnimImpl) | puppet anim root apply; address taken once (lea in the anim hook install) = source
+8 | 0x180026FF0 | SLOT | 0 | hk_CreateAnimCmds | T2R_SLOT(&hk_CreateAnimCmdsImpl) | puppet anim replay; address taken once (lea in the anim hook install) = source
+3 | 0x1800297B0 | SLOT | 0 | NetApplyRemoteAnim | T2R_SLOT(&NetApplyRemoteAnimImpl) | pose writer hook; 1 call (Tick, ApplyRemote inlined) = 1 source site
+5 | 0x18002CE70 | SLOT | 0 | net::hooks::ReportLocalHitOnPuppet | T2R_SLOT(&net::hooks::ReportLocalHitOnPuppetImpl) | dmelee direct hit; 1 call (hk_AttackDispatch 0x18002fb3d) = the one slotted site; the 2 inlined sites call the body
+6 | 0x1800334D0 | SLOT | 0 | net::replication::HostGrantRespawn | T2R_SLOT(&net::replication::HostGrantRespawnImpl) | spawn picker respawn defer; 3 refs (Tick x2 via the inlined requester, HandleNetEvent) = 2 source sites
+6 | 0x180033B80 | SLOT | 0 | net::replication::AwardParts | T2R_SLOT(&net::replication::AwardPartsImpl) | awards; 3 calls (hawk eyed, gui2 x2) = 3 source sites
+6 | 0x1800374F0 | SLOT | 0 | net::replication::ApplyRespawnGrant | T2R_SLOT(&net::replication::ApplyRespawnGrantImpl) | respawn grant hook; 2 refs = 2 source sites
+6 | 0x180038300 | SLOT | 0 | net::replication::PickRespawnPoint | T2R_SLOT(&net::replication::PickRespawnPointImpl) | spawn picker; 2 calls in HostGrantRespawn = 2 source sites
+7 | 0x18004CE10 | SLOT | 0 | NetPlayers::SpawnItemsFromSupplyBox | T2R_SLOT(&NetPlayers::SpawnItemsFromSupplyBoxImpl) | boxfill hook; 1 call = 1 source site
+7 | 0x18004F2D0 | SLOT | 0 | NetPlayer::Spawn | T2R_SLOT(&NetPlayerSpawnImpl) | faction look puppet spawn; 3 calls = 3 source sites
+7 | 0x1800500B0 | SLOT | 0 | NetPlayer::ReclaimFromEngine | T2R_SLOT(&ReclaimFromEngineImpl) | peer-dead hook; 3 calls (FinishExecution, Tick, ApplyConfirmedDeath) = 3 source sites
+7 | 0x180050870 | SLOT | 0 | NetPlayers::RespawnLocal | T2R_SLOT(&NetPlayers::RespawnLocalImpl) | faction look own respawn; 3 calls = 3 source sites
+9 | 0x180057110 | SLOT | 0 | net::matchmaking::FindMatch | T2R_SLOT(&net::matchmaking::FindMatchImpl) | steam-only gate; 1 call (UpdateMenu) = 1 source site
+1 | 0x18005DC60 | SLOT | 0 | net::session::SendEventRaw | T2R_SLOT(&net::session::SendEventRawImpl) | send hook; 25 calls, all real calls (22 source lines + copies in inlined callers)
+2 | 0x180065070 | SLOT | 0 | EnsureReticleDataSource (net-gui2.cpp) | T2R_SLOT(&EnsureReticleDataSourceImpl) | option sources; 2 calls (UpdateMenu) = 2 source sites
+2 | 0x180068AF0 | SLOT | 0 | pressed (net-gui2.cpp) | T2R_SLOT(&pressedImpl) | click gate; 7 calls = 7 source sites
+2 | 0x180068E80 | SLOT | 0 | hk_DsGetItemData (net-gui2.cpp) | T2R_SLOT(&hk_DsGetItemDataImpl) | option item data; address taken once (EnsureReticleDataSource) = source
+2 | 0x180069050 | SLOT | 0 | hk_DsGetRange (net-gui2.cpp) | T2R_SLOT(&hk_DsGetRangeImpl) | option range; address taken once (EnsureReticleDataSource) = source
+2 | 0x180069170 | SLOT | 0 | hk_DsGetValuePtr (net-gui2.cpp) | T2R_SLOT(&hk_DsGetValuePtrImpl) | option value pointer; address taken once (EnsureReticleDataSource) = source
+
+# ---- link-time rows (tools/winmm_abi/link_abi.py) ----
+- | 0x180001000 | FUNC | 0 | .text start | sect:.text | v1.08 .text start (t2r-ext.c caller range check, lower bound)
+- | 0x1800039D0 | FUNC | 0 | DebugDrawCommon::DrawTextPrintV | pdb:DebugDrawCommon::DrawTextPrintV | map_ext: v1.08 function paired with the source function (callgraph); ext use: calltarget
+- | 0x1800051B0 | FUNC | 0 | DebugDrawCommon::GetTextWidthHeight | pdb:DebugDrawCommon::GetTextWidthHeight | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180006E20 | FUNC | 0 | std::vector<std::pair<float,float>,std::allocator<std::pair<float,float> > >::_Emplace_reallocate<std::pair<float,float> > | pdb:std::vector<std::pair<float,float>,std::allocator<std::pair<float,float> > >::_Emplace_reallocate<std::pair<float,float> > | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000A200 | FUNC | 0 | DcManager::LookupObject | pdb:DcManager::LookupObject | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000A2E0 | FUNC | 0 | MEMORY::ALLOC_VECTOR | pdb:MEMORY::ALLOC_VECTOR | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000A370 | FUNC | 0 | MEMORY::ALLOC_BOUND_FRAME | pdb:MEMORY::ALLOC_BOUND_FRAME | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000A680 | FUNC | 0 | LOCATOR::GET_LOCATOR | pdb:LOCATOR::GET_LOCATOR | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000A6F0 | FUNC | 0 | LOCATOR::GET_LOCATOR_POSITION | pdb:LOCATOR::GET_LOCATOR_POSITION | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000A760 | FUNC | 0 | LOCATOR::GET_LOCATOR_ROTATION | pdb:LOCATOR::GET_LOCATOR_ROTATION | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000A860 | FUNC | 0 | MEMORY::ALLOC_STRING | pdb:MEMORY::ALLOC_STRING | map_ext: v1.08 function paired with the source function (callgraph); ext use: other
+- | 0x18000ADB0 | FUNC | 0 | LOCATOR::GET_SPAWNER_LOCATOR | pdb:LOCATOR::GET_SPAWNER_LOCATOR | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000B010 | FUNC | 0 | LOCATOR::GET_TRANSFORM | pdb:LOCATOR::GET_TRANSFORM | map_ext: v1.08 function paired with the source function (callgraph); ext use: call (sprint radar: positions by sid)
+- | 0x18000B0E0 | FUNC | 0 | LOCATOR::SET_OBJECT_LOCATOR | pdb:LOCATOR::SET_OBJECT_LOCATOR | map_ext: v1.08 function paired with the source function (aligned-call); ext use: calltarget
+- | 0x18000B2A0 | FUNC | 0 | ENTITY::GET_HEALTH | pdb:ENTITY::GET_HEALTH | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x18000B420 | FUNC | 0 | ENTITY::DOES_EXIST | pdb:ENTITY::DOES_EXIST | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000B4F0 | FUNC | 0 | TIME::GET_DELTA_TIME | pdb:TIME::GET_DELTA_TIME | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000B560 | FUNC | 0 | AUDIO::PLAY_SOUND | pdb:AUDIO::PLAY_SOUND | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x18000B7A0 | FUNC | 0 | DEBUG::PLAY_TASK | pdb:DEBUG::PLAY_TASK | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000B820 | FUNC | 0 | PLAYER::IS_IN_STATE | pdb:PLAYER::IS_IN_STATE | map_ext: v1.08 function paired with the source function (callgraph); ext use: calltarget
+- | 0x18000B890 | FUNC | 0 | PLAYER::GET_HEALTH | pdb:PLAYER::GET_HEALTH | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x18000B8F0 | FUNC | 0 | PLAYER::GET_MAX_HEALTH | pdb:PLAYER::GET_MAX_HEALTH | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000B900 | FUNC | 0 | PLAYER::SET_HEALTH | pdb:PLAYER::SET_HEALTH | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000BC00 | FUNC | 0 | HUD::SHOW_NOTIFICATION | pdb:HUD::SHOW_NOTIFICATION | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x18000BD50 | FUNC | 0 | NPC::HIGHLIGHT | pdb:NPC::HIGHLIGHT | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x18000BE50 | FUNC | 0 | MELEE::GET_CURRENT_MELEE_ACTION | pdb:MELEE::GET_CURRENT_MELEE_ACTION | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x18000DB60 | FUNC | 0 | FEDRA::CHANGE_MODEL | pdb:FEDRA::CHANGE_MODEL | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x18000DE90 | FUNC | 0 | GUI2::SET_WIDGET_TEXT | pdb:GUI2::SET_WIDGET_TEXT | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x18000DF60 | FUNC | 0 | GUI2::SET_WIDGET_VISIBLE | pdb:GUI2::SET_WIDGET_VISIBLE | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000DFD0 | FUNC | 0 | GUI2::WIDGET_EXISTS | pdb:GUI2::WIDGET_EXISTS | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000E040 | FUNC | 0 | MENU2::PUSH_PAGE | pdb:MENU2::PUSH_PAGE | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000E110 | FUNC | 0 | MENU2::GET_TOP_PAGE_IN_STACK | pdb:MENU2::GET_TOP_PAGE_IN_STACK | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000E180 | FUNC | 0 | MENU2::GET_PATH_IN_CURRENT_PAGE | pdb:MENU2::GET_PATH_IN_CURRENT_PAGE | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18000E2A0 | FUNC | 0 | MENU2::IS_PAGE_ON_STACK | pdb:MENU2::IS_PAGE_ON_STACK | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x1800106D0 | FUNC | 0 | DC::detail::Invoke<fixed_string<12>{"alloc-color"}> | pdb:DC::detail::Invoke<fixed_string<12>{"alloc-color"}> | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x1800123D0 | FUNC | 0 | DC::detail::Invoke<fixed_string<16>{"cipher-get-text"}> | pdb:DC::detail::Invoke<fixed_string<16>{"cipher-get-text"}> | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x180015930 | FUNC | 0 | gameplay::barrelcheck::ImpactBlocked | pdb:gameplay::barrelcheck::ImpactBlocked | disasm: v1.08 0x180015930 cmp rcx,0x6c0 (kProjectileBulletArgs) + latch mutex + latch loop; called from hk_BulletHitVictim's barrel gate at 0x18002e753 (flags set, then tail jump to 0x180015a60 = NotifyDeniedImpact); ext use: call (hit forward gate a)
+- | 0x180015A70 | FUNC | 0 | gameplay::barrelcheck::Tick | pdb:gameplay::barrelcheck::Tick | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x1800171E0 | FUNC | 0 | gameplay::barrelcheck::`anonymous namespace'::ReadLocatorPos | pdb:gameplay::barrelcheck::`anonymous namespace'::ReadLocatorPos | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x1800189A0 | FUNC | 0 | gameplay::loadout::Selected | pdb:gameplay::loadout::Selected | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x180018B00 | FUNC | 0 | gameplay::loadout::IsEquipped | pdb:gameplay::loadout::IsEquipped | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180018B60 | FUNC | 0 | gameplay::loadout::PointsSpent | pdb:gameplay::loadout::PointsSpent | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x180018E90 | FUNC | 0 | gameplay::purchase::PartsBalance | pdb:gameplay::purchase::PartsBalance | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x180018F20 | FUNC | 0 | gameplay::purchase::PurchasableOwned | pdb:gameplay::purchase::PurchasableOwned | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x180018FD0 | FUNC | 0 | gameplay::purchase::BuyWeapon | pdb:gameplay::purchase::BuyWeapon | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180019280 | FUNC | 0 | gameplay::purchase::AmmoFull | pdb:gameplay::purchase::AmmoFull | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x1800196D0 | FUNC | 0 | gameplay::purchase::BuyAmmo | pdb:gameplay::purchase::BuyAmmo | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180019940 | FUNC | 0 | gameplay::melee::CommittedToExecutor | pdb:gameplay::melee::CommittedToExecutor | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180019980 | FUNC | 0 | gameplay::melee::PuppetFrozenForExecution | pdb:gameplay::melee::PuppetFrozenForExecution | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x18001CEF0 | FUNC | 0 | gameplay::ApplyMark | pdb:gameplay::ApplyMark | map_ext: v1.08 function paired with the source function (strings); ext use: calltarget
+- | 0x18001D420 | FUNC | 0 | gameplay::perks::Find | pdb:gameplay::perks::Find | map_ext: v1.08 function paired with the source function (aligned-call); ext use: hook
+- | 0x18001D7D0 | FUNC | 0 | gameplay::perks::NotifyDealHit | pdb:gameplay::perks::NotifyDealHit | map_ext: v1.08 function paired with the source function (code); ext use: hook
+- | 0x18001D820 | FUNC | 0 | gameplay::perks::NotifyPartsAwarded | pdb:gameplay::perks::NotifyPartsAwarded | map_ext: v1.08 function paired with the source function (code); ext use: hook
+- | 0x18001E7A0 | FUNC | 0 | boot::hk_IsCharacterType1 | pdb:boot::hk_IsCharacterType1 | map_ext: v1.08 function paired with the source function (code); ext use: other
+- | 0x18001E870 | FUNC | 0 | boot::hk_IsCharacterType2 | pdb:boot::hk_IsCharacterType2 | map_ext: v1.08 function paired with the source function (code); ext use: other
+- | 0x1800235F0 | FUNC | 0 | net::menu::ApplyLocalModel | pdb:net::menu::ApplyLocalModel | map_ext: v1.08 function paired with the source function (aligned-call); ext use: hook
+- | 0x180026D60 | FUNC | 0 | hk_PostAnim | pdb:hk_PostAnim | map_ext: v1.08 function paired with the source function (aligned-lea); ext use: hook
+- | 0x180026FF0 | FUNC | 0 | hk_CreateAnimCmds | pdb:hk_CreateAnimCmds | map_ext: v1.08 function paired with the source function (aligned-lea); ext use: hook
+- | 0x1800292E0 | FUNC | 0 | NetAnimClearSlot | pdb:NetAnimClearSlot | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x1800293A0 | FUNC | 0 | NetSetRemoteAnimCmds | pdb:NetSetRemoteAnimCmds | map_ext: v1.08 function paired with the source function (aligned-call); ext use: calltarget
+- | 0x18002A5C0 | FUNC | 0 | animcodec::TxDictReset | pdb:animcodec::TxDictReset | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18002C0E0 | FUNC | 0 | NetTimer::Start | pdb:NetTimer::Start | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x18002C390 | FUNC | 0 | net::engine::GetPlayerWeaponId | pdb:net::engine::GetPlayerWeaponId | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x18002C7B0 | FUNC | 0 | net::engine::FireAttack | pdb:net::engine::FireAttack | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x18002D360 | FUNC | 0 | net::hooks::ForceLocalDeath | pdb:net::hooks::ForceLocalDeath | map_ext: v1.08 function paired with the source function (code); ext use: calltarget
+- | 0x18002E690 | FUNC | 0 | net::hooks::hk_BulletHitVictim | pdb:net::hooks::hk_BulletHitVictim | map_ext: v1.08 function paired with the source function (aligned-lea); ext use: code
+- | 0x1800334D0 | FUNC | 0 | net::replication::HostGrantRespawn | pdb:net::replication::HostGrantRespawn | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x180033B80 | FUNC | 0 | net::replication::AwardParts | pdb:net::replication::AwardParts | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x180034050 | FUNC | 0 | net::replication::TickMatchAuthority | pdb:net::replication::TickMatchAuthority | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x180036710 | FUNC | 0 | IsUnitQuat | pdb:IsUnitQuat | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x1800367C0 | FUNC | 0 | net::replication::HandleNetEvent | pdb:net::replication::HandleNetEvent | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x1800374F0 | FUNC | 0 | net::replication::ApplyRespawnGrant | pdb:net::replication::ApplyRespawnGrant | map_ext: v1.08 function paired with the source function (aligned-call); ext use: hook
+- | 0x1800379B0 | FUNC | 0 | net::replication::ApplyConfirmedDeath | pdb:net::replication::ApplyConfirmedDeath | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x180038300 | FUNC | 0 | net::replication::PickRespawnPoint | pdb:net::replication::PickRespawnPoint | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x1800388E0 | FUNC | 0 | net::replication::IsAlive | pdb:net::replication::IsAlive | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x180038FD0 | FUNC | 0 | net::replication::SpectateTargetValid | pdb:net::replication::SpectateTargetValid | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x18004B530 | FUNC | 0 | net::vox::PlayForLocal | pdb:net::vox::PlayForLocal | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x18004B800 | FUNC | 0 | net::vox::Emit | pdb:net::vox::Emit | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x18004B930 | FUNC | 0 | net::vox::HandleLine | pdb:net::vox::HandleLine | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x18004C0D0 | FUNC | 0 | net::match::Match::LivesForTeam | pdb:net::match::Match::LivesForTeam | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18004C120 | FUNC | 0 | net::match::Match::BlueLives | pdb:net::match::Match::BlueLives | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18004C150 | FUNC | 0 | net::match::Match::RedLives | pdb:net::match::Match::RedLives | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18004C1A0 | FUNC | 0 | net::match::Match::Reset | pdb:net::match::Match::Reset | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x18004C420 | FUNC | 0 | NetPlayers::DefaultLook | pdb:NetPlayers::DefaultLook | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18004C400 | FUNC | 0 | NetPlayer::UserSid | pdb:NetPlayer::UserSid | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call (sprint radar: peer -> sid)
+- | 0x18004C450 | FUNC | 0 | NetPlayer::InterpAlpha | pdb:NetPlayer::InterpAlpha | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x18004C480 | FUNC | 0 | NetPlayer::IsSprinting | pdb:NetPlayer::IsSprinting | map_ext: v1.08 function paired with the source function (aligned-call, same code); ext use: call (sprint radar: peer+0x87 in v1.08)
+- | 0x18004C5D0 | FUNC | 0 | NetPlayers::GiveLocalLoadout | pdb:NetPlayers::GiveLocalLoadout | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x18004CE10 | FUNC | 0 | NetPlayers::SpawnItemsFromSupplyBox | pdb:NetPlayers::SpawnItemsFromSupplyBox | map_ext: v1.08 function paired with the source function (strings); ext use: code
+- | 0x18004EE40 | FUNC | 0 | NetPlayers::OpenSupplyBox | pdb:NetPlayers::OpenSupplyBox | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x18004F2D0 | FUNC | 0 | NetPlayer::Spawn | pdb:NetPlayer::Spawn | map_ext: v1.08 function paired with the source function (strings); ext use: hook
+- | 0x1800500B0 | FUNC | 0 | NetPlayer::ReclaimFromEngine | pdb:NetPlayer::ReclaimFromEngine | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x180050390 | FUNC | 0 | NetPlayers::LocalPtr | pdb:NetPlayers::LocalPtr | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x1800507A0 | FUNC | 0 | NetPlayer::Respawn | pdb:NetPlayer::Respawn | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180050870 | FUNC | 0 | NetPlayers::RespawnLocal | pdb:NetPlayers::RespawnLocal | map_ext: v1.08 function paired with the source function (strings); ext use: hook
+- | 0x180051B70 | FUNC | 0 | NetPlayers::OnPeerDropped | pdb:NetPlayers::OnPeerDropped | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180056A10 | FUNC | 0 | net::matchmaking::Connect | pdb:net::matchmaking::Connect | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180056C30 | FUNC | 0 | net::matchmaking::resetWith | pdb:net::matchmaking::resetWith | the close wrapper (reset() is now resetWith(0), inlined); map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x180057110 | FUNC | 0 | net::matchmaking::FindMatch | pdb:net::matchmaking::FindMatch | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x180057800 | FUNC | 0 | net::matchmaking::Cancel | pdb:net::matchmaking::Cancel | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x180058810 | FUNC | 0 | net::matchmaking::GetState | pdb:net::matchmaking::GetState | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x1800589E0 | FUNC | 0 | net::matchmaking::MyTeam | pdb:net::matchmaking::MyTeam | map_ext: v1.08 function paired with the source function (code); ext use: calltarget
+- | 0x180058A00 | FUNC | 0 | net::matchmaking::SlotTeam | pdb:net::matchmaking::SlotTeam | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x180059300 | FUNC | 0 | net::matchmaking::LobbyCountdown | pdb:net::matchmaking::LobbyCountdown | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x180059320 | FUNC | 0 | net::matchmaking::ServerAddr | pdb:net::matchmaking::ServerAddr | v1.08 FUN_180059320 (.pdata 0x59320-0x59334): push rax; mov [rsp+4], enc; xor 0x5A3C9E17 = source ServerAddr; ext use: clan worker calls it on a source winmm
+- | 0x180059340 | FUNC | 0 | net::matchmaking::ServerPort | pdb:net::matchmaking::ServerPort | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x18005A9F0 | FUNC | 0 | net::session::SendRaw | pdb:net::session::SendRaw | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x18005ACE0 | FUNC | 0 | NetEventChannel::Reset | pdb:NetEventChannel::Reset | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18005B0F0 | FUNC | 0 | net::session::EnsureLocalTeamLook | pdb:net::session::EnsureLocalTeamLook | map_ext: v1.08 function paired with the source function (code); ext use: call
+- | 0x18005B170 | FUNC | 0 | net::session::JoinGameRelay | pdb:net::session::JoinGameRelay | compare_winmm: v1.08 function paired with the source function (callgraph, 225/226 instructions); used by the 202 ext line
+- | 0x18005DA50 | FUNC | 0 | net::session::IsHost | pdb:net::session::IsHost | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18005DA60 | FUNC | 0 | net::session::MySlot | pdb:net::session::MySlot | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18005DC60 | FUNC | 0 | net::session::SendEventRaw | pdb:net::session::SendEventRaw | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x1800603E0 | FUNC | 0 | net::transport::Recv | pdb:net::transport::Recv | map_ext: v1.08 function paired with the source function (fuzzy); ext use: code
+- | 0x1800606D0 | FUNC | 0 | AddKillFeedEntry | pdb:AddKillFeedEntry | map_ext: v1.08 function paired with the source function (strings); ext use: code
+- | 0x180060910 | FUNC | 0 | AddDeathFeedEntry | pdb:AddDeathFeedEntry | map_ext: v1.08 function paired with the source function (strings); ext use: hook
+- | 0x180060E60 | FUNC | 0 | DrawRadar | pdb:DrawRadar | map_ext: v1.08 function paired with the source function (aligned-call); ext use: other
+- | 0x180062B00 | FUNC | 0 | net::gui2::BeginMatchOver | pdb:net::gui2::BeginMatchOver | map_ext: v1.08 function paired with the source function (strings); ext use: call
+- | 0x180064E30 | FUNC | 0 | `anonymous namespace'::updatePauseMenu | pdb:`anonymous namespace'::updatePauseMenu | map_ext: v1.08 function paired with the source function (strings); ext use: call
+- | 0x180065070 | FUNC | 0 | `anonymous namespace'::EnsureReticleDataSource | pdb:`anonymous namespace'::EnsureReticleDataSource | map_ext: v1.08 function paired with the source function (aligned-call); ext use: code
+- | 0x180065550 | FUNC | 0 | `anonymous namespace'::Username | pdb:`anonymous namespace'::Username | map_ext: v1.08 function paired with the source function (aligned-call); ext use: call
+- | 0x180066840 | FUNC | 0 | `anonymous namespace'::skillPicker | pdb:`anonymous namespace'::skillPicker | map_ext: v1.08 function paired with the source function (strings); ext use: code
+- | 0x180068330 | FUNC | 0 | `anonymous namespace'::refreshBackpackRows | pdb:`anonymous namespace'::refreshBackpackRows | map_ext: v1.08 function paired with the source function (strings); ext use: code
+- | 0x180068AF0 | FUNC | 0 | `anonymous namespace'::pressed | pdb:`anonymous namespace'::pressed | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x180068BF0 | FUNC | 0 | `anonymous namespace'::selectTarget | pdb:`anonymous namespace'::selectTarget | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x180068E80 | FUNC | 0 | `anonymous namespace'::hk_DsGetItemData | pdb:`anonymous namespace'::hk_DsGetItemData | map_ext: v1.08 function paired with the source function (aligned-lea); ext use: code
+- | 0x180069050 | FUNC | 0 | `anonymous namespace'::hk_DsGetRange | pdb:`anonymous namespace'::hk_DsGetRange | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x180069170 | FUNC | 0 | `anonymous namespace'::hk_DsGetValuePtr | pdb:`anonymous namespace'::hk_DsGetValuePtr | map_ext: v1.08 function paired with the source function (code); ext use: code
+- | 0x180072DE8 | FUNC | 0 | _Mtx_lock | pdb:_Mtx_lock | v1.08 7-byte CRT entry the ext names as MSVC _Mtx_lock (paired.c, with _Mtx_unlock 0x180072E10 mapped by call-graph votes); the source build links the same CRT function
+- | 0x180072E10 | FUNC | 0 | _Mtx_unlock | pdb:_Mtx_unlock | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18007F430 | FUNC | 0 | strcpy | pdb:strcpy | map_ext: v1.08 function paired with the source function (callgraph); ext use: call
+- | 0x18009DBF0 | FUNC | 0 | memcpy | pdb:memcpy | map_ext: v1.08 function paired with the source function (callgraph); ext use: code
+- | 0x18009F000 | DATA | 0x1 | .text end | sect:.text:end | v1.08 .rdata start = first byte behind .text (t2r-ext.c caller range check, upper bound)
+- | 0x1800A0DB0 | DATA | 0xE0 | gameplay::weapons::kPrimary | pdb:gameplay::weapons::kPrimary | 4 x 0x38 Weapon rows; content check: every entry equal in v1.08 and the source build (names VEPR RIFLE .. BOW); v1.08 counts table +0xC
+- | 0x1800A0E90 | DATA | 0xA8 | gameplay::weapons::kSecondary | pdb:gameplay::weapons::kSecondary | 3 x 0x38 Weapon rows behind kPrimary; content check: every entry equal in v1.08 and the source build (BERETTA .. GLOCK)
+- | 0x1800A0F40 | DATA | 0x140 | gameplay::weapons::kPurchasable | pdb:gameplay::weapons::kPurchasable | 5 x 0x40 WeaponPurchasable rows; content check: every entry equal in v1.08 and the source build (PUMP SHOTGUN ..)
+- | 0x1800A1100 | DATA | 0x20 | gameplay::melee::tuning::kMeleeLethalHitSfx | pdb:gameplay::melee::tuning::kMeleeLethalHitSfx | 4 SIDs sfx-unarmed-finisher/breaker-*; content check: every entry equal in v1.08 and the source build
+15 | 0x1800A1140 | DATA | 0x4 | gameplay::kClimbMult | &gameplay::kClimbMult | v1.08 .rdata float 1.4 at 0x1800a1140, only user the mulss at 0x18001bd72 (Agility climb rate) = kClimbMult (the map_ext pairing with kMeleeHitSfx+0x20 was wrong: a compiler literal); the ext writes 1.35
+6 | 0x1800A1158 | DATA | 0x4 | net::replication::kDamageCreditWindowSec | &net::replication::kDamageCreditWindowSec | v1.08 .rdata float 6.0 at 0x1800a1158 (kill credit window, also the mark lifetime literal) = kDamageCreditWindowSec (the map_ext pairing with kMeleeHitSfx+0x38 was wrong); the ext reads it
+- | 0x1800A7660 | DATA | 0x38 | net::vox::kSeraphIntro | pdb:net::vox::kSeraphIntro | 7 vox line pointers (t2r-ext.c VOX_TAB intro scr); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A76A0 | DATA | 0x60 | net::vox::kWlfIntro | pdb:net::vox::kWlfIntro | 12 vox line pointers (VOX_TAB intro mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7700 | DATA | 0x80 | net::vox::kSeraphMarked | pdb:net::vox::kSeraphMarked | 16 vox line pointers (VOX_TAB marked scr, used as 0x180000000 + rva); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7780 | DATA | 0x78 | net::vox::kWlfMarked | pdb:net::vox::kWlfMarked | 15 vox line pointers (VOX_TAB marked mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7800 | DATA | 0x30 | net::vox::kSeraphHealFinish | pdb:net::vox::kSeraphHealFinish | 6 vox line pointers (VOX_TAB heal scr); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7830 | DATA | 0x30 | net::vox::kWlfHealFinish | pdb:net::vox::kWlfHealFinish | 6 vox line pointers (VOX_TAB heal mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A7860 | DATA | 0x48 | net::vox::kSeraphKill | pdb:net::vox::kSeraphKill | 9 vox line pointers (VOX_TAB kill scr); content check: every entry equal in v1.08 and the source build (pointed strings)
+- | 0x1800A78B0 | DATA | 0x38 | net::vox::kWlfKill | pdb:net::vox::kWlfKill | 7 vox line pointers (VOX_TAB kill mlt); content check: every entry equal in v1.08 and the source build (pointed strings)
+11 | 0x1800A79B4 | DATA | 0x4 | g_radarRangeSq | &g_radarRangeSq | v1.08 .rdata float 900.0 = RADAR_RANGE squared (the radar's clamp-to-edge test in DrawRadar; the map_ext pairing with net-stats k+0xcc is a compiler literal); the ext reads it (sprint radar range)
+11 | 0x1800A79C0 | DATA | 0x10 | g_radarEdge | &g_radarEdge | v1.08 .rdata float4 {-72.5, -72.5, 0, 0} = -(radar half size - dot inset) {y, x} (the map_ext pairing with kWlfKill+0x180 was wrong: a compiler literal); the ext reads it (shot pulses, dropped supplies)
+11 | 0x1800A79D0 | DATA | 0x10 | g_radarCenter | &g_radarCenter | v1.08 .rdata float4 {105, 105, 0, 0} = the radar centre {y, x} (the map_ext pairing with kWlfKill+0x190 was wrong); the ext reads it and its HUD shift adds 72 to lane 0
+0 | 0x1800A7BC4 | DATA | 0xC | gameplay::weapons::g_pickerCounts | &gameplay::weapons::g_pickerCounts | v1.08 u32[3] {4, 3, 5} in .rdata, read once: FUN_180066390 (picker) lea rcx,[0x1800a7bc4]; mov eax,[rcx+rax*4] = PickerCount; the ext writes the base-gun counts (was paired by an aligned operand with kSkillSlots+0x40, wrong)
+- | 0x180120357 | DATA | 0x3 | string ̗ | str:cc9700 | v1.08 .rdata string at this address (with its NUL), found by content in the source build
+- | 0x180120511 | DATA | 0x11 | string /coins_small/ %u | str:7c636f696e735f736d616c6c7c20257500 | v1.08 .rdata string at this address (with its NUL), found by content in the source build
+- | 0x1801220D2 | DATA | 0x11 | string /coins_small/ %d | str:7c636f696e735f736d616c6c7c20256400 | v1.08 .rdata string at this address (with its NUL), found by content in the source build
+- | 0x180129988 | DATA | 0x8 | ws2_32.dll!connect | imp:ws2_32.dll!connect | v1.08 import address table slot of ws2_32.dll!connect
+- | 0x1801299C0 | DATA | 0x8 | ws2_32.dll!recv | imp:ws2_32.dll!recv | v1.08 import address table slot of ws2_32.dll!recv
+- | 0x1801299C8 | DATA | 0x8 | ws2_32.dll!recvfrom | imp:ws2_32.dll!recvfrom | v1.08 import address table slot of ws2_32.dll!recvfrom
+- | 0x1801299D8 | DATA | 0x8 | ws2_32.dll!send | imp:ws2_32.dll!send | v1.08 import address table slot of ws2_32.dll!send
+- | 0x1801299E0 | DATA | 0x8 | ws2_32.dll!sendto | imp:ws2_32.dll!sendto | v1.08 import address table slot of ws2_32.dll!sendto
+- | 0x1801351A4 | DATA | 0x1 | gameplay::barrelcheck::g_rHandVOffset | pdb:gameplay::barrelcheck::g_rHandVOffset | map_ext: 2 aligned rip operands -> gameplay::barrelcheck::g_rHandVOffset+0x0 (+0 other)
+- | 0x180135218 | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_execution | pdb:gameplay::melee::`anonymous namespace'::s_execution | map_ext: 7 aligned rip operands -> gameplay::melee::`anonymous namespace'::s_execution+0x0 (+0 other)
+- | 0x180135228 | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_execution+0x10 | pdb:gameplay::melee::`anonymous namespace'::s_execution+0x10 | map_ext: 6 aligned rip operands -> gameplay::melee::`anonymous namespace'::s_execution+0x10 (+0 other)
+- | 0x180135238 | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_execution+0x20 | pdb:gameplay::melee::`anonymous namespace'::s_execution+0x20 | map_ext: field +0xc of 0x18013522c (mapped by aligned rip operands) -> gameplay::melee::`anonymous namespace'::s_execution+0x20
+- | 0x18013523D | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_execution+0x25 | pdb:gameplay::melee::`anonymous namespace'::s_execution+0x25 | map_ext: 2 aligned rip operands -> gameplay::melee::`anonymous namespace'::s_execution+0x25 (+0 other)
+- | 0x18013523E | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_execution+0x26 | pdb:gameplay::melee::`anonymous namespace'::s_execution+0x26 | map_ext: 2 aligned rip operands -> gameplay::melee::`anonymous namespace'::s_execution+0x26 (+0 other)
+- | 0x180135240 | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_executedBy | pdb:gameplay::melee::`anonymous namespace'::s_executedBy | map_ext: 7 aligned rip operands -> gameplay::melee::`anonymous namespace'::s_executedBy+0x0 (+0 other)
+- | 0x180135244 | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_executedBy+0x4 | pdb:gameplay::melee::`anonymous namespace'::s_executedBy+0x4 | map_ext: 4 aligned rip operands -> gameplay::melee::`anonymous namespace'::s_executedBy+0x4 (+0 other)
+- | 0x180135270 | DATA | 0x1 | gameplay::melee::`anonymous namespace'::s_promisedTo | pdb:gameplay::melee::`anonymous namespace'::s_promisedTo | map_ext: 8 aligned rip operands -> gameplay::melee::`anonymous namespace'::s_promisedTo+0x0 (+0 other)
+- | 0x180135284 | DATA | 0x1 | g_animSyncEnabled | pdb:g_animSyncEnabled | map_ext: 1 aligned rip operands -> g_animSyncEnabled+0x0 (+0 other)
+- | 0x180138070 | DATA | 0x1 | net::matchmaking::g_sock | pdb:net::matchmaking::g_sock | map_ext: 20 aligned rip operands -> net::matchmaking::g_sock+0x0 (+0 other)
+- | 0x180138090 | DATA | 0x1 | net::session::g_mySlot | pdb:net::session::g_mySlot | map_ext: 16 aligned rip operands -> net::session::g_mySlot+0x0 (+0 other)
+- | 0x1801386C0 | DATA | 0x8 | __security_cookie | pdb:__security_cookie | map_ext: 315 aligned rip operands (stack-cookie loads)
+- | 0x18013A4A8 | DATA | 0x1 | NetPlayers::supplyBoxes | pdb:NetPlayers::supplyBoxes | map_ext: 8 aligned rip operands -> NetPlayers::supplyBoxes+0x0 (+0 other)
+- | 0x18013A4B0 | DATA | 0x1 | NetPlayers::supplyBoxes+0x8 | pdb:NetPlayers::supplyBoxes+0x8 | map_ext: 5 aligned rip operands -> NetPlayers::supplyBoxes+0x8 (+0 other)
+- | 0x18013A7C8 | DATA | 0x1 | gameplay::s_aimTarget | pdb:gameplay::s_aimTarget | map_ext: 3 aligned rip operands -> gameplay::s_aimTarget+0x0 (+0 other)
+- | 0x18013A7D0 | DATA | 0x1 | gameplay::s_aimPrevPress | pdb:gameplay::s_aimPrevPress | map_ext: 3 aligned rip operands -> gameplay::s_aimPrevPress+0x0 (+0 other)
+- | 0x18013A7E0 | DATA | 0x1 | gameplay::s_diagMarkRefuse | pdb:gameplay::s_diagMarkRefuse | map_ext: 3 aligned rip operands -> gameplay::s_diagMarkRefuse+0x0 (+0 other)
+- | 0x18013A7E8 | DATA | 0x1 | gameplay::s_diagMarkSet | pdb:gameplay::s_diagMarkSet | map_ext: 3 aligned rip operands -> gameplay::s_diagMarkSet+0x0 (+0 other)
+- | 0x18013A818 | DATA | 0x1 | s_debugMenuOpen | pdb:s_debugMenuOpen | map_ext: 1 aligned rip operands -> s_debugMenuOpen+0x0 (+0 other)
+- | 0x18013A81C | DATA | 0x1 | g_forcePlayerSkel | pdb:g_forcePlayerSkel | map_ext: 4 aligned rip operands -> g_forcePlayerSkel+0x0 (+0 other)
+- | 0x18013B150 | DATA | 0x10 | g_hkCreateAnimCmds+0x20 | pdb:g_hkCreateAnimCmds+0x20 | map_ext: 1 aligned rip operands -> g_hkCreateAnimCmds+0x20 (+0 other); size 0x10: paired.c psync_call_orig reads +8 = "hooked" (v1.08 trampoline size), source InlineHook +0x28 = m_trampoline.m_size
+- | 0x18013B180 | DATA | 0x1 | g_hkCreateAnimCmds+0x50 | pdb:g_hkCreateAnimCmds+0x50 | map_ext: 1 aligned rip operands -> g_hkCreateAnimCmds+0x50 (+0 other)
+- | 0x18013B1D0 | DATA | 0x1 | g_nowMs | pdb:g_nowMs | map_ext: 2 aligned rip operands -> g_nowMs+0x0 (+0 other)
+- | 0x18013B210 | DATA | 0x10 | g_hkPostAnim+0x20 | pdb:g_hkPostAnim+0x20 | map_ext: 1 aligned rip operands -> g_hkPostAnim+0x20 (+0 other); size 0x10: paired.c psync_call_orig reads +8 = "hooked" (v1.08 trampoline size), source InlineHook +0x28 = m_trampoline.m_size
+- | 0x18013B240 | DATA | 0x1 | g_hkPostAnim+0x50 | pdb:g_hkPostAnim+0x50 | map_ext: 1 aligned rip operands -> g_hkPostAnim+0x50 (+0 other)
+- | 0x18015BA40 | DATA | 0x1 | g_localAC | pdb:g_localAC | map_ext: 3 aligned rip operands -> g_localAC+0x0 (+0 other)
+- | 0x18015BA50 | DATA | 0x1 | g_localSkel | pdb:g_localSkel | map_ext: 3 aligned rip operands -> g_localSkel+0x0 (+0 other)
+- | 0x18015D290 | DATA | 0x1 | g_txLen | pdb:g_txLen | map_ext: field +0x1400 of 0x18015be90 (mapped by aligned rip operands) -> g_txLen+0x0
+- | 0x18015D2A0 | DATA | 0x1 | g_txCmd | pdb:g_txCmd | map_ext: 8 aligned rip operands -> g_txCmd+0x0 (+0 other)
+- | 0x1801608A0 | DATA | 0x1 | g_txGen | pdb:g_txGen | map_ext: 16 aligned rip operands -> g_txGen+0x0 (+0 other)
+- | 0x18016201C | DATA | 0x1 | net::hooks::g_dCraftPage | pdb:net::hooks::g_dCraftPage | map_ext: field +0x4 of 0x180162018 (mapped by aligned rip operands) -> net::hooks::g_dCraftPage+0x0
+- | 0x180162020 | DATA | 0x1 | net::hooks::g_dCraftPage | pdb:net::hooks::g_dCraftPage | map_ext: 1 aligned rip operands -> net::hooks::g_dCraftPage+0x0 (+0 other)
+- | 0x1801628A8 | DATA | 0x1 | net::replication::s_specPos | pdb:net::replication::s_specPos | map_ext: 3 aligned rip operands -> net::replication::s_specPos+0x0 (+0 other)
+- | 0x1801628C0 | DATA | 0x1 | net::replication::s_specRot | pdb:net::replication::s_specRot | map_ext: 4 aligned rip operands -> net::replication::s_specRot+0x0 (+0 other)
+- | 0x180162914 | DATA | 0x1 | net::replication::s_pingAccum+0x4 | pdb:net::replication::s_pingAccum+0x4 | map_ext: 13 aligned rip operands -> net::replication::s_pingAccum+0x4 (+0 other)
+- | 0x180167854 | DATA | 0x1 | multiplayer | pdb:multiplayer | map_ext: 3 aligned rip operands -> multiplayer+0x0 (+0 other)
+- | 0x180167968 | DATA | 0x1 | net::matchmaking::g_state | pdb:net::matchmaking::g_state | map_ext: 31 aligned rip operands -> net::matchmaking::g_state+0x0 (+0 other)
+- | 0x180167978 | DATA | 0x1 | net::matchmaking::g_lastConnectMs+0x8 | pdb:net::matchmaking::g_lastConnectMs+0x8 | map_ext: 5 aligned rip operands -> net::matchmaking::g_lastConnectMs+0x8 (+0 other)
+- | 0x180167979 | DATA | 0x1 | net::matchmaking::g_lastConnectMs+0x9 | pdb:net::matchmaking::g_lastConnectMs+0x9 | map_ext: 5 aligned rip operands -> net::matchmaking::g_lastConnectMs+0x9 (+0 other)
+- | 0x180177F44 | DATA | 0x1 | net::session::g_myStateSeq | pdb:net::session::g_myStateSeq | map_ext: 4 aligned rip operands -> net::session::g_myStateSeq+0x0 (+0 other)
+- | 0x180177F50 | DATA | 0x1 | net::session::g_localLook | pdb:net::session::g_localLook | map_ext: 13 aligned rip operands -> net::session::g_localLook+0x0 (+0 other)
+- | 0x180187CD0 | DATA | 0x1 | net::session::g_pktIn | pdb:net::session::g_pktIn | map_ext: 2 aligned rip operands -> net::session::g_pktIn+0x0 (+0 other)
+- | 0x180187CD8 | DATA | 0x1 | net::session::g_hostAddr | pdb:net::session::g_hostAddr | map_ext: 3 aligned rip operands -> net::session::g_hostAddr+0x0 (+0 other)
+- | 0x18018964C | DATA | 0x1 | net::session::g_evtGen | pdb:net::session::g_evtGen | map_ext: 2 aligned rip operands -> net::session::g_evtGen+0x0 (+0 other)
+- | 0x180189B90 | DATA | 0x1 | net::gui2::w_scoreBanner | pdb:net::gui2::w_scoreBanner | map_ext: 8 aligned rip operands -> net::gui2::w_scoreBanner+0x0 (+0 other)
+- | 0x180189B98 | DATA | 0x1 | net::gui2::w_deathBanner | pdb:net::gui2::w_deathBanner | map_ext: 11 aligned rip operands -> net::gui2::w_deathBanner+0x0 (+0 other)
+- | 0x180189BA0 | DATA | 0x1 | net::gui2::w_currencyHUD | pdb:net::gui2::w_currencyHUD | map_ext: 6 aligned rip operands -> net::gui2::w_currencyHUD+0x0 (+0 other)
+- | 0x180189BA8 | DATA | 0x1 | net::gui2::w_waiting | pdb:net::gui2::w_waiting | map_ext: 9 aligned rip operands -> net::gui2::w_waiting+0x0 (+0 other)
+- | 0x180189BB3 | DATA | 0x1 | net::gui2::s_hudHiddenForPause+0x2 | pdb:net::gui2::s_hudHiddenForPause+0x2 | map_ext: 10 aligned rip operands -> net::gui2::s_hudHiddenForPause+0x2 (+0 other)
+- | 0x180189BD0 | DATA | 0x1 | net::gui2::g_menuMusicFiredMs | pdb:net::gui2::g_menuMusicFiredMs | map_ext: 2 aligned rip operands -> net::gui2::g_menuMusicFiredMs+0x0 (+0 other)
+- | 0x180189BFA | DATA | 0x1 | created | pdb:created | map_ext: 2 aligned rip operands -> created+0x0 (+0 other)
+
+# step 5, batch 2: call-site slots (T2R_SITE) and two more entry slots
+6 | 0x180034A63 | SLOT | 0 | NetTimer::Start @ StartRespawnCountdown | T2R_SITE_SLOT(0x180034A63, &net::replication::NetTimerStart) | wave respawn; sitechk (v1.08 bytes): call 0x18002c0e0 in FUN_1800344e0+0x583 (Tick, StartRespawnCountdown inlined)
+6 | 0x180034B8B | SLOT | 0 | AUDIO::PLAY_SOUND @ UpdateRespawnCountdown | T2R_SITE_SLOT(0x180034B8B, &AUDIO::PLAY_SOUND) | respawn tick (silenced); sitechk (v1.08 bytes): call 0x18000b560 in FUN_1800344e0+0x6ab (Tick, UpdateRespawnCountdown inlined)
+6 | 0x1800358D5 | SLOT | 0 | HUD::SHOW_NOTIFICATION @ AutoSpawnRemote | T2R_SITE_SLOT(0x1800358D5, &HUD::SHOW_NOTIFICATION) | connect notes (silenced); sitechk (v1.08 bytes): call 0x18000bc00 in FUN_1800344e0+0x13f5 (Tick, AutoSpawnRemote inlined, "{} connected!")
+6 | 0x180035DDF | SLOT | 0 | LOCATOR::SET_OBJECT_LOCATOR @ ApplyRemote | T2R_SITE_SLOT(0x180035DDF, &LOCATOR::SET_OBJECT_LOCATOR) | fling / locator hook; sitechk (v1.08 bytes): call 0x18000b0e0 in FUN_1800344e0+0x18ff (Tick, ApplyRemote inlined)
+6 | 0x180037A6B | SLOT | 0 | SpawnItemFromKill @ ApplyConfirmedDeath | T2R_SITE_SLOT(0x180037A6B, &net::replication::SpawnItemFromKill) | kill-drop gate; sitechk (v1.08 bytes): call 0x180033c60 in FUN_1800379b0+0xbb (ApplyConfirmedDeath)
+6 | 0x18003482A | SLOT | 0 | PLAYER::IS_IN_STATE @ Tick (dead) | T2R_SITE_SLOT(0x18003482A, &PLAYER::IS_IN_STATE) | death check; sitechk (v1.08 bytes): call 0x18000b820 in FUN_1800344e0+0x34a (Tick, `dead = IS_IN_STATE(Death)`)
+7 | 0x18004E0CA | SLOT | 0 | NetPlayers::OpenSupplyBox @ UpdateSupplyBoxesInteractBridge | T2R_SITE_SLOT(0x18004E0CA, &NetPlayers::OpenSupplyBox) | box open gate; sitechk (v1.08 bytes): call 0x18004ee40 in FUN_18004df20+0x1aa
+7 | 0x180051954 | SLOT | 0 | HUD::SHOW_NOTIFICATION @ ApplyRoster | T2R_SITE_SLOT(0x180051954, &HUD::SHOW_NOTIFICATION) | connect notes (silenced); sitechk (v1.08 bytes): call 0x18000bc00 in FUN_180051700+0x254 (ApplyRoster, "{} disconnected")
+7 | 0x180051C4E | SLOT | 0 | HUD::SHOW_NOTIFICATION @ OnPeerDropped | T2R_SITE_SLOT(0x180051C4E, &HUD::SHOW_NOTIFICATION) | connect notes (silenced); sitechk (v1.08 bytes): call 0x18000bc00 in FUN_180051b70+0xde (OnPeerDropped)
+7 | 0x180050F61 | SLOT | 0 | net::engine::ForceMeleeAction @ NetPlayer::ForceMelee | T2R_SITE_SLOT(0x180050F61, &net::engine::ForceMeleeAction) | puppet event guard; sitechk (v1.08 bytes): jmp 0x18002c290 (tail) in FUN_180050f20+0x41
+7 | 0x18002C290 | FUNC | 0 | net::engine::ForceMeleeAction | &net::engine::ForceMeleeAction | target of the v1.08 tail jump at 0x180050f61 (ForceMelee); the ext checks it
+4 | 0x180019AB6 | SLOT | 0 | net::hooks::ForceLocalDeath @ FinishBeingExecuted | T2R_SITE_SLOT(0x180019AB6, &net::hooks::ForceLocalDeath) | victim kill hook; sitechk (v1.08 bytes): jmp 0x18002d360 (tail) in FUN_180019a10+0xa6
+2 | 0x180062489 | SLOT | 0 | net::matchmaking::MyTeam @ RefreshScoreBanner | T2R_SITE_SLOT(0x180062489, &net::matchmaking::MyTeam) | faction hud names; sitechk (v1.08 bytes): call 0x1800589e0 in FUN_1800623d0+0xb9
+2 | 0x180062F7A | SLOT | 0 | net::matchmaking::MyTeam @ RefreshScoreboard | T2R_SITE_SLOT(0x180062F7A, &net::matchmaking::MyTeam) | faction hud names (scoreboard); sitechk (v1.08 bytes): call 0x1800589e0 in FUN_180062f70+0xa
+2 | 0x1800630F3 | SLOT | 0 | net::matchmaking::MyTeam @ RefreshEmbeddedScoreBanner | T2R_SITE_SLOT(0x1800630F3, &net::matchmaking::MyTeam) | faction hud names; sitechk (v1.08 bytes): call 0x1800589e0 in FUN_180063020+0xd3
+2 | 0x1800640E0 | SLOT | 0 | updatePauseMenu @ UpdateMenu | T2R_SITE_SLOT(0x1800640E0, &updatePauseMenu) | Esc handler (options back); sitechk (v1.08 bytes): call 0x180064e30 in FUN_180063370+0xd70
+2 | 0x1800641A8 | SLOT | 0 | showMatchMap @ UpdateMenu (Countdown) | T2R_SITE_SLOT(0x1800641A8, &showMatchMap) | countdown blink (silenced); sitechk (v1.08 bytes): call 0x1800660e0 in FUN_180063370+0xe38
+2 | 0x1800641B9 | SLOT | 0 | fillLobby @ UpdateMenu (Countdown) | T2R_SITE_SLOT(0x1800641B9, &fillLobby) | countdown blink (silenced); sitechk (v1.08 bytes): call 0x180065760 in FUN_180063370+0xe49
+2 | 0x180066840 | SLOT | 0 | skillPicker (net-gui2.cpp) | T2R_SLOT(&skillPickerImpl) | gear up skill page hook; 1 source caller (UpdateMenu picker-skill)
+9 | 0x180059300 | SLOT | 0 | net::matchmaking::LobbyCountdown | T2R_SLOT(&net::matchmaking::LobbyCountdownImpl) | match horn (the ext replaces the getter); 1 source caller (net-gui2 lobby countdown)
+8 | 0x180027353 | SLOT | 0 | CaptureLocalList @ hk_CreateAnimCmds | T2R_SITE_SLOT(0x180027353, &CaptureLocalList) | puppet anim capture; sitechk (v1.08 bytes): call 0x180029b80 in FUN_180026ff0+0x363
+8 | 0x180029B80 | FUNC | 0 | CaptureLocalList | &CaptureLocalList | target of the v1.08 call at 0x180027353 (hk_CreateAnimCmds); the ext calls it back
+11 | 0x1800611CF | SLOT | 0 | DebugDrawCommon::DrawTextPrintV @ DrawRadar (supply box blip) | T2R_SITE_SLOT(0x1800611CF, &DebugDrawCommon::DrawTextPrintV) | radar box; sitechk (v1.08 bytes): call 0x1800039d0 in FUN_180060e60+0x36f
+11 | 0x1800615FD | SLOT | 0 | gameplay::IsSlotMarked @ DrawRadar | T2R_SITE_SLOT(0x1800615FD, &gameplay::IsSlotMarked) | shot radar; sitechk (v1.08 bytes): call 0x18001d030 in FUN_180060e60+0x79d
+11 | 0x18006175D | SLOT | 0 | RadarShowsSprinter @ DrawRadar | T2R_SITE_SLOT(0x18006175D, &RadarShowsSprinter) | sprint radar; sitechk (v1.08 bytes): mov rcx, r15; call 0x18004c480 (NetPlayer::IsSprinting) in FUN_180060e60+0x8fd
+12 | 0x18001D030 | FUNC | 0 | gameplay::IsSlotMarked | &gameplay::IsSlotMarked | target of the v1.08 call at 0x1800615fd (DrawRadar); the ext calls it back
+12 | 0x18001C58F | SLOT | 0 | WaitRaycastGetObject @ Hawk Eyed tick | T2R_SITE_SLOT(0x18001C58F, &gameplay::WaitRaycastGetObject) | mark assist; sitechk (v1.08 bytes): call 0x18001cd40 in FUN_18001c370+0x21f
+12 | 0x18001CD40 | FUNC | 0 | gameplay::WaitRaycastGetObject | &gameplay::WaitRaycastGetObject | target of the v1.08 call at 0x18001c58f (wait-raycast-get-object); the ext calls it back
+12 | 0x18001C6C2 | SLOT | 0 | gameplay::ApplyMark @ Hawk Eyed tick | T2R_SITE_SLOT(0x18001C6C2, &gameplay::ApplyMark) | mark restart / Covert Training III; sitechk (v1.08 bytes): call 0x18001cef0 in FUN_18001c370+0x352
+
+# step 5, batch 3: operands the ext rewrote (IMM rows, loader/t2r-hook.hpp T2R_TUNABLE) and values it read out of code
+7 | 0x18004D6BF | IMM | 1 | g_boxMedkitHealthMax | &g_boxMedkitHealthMax | box medkit; v1.08 bytes at 0x18004d6b8 (FUN_18004ce10): call GET_HEALTH; cmp eax, 0x31; jg = ShouldSpawnHealthKitInBox's health < 50, operand byte 0x18004d6bf
+7 | 0x18004CE9D | IMM | 1 | g_boxItemsBase | &g_boxItemsBase | box slot count; v1.08 bytes at 0x18004ce9a (FUN_18004ce10): lea ecx, [rdi + rax + 3] (8d 4c 07 03) = rand() % 4 + 3 items, clamped by the spawn point count; supplybox.c b13_slot_count wrote the operand byte 0x18004ce9d (0x7F every slot / 3 stock), here it writes the variable
+6 | 0x180032DD2 | IMM | 1 | net::replication::g_dodgeLockOpen | &net::replication::g_dodgeLockOpen | dodge window; v1.08 bytes at 0x180032dd2 (FUN_180032ad0 = AlwaysRun): lea r8,[rsp+0x28]; mov edx,4; call joypad-disable-commands (dodge, evade-start, flashlight-toggle, quick-turn). The ext re-aimed it at the last two; here it sets the flag
+11 | 0x180061099 | IMM | 4 | g_radarBgColor (square) | &g_radarBgColor | radar box disc; v1.08 bytes at 0x180061097 (FUN_180060e60 = DrawRadar): mov r9d, 0xA0000000 (colour of DrawRectangle); the ext zeroes it while its widget draws the disc
+11 | 0x1800610A8 | IMM | 4 | g_radarBgColor (circle) | &g_radarBgColor | radar box disc; v1.08 bytes at 0x1800610a4 (FUN_180060e60): mov dword [rsp+0x20], 0xA0000000 (colour of the disc glyph DrawTextPrintV); same variable as the row above
+8 | 0x180027247 | IMM | 4 | kAnimStaleMs | &kAnimStaleMs | puppet smoothing threshold; v1.08 bytes at 0x180027246 (FUN_180026ff0 = hk_CreateAnimCmds): cmp eax, 0x5dc; jl = ageMs >= kAnimStaleMs (1500); the ext writes 0x1fdc
+8 | 0x1800271A0 | IMM | 1 | kAnimReacquireFrames | &kAnimReacquireFrames | puppet recovery flash; v1.08 bytes at 0x18002719e (FUN_180026ff0): cmp eax, 1; jg = ++rxReacquire < kAnimReacquireFrames (3), the ext made the jg a jmp; here it writes 0 (always re-latch), 3 = stock
+13 | 0x180002F70 | SLOT | 0 | ChunkCopy @ DecryptCopy | T2R_SITE_SLOT(0x180002F70, &engine::archive::ChunkCopy) | p1 read; v1.08 bytes at 0x180002f60 (FUN_180002e10 = FillChunk with DecryptCopy inlined): mov rdx,[0x1801398d0 = s_psarc]; add rdx, r15; mov rcx, rbx; mov r8, r14; call 0x18009dbf0 (memcpy)
+0 | 0x180018A3A | IMM | 7 | gameplay::weapons::g_primary @ 0x180018a3a | &gameplay::weapons::g_primary | weapon tables; v1.08 bytes at 0x180018a3a: Get: lea rdx, kPrimary (48 8d rip-relative); the ext repointed it, here it writes the table pointer
+0 | 0x180018A93 | IMM | 7 | gameplay::weapons::g_secondary @ 0x180018a93 | &gameplay::weapons::g_secondary | weapon tables; v1.08 bytes at 0x180018a93: Get: lea rdx, kSecondary (48 8d rip-relative); the ext repointed it, here it writes the table pointer
+0 | 0x180018ACB | IMM | 7 | gameplay::weapons::g_purchasable @ 0x180018acb | &gameplay::weapons::g_purchasable | weapon tables; v1.08 bytes at 0x180018acb: Get: lea rdx, kPurchasable (48 8d rip-relative); the ext repointed it, here it writes the table pointer
+0 | 0x180018B96 | IMM | 7 | gameplay::weapons::g_secondary @ 0x180018b96 | &gameplay::weapons::g_secondary | weapon tables; v1.08 bytes at 0x180018b96: FUN_180018b60: lea rcx, kSecondary (48 8d rip-relative); the ext repointed it, here it writes the table pointer
+0 | 0x180018BB8 | IMM | 7 | gameplay::weapons::g_purchasable @ 0x180018bb8 | &gameplay::weapons::g_purchasable | weapon tables; v1.08 bytes at 0x180018bb8: FUN_180018b60: lea rcx, kPurchasable (48 8d rip-relative); the ext repointed it, here it writes the table pointer
+6 | 0x180035BAC | SLOT | 0 | PuppetFrozenForExecution @ UpdateRemote | T2R_SITE_SLOT(0x180035BAC, &gameplay::melee::PuppetFrozenForExecution) | melee pose fix + paired-move gate (the ext compared its return address with 0x180035bb1); v1.08 0x180035bac call FUN_180019980 (ecx = peer slot), then FUN_180050f70 (ApplyTeamFaction) and the 0 < health < 1e6 ledger report = net-replication.cpp's frozen-puppet early return
+6 | 0x180034314 | SLOT | 0 | MatchOverWinner @ match over | T2R_SITE_SLOT(0x180034314, &net::replication::MatchOverWinner) | time-out tie-break; v1.08 bytes at 0x1800342e2 (FUN_180034050): lives compare -> esi = winner (2 = draw); 0x180034314 mov [rsp+0x20], sil stores it into the match-over message. Here a filter call on the winner (the ext's tiebreak_winner(int) -> int)
+2 | 0x180067CAD | SLOT | 0 | ScoreExecutions @ FillScoreboardTeam | T2R_SITE_SLOT(0x180067CAD, &net::gui2::ScoreExecutions) | awards scoreboard; v1.08 bytes at 0x180067cad (FUN_180067920 = FillScoreboardTeam): mov r9d,[r12] (stats +0 = kills); mov edx,0x10 = snprintf(buf, 16, "%d", ...) of the executions cell. Here a filter on (net slot, value)
+2 | 0x180067D86 | SLOT | 0 | ScoreRevives @ FillScoreboardTeam | T2R_SITE_SLOT(0x180067D86, &net::gui2::ScoreRevives) | awards scoreboard; v1.08 bytes at 0x180067d86 (FUN_180067920): lea rdx, "0" (the revives cell text). Here a filter on (net slot, text)
+14 | 0x18002C748 | SLOT | 0 | WeaponSkeletonFor @ ApplyWeaponSkeleton | T2R_SITE_SLOT(0x18002C748, &net::engine::WeaponSkeletonFor) | weapon skeleton clone fix; v1.08 bytes at 0x18002c744 (FUN_18002c560 = ApplyWeaponSkeleton): movzx eax, byte [rax+8] (the table's skeleton); mov [rsi+0x608], al; rcx = the weapon id on the miss paths. Here a filter on (player, weapon id, skeleton)
+14 | 0x18002C414 | SLOT | 0 | HeldPropSet @ GetHeldFirearm | T2R_SITE_SLOT(0x18002C414, &net::engine::HeldPropSet) | hit event lookup guard; v1.08 bytes at 0x18002c414 (FUN_18002c400 = GetHeldFirearm): mov rsi,[rcx+0x3020]; test rsi,rsi. Here the load is a call (the ext's puppet_prop_set(obj) -> set or 0)
+9 | 0x180056C30 | SLOT | 0 | net::matchmaking::resetWith | T2R_SLOT(&net::matchmaking::resetImpl) | session close diag + reattach; v1.08 FUN_180056c30 (9 call sites, the ext logged each with its return address and eax = the Winsock error) = reset; the error is resetImpl's argument here (fail() passes WSAGetLastError, other callers 0)
+9 | 0x180058810 | SLOT | 0 | net::matchmaking::GetState | T2R_SLOT(&net::matchmaking::GetStateImpl) | session reattach; v1.08 FUN_180058810 (mov eax,[g_state]; ret): the ext answers a virtual Matched (4) while it reconnects
+16 | 0x18004C1A0 | SLOT | 0 | net::match::Match::Reset | T2R_SLOT(&net::match::MatchResetImpl) | match end hold + leave confirm; v1.08 FUN_18004c1a0 (rcx = the match, dl = the mode: 0 = leave to the menu) = Match::Reset(ResetReason); the ext's me_leave_hook holds it
+2 | 0x180064EAF | SLOT | 0 | LeaveMatchLeave @ LeaveMatch | T2R_SITE_SLOT(0x180064EAF, &net::gui2::LeaveMatchLeave) | leave confirm; v1.08 bytes at 0x180064eaa (FUN_180064e30 = updatePauseMenu, LEAVE GAME): mov rcx, rax; xor edx, edx; call 0x18004c1a0, then the tail. Here the leave is a call that answers held (true: the tail is skipped)
+2 | 0x180064EB4 | FUNC | 0 | net::gui2::LeaveMatchTail | &net::gui2::LeaveMatchTail | leave confirm; v1.08 0x180064eb4..0x180064ef6 (4 HUD globals = 0, call Cancel, a byte and a dword = 0) = LeaveMatchTail; the ext runs it after the box lets a held leave through
+1 | 0x18005BF6C | SLOT | 0 | RecvAnimCmds @ HandleAnimCmd | T2R_SITE_SLOT(0x18005BF6C, &net::session::RecvAnimCmds) | puppet anim receive; v1.08 bytes at 0x18005bf6c (FUN_18005b5b0, msg 7): call 0x1800293a0 (NetSetRemoteAnimCmds) with the header seq in r14d, which the ext's stub stored. Here the seq is a 7th argument
+
+# step 5, batch 5: host migration's two winmm checks (runtime toggles in the ext, IMM rows here)
+1 | 0x18005BC9A | IMM | 1 | net::session::g_hostByeIgnored | &net::session::g_hostByeIgnored | host Goodbye; v1.08 bytes at 0x18005bc9a: je (6 B) -> jmp while host migration is armed
+6 | 0x180036BC0 | IMM | 1 | net::replication::g_grantFromAnySlot | &net::replication::g_grantFromAnySlot | respawn grant sender; v1.08 bytes at 0x180036bc0: test bpl,bpl; jne (9 B) -> nops after a migration
+# step 5, batch 4
+3 | 0x18002941D | SLOT | 0 | LocalSkelFor @ anim read | T2R_SITE_SLOT(0x18002941D, &LocalSkelFor) | per-puppet anim tables; receiver gen check: v1.08 0x18002941d mov rax,[g_localSkel] (slot = r12d), then [rax+0x34] vs the msg 7 generation. Here the read is a call (slot) -> pointer; the ext answers the puppet's own table when its body differs from ours
+3 | 0x18002949C | SLOT | 0 | LocalFgAnimDataFor @ anim read | T2R_SITE_SLOT(0x18002949C, &LocalFgAnimDataFor) | per-puppet anim tables; receiver: v1.08 0x18002949c mov rax,[g_localFgAnimData], kept for the feather sid -> index resolve. Here the read is a call (slot) -> pointer; the ext answers the puppet's own table when its body differs from ours
+3 | 0x1800295DE | SLOT | 0 | LocalSkelFor @ anim read | T2R_SITE_SLOT(0x1800295DE, &LocalSkelFor) | per-puppet anim tables; receiver: v1.08 0x1800295de mov r8,[g_localSkel], the feather entry check's skeleton (0x180029532 is a dead re-read, no source site). Here the read is a call (slot) -> pointer; the ext answers the puppet's own table when its body differs from ours
+3 | 0x180027C8F | SLOT | 0 | LocalSkelFor @ anim read | T2R_SITE_SLOT(0x180027C8F, &LocalSkelFor) | per-puppet anim tables; replay: v1.08 0x180027c8f mov r14,[g_localSkel] (slot = r11d), the feather masks' rig. Here the read is a call (slot) -> pointer; the ext answers the puppet's own table when its body differs from ours
+3 | 0x180027EBE | SLOT | 0 | LocalAnimTableFor @ anim read | T2R_SITE_SLOT(0x180027EBE, &LocalAnimTableFor) | per-puppet anim tables; replay: v1.08 0x180027ebe mov rax,[g_localAnimTable] (slot = [rbp+0x18e8]), the clip resolve table. Here the read is a call (slot) -> pointer; the ext answers the puppet's own table when its body differs from ours
+- | 0x18015BA48 | DATA | 0x8 | g_localAnimTable | pdb:g_localAnimTable | per-puppet anim tables: v1.08 0x18015ba40/48/50/58 = g_localAC / g_localAnimTable / g_localSkel / g_localFgAnimData (anim-tx.cpp, same order); the ext's slot hooks fall back to it
+- | 0x18015BA58 | DATA | 0x8 | g_localFgAnimData | pdb:g_localFgAnimData | per-puppet anim tables: v1.08 0x18015ba58 ([player process + 0x1c0], set beside the anim control); the ext's slot hooks fall back to it
+6 | 0x180037690 | SLOT | 0 | RespawnLocal @ DoRespawn | T2R_SITE_SLOT(0x180037690, &NetPlayers::RespawnLocal) | faction look; v1.08 0x180037690 call FUN_180050870 in FUN_1800374f0 (respawn grant). The ext told its own spawn hook's callers apart by return address (0x180037695 = a new life); here its site hook tags the call
+6 | 0x1800338D7 | SLOT | 0 | RespawnLocal @ PlaceLocalAtSpawn | T2R_SITE_SLOT(0x1800338D7, &NetPlayers::RespawnLocal) | faction look; v1.08 0x1800338d7 call FUN_180050870 in FUN_1800336f0 (intro spawn, return 0x1800338dc = the match start); the ext's site hook tags it
+7 | 0x18005084C | SLOT | 0 | NetPlayerSpawnAt @ NetPlayer::Respawn | T2R_SITE_SLOT(0x18005084C, &NetPlayerSpawnAt) | faction look; v1.08 0x18005084c call FUN_18004f2d0 in FUN_1800507a0 (puppet re-spawn, return 0x180050851 = a new life); the ext's site hook tags it
+7 | 0x1800508AC | SLOT | 0 | IntroFallbackLook @ RespawnLocalImpl | T2R_SITE_SLOT(0x1800508AC, &NetPlayers::IntroFallbackLook) | faction look; v1.08 0x1800508ac lea rax / lea rbx / cmove = the team literal of an own spawn with no record (the intro). The ext re-pointed rbx at its look buffer; here the pick is a filter call
+3 | 0x180027E10 | SLOT | 0 | PlayClockTarget @ UpdatePlayClock | T2R_SITE_SLOT(0x180027E10, &PlayClockTarget) | net smooth anim clock; v1.08 0x180027e10 movss xmm4,[-25.0]; addss xmm4,xmm1 in the replay (slot = rsi / 0x77e8) = UpdatePlayClock's target; here a filter call (slot, newest - 25 ms), the ext answers its playout time
+1 | 0x18005D09B | SLOT | 0 | SendStateThisFrame @ SendPhase | T2R_SITE_SLOT(0x18005D09B, &net::session::SendStateThisFrame) | net smooth send cap; v1.08 0x18005d09b inc dword [seq]; mov r15b,1 (else 0x18005d0de xor r15d,r15d) = SendPhase's canSend; here a call that answers false to skip the frame
+1 | 0x18005BD97 | SLOT | 0 | PushStateAt @ HandleState | T2R_SITE_SLOT(0x18005BD97, &net::session::PushStateAt) | net smooth msg 5 hook + dedicated carrier filter; v1.08 0x18005bd97 call FUN_18004c490 = NetPlayer::PushState(state, seq, now) -> accepted
+1 | 0x18005A9F0 | SLOT | 0 | net::session::SendRaw | T2R_SLOT(&net::session::SendRawImpl) | net smooth tx counter / far-peer anim halving; v1.08 FUN_18005a9f0 = SendRaw (its prologue matched the source build's: the ext byte-patched it, slot first now)
+16 | 0x18004C2B0 | IMM | 8 | g_menuTaskNodeAfterMatch | &g_menuTaskNodeAfterMatch | faction menu scene; v1.08 mov rcx/rdx, imm64 at 0x18004c2ae (the task pair Match::Reset loads after a match), operand at 0x18004c2b0
+16 | 0x18004C2BA | IMM | 8 | g_menuTaskSubAfterMatch | &g_menuTaskSubAfterMatch | faction menu scene; v1.08 mov rcx/rdx, imm64 at 0x18004c2b8 (the task pair Match::Reset loads after a match), operand at 0x18004c2ba
+2 | 0x18006536E | IMM | 8 | g_menuTaskNodeBoot | &g_menuTaskNodeBoot | faction menu scene; v1.08 mov reg, imm64 at 0x18006536c (boot load task pair), operand at 0x18006536e
+2 | 0x180065378 | IMM | 8 | g_menuTaskSubBoot | &g_menuTaskSubBoot | faction menu scene; v1.08 mov reg, imm64 at 0x180065376 (boot load task pair), operand at 0x180065378
+2 | 0x180064556 | IMM | 8 | g_menuTaskNodeCheck | &g_menuTaskNodeCheck | faction menu scene; v1.08 mov reg, imm64 at 0x180064554 (menu lock check task pair), operand at 0x180064556
+2 | 0x180064565 | IMM | 8 | g_menuTaskSubCheck | &g_menuTaskSubCheck | faction menu scene; v1.08 mov reg, imm64 at 0x180064563 (menu lock check task pair), operand at 0x180064565
+2 | 0x1800A7BE0 | DATA | 0x24 | g_menuCam | &g_menuCam | menu lock camera; v1.08 .rdata 0x1800a7be0 quat (movaps), 0x1800a7bf0 x y (movsd), 0x1800a7c00 fov (movss), read only by the menu lock (lockToMenu); one object, the ext writes x y at quat + 16
+2 | 0x1800647E9 | IMM | 4 | g_menuCamZ | &g_menuCamZ | menu lock camera; v1.08 0x1800647e5 mov dword [rsp+0x28], imm32 = z, operand at 0x1800647e9
+2 | 0x180068364 | IMM | 7 | g_coinFmtBalance | &g_coinFmtBalance | coin icon; v1.08 0x180068364 lea rdx, "|coins_small| %d" (the parts balance); the ext points it at its image text
+2 | 0x1800687C9 | IMM | 7 | g_coinFmtCost | &g_coinFmtCost | coin icon; v1.08 0x1800687c9 lea rdx, "|coins_small| %u" (a purchase cost); the ext points it at its image text

@@ -4,6 +4,7 @@
 //  peer's, so nothing here is a local change.
 // ============================================================================
 #include "anim-internal.hpp"
+#include "net-stats.hpp"      // counters only (bits per group / field), no wire change
 
 // ============================================================================
 //  ANIMCMDLIST WIRE CODEC  --  ~1424 B/frame raw  ->  ~250 B packed, BIT-EXACT.
@@ -156,11 +157,14 @@ uint32_t NetAnimEncode(const uint32_t* cmd, uint32_t n,
     }
 
     TxPendBegin();            // definitions are charged on transmit, not here
+    netstats::AnimEncBegin();
     w.put(1, 1);              // format = packed
     w.put(hoisted, 32);
 
     // Emit one command verbatim as a RAW escape (always exact, never a guess).
+    bool nsRaw = false;       // counters: this command went out as a RAW escape
     auto raw = [&](const uint32_t* c, uint32_t sz) {
+        nsRaw = true;
         if (sz > 255) { w.ok = false; return; }
         w.put(TAG_ESC, 2); w.put(SUB_RAW, 3); w.put(sz, 8);
         for (uint32_t k = 0; k < sz; ++k) w.put(c[k], 32);
@@ -180,6 +184,8 @@ uint32_t NetAnimEncode(const uint32_t* cmd, uint32_t n,
         const uint32_t op = CmdOp(cmd[i]);
         if (sz == 0 || i + sz > n) return 0;
         const uint32_t* c = &cmd[i];
+        const uint32_t nsPos0 = w.pos;
+        nsRaw = false;
 
         switch (op) {
         case OP_CLIP: {
@@ -192,9 +198,9 @@ uint32_t NetAnimEncode(const uint32_t* cmd, uint32_t n,
             const bool skelSame = (c[1] == hoisted);
             w.put(skelSame ? 1u : 0u, 1);
             if (!skelSame) w.put(c[1], 32);
-            PutRef(w, *reinterpret_cast<const uint64_t*>(&c[2]));
-            PutSlot(w, c[4], top);                            // top-relative: 2 bits, else 8
-            PutPhase(w, c[5]);                                // Q8.8: 17 bits, else 33 exact
+            T2R_NS_FIELD(netstats::F_REF, PutRef(w, *reinterpret_cast<const uint64_t*>(&c[2])));
+            T2R_NS_FIELD(netstats::F_SLOT, PutSlot(w, c[4], top));   // top-relative: 2 bits, else 8
+            T2R_NS_FIELD(netstats::F_PHASE, PutPhase(w, c[5]));      // Q8.8: 17 bits, else 33 exact
             top = c[4] + 1;                                   // dest written -> advance cursor
             break;
         }
@@ -210,9 +216,9 @@ uint32_t NetAnimEncode(const uint32_t* cmd, uint32_t n,
             else if (w0) { w.put(TAG_ESC, 2); w.put(SUB_BLEND0, 3); }
             else         w.put(TAG_BLENDW, 2);
             // All three coded against the SAME pre-command `top` (decoder does likewise).
-            PutSlot(w, c[1], top); PutSlot(w, c[2], top); PutSlot(w, c[3], top);
+            T2R_NS_FIELD(netstats::F_SLOT, PutSlot(w, c[1], top); PutSlot(w, c[2], top); PutSlot(w, c[3], top));
             PutMode(w, c[4]);                                 // 1 bit for d4==1, else 3 (+32 escape)
-            if (!w1 && !w0) PutWeight(w, c[5]);               // 17 bits, else 33 exact
+            if (!w1 && !w0) T2R_NS_FIELD(netstats::F_WEIGHT, PutWeight(w, c[5]));   // 17 bits, else 33 exact
             top = c[3] + 1;                                   // d3 is the destination slot
             break;
         }
@@ -226,11 +232,11 @@ uint32_t NetAnimEncode(const uint32_t* cmd, uint32_t n,
             }
             w.put(TAG_ESC, 2); w.put(SUB_FEATHER, 3);
             w.put(c[1] == 0u ? 1u : 0u, 1); if (c[1]) w.put(c[1], 32);
-            PutSlot(w, c[2], top); PutSlot(w, c[3], top);
+            T2R_NS_FIELD(netstats::F_SLOT, PutSlot(w, c[2], top); PutSlot(w, c[3], top));
             w.put(c[4], 4);                                   // mode, exact (ND squashes to 2)
             { const bool w1 = IsExactly(c[5], 1.0f);
-              w.put(w1 ? 1u : 0u, 1); if (!w1) PutWeight(w, c[5]); }
-            PutRef(w, *reinterpret_cast<const uint64_t*>(&c[10]));
+              w.put(w1 ? 1u : 0u, 1); if (!w1) T2R_NS_FIELD(netstats::F_WEIGHT, PutWeight(w, c[5])); }
+            T2R_NS_FIELD(netstats::F_REF, PutRef(w, *reinterpret_cast<const uint64_t*>(&c[10])));
             top = c[3] + 1;                                   // d3 aliases the blend's dest slot
             break;
         }
@@ -259,7 +265,7 @@ uint32_t NetAnimEncode(const uint32_t* cmd, uint32_t n,
             if (sz != 2 || !slotOk(c[1])) { raw(c, sz); break; }
             w.put(TAG_ESC, 2);
             w.put(op == OP_FLIP ? SUB_FLIP : (op == OP_MIRROR ? SUB_0B : SUB_0D), 3);
-            PutSlot(w, c[1], top);
+            T2R_NS_FIELD(netstats::F_SLOT, PutSlot(w, c[1], top));
             top = c[1] + 1;
             break;
 
@@ -267,6 +273,10 @@ uint32_t NetAnimEncode(const uint32_t* cmd, uint32_t n,
             raw(c, sz);                                       // never guess
             break;
         }
+        if (netstats::g_on)
+            netstats::AnimGroup(nsRaw ? netstats::G_RAWESC : op == OP_CLIP ? netstats::G_CLIP : op == OP_BLEND ? netstats::G_BLEND
+                                : op == OP_FEATHER ? netstats::G_FEATHER : (op == OP_HEADER || op == OP_TERM) ? netstats::G_HDRTERM
+                                : netstats::G_SLOTOP, w.pos - nsPos0);
         i += sz;
     }
 

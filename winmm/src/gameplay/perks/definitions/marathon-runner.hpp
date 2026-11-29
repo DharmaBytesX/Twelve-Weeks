@@ -11,7 +11,7 @@ namespace gameplay {
         .name = "MARATHON RUNNER",
         .description = "Sprint 10% faster at all times.",
         .icon = "hud/player-upgrades/branches/player-upgrade-generic.png",
-        .lpCost = 2,
+        .lpCost = 1,   // was 2 (winmm_patches.py: lp-marathon-1)
         .OnTick = &MarathonRunnerTick,
     };
 }

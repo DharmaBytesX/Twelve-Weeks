@@ -14,10 +14,12 @@
 #include "gameplay/barrel-check.hpp"
 #include "hwid.hpp"
 #include "log.hpp"
+#include "loader/t2r-abi.hpp"
 
 #include <safetyhook.hpp>
 #include <cstdio>
 #include <net-common.hpp>
+#include "loader/exe-build.hpp"
 
 void NetTick();
 
@@ -150,6 +152,24 @@ namespace boot {
 		engine::framecap::Tick();
 	}
 
+	// t2r-ext.dll loader (was tools/features/ext_loader.py, the '.t2rx' cave on the entry of net::gui2::UpdateMenu).
+	// Same behaviour as the cave: the first call tries LoadLibraryW(L"t2r-ext.dll") once (the normal DLL search, i.e.
+	// next to the game exe) and looks up t2r_tick; every call runs t2r_tick() when it was found. A missing ext is not
+	// an error and is not retried. Runs on the game thread, from UpdateMenu, before anything else there.
+	void TickExt() {
+		using TickFn = void (*)();
+		static bool s_tried = false;
+		static TickFn s_tick = nullptr;
+		if (!s_tried) {
+			s_tried = true;
+			t2r::abi::Publish();      // address table + .t2r8 descriptor complete before the ext reads them
+			if (HMODULE h = LoadLibraryW(L"t2r-ext.dll"))
+				s_tick = reinterpret_cast<TickFn>(GetProcAddress(h, "t2r_tick"));
+			TO1_LOG("[boot] t2r-ext.dll: %s\n", s_tick ? "loaded" : "not loaded");
+		}
+		if (s_tick) s_tick();
+	}
+
 	bool InitCore(HMODULE gameModule, HMODULE selfModule) {
 
 		if (!engine::InitGameInfo(gameModule)) {
@@ -178,20 +198,20 @@ namespace boot {
 #endif
 
 		gPrepareLogoutHook = safetyhook::create_inline(
-			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + 0x1B98130),
+			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x1B98130)),
 			reinterpret_cast<void*>(hk_PreparePackageForLogout));
 		if (!gPrepareLogoutHook)
 			TO1_LOG("[boot] WARNING: PreparePackageForLogout hook failed; vegetation slot leak fix inactive.\n");
 
 		gInteractiveLogoutLevel = reinterpret_cast<void(__fastcall*)(uintptr_t)>(
-			reinterpret_cast<uintptr_t>(gameModule) + 0x13D75B0);
+			reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x13D75B0));
 		gLevelResetHook = safetyhook::create_inline(
-			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + 0x1E99EA0),
+			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x1E99EA0)),
 			reinterpret_cast<void*>(hk_LevelReset));
 		if (!gLevelResetHook)
 			TO1_LOG("[boot] WARNING: Level reset hook failed; vegetation slot release on level free inactive.\n");
 		gFreeBackgroundHook = safetyhook::create_inline(
-			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + 0x1A50620),
+			reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(gameModule) + T2R_RVA(0x1A50620)),
 			reinterpret_cast<void*>(hk_FreeBackground));
 		if (!gFreeBackgroundHook)
 			TO1_LOG("[boot] WARNING: Background release hook failed; vegetation slot release on content-layer drop inactive.\n");

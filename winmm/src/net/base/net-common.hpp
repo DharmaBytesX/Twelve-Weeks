@@ -26,12 +26,16 @@
 // #error "TO1_LOCAL_MATCHMAKER is on in a release build - set it back to 0 before shipping."
 // #endif
 
+// Main menu version label (bottom left). The byte-patched build showed "v0.14 BETA" (was winmm_patches.py: version-text).
+#ifndef T2R_VERSION_TEXT
+#define T2R_VERSION_TEXT "v0.14"
+#endif
 #if TO1_LOCAL_MATCHMAKER
-constexpr const char* kModVersion = "BETA LOCAL";
+constexpr const char* kModVersion = T2R_VERSION_TEXT " BETA LOCAL";
 #elif TO1_DEV_MATCHMAKER
-constexpr const char* kModVersion = "BETA DEV";
+constexpr const char* kModVersion = T2R_VERSION_TEXT " BETA DEV";
 #else
-constexpr const char* kModVersion = "BETA";
+constexpr const char* kModVersion = T2R_VERSION_TEXT " BETA";
 #endif
 
 extern uintptr_t g_base;

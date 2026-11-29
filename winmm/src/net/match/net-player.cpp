@@ -22,6 +22,8 @@
 #include <random>
 #include <gameplay/loadout/purchase.hpp>
 #include <gameplay/loadout/loadout.hpp>
+#include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
 
 #undef max
 
@@ -135,7 +137,7 @@ void NetPlayers::GiveLocalLoadout()
     DC::Call<"give-player-weapon">(SID("smoke-bomb"), 0, 0, 1);
     DC::Call<"set-total-ammo">(SID("smoke-bomb"), 0);
 
-    static auto GiveUpgrade = GameFn<void(__fastcall*)(uint64_t)>(0x0CB3060);
+    static auto GiveUpgrade = GameFn<void(__fastcall*)(uint64_t)>(T2R_RVA(0x0CB3060));
     GiveUpgrade(SID("long-gun-second-holster"));
     GiveUpgrade(SID("short-gun-second-holster"));
 
@@ -166,9 +168,16 @@ int NetPlayers::CalculateItemAmountToSpawn(net::replication::MatchState state)
     return (state == net::replication::MatchState::Losing) ? 3 : 0;
 }
 
+// v1.08 `cmp eax, 0x31; jg skip` at 0x18004D6BD (operand byte 0x18004D6BF): the health limit is a variable the ext can
+// raise (t2r-ext box medkit: 0x7F, any health). abi_map.txt IMM row, loader/t2r-hook.hpp T2R_TUNABLE.
+T2R_TUNABLE int8_t g_boxMedkitHealthMax = 49;
+// v1.08 0x18004ce9a (FUN_18004ce10): lea ecx, [rdi + rax + 3] = rand() % 4 + 3 (+ the comeback extra); the ext writes the add term
+// (abi IMM row at the operand byte 0x18004ce9d): 0x7F = every spawn point gets an item, 3 = stock
+T2R_TUNABLE int8_t g_boxItemsBase = 3;
+
 bool ShouldSpawnHealthKitInBox(net::replication::MatchState matchState)
 {
-    return ((matchState == net::replication::MatchState::Losing) && (DC::Call_V2<"player-inventory-get-item-quantity">(SID("health-kit")) <= 0) && (PLAYER::GET_HEALTH() < 50));
+    return ((matchState == net::replication::MatchState::Losing) && (DC::Call_V2<"player-inventory-get-item-quantity">(SID("health-kit")) <= 0) && (PLAYER::GET_HEALTH() <= g_boxMedkitHealthMax));
 }
 
 bool ShouldSpawnSmokeBombInBox(net::replication::MatchState matchState)
@@ -206,7 +215,9 @@ std::vector<std::string> sharedItemSpawnTypes =
     "rag",
 };
 
-void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
+// v1.08 FUN_18004ce10 (t2r-ext boxfill hook): through a slot, loader/t2r-hook.hpp
+namespace NetPlayers { void SpawnItemsFromSupplyBoxImpl(SupplyBox& box); }
+void NetPlayers::SpawnItemsFromSupplyBoxImpl(SupplyBox& box)
 {
 
     if (box.itemSpawnPoints.empty())
@@ -217,10 +228,7 @@ void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
 
     TO1_LOG("[NetPlayer] Detected a total of %d possible spawn points for this box\n", box.itemSpawnPoints.size());
 
-    int itemsToSpawnMin = 3;
-    int itemsToSpawnMax = 6;
-    int randRange = itemsToSpawnMax - itemsToSpawnMin + 1;
-    int itemsToSpawn = rand() % (randRange)+itemsToSpawnMin;
+    int itemsToSpawn = rand() % 4 + g_boxItemsBase;   // 3..6 stock (v1.08 rand() % 4 + 3)
 
     const int myTeamSlot = net::matchmaking::MyTeam();
     const int enemyTeamSlot = (net::matchmaking::MyTeam() == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
@@ -278,8 +286,10 @@ void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
     // Insert medkit to index 0
     if (ShouldSpawnHealthKitInBox(rubberbandingState)) availableItemSpawnTypes.insert(availableItemSpawnTypes.begin(), "health-kit");
 
-    // Inser smokebomb to index 1
-    if (ShouldSpawnSmokeBombInBox(rubberbandingState)) availableItemSpawnTypes.insert(availableItemSpawnTypes.begin()+1, "smoke-bomb");
+    // Index 1: a crowbar on every refill, not gated by the losing-team rule (was winmm_patches.py: box-crowbar +
+    // box-crowbar-ungated; this replaced the smoke-bomb insert, smoke bombs are craftable). The byte-patched build still
+    // ran the smoke-bomb gate's inventory query and ignored its answer; the query has no side effect.
+    availableItemSpawnTypes.insert(availableItemSpawnTypes.begin()+1, "crowbar");
 
     //#TODO: Give purchasable ammo if team is losing and sudden death mode
 
@@ -310,7 +320,7 @@ void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
         }
         else
         {
-            quantity = 0; //#TODO #HACK Restore up to 4 again once crafting is available //full ingredient
+            quantity = 3; // crafting ingredients (and the crowbar): 3 per pickup (was winmm_patches.py: box-ingredients)
         }
 
         if (quantity == 0)
@@ -327,6 +337,8 @@ void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box)
         }
     }
 }
+
+T2R_HOOK_ENTRY void NetPlayers::SpawnItemsFromSupplyBox(SupplyBox& box) { T2R_HOOKABLE(&NetPlayers::SpawnItemsFromSupplyBoxImpl)(box); }
 
 //SUPPLY BOXES
 
@@ -350,7 +362,7 @@ void NetPlayers::InitializeSupplyBoxes()
 
     NetPlayers::supplyBoxes.clear();
 
-    constexpr int num_boxes = 4;
+    constexpr int num_boxes = 12;   // to1-supplybox-1..12; a number the level does not have stays an empty entry (was winmm_patches.py: supplybox-12-*)
     NetPlayers::supplyBoxes.resize(num_boxes);
 
     for (int i = 0; i < num_boxes; ++i)
@@ -470,7 +482,8 @@ void NetPlayers::UpdateSupplyBoxesInteractBridge()
 
     if (kPressedInteract && !kIsAiming && playerInInteractRadius) {
         TO1_LOG("[NetPlayer] Interacted with %s, which is %s\n", NdGameSdk::Sidbase::StringIdToStringInternal(winnerBox.boxSID), winnerBox.opened ? "opened" : "not opened");
-        NetPlayers::OpenSupplyBox(winnerBox);
+        // v1.08 call site 0x18004E0CA (t2r-ext box open gate): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x18004E0CA, &NetPlayers::OpenSupplyBox)(winnerBox);
     }
 }
 
@@ -502,11 +515,11 @@ static void SetupModelChangerSpawner(Vector3 position, Quaternion rotation, cons
 
 // "spawn-player kill skip" byte: 0x75 while a remote spawn is in flight,
 // restored to 0x74 afterwards.
-static constexpr uint32_t kSpawnKillSkipRva = 0x0CADDD8; // deprecated
+static const uint32_t kSpawnKillSkipRva = T2R_RVA(0x0CADDD8); // deprecated
 
 static constexpr uintptr_t kPathfindRequestHandle = 0x74F8;
-static constexpr uint32_t kRvaPathfindManager = 0x93BD110;
-static constexpr uint32_t kRvaPathfindManagerRemoveRequest = 0x1CE2320;
+static const uint32_t kRvaPathfindManager = T2R_RVA(0x93BD110);
+static const uint32_t kRvaPathfindManagerRemoveRequest = T2R_RVA(0x1CE2320);
 
 static void InvalidatePathfindHandle(uintptr_t npc)
 {
@@ -520,7 +533,9 @@ static void InvalidatePathfindHandle(uintptr_t npc)
     handle = 0xFFFFFFFF;
 }
 
-void NetPlayer::Spawn(Vector3 position, Quaternion rotation)
+// v1.08 FUN_18004f2d0 (t2r-ext faction look, puppet spawn): through a slot, loader/t2r-hook.hpp. The member body
+// stays a member (SpawnBody); the slot holds a free function taking the object first, the x64 `this` register.
+void NetPlayer::SpawnBody(Vector3 position, Quaternion rotation)
 {
     if (isLocal) {
         TO1_LOG("[NetPlayer] Spawn() called on local player — use NetPlayers::RespawnLocal\n");
@@ -585,6 +600,9 @@ void NetPlayer::Spawn(Vector3 position, Quaternion rotation)
         netSlot, name, static_cast<unsigned long long>(npc));
 }
 
+static void NetPlayerSpawnImpl(NetPlayer* self, Vector3 position, Quaternion rotation) { self->SpawnBody(position, rotation); }
+T2R_HOOK_ENTRY void NetPlayer::Spawn(Vector3 position, Quaternion rotation) { T2R_HOOKABLE(&NetPlayerSpawnImpl)(this, position, rotation); }
+
 // ---- RAGDOLL HANDOFF, engine side --------------------------------------------------
 static constexpr uintptr_t kOffRagdollComposite = 0x898;
 static constexpr uintptr_t kOffCompMotionType = 0x68;
@@ -594,8 +612,8 @@ static constexpr uintptr_t kOffRagdollAllowed = 0x9FD;    // bit0
 static constexpr uintptr_t kOffRagdollDelay = 0x1C2C;   // float, -1.0f by default
 static constexpr uint32_t  kMotionPhysicsDriven = 3;
 
-static constexpr uintptr_t kRvaPhysicalizeRagdoll = 0x1CEB020;
-static constexpr uintptr_t kRvaRagdollSetOn = 0x1E143C0;
+static const uintptr_t kRvaPhysicalizeRagdoll = T2R_RVA(0x1CEB020);
+static const uintptr_t kRvaRagdollSetOn = T2R_RVA(0x1E143C0);
 using PhysicalizeRagdollFn = char(__fastcall*)(uintptr_t npc, uint8_t full, uint64_t settings,
     uintptr_t unused, char noCollide);
 using RagdollSetOnFn = int64_t(__fastcall*)(uintptr_t ctrl, char on);
@@ -651,7 +669,8 @@ void NetPlayer::ResumeFromEngineAction()
     TO1_LOG("[NetPlayer] slot %d (\"%s\") resumed from engine melee action\n", netSlot, name);
 }
 
-void NetPlayer::ReclaimFromEngine()
+// v1.08 FUN_1800500b0 (t2r-ext peer-dead hook): through a slot, loader/t2r-hook.hpp (member body as Spawn above)
+void NetPlayer::ReclaimFromEngineBody()
 {
     if (isLocal || engineHold != EngineHold::Releasing) return;
 
@@ -674,6 +693,9 @@ void NetPlayer::ReclaimFromEngine()
     TO1_LOG("[NetPlayer] slot %d (\"%s\") reclaimed -- our finisher never killed it\n",
         netSlot, name);
 }
+
+static void ReclaimFromEngineImpl(NetPlayer* self) { self->ReclaimFromEngineBody(); }
+T2R_HOOK_ENTRY void NetPlayer::ReclaimFromEngine() { T2R_HOOKABLE(&ReclaimFromEngineImpl)(this); }
 
 void NetPlayer::Die()
 {
@@ -799,6 +821,10 @@ void NetPlayer::TickDeath()
     }
 }
 
+// v1.08 0x18005084c (the puppet re-spawn's Spawn call): through a site slot (loader/t2r-hook.hpp), so t2r-ext's faction look
+// knows this puppet spawn is a new life (v1.08: the return address 0x180050851). Spawn itself stays behind its entry slot.
+static void NetPlayerSpawnAt(NetPlayer* p, Vector3 position, Quaternion rotation) { p->Spawn(position, rotation); }
+
 void NetPlayer::Respawn(Vector3 position, Quaternion rotation)
 {
     if (isLocal) {
@@ -820,7 +846,7 @@ void NetPlayer::Respawn(Vector3 position, Quaternion rotation)
     npcSid = 0;
     spawned = false;
     dead = false;
-    Spawn(position, rotation);
+    T2R_SITE(0x18005084C, &NetPlayerSpawnAt)(this, position, rotation);
 }
 
 void NetPlayer::Reanchor(Vector3 position, Quaternion rotation)
@@ -914,7 +940,8 @@ int NetPlayer::PingMs() const
 }
 
 void NetPlayer::StopMelee() { net::engine::StopMeleeAction(UserSid()); }
-void NetPlayer::ForceMelee(StringId64 actionSid) { net::engine::ForceMeleeAction(Ptr(), actionSid); }
+// v1.08 jump site 0x180050F61 (t2r-ext puppet event guard; a tail jump there): through a site slot, loader/t2r-hook.hpp
+void NetPlayer::ForceMelee(StringId64 actionSid) { T2R_SITE(0x180050F61, &net::engine::ForceMeleeAction)(Ptr(), actionSid); }
 
 void NetPlayer::ApplyTeamFaction()
 {
@@ -1069,7 +1096,8 @@ namespace NetPlayers {
             if (wasActive && !nowActive) {
                 TO1_LOG("[NET] roster: \"%s\" (slot %d) left\n", p.name, e.slot);
                 const std::string msg = std::format("{} disconnected", p.name);
-                HUD::SHOW_NOTIFICATION(msg.c_str(), 5.0f);
+                // v1.08 call site 0x180051954 (t2r-ext connect notes: silenced): through a site slot, all arguments spelled out
+                T2R_SITE(0x180051954, &HUD::SHOW_NOTIFICATION)(msg.c_str(), 5.0f, 1, SID("CUSTOM_CIPHER_MESSAGE"));
                 p.Despawn();
                 p.active = false;
                 p.team = -1;
@@ -1095,14 +1123,20 @@ namespace NetPlayers {
         if (!p.active || p.isLocal) return;
         TO1_LOG("[NET] \"%s\" (slot %d) dropped\n", p.name, netSlot);
         const std::string msg = std::format("{} disconnected", p.name);
-        HUD::SHOW_NOTIFICATION(msg.c_str(), 5.0f);
+        // v1.08 call site 0x180051C4E (t2r-ext connect notes: silenced): through a site slot, all arguments spelled out
+        T2R_SITE(0x180051C4E, &HUD::SHOW_NOTIFICATION)(msg.c_str(), 5.0f, 1, SID("CUSTOM_CIPHER_MESSAGE"));
         p.Despawn();
         p.active = false;
     }
 
-    void RespawnLocal(Vector3 position, Quaternion rotation)
+    // v1.08 FUN_180050870 (t2r-ext faction look, own respawn): through a slot, loader/t2r-hook.hpp
+    // the look of an own spawn with no own record yet (the intro). v1.08 0x1800508ac picked one of two team literals; here
+    // the pick is the argument of a filter call through a site slot. t2r-ext's faction look answers the look it chose.
+    static const char* IntroFallbackLook(const char* look) { return look; }
+
+    static void RespawnLocalImpl(Vector3 position, Quaternion rotation)
     {
-        const char* look = Local() ? Local()->LookOrDefault() : DefaultLook(0);
+        const char* look = Local() ? Local()->LookOrDefault() : T2R_SITE(0x1800508AC, &IntroFallbackLook)(DefaultLook(0));
         SetupModelChangerSpawner(position, rotation, look);
 
         uintptr_t deadPlayerPtr = LocalPtr();
@@ -1114,6 +1148,8 @@ namespace NetPlayers {
         if (deadPlayerPtr)
             net::engine::KillProcess(deadPlayerPtr);
     }
+
+    T2R_HOOK_ENTRY void RespawnLocal(Vector3 position, Quaternion rotation) { T2R_HOOKABLE(&RespawnLocalImpl)(position, rotation); }
 
     static const char* kSeraphiteLooks[] = { "scar-male-13" };
     static const char* kWlfLooks[] = { "militia-male-11-backpack" };
@@ -1139,3 +1175,6 @@ namespace NetPlayers {
     }
 
 }
+
+#define T2R_ABI_TU 7
+#include "loader/t2r-abi-tu.inc"

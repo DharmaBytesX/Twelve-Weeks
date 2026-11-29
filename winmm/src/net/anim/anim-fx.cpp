@@ -11,6 +11,7 @@
 #include "anim-internal.hpp"
 #include "net-debug.hpp"
 #include <intrin.h>            // _InterlockedIncrement (grip log throttle)
+#include "loader/exe-build.hpp"
 
 // ===========================================================================
 //  ANIM-EFFECT REGENERATION  (why clip phase is on the wire at all)
@@ -85,7 +86,7 @@ static void FireEffectRange(uintptr_t anim, float prevFrames, float curFrames, u
     if (n0 >= cap) return;                                 // record list full this frame
 
     __try {
-        reinterpret_cast<EffectScan_t>(g_base + 0x161C1E0)(
+        reinterpret_cast<EffectScan_t>(g_base + T2R_RVA(0x161C1E0))(
             arr, s0, e0, len,
             1,                                              // forward
             (uint8_t)(Rd<uint8_t>(anim + 0x34) & 1),        // loopFlag
@@ -225,7 +226,7 @@ void OpenPuppetGripGate(uintptr_t /*a2*/, int slot)
     // the weapon modifier, so we can never write into a different modifier that moved into slot 2.
     const uintptr_t mvt = Rd<uintptr_t>(M);
     if (!San(mvt)) return;
-    if (Rd<uintptr_t>(mvt + 0x98) != g_base + 0x6AB1A0) return;
+    if (Rd<uintptr_t>(mvt + 0x98) != g_base + T2R_RVA(0x6AB1A0)) return;
 
     if (Rd<float>(M + 0x2C) < 1.0f) {
         Wr<float>(M + 0x2C, 1.0f);                          // restore the seed slot15 keeps clearing

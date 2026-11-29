@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 import report_store
+import daemon_lines
 import part1_maps
 
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -184,7 +185,12 @@ def make_handler(store, public_url, status_file, daemon_addr, db_path="", report
         def _base(self):
             if public_url:
                 return public_url.rstrip("/")
-            return "http://" + (self.headers.get("Host") or "localhost")
+            # Behind an HTTPS reverse proxy (443 -> file front -> here) the links must say https://, else a client that fetched the manifest
+            # over https is handed http://<host>/files/... (port 80 = a redirect only). Trusted only from a loopback peer.
+            proto = "http"
+            if self.client_address[0] in ("127.0.0.1", "::1") and (self.headers.get("X-Forwarded-Proto") or "").strip().lower() == "https":
+                proto = "https"
+            return proto + "://" + (self.headers.get("Host") or "localhost")
 
         def _route(self, head):
             u = urlparse(self.path)
@@ -198,12 +204,15 @@ def make_handler(store, public_url, status_file, daemon_addr, db_path="", report
                 m = json.loads(json.dumps(m))
                 # a manifest that names a blob the server does not have (a publish still copying, a blob removed by hand) would send every client
                 # into a 404 half-way through its download: answer "try again" instead, before the first byte
-                gone = [f["path"] for f in m.get("files", []) if not os.path.isfile(os.path.join(store.blobs, f["sha256"]))]
+                remote = lambda f: str(f.get("url", "")).startswith("https://")
+                gone = [f["path"] for f in m.get("files", []) if not remote(f) and not os.path.isfile(os.path.join(store.blobs, f["sha256"]))]
                 if gone:
                     sys.stderr.write("manifest %s/%s: %d blob(s) missing (%s ...)\n" % (ch, m.get("version"), len(gone), gone[0]))
                     return self._json({"error": "this version is not fully published yet, try again in a minute"}, 503, head)
                 base = self._base()
                 for f in m["files"]:
+                    if remote(f):
+                        continue
                     f["url"] = base + "/files/" + f["sha256"]
                     ext = ZEXT.get(f.get("enc"))
                     if ext and f.get("zsize") and os.path.isfile(os.path.join(store.blobs, f["sha256"] + "." + ext)):
@@ -211,12 +220,14 @@ def make_handler(store, public_url, status_file, daemon_addr, db_path="", report
                     else:
                         f.pop("zsize", None)
                         f.pop("enc", None)
-                la = store.read_json("launcher.json", None)
-                if la:
-                    m["launcher"] = {"version": la["version"], "sha256": la["sha256"], "size": la.get("size"),
-                                     "url": base + "/files/" + la["sha256"]}
-                else:
-                    m["launcher"] = None
+                def launcher_entry(name):
+                    la = store.read_json(name, None)
+                    if not la:
+                        return None
+                    url = la.get("url") if str(la.get("url", "")).startswith("https://") else base + "/files/" + la["sha256"]
+                    return {"version": la["version"], "sha256": la["sha256"], "size": la.get("size"), "url": url}
+                m["launcher"] = launcher_entry("launcher.json")
+                m["launcher_linux"] = launcher_entry("launcher-linux.json")
                 return self._json(m, 200, head)
             if p == "/news.json":
                 return self._json(store.read_json("news.json", []), 200, head)
@@ -394,6 +405,7 @@ def make_handler(store, public_url, status_file, daemon_addr, db_path="", report
             except report_store.ReportError as e:
                 return self._json({"ok": False, "error": e.msg}, e.status)
             sys.stderr.write("report %s stored in %s\n" % (r["code"], r["dir"]))
+            daemon_lines.snapshot_later(r["dir"])      # the player's daemon log lines next to the report (the log rotates away in ~90 min)
             return self._json({"ok": True, "code": r["code"], "clipKey": r["clipKey"], "clipRefused": r["clipRefused"]})
 
         def do_GET(self):
@@ -468,6 +480,8 @@ def main():
         print("FATAL update server %s:%d already in use after %.0fs (is another server running?): %s" % (a.host, a.port, BIND_RETRY_S, e), flush=True)
         os._exit(3)
     print("update server on %s:%d, data %s" % (a.host, a.port, os.path.abspath(a.data)))
+    if a.reports != "":
+        daemon_lines.archive_loop()                   # rotated daemon logs kept gzipped for daemon_lines.ARCHIVE_DAYS days
     srv.serve_forever()
 
 

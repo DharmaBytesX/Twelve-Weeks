@@ -10,6 +10,7 @@
 #include "log.hpp"
 
 #include <safetyhook.hpp>
+#include "loader/exe-build.hpp"
 
 namespace engine::debugdraw {
 
@@ -18,8 +19,8 @@ namespace engine::debugdraw {
 
 	namespace {
 
-		constexpr uintptr_t kDcDebugDrawSuppressRva   = 0x82476C4; // g_dcDebugDrawSuppress_1482476C4
-		constexpr uintptr_t kPrimServerInitializedRva = 0x8248270; // g_primServerInitialized_148248270
+		const uintptr_t kDcDebugDrawSuppressRva   = T2R_RVA(0x82476C4); // g_dcDebugDrawSuppress_1482476C4
+		const uintptr_t kPrimServerInitializedRva = T2R_RVA(0x8248270); // g_primServerInitialized_148248270
 
 		constexpr uint64_t kDcColorCustom = 10;
 

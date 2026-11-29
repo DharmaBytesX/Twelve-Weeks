@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include "net-player.hpp"
 #include "net-matchmaker-protocol.hpp"
 #include "net-timer.hpp"
@@ -94,13 +95,40 @@ namespace net::match {
         // ---- relay-handoff latch ----------------------------------------------
         bool relayStarted = false;
 
+        // ---- v1.08 object layout -------------------------------------------------
+        // t2r-ext.dll reads this object's fields at their offsets in the original 4-slot client
+        // (phase +0x2B80, matchTimer +0x2B8C, stats +0x2B98, local +0x2BF8, perkIds +0x2C70 ...;
+        // tools/winmm_abi/ext_uses.json "match_ctx_offsets", static_asserts below the class).
+        // With more slots, the per-slot arrays that grow live outside the object (static members:
+        // the same `M.players[i]` syntax at every use) and the object keeps their v1.08 room, so
+        // every other field stays where the ext reads it. Same storage plan as the byte-patched
+        // 8-slot build (re/winmm-8slots.md): the stats rows grow in place over slotState (8 rows =
+        // the 96 bytes of 4 stats + 4 slotState rows), slotState and (more than 8 slots) the stats
+        // rows move out; the ext finds the moved tables through the .t2r8 descriptor (t2r-abi.cpp).
+#if T2R_NET_SLOTS == 4
         NetPlayer players[kMaxNetPlayers];
+#else
+        static NetPlayer players[kMaxNetPlayers];
+        alignas(NetPlayer) uint8_t abiPlayersRoom_[4 * 0xA70] = {}; // v1.08: NetPlayer players[4] (same start: +0x1C0)
+#endif
 
         Phase phase = Phase::Idle;
         int teamLives[2] = { kStartLives, kStartLives };
         NetTimer matchTimer;
+#if T2R_NET_SLOTS == 4
         PlayerStats stats[kMaxNetPlayers];
         SlotMatchState slotState[kMaxNetPlayers];
+#elif T2R_NET_SLOTS <= 8
+        PlayerStats stats[kMaxNetPlayers];                   // in place: v1.08 stats[4] + slotState[4] = 8 rows
+#if T2R_NET_SLOTS < 8
+        uint8_t abiStatsRoom_[(8 - kMaxNetPlayers) * 12] = {};
+#endif
+        static SlotMatchState slotState[kMaxNetPlayers];
+#else
+        static PlayerStats stats[kMaxNetPlayers];
+        static SlotMatchState slotState[kMaxNetPlayers];
+        uint8_t abiStatsRoom_[8 * 12] = {};                       // v1.08: stats[4] + slotState[4]
+#endif
         LocalPlayerState local;
 
         int loadoutPrim = gameplay::weapons::kEmpty;
@@ -156,12 +184,49 @@ namespace net::match {
         void ClearMatchmade();
         int SpawnCount() const;
         void TickRelayHandoff();
-        void Reset(ResetReason reason);
+        void Reset(ResetReason reason);        // through a hook slot (match.cpp)
+        void ResetImpl(ResetReason reason);
         void FinishDeferredHookRemoval();
         void EnsurePlayersInit();
 
     private:
         bool playersInit = false;
+        friend struct MatchAbi;
+    };
+
+    // The v1.08 offsets the ext depends on. They hold for clang-cl (the MSVC x64 layout the
+    // original client was built with) at every slot count; the byte-patched binary has the same
+    // values (tools/features/slots8_players.py, slots8_misc.py, re/winmm-8slots.md).
+    struct MatchAbi {
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+#endif
+        static_assert(sizeof(NetPlayer) == 0xA70, "NetPlayer record: 0xA70 bytes (v1.08)");
+        static_assert(offsetof(Match, lobbyPhase) == 0x1B4, "Match::lobbyPhase (v1.08 +0x1B4)");
+        static_assert(offsetof(Match, lobbyCountdown) == 0x1B8, "Match::lobbyCountdown (v1.08 +0x1B8)");
+#if T2R_NET_SLOTS == 4
+        static_assert(offsetof(Match, players) == 0x1C0, "Match::players (v1.08 +0x1C0)");
+#else
+        static_assert(offsetof(Match, abiPlayersRoom_) == 0x1C0, "Match: v1.08 players[4] room at +0x1C0");
+#endif
+        static_assert(offsetof(Match, phase) == 0x2B80, "Match::phase (v1.08 +0x2B80)");
+        static_assert(offsetof(Match, teamLives) == 0x2B84, "Match::teamLives (v1.08 +0x2B84)");
+        static_assert(offsetof(Match, matchTimer) == 0x2B8C, "Match::matchTimer (v1.08 +0x2B8C)");
+#if T2R_NET_SLOTS <= 8
+        static_assert(offsetof(Match, stats) == 0x2B98, "Match::stats (v1.08 +0x2B98)");
+#endif
+        static_assert(offsetof(Match, local) == 0x2BF8, "Match::local (v1.08 +0x2BF8)");
+        static_assert(offsetof(Match, perkIds) == 0x2C70, "Match::perkIds (v1.08 +0x2C70)");
+        static_assert(offsetof(Match, playersInit) == 0x2CC0, "Match::playersInit (v1.08 +0x2CC0)");
+        // t2r-ext dedicated.c reads the relay handoff at g_theMatch + these offsets (v1.08 0x180135388 + 0x10 / 0x14 / 0x19)
+        static_assert(offsetof(Match, info) == 0, "Match::info (v1.08 +0)");
+        static_assert(offsetof(MatchInfo, relayPort) == 0x10 && offsetof(MatchInfo, sessionId) == 0x14 && offsetof(MatchInfo, yourSlot) == 0x19,
+                      "MatchInfo relay port / session id / slot (v1.08 +0x10 / +0x14 / +0x19)");
+        static_assert(sizeof(Match) == 0x2CC8, "Match: 0x2CC8 bytes (v1.08: the next .data object is at 0x180138050 = 0x180135388 + 0x2CC8)");
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
     };
 
     Match& Get();

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <vector>
 #include <string>
+#include "loader/t2r-hook.hpp"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -22,7 +23,16 @@ namespace net::matchmaking {
         return uint32_t(a) | (uint32_t(b) << 8) | (uint32_t(c) << 16) | (uint32_t(d) << 24);
     }
     static constexpr uint32_t kMmAddrMask = 0x5A3C9E17u;
-#if TO1_LOCAL_MATCHMAKER
+    // Twelve Weeks: the client always dials the launcher's local helper on 127.0.0.1 (port 7001 release, 7101 test
+    // instances: -DT2R_MM_PORT=7101). Was tools/patch_winmm.py, which rewrote the two IP / port immediates after the build.
+    // -DT2R_MM_ORIGINAL_SERVER=1 keeps the original client's server address below.
+#ifndef T2R_MM_PORT
+#define T2R_MM_PORT 7001
+#endif
+#ifndef T2R_MM_ORIGINAL_SERVER
+#define T2R_MM_ORIGINAL_SERVER 0
+#endif
+#if TO1_LOCAL_MATCHMAKER || !T2R_MM_ORIGINAL_SERVER
     static constexpr uint32_t kMmAddrEnc = packIpv4(127, 0, 0, 1) ^ kMmAddrMask;
 #else
     static constexpr uint32_t kMmAddrEnc = packIpv4(168, 119, 115, 162) ^ kMmAddrMask; // Nuremberg (EU) matchmaker
@@ -40,7 +50,7 @@ namespace net::matchmaking {
     // " DEV" so the build announces itself on the main menu). Do not define it here.
     static const uint16_t kMatchmakerPortRelease = 7001;
     static const uint16_t kMatchmakerPortDev     = 7003;
-    static const uint16_t kMatchmakerPort =
+    static const uint16_t kMatchmakerPort = !T2R_MM_ORIGINAL_SERVER ? uint16_t(T2R_MM_PORT) :
         TO1_DEV_MATCHMAKER ? kMatchmakerPortDev : kMatchmakerPortRelease;
     static const uint64_t kConnectTimeoutMs = 10000;   // give up if connect stalls
     static const uint64_t kPingIntervalMs = 3000;    // heartbeat cadence while live
@@ -94,8 +104,11 @@ namespace net::matchmaking {
         return id;
     }
 
-    static void reset()
+    // v1.08 FUN_180056c30 (t2r-ext session close diag + session reattach): through a slot, loader/t2r-hook.hpp. On v1.08 the ext
+    // read the Winsock error its callers' fail paths left in eax; here it is the argument (0 = a deliberate close).
+    static void resetImpl(int wsaError)
     {
+        (void)wsaError;
         if (g_sock != INVALID_SOCKET) { closesocket(g_sock); g_sock = INVALID_SOCKET; }
         g_tx.clear();
         g_rx.clear();
@@ -110,10 +123,14 @@ namespace net::matchmaking {
         g_authed = false;
     }
 
+    T2R_HOOK_ENTRY static void resetWith(int wsaError) { T2R_HOOKABLE(&resetImpl)(wsaError); }
+    static void reset() { resetWith(0); }
+
     static void fail(const char* why)
     {
-        TO1_LOG("[MM] %s (err %d)\n", why, WSAGetLastError());
-        reset();
+        const int err = WSAGetLastError();
+        TO1_LOG("[MM] %s (err %d)\n", why, err);
+        resetWith(err);
         g_state = State::Failed;
     }
 
@@ -408,7 +425,8 @@ namespace net::matchmaking {
         beginConnect(State::Connected);
     }
 
-    void FindMatch(const char* playerName, uint8_t mode, uint8_t map,
+    // v1.08 FUN_180057110 (t2r-ext steam-only gate): through a slot, loader/t2r-hook.hpp
+    static void FindMatchImpl(const char* playerName, uint8_t mode, uint8_t map,
         uint64_t primaryWeapon, uint64_t secondaryWeapon)
     {
         auto buildQueue = [&](MMQueue& q) {
@@ -458,6 +476,12 @@ namespace net::matchmaking {
         beginConnect(State::Searching);
     }
 
+    T2R_HOOK_ENTRY void FindMatch(const char* playerName, uint8_t mode, uint8_t map,
+        uint64_t primaryWeapon, uint64_t secondaryWeapon)
+    {
+        T2R_HOOKABLE(&FindMatchImpl)(playerName, mode, map, primaryWeapon, secondaryWeapon);
+    }
+
     void Cancel()
     {
         if (g_sock != INVALID_SOCKET &&
@@ -493,7 +517,9 @@ namespace net::matchmaking {
         }
     }
 
-    State            GetState() { return g_state; }
+    // v1.08 FUN_180058810 (t2r-ext session reattach: a virtual Matched state while it reconnects): through a slot
+    static State GetStateImpl() { return g_state; }
+    T2R_HOOK_ENTRY State GetState() { return T2R_HOOKABLE(&GetStateImpl)(); }
 
     int         LobbyNameCount()      { return static_cast<int>(g_lobbyNames.size()); }
     const char* LobbyName(int i)
@@ -606,7 +632,9 @@ namespace net::matchmaking {
     }
 
     int LobbyPhase() { return TheMatch().lobbyPhase; }
-    int LobbyCountdown() { return TheMatch().lobbyCountdown; }
+    // v1.08 FUN_180059300 (t2r-ext match horn: the ext replaces it): through a slot, loader/t2r-hook.hpp
+    static int LobbyCountdownImpl() { return TheMatch().lobbyCountdown; }
+    T2R_HOOK_ENTRY int LobbyCountdown() { return T2R_HOOKABLE(&LobbyCountdownImpl)(); }
 
     uint32_t ServerAddr()
     {
@@ -625,3 +653,6 @@ namespace net::matchmaking {
 
     uint16_t    ServerPort() { return kMatchmakerPort; }
 }
+
+#define T2R_ABI_TU 9
+#include "loader/t2r-abi-tu.inc"

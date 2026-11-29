@@ -23,6 +23,8 @@
 #include <gameplay/perks/perk-registry.hpp>
 #include <gameplay/loadout/purchase.hpp>
 #include <gameplay/melee.hpp>
+#include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
 
 namespace net::replication {
 
@@ -61,6 +63,16 @@ namespace net::replication {
         }
     }
 
+    // t2r-ext dodge window: on v1.08 it re-aimed the joypad-disable-commands call at 0x180032dd2 (lea r8,[rsp+0x28];
+    // mov edx,4 -> [rsp+0x38], 2) so dodge and evade-start stay enabled; here a flag it sets (abi_map.txt IMM row)
+    T2R_TUNABLE uint8_t g_dodgeLockOpen = 0;
+    // v1.08 0x180036bc0 (test bpl,bpl; jne: respawn grants from slot 0 only): t2r-ext's host migration sets this after a migration, so a
+    // grant from the new host (any slot) is taken (abi IMM row)
+    T2R_TUNABLE uint8_t g_grantFromAnySlot = 0;
+
+    // the winner as decided (0 / 1 team, 2 draw, -1 unknown); the ext's tie-break replaces it at a draw
+    static int MatchOverWinner(int winner) { return winner; }
+
     // runs every frame whether networked or not
     void AlwaysRun()
     {
@@ -71,7 +83,10 @@ namespace net::replication {
         DC::Call<"disable-pause-menu/f">();
         DC::Call<"set-difficulty">(3);   // hard difficulty
 
-        DC::Call<"joypad-disable-commands">(SID("dodge"), SID("evade-start"), SID("flashlight-toggle"), SID("quick-turn"));
+        if (g_dodgeLockOpen)
+            DC::Call<"joypad-disable-commands">(SID("flashlight-toggle"), SID("quick-turn"));
+        else
+            DC::Call<"joypad-disable-commands">(SID("dodge"), SID("evade-start"), SID("flashlight-toggle"), SID("quick-turn"));
 
         // Debug fly while dead breaks the death/respawn flow.
         if (PLAYER::IS_IN_STATE(SID("Death")))
@@ -127,7 +142,8 @@ namespace net::replication {
     static constexpr float kRespawnSeconds = 10.0f;
     static constexpr float kSpectateAtSeconds = 7.0f; // start spectating killer at 7 seconds
     static constexpr float kSpectateSmoothing = 10.0f;   // exponential follow rate (higher = tighter)
-    static constexpr float kDamageCreditWindowSec = 6.0f; // who to credit for a kill: the last player to damage the victim within this window gets the kill credit.
+    // v1.08 .rdata 0x1800a1158 (a literal 6.0 shared with the mark lifetime); t2r-ext death_ui reads it
+    static T2R_TUNABLE float kDamageCreditWindowSec = 6.0f; // who to credit for a kill: the last player to damage the victim within this window gets the kill credit.
 
     // Spectate
     static bool       s_specActive = false;   // false until the first spectate frame -> snap, then smooth
@@ -278,10 +294,14 @@ namespace net::replication {
         net::session::SendEvent(NEVT_PING, ping);
     }
 
+    // NetTimer::Start as a free function (same registers: the timer in rcx, the seconds in xmm1), for the call site below
+    static void NetTimerStart(NetTimer* t, float seconds) { t->Start(seconds); }
+
     static void StartRespawnCountdown()
     {
         auto& L = LocalState();
-        L.respawnTimer.Start(kRespawnSeconds);
+        // v1.08 call site 0x180034A63 (t2r-ext wave respawn): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x180034A63, &NetTimerStart)(&L.respawnTimer, kRespawnSeconds);
         L.respawnLastSec = L.respawnTimer.Ceil();
         net::gui2::SetDeathBannerVisible(true);
         TO1_LOG("[NET] death detected — respawning in %.0fs\n", kRespawnSeconds);
@@ -328,7 +348,8 @@ namespace net::replication {
         return net::match::Get().SpawnCount();
     }
 
-    static int PickRespawnPoint(int forSlot)
+    // v1.08 FUN_180038300 (t2r-ext spawn picker): through a slot, loader/t2r-hook.hpp
+    static int PickRespawnPointImpl(int forSlot)
     {
         static std::mt19937 rng{ std::random_device{}() };
 
@@ -410,10 +431,13 @@ namespace net::replication {
         return bestIdx[chosen];
     }
 
+    T2R_HOOK_ENTRY static int PickRespawnPoint(int forSlot) { return T2R_HOOKABLE(&PickRespawnPointImpl)(forSlot); }
+
     // HOST ONLY. The single decision point for "may this player come back?". Checks that side's
     // pool, picks the spawn point so every machine agrees where they reappear, and broadcasts the
     // grant. Applies it locally too, since we never receive our own broadcast.
-    static void HostGrantRespawn(int slot)
+    // v1.08 FUN_1800334d0 (t2r-ext respawn defer): through a slot, loader/t2r-hook.hpp
+    static void HostGrantRespawnImpl(int slot)
     {
         if (!net::session::IsHost()) return;
         if (slot < 0 || slot >= kMaxNetPlayers) return;
@@ -462,6 +486,8 @@ namespace net::replication {
         ApplyRespawnGrant(slot, g.spawnerSid, g.team); // the host never receives its own broadcast
     }
 
+    T2R_HOOK_ENTRY static void HostGrantRespawn(int slot) { T2R_HOOKABLE(&HostGrantRespawnImpl)(slot); }
+
     // Request host respawn. The host will check the pool and, if a life is available, broadcast a grant to all
     void RequestRespawn()
     {
@@ -496,7 +522,9 @@ namespace net::replication {
                 Quaternion{ rs.rotX, rs.rotY, rs.rotZ, rs.rotW });
         }
 
-        NetPlayers::RespawnLocal(pos, rot);
+        // v1.08 0x180037690 (the respawn grant's own spawn): through a site slot (loader/t2r-hook.hpp), so t2r-ext's faction
+        // look knows this own spawn is a new life (v1.08: the return address 0x180037695)
+        T2R_SITE(0x180037690, &NetPlayers::RespawnLocal)(pos, rot);
 
         // Stop spectating: we're alive again. We deliberately do NOT restore the camera
         // ourselves -- simply ceasing to call SET_CAMERA_POSITION hands it back to the engine,
@@ -510,7 +538,8 @@ namespace net::replication {
         gameplay::perks::NotifySpawn(true);
     }
 
-    static void ApplyRespawnGrant(int slot, uint64_t spawnerSid, int absTeam)
+    // v1.08 FUN_1800374f0 (t2r-ext respawn grant hook): through a slot, loader/t2r-hook.hpp
+    static void ApplyRespawnGrantImpl(int slot, uint64_t spawnerSid, int absTeam)
     {
         if (slot < 0 || slot >= kMaxNetPlayers) return;
 
@@ -541,6 +570,11 @@ namespace net::replication {
         NoteRespawn(slot);
         NetClearRemoteAnim(slot);
         sender.Respawn(pos, rot);
+    }
+
+    T2R_HOOK_ENTRY static void ApplyRespawnGrant(int slot, uint64_t spawnerSid, int absTeam)
+    {
+        T2R_HOOKABLE(&ApplyRespawnGrantImpl)(slot, spawnerSid, absTeam);
     }
 
     void PlaceLocalAtSpawn(int spawnIndex)
@@ -578,7 +612,9 @@ namespace net::replication {
         Vector3    pos = LOCATOR::GET_LOCATOR_POSITION(loc);
         Quaternion rot = LOCATOR::GET_LOCATOR_ROTATION(loc);
 
-        NetPlayers::RespawnLocal(pos, rot);
+        // v1.08 0x1800338d7 (the intro spawn): through a site slot, so t2r-ext's faction look knows it belongs to the match
+        // start (v1.08: the return address 0x1800338dc)
+        T2R_SITE(0x1800338D7, &NetPlayers::RespawnLocal)(pos, rot);
 
         TO1_LOG("[SPAWN] placed local player at %s (team %d, #%d on that team)\n",
             name, myTeam, teamIndex);
@@ -620,7 +656,8 @@ namespace net::replication {
         if (sec != L.respawnLastSec && sec > 0) {
             //AUDIO::PLAY_SOUND(SID("sfx-ui-acc-sonar-npc-infected-menu"));
             //AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-tick-negative"));
-            AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-tick-positive"));
+            // v1.08 call site 0x180034B8B (t2r-ext respawn tick: silenced): through a site slot
+            T2R_SITE(0x180034B8B, &AUDIO::PLAY_SOUND)(SID("sfx-rl-round-timer-tick-positive"));
             //AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-tick"));
             //AUDIO::PLAY_SOUND(SID("sfx-rl-round-timer-end"));
             L.respawnLastSec = sec;
@@ -781,7 +818,8 @@ namespace net::replication {
 
         if (!p.announcedSpawn) {
             const std::string msg = std::format("{} connected!", p.name);
-            HUD::SHOW_NOTIFICATION(msg.c_str(), 5.0f);
+            // v1.08 call site 0x1800358D5 (t2r-ext connect notes: silenced): through a site slot, all arguments spelled out
+            T2R_SITE(0x1800358D5, &HUD::SHOW_NOTIFICATION)(msg.c_str(), 5.0f, 1, SID("CUSTOM_CIPHER_MESSAGE"));
             p.announcedSpawn = true;
         }
     }
@@ -801,7 +839,8 @@ namespace net::replication {
 
         // While an execution involves this puppet, the LOCAL synced melee action owns its
         // body (locator + animation) -- replication writes would fight it every frame.
-        if (gameplay::melee::PuppetFrozenForExecution(p.netSlot)) {
+        // v1.08 0x180035bac: t2r-ext's melee pose fix and paired-move gate answer differently at this one call
+        if (T2R_SITE(0x180035BAC, &gameplay::melee::PuppetFrozenForExecution)(p.netSlot)) {
             p.ApplyTeamFaction();
             if (st.health > 0.0f && st.health < 1.0e6f)
                 p.ledger.OnStateReport(st.health, NowSec());
@@ -828,7 +867,8 @@ namespace net::replication {
             };
             const float q[4] = { st.rotX, st.rotY, st.rotZ, st.rotW };
 
-            LOCATOR::SET_OBJECT_LOCATOR(p.npcSid,
+            // v1.08 call site 0x180035DDF (t2r-ext fling / locator hook): through a site slot
+            T2R_SITE(0x180035DDF, &LOCATOR::SET_OBJECT_LOCATOR)(p.npcSid,
                 MEMORY::ALLOC_BOUND_FRAME(Vector3{ pos[0], pos[1], pos[2] },
                     Quaternion{ q[0], q[1], q[2], q[3] }));
         }
@@ -976,7 +1016,8 @@ namespace net::replication {
 
         //SPAWN AMMO ON KILL - only for the clien who just killed an enemy, and if it wasn't a suicide
         if (haveKiller && killerSlot == mySlot && victimSlot != mySlot) {
-            SpawnItemFromKill(killerSlot, victimSlot, weaponSID);
+            // v1.08 call site 0x180037A6B (t2r-ext kill-drop gate): through a site slot
+            T2R_SITE(0x180037A6B, &SpawnItemFromKill)(killerSlot, victimSlot, weaponSID);
         }
 
         if (haveKiller && killerSlot == mySlot && victimSlot != mySlot && !NetPlayers::SlotIsFriendly(victimSlot))
@@ -1175,7 +1216,8 @@ namespace net::replication {
     }
 
 
-    void AwardParts(int partsAmount, int slot, std::string reason)
+    // v1.08 FUN_180033b80 (t2r-ext awards hook): through a slot, loader/t2r-hook.hpp
+    static void AwardPartsImpl(int partsAmount, int slot, std::string reason)
     {
         if (slot < 0 || slot >= kMaxNetPlayers || partsAmount == 0) return;
 
@@ -1187,6 +1229,11 @@ namespace net::replication {
 
         if (slot == net::session::MySlot())
             gameplay::perks::NotifyPartsAwarded(partsAmount);
+    }
+
+    T2R_HOOK_ENTRY void AwardParts(int partsAmount, int slot, std::string reason)
+    {
+        T2R_HOOKABLE(&AwardPartsImpl)(partsAmount, slot, std::move(reason));
     }
 
     void SpawnItemFromKill(int killerSlot, int victimSlot, StringId64 weaponSID)
@@ -1389,6 +1436,9 @@ namespace net::replication {
         TO1_LOG("[MATCH] OVER — timeUp=%d blueElim=%d redElim=%d winner=%d\n",
             timeUp ? 1 : 0, blueElim ? 1 : 0, redElim ? 1 : 0, winner);
 
+        // v1.08 0x180034314 (`mov [rsp+0x20], sil`, the winner into the match-over message; t2r-ext time-out tie-break
+        // rewrote esi there): a filter through a site slot, loader/t2r-hook.hpp
+        winner = T2R_SITE(0x180034314, &MatchOverWinner)(winner);
         MatchOverEvent mo{ static_cast<int8_t>(winner) };
         net::session::SendEvent(NEVT_MATCH_OVER, mo); // tell every client (carries the winner)
         net::gui2::BeginMatchOver(winner);
@@ -1431,7 +1481,8 @@ namespace net::replication {
         UpdateKillFeed();
         UpdateListenMode();
 
-        const bool dead = PLAYER::IS_IN_STATE(SID("Death"));
+        // v1.08 call site 0x18003482A (t2r-ext death check): through a site slot
+        const bool dead = T2R_SITE(0x18003482A, &PLAYER::IS_IN_STATE)(SID("Death"));
         const bool haveLives = TheMatch().BlueLives() > 0;
         const bool scoreboard = net::gui2::ScoreboardShowing();
         auto& L = LocalState();
@@ -1548,9 +1599,9 @@ namespace net::replication {
             DC::Call<"joypad-disable-all-commands-except">(SID("menu-back"), SID("menu-select"), SID("menu-left"), SID("menu-up"), SID("menu-right"), SID("menu-down"), SID("menu-up-hold"), SID("menu-down-hold"), SID("menu-select-vc"));
     }
 
-    auto listGetAt = GameFn<uintptr_t(__fastcall*)(uintptr_t, int)>(0x1E236A0);
-    auto asWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0x1160970);
-    auto isFirearm = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(0x11619F0);
+    auto listGetAt = GameFn<uintptr_t(__fastcall*)(uintptr_t, int)>(T2R_RVA(0x1E236A0));
+    auto asWeapon = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x1160970));
+    auto isFirearm = GameFn<uintptr_t(__fastcall*)(uintptr_t)>(T2R_RVA(0x11619F0));
 
     template <typename T>
     static bool ReadPod(const uint8_t* data, uint8_t size, T& out)
@@ -1595,8 +1646,8 @@ namespace net::replication {
 
             uintptr_t projectile = DcManager::LookupObject(projectileSID);
             if (projectile) {
-                auto getPhysics = GameFn<uintptr_t(__fastcall*)(uint64_t)>(0x11C7070);
-                auto applyVel = GameFn<void(__fastcall*)(uintptr_t, float*)>(0x11C8B00);
+                auto getPhysics = GameFn<uintptr_t(__fastcall*)(uint64_t)>(T2R_RVA(0x11C7070));
+                auto applyVel = GameFn<void(__fastcall*)(uintptr_t, float*)>(T2R_RVA(0x11C8B00));
                 if (uintptr_t phys = getPhysics(projectile)) {
                     alignas(16) float vel[4] = { evt.vel[0], evt.vel[1], evt.vel[2], 0.0f };
                     applyVel(phys, vel);
@@ -1717,7 +1768,7 @@ namespace net::replication {
         case NEVT_RESPAWN_GRANT: {
             RespawnGrantEvent g;
             if (!ReadPod(data, size, g)) break;
-            if (senderSlot != 0) { // the host is always slot 0
+            if (senderSlot != 0 && !g_grantFromAnySlot) { // the host is slot 0 (t2r-ext's host migration: any slot after a migration)
                 TO1_LOG("[NET] ignoring respawn grant from non-host slot%u\n", senderSlot);
                 break;
             }
@@ -1909,3 +1960,6 @@ namespace net::replication {
     }
 
 }
+
+#define T2R_ABI_TU 6
+#include "loader/t2r-abi-tu.inc"

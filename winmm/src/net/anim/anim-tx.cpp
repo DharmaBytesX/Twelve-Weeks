@@ -9,6 +9,11 @@
 // ============================================================================
 #include "anim.hpp"
 #include "anim-internal.hpp"
+#include "net-stats.hpp"      // counters only
+#if T2R_NET_PACK
+#include "anim-codec2.hpp"     // protocol 62: keyframes + deltas inside the State packet
+#include "loader/exe-build.hpp"
+#endif
 
 static const uint64_t SID_base = 0x9A7CE19BAA54C278ull; // SID("base")
 static uint64_t GetLayer(uint64_t obj, uint64_t nameSID) {
@@ -85,7 +90,7 @@ using OverlayRemap_t = uintptr_t(__fastcall*)(uintptr_t);
 
 static uintptr_t OverlayRemap(uintptr_t anim) {
     uintptr_t r = 0;
-    __try { r = reinterpret_cast<OverlayRemap_t>(g_base + 0x15BA320)(anim); }
+    __try { r = reinterpret_cast<OverlayRemap_t>(g_base + T2R_RVA(0x15BA320))(anim); }
     __except (EXCEPTION_EXECUTE_HANDLER) { r = 0; }
     return r;
 }
@@ -313,7 +318,13 @@ namespace animcodec {
     // can stay poisoned after losing a definition burst: worst case one interval of held pose,
     // then it self-heals. Cost is ~64 bits x distinct clips (typically 6-12) twice a second
     // = ~0.2 KB/s per link, and only on those packets -- steady state is unchanged.
+#if T2R_NET_PACK
+    // v2: a dictionary keyframe is also a full anim keyframe (K) with every definition, so the 64-bit keys are
+    // not repeated twice a second; K-to-K loss costs (<= 200 ms) are bounded by anim2::Tx::keyMs instead.
+    static constexpr uint64_t kAnimKeyframeIntervalMs = 1500;
+#else
     static constexpr uint64_t kAnimKeyframeIntervalMs = 500;
+#endif
 
     // ---- sender dictionary -----------------------------------------------------
     static uint64_t g_txKey[DICT_CAP];
@@ -355,7 +366,13 @@ namespace animcodec {
     static uint64_t g_txKeyframeMs = 0;
     static bool     g_txForceDefs = false;   // set for one packet by NetGetLocalAnimCmds
 
+#if T2R_NET_PACK
+    static anim2::Tx g_tx2;                  // game thread only
+#endif
     void TxDictReset() {
+#if T2R_NET_PACK
+        g_tx2.Reset();                        // the next section is a K (under the new epoch)
+#endif
         g_txCount = 0;
         ++g_txEpoch;
         memset(g_txSends, 0, sizeof(g_txSends));
@@ -409,7 +426,49 @@ namespace animcodec {
         if (needDef) w.put(key, 64);
     }
 
+#if T2R_NET_PACK
+    // anim2's dictionary interface over this one: the same indices, definitions and budget (TxPendBegin / Commit)
+    struct Tx2Dict {
+        void begin() { TxPendBegin(); }
+        void rollback() { TxPendBegin(); }
+        void putRef(anim2::W& w, uint64_t key) {
+            bool needDef = false;
+            const uint32_t idx = TxDictRef(key, needDef);
+            w.put(needDef ? 1u : 0u, 1);
+            w.put(idx, 10);
+            if (needDef) w.put(key, 64);
+        }
+    };
+    // the sender reading its own sections back (self-check): an index-only reference resolves against the tx table
+    struct Tx2Self {
+        bool getRef(anim2::R& r, uint64_t& key) {
+            const bool def = r.get(1) != 0;
+            const uint32_t idx = (uint32_t)r.get(10);
+            if (!r.ok) return false;
+            if (def) { key = r.get(64); return r.ok; }
+            if (idx >= g_txCount) return false;
+            key = g_txKey[idx];
+            return true;
+        }
+    };
+#endif
+
 } // namespace animcodec
+
+// The anim thread's capture, copied out untorn (g_txGen seqlock). false = no list this frame.
+static bool TxSnapshot(uint32_t* snap, long& n)
+{
+    for (int tries = 0; tries < 8; ++tries) {
+        const uint32_t gen0 = g_txGen.load(std::memory_order_acquire);
+        if (gen0 & 1u) continue;                              // odd = a publish in flight
+        n = g_txLen;
+        if (n <= 0 || n > (long)kMaxAnimCmdDwords) return false;   // no list this frame / too big
+        memcpy(snap, g_txCmd, (size_t)n * 4);
+        std::atomic_thread_fence(std::memory_order_acquire);  // finish the copy before re-reading gen
+        if (g_txGen.load(std::memory_order_relaxed) == gen0) return true;   // untorn, whole snapshot
+    }
+    return false;                                             // capture churning absurdly fast this frame (very rare)
+}
 
 // SENDER: bit-pack the latest captured list into the outgoing packet. Returns BITS
 // written (0 = send nothing). Falls back to a raw dword dump if the packer refuses
@@ -441,18 +500,7 @@ uint16_t NetGetLocalAnimCmds(uint8_t* out, uint16_t maxBytes,
     // compare: two same-length captures lapping the copy would otherwise ship a spliced list.
     static uint32_t txSnap[kMaxAnimCmdDwords];           // game-thread only; the stable list we encode
     long n;
-    for (int tries = 0; ; ++tries) {
-        const uint32_t gen0 = g_txGen.load(std::memory_order_acquire);
-        if (!(gen0 & 1u)) {                                   // even = no publish in flight
-            n = g_txLen;
-            if (n <= 0 || n > (long)kMaxAnimCmdDwords) return 0;   // no list this frame / too big
-            memcpy(txSnap, g_txCmd, (size_t)n * 4);
-            std::atomic_thread_fence(std::memory_order_acquire);   // finish the copy before re-reading gen
-            if (g_txGen.load(std::memory_order_relaxed) == gen0)   // untorn, whole snapshot
-                break;
-        }
-        if (tries >= 7) return 0;                             // capture churning absurdly fast this frame (very rare)
-    }
+    if (!TxSnapshot(txSnap, n)) return 0;
 
     uintptr_t skel = (uintptr_t)g_localSkel;
     if (!San(skel)) return 0;                            // no rig id -> receiver can't gate
@@ -462,6 +510,7 @@ uint16_t NetGetLocalAnimCmds(uint8_t* out, uint16_t maxBytes,
     uint32_t bits = NetAnimEncode(txSnap, (uint32_t)n, out, maxBytes, &epoch);
     // txSnap is a stable private copy, so there is no mid-encode race to abort on.
 
+    const bool nsRawFallback = (bits == 0);
     if (bits == 0) {
         // Packer refused (or ran out of room): ship the raw dwords instead. Same data,
         // old size. Correctness first -- the codec must never cost us a frame. NOTE the
@@ -485,6 +534,7 @@ uint16_t NetGetLocalAnimCmds(uint8_t* out, uint16_t maxBytes,
     // transmission. Stamping it earlier would let a frame that bailed (packer refused,
     // no rig, oversized list) reset the timer without any definitions reaching the wire.
     if (g_txForceDefs) g_txKeyframeMs = nowMs;
+    if (netstats::g_on) netstats::AnimTxList(txSnap, (uint32_t)n, out, bits, epoch, g_txForceDefs, nsRawFallback);
     g_txForceDefs = false;
 
     return (uint16_t)bits;
@@ -502,3 +552,30 @@ void NetAnimTxReset()
 {
     animcodec::TxDictReset();
 }
+
+#if T2R_NET_PACK
+// SENDER (protocol 62): this frame's AnimCmd section (anim-codec2.hpp) for the State packet. Returns its bytes (0 = none).
+uint16_t NetGetLocalAnim2(uint8_t* out, uint16_t maxBytes)
+{
+    using namespace animcodec;
+    if (!g_animSyncEnabled) return 0;
+    static uint32_t txSnap[kMaxAnimCmdDwords];
+    long n;
+    if (!TxSnapshot(txSnap, n)) return 0;
+    const uintptr_t skel = (uintptr_t)g_localSkel;
+    if (!San(skel)) return 0;
+    const uint32_t skelId = Rd<uint32_t>(skel + 52);
+    const uint64_t nowMs = GetTickCount64();
+    // the dictionary keyframe: every reference carries its definition (TxDictRef reads g_txForceDefs) -- always a K
+    g_txForceDefs = (nowMs - g_txKeyframeMs) >= kAnimKeyframeIntervalMs;
+    Tx2Dict tx; Tx2Self self;
+    const uint32_t len = g_tx2.Encode(txSnap, (uint32_t)n, (uint32_t)nowMs, skelId, g_txEpoch, g_txForceDefs, out, maxBytes, tx, self);
+    const uint8_t kind = len ? (uint8_t)(out[0] & 3) : 0;
+    if (!len) { TxPendBegin(); g_txForceDefs = false; return 0; }
+    TxPendCommit();                                           // going out: charge the definitions it carries
+    if (g_txForceDefs && kind == anim2::KIND_K) g_txKeyframeMs = nowMs;
+    g_txForceDefs = false;
+    if (netstats::g_on) netstats::Anim2Tx(txSnap, (uint32_t)n, kind, len, g_tx2.st.dEdit);
+    return (uint16_t)len;
+}
+#endif

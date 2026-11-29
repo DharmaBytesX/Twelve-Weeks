@@ -13,9 +13,11 @@
 #include "gameplay/perks/perk-registry.hpp"
 #include "gameplay/barrel-check.hpp"
 #include "gameplay/melee.hpp"
+#include "loader/t2r-hook.hpp"
 
 #include <bit>
 #include <cmath>
+#include "loader/exe-build.hpp"
 
 namespace net::hooks {
 
@@ -144,8 +146,8 @@ namespace net::hooks {
                 uintptr_t playerAn = player ? *reinterpret_cast<uintptr_t*>(player + 0x1B8) : 0;
                 uintptr_t doorAn = *reinterpret_cast<uintptr_t*>(door + 0x1B8);
                 if (playerAn && doorAn) {
-                    auto remap = GameFn<void* (__fastcall*)(uintptr_t, uint64_t*, uint64_t)>(0x1444D80);
-                    auto lookup = GameFn<uintptr_t(__fastcall*)(uintptr_t, void*, uint64_t)>(0x1444A80);
+                    auto remap = GameFn<void* (__fastcall*)(uintptr_t, uint64_t*, uint64_t)>(T2R_RVA(0x1444D80));
+                    auto lookup = GameFn<uintptr_t(__fastcall*)(uintptr_t, void*, uint64_t)>(T2R_RVA(0x1444A80));
                     uint64_t leaf = 0;
                     remap(playerAn, &leaf, animKey);
                     if (leaf) {
@@ -175,7 +177,9 @@ namespace net::hooks {
         return g_hkShouldSprint.call<char>(sprintCtrl);
     }
 
-    static bool ReportLocalHitOnPuppet(NetPlayer& puppet, uint64_t weapon, uint64_t ammo, float damage, bool headshot)
+    // v1.08 FUN_18002ce70 (t2r-ext dmelee direct hit hook). v1.08 called it only from hk_AttackDispatch (0x18002fb3d);
+    // ReportWithheldMeleeKill and hk_BulletHitVictim had it inlined, so they call the body, not the slot.
+    static bool ReportLocalHitOnPuppetImpl(NetPlayer& puppet, uint64_t weapon, uint64_t ammo, float damage, bool headshot)
     {
         const float ownerHp = puppet.State().health;
         const HealthLedger::HitPrediction hit =
@@ -203,6 +207,11 @@ namespace net::hooks {
         return predictedLethal;
     }
 
+    T2R_HOOK_ENTRY static bool ReportLocalHitOnPuppet(NetPlayer& puppet, uint64_t weapon, uint64_t ammo, float damage, bool headshot)
+    {
+        return T2R_HOOKABLE(&ReportLocalHitOnPuppetImpl)(puppet, weapon, ammo, damage, headshot);
+    }
+
     void ReportWithheldMeleeKill(int netSlot, uint64_t weapon, float damage)
     {
         if (netSlot < 0 || netSlot >= kMaxNetPlayers) return;
@@ -211,7 +220,7 @@ namespace net::hooks {
 
         if (puppet.dead || net::match::Get().slotState[netSlot].dead) return;
 
-        ReportLocalHitOnPuppet(puppet, weapon, 0, damage, false);
+        ReportLocalHitOnPuppetImpl(puppet, weapon, 0, damage, false);
     }
 
     static uintptr_t g_deathBlowVictim = 0;
@@ -273,7 +282,7 @@ namespace net::hooks {
 
                 // headshot: AttackInfo+2484 == 0x9.
                 const bool headshot = (*reinterpret_cast<uint8_t*>(attackInfo + 2484) == 0x9);
-                predictedLethal = ReportLocalHitOnPuppet(*puppet, weapon, ammo, damage, headshot);
+                predictedLethal = ReportLocalHitOnPuppetImpl(*puppet, weapon, ammo, damage, headshot);
             }
         }
 
@@ -561,8 +570,8 @@ namespace net::hooks {
     {
         if (search) {
             using SetFn = uintptr_t(__fastcall*)(uintptr_t);
-            static const auto getAttackerSet = reinterpret_cast<SetFn>(g_base + 0xE51870);
-            static const auto getProcess = reinterpret_cast<SetFn>(g_base + 0xE51920);
+            static const auto getAttackerSet = reinterpret_cast<SetFn>(g_base + T2R_RVA(0xE51870));
+            static const auto getProcess = reinterpret_cast<SetFn>(g_base + T2R_RVA(0xE51920));
             const uintptr_t attacker = getAttackerSet(search + kMeleeSearchCharSets);
             if (attacker && !getProcess(attacker)) {
                 const char* context = *reinterpret_cast<const char* const*>(search + kMeleeSearchDebugContext);
@@ -748,7 +757,7 @@ namespace net::hooks {
     {
         if (action) {
             using GetAttackerFn = uintptr_t(__fastcall*)(uintptr_t);
-            const auto getAttacker = reinterpret_cast<GetAttackerFn>(g_base + 0xEDC870);
+            const auto getAttacker = reinterpret_cast<GetAttackerFn>(g_base + T2R_RVA(0xEDC870));
             const uintptr_t attacker = getAttacker(action);
             if (NetPlayer* atk = attacker ? RemoteByPtr(attacker) : nullptr) {
                 if (!atk->EngineOwned()) {
@@ -893,7 +902,7 @@ namespace net::hooks {
         if (getCtrl) if (uintptr_t c = getCtrl(player))                        // +4480 notify
             ((void(__fastcall*)(uintptr_t))(*(uintptr_t*)(*(uintptr_t*)c + 48)))(c);
 
-        net::engine::RequestState(player, g_base + 0x35BD410);                                // enter Death = animation
+        net::engine::RequestState(player, g_base + T2R_RVA(0x35BD410));                                // enter Death = animation
         return 0;
     }
 
@@ -914,7 +923,7 @@ namespace net::hooks {
         auto getCtrl = (uintptr_t(__fastcall*)(uintptr_t))(*(uintptr_t*)(*(uintptr_t*)player + 4480));
         if (getCtrl) if (uintptr_t c = getCtrl(player))
             ((void(__fastcall*)(uintptr_t))(*(uintptr_t*)(*(uintptr_t*)c + 48)))(c);
-        net::engine::RequestState(player, g_base + 0x35BD410);
+        net::engine::RequestState(player, g_base + T2R_RVA(0x35BD410));
     }
 
     SafetyHookInline g_hkDeathStateUpdate;
@@ -922,7 +931,7 @@ namespace net::hooks {
     __int64 __fastcall hk_DeathStateUpdate(__int64 a1)
     {
         static auto baseUpdate = (tBaseStateUpdate)(
-            g_base + 0xAD9540
+            g_base + T2R_RVA(0xAD9540)
             );
         return baseUpdate(a1);
     }
@@ -945,8 +954,15 @@ namespace net::hooks {
     static volatile long    g_dCraftPage = 0;
     static bool             g_backpackPageUp = false;
 
+    // TAB opens the game's own backpack / crafting menu: the detour passes straight to the game function (was
+    // winmm_patches.py: tab-native-backpack, which turned this detour's first instruction into a jump to the trampoline).
+    // false = the mod store page below.
+    static constexpr bool kTabNativeBackpack = true;
+
     static uintptr_t __fastcall hk_CraftPush(uintptr_t hud2, uintptr_t a2, int tab)
     {
+        if (kTabNativeBackpack)
+            return g_hkCraftPush.fastcall<uintptr_t>(hud2, a2, tab);
         (void)hud2; (void)a2; (void)tab;
         if (!g_backpackPageUp) {
             MENU2::PUSH_PAGE(MenuStack::hudMenuStack, "to1/backpack-menu");
@@ -1017,19 +1033,18 @@ namespace net::hooks {
     }
 
     namespace shoulder {
-        enum : uintptr_t {
-            RVA_GetHeldWeapon = 0x0BDC1F0,  // (itemCtrl) -> ProcessWeaponBase*
-            RVA_WeaponAnimType = 0x1163A40,  // (weaponProc) -> art anim type
-            RVA_IsMirrored = 0x0DAB150,  // (player) -> animCtrl[0x17D] == 1
-            RVA_SetMirrored = 0x0DC0360,  // (player, v) -> animCtrl[0x17D]
-            RVA_SetMirrorCopies = 0x0D90800,  // (player, v) -> animData[590], animCtrl[768]
-            RVA_AllocParamSlot = 0x1257740,
-            RVA_SetAnimParam = 0x202A910,
-            RVA_GetArmIndex = 0x1161390,  // (weaponSid, obj) -> nonzero = right hand
-            RVA_SwitchItemHand = 0x0BDEB90,  // InstantSwitchItemHand(itemCtrl, armIndex)
-            RVA_GetAttachPoint = 0x1CD4870,  // (obj, &outSid)
-            RVA_StrafeShoulderOffset = 0x0816EA0,  // CameraControlStrafe shoulder-offset target
-        };
+        // exe RVAs: T2R_RVA picks the running exe's build, so these are run-time constants (not an enum)
+        static const uintptr_t RVA_GetHeldWeapon = T2R_RVA(0x0BDC1F0);  // (itemCtrl) -> ProcessWeaponBase*
+        static const uintptr_t RVA_WeaponAnimType = T2R_RVA(0x1163A40);  // (weaponProc) -> art anim type
+        static const uintptr_t RVA_IsMirrored = T2R_RVA(0x0DAB150);  // (player) -> animCtrl[0x17D] == 1
+        static const uintptr_t RVA_SetMirrored = T2R_RVA(0x0DC0360);  // (player, v) -> animCtrl[0x17D]
+        static const uintptr_t RVA_SetMirrorCopies = T2R_RVA(0x0D90800);  // (player, v) -> animData[590], animCtrl[768]
+        static const uintptr_t RVA_AllocParamSlot = T2R_RVA(0x1257740);
+        static const uintptr_t RVA_SetAnimParam = T2R_RVA(0x202A910);
+        static const uintptr_t RVA_GetArmIndex = T2R_RVA(0x1161390);  // (weaponSid, obj) -> nonzero = right hand
+        static const uintptr_t RVA_SwitchItemHand = T2R_RVA(0x0BDEB90);  // InstantSwitchItemHand(itemCtrl, armIndex)
+        static const uintptr_t RVA_GetAttachPoint = T2R_RVA(0x1CD4870);  // (obj, &outSid)
+        static const uintptr_t RVA_StrafeShoulderOffset = T2R_RVA(0x0816EA0);  // CameraControlStrafe shoulder-offset target
         enum : uintptr_t {
             OFF_WEAPON_CTRL = 0x2F60, // player -> PlayerItemController
             OFF_AIM_CTRL = 0x2F68, // player -> PlayerAimController
@@ -1194,44 +1209,44 @@ namespace net::hooks {
 
         const uint8_t kOverlayRet[] = { 0x48, 0x89, 0xC8, 0xC3 };
         if (!g_overlaySaved) {
-            memcpy(g_overlayOrig, reinterpret_cast<void*>(g_base + 0x040AFE0), sizeof(g_overlayOrig));
+            memcpy(g_overlayOrig, reinterpret_cast<void*>(g_base + T2R_RVA(0x040AFE0)), sizeof(g_overlayOrig));
             g_overlaySaved = true;
         }
-        WriteBytes(g_base + 0x040AFE0, kOverlayRet, sizeof(kOverlayRet));
+        WriteBytes(g_base + T2R_RVA(0x040AFE0), kOverlayRet, sizeof(kOverlayRet));
 
-        g_hkShot = safetyhook::create_mid(reinterpret_cast<void*>(g_base + 0x1182D5B), hk_Shot);
-        g_hkWeapon_EmitProjectile = safetyhook::create_mid(reinterpret_cast<void*>(g_base + 0x118CEF0), hkWeapon_EmitProjectile);
-        g_hkSpawnProjectile = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x118F920), reinterpret_cast<void*>(hk_SpawnProjectile));
+        g_hkShot = safetyhook::create_mid(reinterpret_cast<void*>(g_base + T2R_RVA(0x1182D5B)), hk_Shot);
+        g_hkWeapon_EmitProjectile = safetyhook::create_mid(reinterpret_cast<void*>(g_base + T2R_RVA(0x118CEF0)), hkWeapon_EmitProjectile);
+        g_hkSpawnProjectile = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x118F920)), reinterpret_cast<void*>(hk_SpawnProjectile));
         g_dFireCue = 0;
-        g_hkFireCue = safetyhook::create_mid(reinterpret_cast<void*>(g_base + 0x1184462), hk_FireCue);
-        g_hkProjectileThrow = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x0DC38E0), reinterpret_cast<void*>(hk_ProjectileThrow));
-        g_hkDoorOpen = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xB63250), reinterpret_cast<void*>(hk_DoorOpen));
-        g_hkShouldSprint = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xCD3D50), reinterpret_cast<void*>(hk_ShouldSprint));
-        g_hkBulletHit = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x11A0280), reinterpret_cast<void*>(hk_BulletHitVictim));
-        g_hkCompositeMotionApply = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1E0D600), reinterpret_cast<void*>(hk_CompositeMotionApply));
-        g_hkAnimLayerCurInst = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1601830), reinterpret_cast<void*>(hk_AnimLayerCurInst));
+        g_hkFireCue = safetyhook::create_mid(reinterpret_cast<void*>(g_base + T2R_RVA(0x1184462)), hk_FireCue);
+        g_hkProjectileThrow = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x0DC38E0)), reinterpret_cast<void*>(hk_ProjectileThrow));
+        g_hkDoorOpen = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xB63250)), reinterpret_cast<void*>(hk_DoorOpen));
+        g_hkShouldSprint = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xCD3D50)), reinterpret_cast<void*>(hk_ShouldSprint));
+        g_hkBulletHit = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x11A0280)), reinterpret_cast<void*>(hk_BulletHitVictim));
+        g_hkCompositeMotionApply = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1E0D600)), reinterpret_cast<void*>(hk_CompositeMotionApply));
+        g_hkAnimLayerCurInst = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1601830)), reinterpret_cast<void*>(hk_AnimLayerCurInst));
         g_dJointOob = 0;
-        g_hkJointLocator = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1353B80), reinterpret_cast<void*>(hk_JointLocator));
-        g_hkJointEval = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1353420), reinterpret_cast<void*>(hk_JointEval));
-        g_hkTryAttack = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xECA210), reinterpret_cast<void*>(hk_TryAttack));
-        g_hkMeleeTargetFilter = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xEBED00), reinterpret_cast<void*>(hk_MeleeTargetFilter));
-        g_hkMeleeEventScript = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xEF8FE0), reinterpret_cast<void*>(hk_MeleeEventScript));
-        g_hkFindMeleeMove = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xE41B10), reinterpret_cast<void*>(hk_FindMeleeMove));
+        g_hkJointLocator = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1353B80)), reinterpret_cast<void*>(hk_JointLocator));
+        g_hkJointEval = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1353420)), reinterpret_cast<void*>(hk_JointEval));
+        g_hkTryAttack = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xECA210)), reinterpret_cast<void*>(hk_TryAttack));
+        g_hkMeleeTargetFilter = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xEBED00)), reinterpret_cast<void*>(hk_MeleeTargetFilter));
+        g_hkMeleeEventScript = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xEF8FE0)), reinterpret_cast<void*>(hk_MeleeEventScript));
+        g_hkFindMeleeMove = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xE41B10)), reinterpret_cast<void*>(hk_FindMeleeMove));
         if (!g_hkFindMeleeMove)
             TO1_LOG("[HOOKS][BUG] FindMeleeMove hook install FAILED\n");
 
         // ---- puppet guards + engine validity guards (see the PUPPET GUARDS section) ----
         for (int i = 0; i < kGuardCount; ++i) g_guardHits[i] = 0;
-        g_hkUpdateRootLocator = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1D59650), reinterpret_cast<void*>(hk_UpdateRootLocator));
-        g_hkTeleportToBoundFrame = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1D58840), reinterpret_cast<void*>(hk_TeleportToBoundFrame));
-        g_hkNpcLegIkMode = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x6A3170), reinterpret_cast<void*>(hk_NpcLegIkMode));
-        g_hkNpcFootPlantParams = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x4FC3A0), reinterpret_cast<void*>(hk_NpcFootPlantParams));
-        g_hkApproxPathUsesTap = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1CDE8F0), reinterpret_cast<void*>(hk_ApproxPathUsesTap));
-        g_hkCompositeBindPhysFx = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1E078E0), reinterpret_cast<void*>(hk_CompositeBindPhysFx));
-        g_hkHandleResolve = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x15F9980), reinterpret_cast<void*>(hk_HandleResolve));
-        g_hkAttackDispatch = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x395360), reinterpret_cast<void*>(hk_AttackDispatch));
+        g_hkUpdateRootLocator = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1D59650)), reinterpret_cast<void*>(hk_UpdateRootLocator));
+        g_hkTeleportToBoundFrame = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1D58840)), reinterpret_cast<void*>(hk_TeleportToBoundFrame));
+        g_hkNpcLegIkMode = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x6A3170)), reinterpret_cast<void*>(hk_NpcLegIkMode));
+        g_hkNpcFootPlantParams = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x4FC3A0)), reinterpret_cast<void*>(hk_NpcFootPlantParams));
+        g_hkApproxPathUsesTap = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1CDE8F0)), reinterpret_cast<void*>(hk_ApproxPathUsesTap));
+        g_hkCompositeBindPhysFx = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1E078E0)), reinterpret_cast<void*>(hk_CompositeBindPhysFx));
+        g_hkHandleResolve = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x15F9980)), reinterpret_cast<void*>(hk_HandleResolve));
+        g_hkAttackDispatch = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x395360)), reinterpret_cast<void*>(hk_AttackDispatch));
         g_hkMeleeDamageRadius = safetyhook::create_inline(reinterpret_cast<void*>(g_base + gameplay::melee::tuning::kRvaDamageTargetInRadius), reinterpret_cast<void*>(hk_MeleeDamageTargetInRadius));
-        g_hkHealthApplyDamage = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1FEB9A0), reinterpret_cast<void*>(hk_HealthApplyDamage));
+        g_hkHealthApplyDamage = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1FEB9A0)), reinterpret_cast<void*>(hk_HealthApplyDamage));
 
         if (!g_hkTryAttack || !g_hkMeleeTargetFilter || !g_hkMeleeEventScript ||
             !g_hkAttackDispatch || !g_hkMeleeDamageRadius || !g_hkHealthApplyDamage)
@@ -1240,28 +1255,28 @@ namespace net::hooks {
                 g_hkAttackDispatch ? 1 : 0, g_hkMeleeDamageRadius ? 1 : 0, g_hkHealthApplyDamage ? 1 : 0);
 
         // skip death sequence
-        g_hkDeathStateUpdate = safetyhook::create_inline((void*)(g_base + 0xB5D010), hk_DeathStateUpdate);
-        gDeathHook = safetyhook::create_inline((void*)(g_base + 0xB59DD0), hk_PlayerDeath);
+        g_hkDeathStateUpdate = safetyhook::create_inline((void*)(g_base + T2R_RVA(0xB5D010)), hk_DeathStateUpdate);
+        gDeathHook = safetyhook::create_inline((void*)(g_base + T2R_RVA(0xB59DD0)), hk_PlayerDeath);
 
         // stops engine from hiding npc/actor/cloths on local death
-        g_hkHideUninvolved = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x0B5DF40), reinterpret_cast<void*>(hk_HideUninvolvedOnDeath));
+        g_hkHideUninvolved = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x0B5DF40)), reinterpret_cast<void*>(hk_HideUninvolvedOnDeath));
 
         // fix to prevent vox on other characters being muted on local player death
-        g_hkVoxMute = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x0DB9960), reinterpret_cast<void*>(hk_VoxDeadMute));
+        g_hkVoxMute = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x0DB9960)), reinterpret_cast<void*>(hk_VoxDeadMute));
 
         // custom crafting menu
         g_backpackPageUp = false;
         g_dCraftPage = 0;
-        g_hkCraftPush = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x0F7B740), reinterpret_cast<void*>(hk_CraftPush));
-        g_hkCraftExit = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x0BBD630), reinterpret_cast<void*>(hk_CraftExit));
+        g_hkCraftPush = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x0F7B740)), reinterpret_cast<void*>(hk_CraftPush));
+        g_hkCraftExit = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x0BBD630)), reinterpret_cast<void*>(hk_CraftExit));
 
         // remove
-        g_hkDestroyHudRoot = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1F21570), reinterpret_cast<void*>(hk_DestroyHudRoot));
+        g_hkDestroyHudRoot = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1F21570)), reinterpret_cast<void*>(hk_DestroyHudRoot));
 
         // new shoulder swap
         shoulder::ResetPistolHandState();
         shoulder::g_camSwapped = 0;
-        g_hkTryShoulderSwap = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0xAD3E80), reinterpret_cast<void*>(hk_TryShoulderSwap));
+        g_hkTryShoulderSwap = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0xAD3E80)), reinterpret_cast<void*>(hk_TryShoulderSwap));
         g_hkStrafeShoulderOffset = safetyhook::create_inline(reinterpret_cast<void*>(g_base + shoulder::RVA_StrafeShoulderOffset), reinterpret_cast<void*>(hk_StrafeShoulderOffset));
 
         TO1_LOG("[HOOKS] multiplayer hook set installed\n");
@@ -1317,10 +1332,13 @@ namespace net::hooks {
         shoulder::g_camSwapped = 0;
 
         if (g_overlaySaved)
-            WriteBytes(g_base + 0x040AFE0, g_overlayOrig, sizeof(g_overlayOrig));
+            WriteBytes(g_base + T2R_RVA(0x040AFE0), g_overlayOrig, sizeof(g_overlayOrig));
 
         g_installed = false;
         TO1_LOG("[HOOKS] multiplayer hook set removed\n");
     }
 
 }
+
+#define T2R_ABI_TU 5
+#include "loader/t2r-abi-tu.inc"

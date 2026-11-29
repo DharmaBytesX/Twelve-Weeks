@@ -22,6 +22,25 @@
 #include "gameplay/loadout/weapons.hpp"
 #include "gameplay/loadout/loadout.hpp"
 #include "gameplay/loadout/purchase.hpp"
+#include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
+
+// Values t2r-ext rewrote inside v1.08 instructions or .rdata, here variables the code reads each time (abi_map.txt IMM / DATA
+// rows, loader/t2r-hook.hpp T2R_TUNABLE):
+// - the menu world's task pair at the boot load (v1.08 0x18006536c / 0x180065376) and at the menu lock's check
+//   (0x180064554 / 0x180064563): t2r-ext's faction menu scene;
+T2R_TUNABLE uint64_t g_menuTaskNodeBoot = SID("to1-levels");
+T2R_TUNABLE uint64_t g_menuTaskSubBoot = SID("to1-main-menu");
+T2R_TUNABLE uint64_t g_menuTaskNodeCheck = SID("to1-levels");
+T2R_TUNABLE uint64_t g_menuTaskSubCheck = SID("to1-main-menu");
+// - the menu lock's camera: quat, x y, (pad), fov at v1.08 .rdata 0x1800a7be0 / 0x1800a7bf0 / 0x1800a7c00 (one object, the ext
+//   writes x y at quat + 16), z = the imm32 at 0x1800647e9: t2r-ext's faction menu scene puts the scene's shot here;
+T2R_TUNABLE float g_menuCam[9] = { -0.0533f, 0.8940f, 0.1107f, 0.4309f, 165.728f, 52.138f, 0.0f, 0.0f, 75.0f };
+T2R_TUNABLE float g_menuCamZ = -65.630f;
+// - the coin counters' formats (v1.08 0x180068364 / 0x1800687c9: lea rdx, the string): t2r-ext's coin icon points them at
+//   the Trading Post coin image.
+const char* T2R_TUNABLE g_coinFmtBalance = "|coins_small| %d";
+const char* T2R_TUNABLE g_coinFmtCost = "|coins_small| %u";
 
 #define TO1_HUD(name) SID("canvas.hudRoot.hudMenuStack.to1/" name)
 
@@ -49,15 +68,18 @@ namespace {
     bool hovered(StringId64 widgetPath)
     {
         if (!widgetPath) return false;
-        auto isHovered = GameFn<char(__fastcall*)(StringId64)>(0x1E91510);
+        auto isHovered = GameFn<char(__fastcall*)(StringId64)>(T2R_RVA(0x1E91510));
         return isHovered(widgetPath) != 0;
     }
 
-    bool pressed(StringId64 cmd)
+    // v1.08 FUN_180068af0 (t2r-ext click gate): through a slot, loader/t2r-hook.hpp
+    bool pressedImpl(StringId64 cmd)
     {
         if (DC::JOYPAD_COMMAND_ACTIVE(cmd)) return true;
         return cmd == SID("menu-select") && mouseEdge();
     }
+
+    T2R_HOOK_ENTRY bool pressed(StringId64 cmd) { return T2R_HOOKABLE(&pressedImpl)(cmd); }
 
     bool selectTarget(StringId64 widgetPath)
     {
@@ -143,7 +165,8 @@ namespace {
         setLpTotal();
     }
 
-    void skillPicker(bool entered)
+    // v1.08 FUN_180066840 (t2r-ext gear up skill page hook): through a slot, loader/t2r-hook.hpp
+    static void skillPickerImpl(bool entered)
     {
         using namespace gameplay;
 
@@ -207,6 +230,8 @@ namespace {
         }
     }
 
+    T2R_HOOK_ENTRY void skillPicker(bool entered) { T2R_HOOKABLE(&skillPickerImpl)(entered); }
+
     int        g_map = 0;
     StringId64 g_lastPage = StringId64(0);
 
@@ -214,7 +239,7 @@ namespace {
     constexpr StringId64 kReticleOptionCiphers[] = {
         SID("TO1_RETICLE_MOVING"), SID("TO1_RETICLE_MARKER"), SID("TO1_RETICLE_GREY"), SID("TO1_RETICLE_NONE") };
     constexpr int kReticleModeCount = int(sizeof(kReticleOptionCiphers) / sizeof(kReticleOptionCiphers[0]));
-    int g_reticleValue = 2; // default greyed
+    int g_reticleValue = 1; // default marker widget (was winmm_patches.py: reticle-marker-default; a saved profile value still wins)
 
     constexpr StringId64 kDsMenuFpsCap = SID("to1-menu-fps-cap");
     constexpr StringId64 kOnOffCiphers[] = { SID("MENU_OFF"), SID("MENU_ON") };
@@ -242,14 +267,15 @@ namespace {
         return nullptr;
     }
 
-    void* __fastcall hk_DsGetItemData(void* ds, int index, void* widget)
+    // v1.08 FUN_180068e80 .. FUN_180069170, FUN_180065070 (t2r-ext option sources): through slots, loader/t2r-hook.hpp
+    void* __fastcall hk_DsGetItemDataImpl(void* ds, int index, void* widget)
     {
         int count = 0;
         const StringId64* options = DsOptions(ds, count);
         if (!options)
             return g_hkDsGetItemData.fastcall<void*>(ds, index, widget);
-        auto alloc    = GameFn<void* (__fastcall*)(int)>(0x122DB10);
-        auto wrapList = GameFn<void* (__fastcall*)(void*, int)>(0x14CF860);
+        auto alloc    = GameFn<void* (__fastcall*)(int)>(T2R_RVA(0x122DB10));
+        auto wrapList = GameFn<void* (__fastcall*)(void*, int)>(T2R_RVA(0x14CF860));
         if (index < 0 || index >= count) index = 0;
         void** arr = static_cast<void**>(alloc(8));
         char*  box = static_cast<char*>(alloc(16));
@@ -261,7 +287,9 @@ namespace {
         return wrapList(arr, 1);
     }
 
-    void __fastcall hk_DsGetRange(void* ds, int* minOut, int* maxOut, int* defOut)
+    T2R_HOOK_ENTRY void* __fastcall hk_DsGetItemData(void* ds, int index, void* widget) { return T2R_HOOKABLE(&hk_DsGetItemDataImpl)(ds, index, widget); }
+
+    void __fastcall hk_DsGetRangeImpl(void* ds, int* minOut, int* maxOut, int* defOut)
     {
         int count = 0;
         if (DsOptions(ds, count))
@@ -274,7 +302,9 @@ namespace {
         g_hkDsGetRange.fastcall<void>(ds, minOut, maxOut, defOut);
     }
 
-    int* __fastcall hk_DsGetValuePtr(void* ds)
+    T2R_HOOK_ENTRY void __fastcall hk_DsGetRange(void* ds, int* minOut, int* maxOut, int* defOut) { T2R_HOOKABLE(&hk_DsGetRangeImpl)(ds, minOut, maxOut, defOut); }
+
+    int* __fastcall hk_DsGetValuePtrImpl(void* ds)
     {
         const uint64_t sid = DsSid(ds);
         if (sid == kDsReticleMode) return &g_reticleValue;
@@ -283,37 +313,41 @@ namespace {
         return g_hkDsGetValuePtr.fastcall<int*>(ds);
     }
 
-    void EnsureReticleDataSource()
+    T2R_HOOK_ENTRY int* __fastcall hk_DsGetValuePtr(void* ds) { return T2R_HOOKABLE(&hk_DsGetValuePtrImpl)(ds); }
+
+    void EnsureReticleDataSourceImpl()
     {
         static bool hooked = false;
         if (!hooked)
         {
             hooked = true;
-            g_hkDsGetItemData = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1C7B8F0), reinterpret_cast<void*>(hk_DsGetItemData));
-            g_hkDsGetRange    = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1C7FF20), reinterpret_cast<void*>(hk_DsGetRange));
-            g_hkDsGetValuePtr = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1C82970), reinterpret_cast<void*>(hk_DsGetValuePtr));
+            g_hkDsGetItemData = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1C7B8F0)), reinterpret_cast<void*>(hk_DsGetItemData));
+            g_hkDsGetRange    = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1C7FF20)), reinterpret_cast<void*>(hk_DsGetRange));
+            g_hkDsGetValuePtr = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1C82970)), reinterpret_cast<void*>(hk_DsGetValuePtr));
             TO1_LOG("[GUI2] data-source selector hooks: items=%d range=%d value=%d\n",
                 g_hkDsGetItemData ? 1 : 0, g_hkDsGetRange ? 1 : 0, g_hkDsGetValuePtr ? 1 : 0);
         }
         static bool created = false;
         if (!created)
         {
-            auto createDs = GameFn<void* (__fastcall*)(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t)>(0x1E47930);
-            void* ds = createDs(reinterpret_cast<void*>(g_base + 0x949F7A6),
+            auto createDs = GameFn<void* (__fastcall*)(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t)>(T2R_RVA(0x1E47930));
+            void* ds = createDs(reinterpret_cast<void*>(g_base + T2R_RVA(0x949F7A6)),
                 SID("Menu2::DataSourceSelector"), kDsReticleMode, SID("TO1_RETICLE"), 0, 0);
-            void* fpsDs = createDs(reinterpret_cast<void*>(g_base + 0x949F7A6),
+            void* fpsDs = createDs(reinterpret_cast<void*>(g_base + T2R_RVA(0x949F7A6)),
                 SID("Menu2::DataSourceSelector"), kDsMenuFpsCap, SID("TO1_MENU_FPS_CAP"), 0, 0);
-            void* radarDs = createDs(reinterpret_cast<void*>(g_base + 0x949F7A6),
+            void* radarDs = createDs(reinterpret_cast<void*>(g_base + T2R_RVA(0x949F7A6)),
                 SID("Menu2::DataSourceSelector"), kDsRadarMode, SID("TO1_MENU_RADAR"), 0, 0);
             created = (ds != nullptr) && (fpsDs != nullptr) && (radarDs != nullptr);
             TO1_LOG("[GUI2] to1-reticle-mode data source: %p, to1-menu-fps-cap: %p, to1-radar-mode: %p\n", ds, fpsDs, radarDs);
         }
     }
 
+    T2R_HOOK_ENTRY void EnsureReticleDataSource() { T2R_HOOKABLE(&EnsureReticleDataSourceImpl)(); }
+
     const char* Username() { return net::account::Name()[0] ? net::account::Name() : "Player"; }
     const char* g_teamSymbol = "hud/interactions/marker-scars.png";
     const int   kLobbyRows  = 8;
-    const int   kLobbySlots = kMaxNetPlayers;
+    const int   kLobbySlots = kMaxNetPlayers < kLobbyRows ? kMaxNetPlayers : kLobbyRows;   // 8 for 4v4 (was winmm_patches.py: lobby8-*); the widget has 8 rows
     bool        g_searching = false;
     enum class Lobby { Idle, Found, MapShown, Countdown };
     Lobby       g_lobby = Lobby::Idle;
@@ -427,7 +461,7 @@ namespace {
         using namespace gameplay;
 
         char b[128];
-        sprintf_s(b, "|coins_small| %d", purchase::PartsBalance());
+        sprintf_s(b, g_coinFmtBalance, purchase::PartsBalance());
         setTxt(node("anim-group.partsCount"), b);
 
         weapons::Slot rows[kBackpackRows];
@@ -460,7 +494,7 @@ namespace {
             setImg(nodef("anim-group.rowDeco.icon%d", i), w.icon);
             setTxt(nodef("anim-group.bpList.Item%d.label0", i), label);
 
-            sprintf_s(b, "|coins_small| %u", cost);
+            sprintf_s(b, g_coinFmtCost, cost);
             setTxt(nodef("anim-group.rowDeco.cost%d", i), b);
 
             const int carried = buyWeapon ? -1 : purchase::CurrentAmmo(s);
@@ -548,7 +582,7 @@ namespace {
     void picker(gameplay::weapons::Slot slot, bool entered)
     {
         using namespace gameplay;
-        const int count = weapons::Count(slot);
+        const int count = weapons::PickerCount(slot);   // v1.08 FUN_180066390: the u32[3] at 0x1800a7bc4
 
         auto refreshRows = [&]() {
             const int sel = loadout::SelectedIndex(slot);
@@ -758,7 +792,7 @@ namespace {
         {
             if (net::connect::GetPhase() == net::connect::Phase::Complete)
             {
-                DEBUG::PLAY_TASK(SID("to1-levels"), SID("to1-main-menu"), 0);
+                DEBUG::PLAY_TASK(g_menuTaskNodeBoot, g_menuTaskSubBoot, 0);
                 SetPhase(Phase::FrontEndLoading);
                 g_connectDone = true;
             }
@@ -772,7 +806,7 @@ namespace {
 
     void lockToMenu()
     {
-        uint64_t taskFind = DC::Call<"task-find">(SID("to1-levels"), SID("to1-main-menu"));
+        uint64_t taskFind = DC::Call<"task-find">(g_menuTaskNodeCheck, g_menuTaskSubCheck);
         if (!DC::Call<"task-subnode-active?">(taskFind)) return;
 
         DC::Call<"disable-pause-menu/f">();
@@ -781,8 +815,8 @@ namespace {
             SID("debug-script-press-x"), SID("menu-select-vc"), 0, 0, 0);
         // CAMERA::SET_CAMERA_POSITION({ -1.066, 1.174, -3.950 }, { -0.0044, 0.0689, -0.0003, -0.9976 });
         //CAMERA::OVERRIDE_FOV(67);
-        CAMERA::SET_CAMERA_POSITION({ 165.728, 52.138, -65.630 }, { -0.0533, 0.8940, 0.1107, 0.4309 });
-        CAMERA::OVERRIDE_FOV(75);
+        CAMERA::SET_CAMERA_POSITION({ g_menuCam[4], g_menuCam[5], g_menuCamZ }, { g_menuCam[0], g_menuCam[1], g_menuCam[2], g_menuCam[3] });
+        CAMERA::OVERRIDE_FOV(g_menuCam[8]);
         DC::Call<"override-render-settings">(SID("*med-rs-med-015-ascent-inside*"), 0, 0, 0, 1000, 0, 1, 0, 1.00f);
     }
 
@@ -936,7 +970,8 @@ namespace net::gui2 {
         if (uintptr_t p = ScoreBannerPath("allyLives"))  GUI2::SET_WIDGET_TEXT(p, allyText);
         if (uintptr_t p = ScoreBannerPath("enemyLives")) GUI2::SET_WIDGET_TEXT(p, enemyText);
 
-        int myTeam = net::matchmaking::MyTeam();
+        // v1.08 call site 0x180062489 (t2r-ext faction hud names): through a site slot, loader/t2r-hook.hpp
+        int myTeam = T2R_SITE(0x180062489, &net::matchmaking::MyTeam)();
         if (myTeam >= 0) {
             int enemyTeam = (myTeam == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
             if (uintptr_t p = ScoreBannerPath("allyLabel"))
@@ -994,9 +1029,9 @@ namespace net::gui2 {
 
     static void SetDeathBannerWeaponIcon(const char* weaponName)
     {
-        auto getSystem  = GameFn<uintptr_t(__fastcall*)(int)>(0x1270A80);
-        auto findWidget = GameFn<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(0x1E8F190);
-        auto setAlpha   = GameFn<void(__fastcall*)(uintptr_t, float)>(0x1E5B4D0);
+        auto getSystem  = GameFn<uintptr_t(__fastcall*)(int)>(T2R_RVA(0x1270A80));
+        auto findWidget = GameFn<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(T2R_RVA(0x1E8F190));
+        auto setAlpha   = GameFn<void(__fastcall*)(uintptr_t, float)>(T2R_RVA(0x1E5B4D0));
         const uintptr_t gui2System = getSystem(23);
         for (const auto& entry : kDeathBannerIconLeaves) {
             const uintptr_t path = DeathBannerPath(entry.leaf);
@@ -1068,6 +1103,10 @@ namespace net::gui2 {
         setVis(node(leaf), vis);
     }
 
+    // a scoreboard row's executions value / revives text for net slot `slot` (the ext's awards tables replace them)
+    static int ScoreExecutions(int slot, int value) { (void)slot; return value; }
+    static const char* ScoreRevives(int slot, const char* text) { (void)slot; return text; }
+
     static void FillScoreboardTeam(int displayTeam, int realTeam)
     {
         NetPlayer* members[kMaxNetPlayers];
@@ -1102,9 +1141,11 @@ namespace net::gui2 {
             sbSet(displayTeam, row, "name", pl.name);
             snprintf(buf, sizeof(buf), "%d", st.parts);  sbSet(displayTeam, row, "parts", buf);
             snprintf(buf, sizeof(buf), "%d", st.kills);  sbSet(displayTeam, row, "downs", buf);
-            snprintf(buf, sizeof(buf), "%d", st.kills);  sbSet(displayTeam, row, "executions", buf);
+            // v1.08 0x180067cad (mov r9d,[r12] = the executions value) / 0x180067d86 (lea rdx, "0" = the revives text):
+            // t2r-ext awards columns, through site slots (loader/t2r-hook.hpp)
+            snprintf(buf, sizeof(buf), "%d", T2R_SITE(0x180067CAD, &ScoreExecutions)(pl.netSlot, st.kills));  sbSet(displayTeam, row, "executions", buf);
             snprintf(buf, sizeof(buf), "%d", st.deaths); sbSet(displayTeam, row, "deaths", buf);
-            sbSet(displayTeam, row, "revives", "0");
+            sbSet(displayTeam, row, "revives", T2R_SITE(0x180067D86, &ScoreRevives)(pl.netSlot, "0"));
 
             const bool isLocal = (&pl == NetPlayers::Local());
             if (isLocal || pl.hasState) {
@@ -1144,7 +1185,8 @@ namespace net::gui2 {
 
     static void RefreshScoreboard()
     {
-        const int myTeam = net::matchmaking::MyTeam();
+        // v1.08 call site 0x180062F7A (t2r-ext faction hud names, scoreboard): through a site slot
+        const int myTeam = T2R_SITE(0x180062F7A, &net::matchmaking::MyTeam)();
         if (myTeam < 0) return;
         const int enemyTeam = (myTeam == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
 
@@ -1167,7 +1209,8 @@ namespace net::gui2 {
         setTxt(node("anim-group.scoreBanner.fader.teamPanel.allyLives"), allyText);
         setTxt(node("anim-group.scoreBanner.fader.teamPanel.enemyLives"), enemyText);
 
-        const int myTeam = net::matchmaking::MyTeam();
+        // v1.08 call site 0x1800630F3 (t2r-ext faction hud names): through a site slot
+        const int myTeam = T2R_SITE(0x1800630F3, &net::matchmaking::MyTeam)();
         if (myTeam >= 0) {
             const int enemyTeam = (myTeam == MM_TEAM_WLF) ? MM_TEAM_SERAPHITES : MM_TEAM_WLF;
             setTxt(node("anim-group.scoreBanner.fader.teamPanel.allyLabel"), MMTeamName(static_cast<uint8_t>(myTeam)));
@@ -1220,8 +1263,8 @@ namespace net::gui2 {
         if (GUI2::WIDGET_EXISTS(w_deathBanner)) GUI2::SET_WIDGET_VISIBLE(w_deathBanner, s_deathBannerWanted && show);
     }
 
-    constexpr uint32_t kHud2RootGetRva = 0x1F21500;
-    constexpr uint32_t kHud2RootGetHealthAndAmmoRva = 0xF79F90;
+    const uint32_t kHud2RootGetRva = T2R_RVA(0x1F21500);
+    const uint32_t kHud2RootGetHealthAndAmmoRva = T2R_RVA(0xF79F90);
     constexpr uintptr_t kGui2WidgetSetVisibleVtblOffset = 744;
 
     static bool NativeHudCovered()
@@ -1286,13 +1329,28 @@ namespace net::gui2 {
         TheMatch().matchArmed = false;
     }
 
-    void LeaveMatch()
+    // v1.08 0x180064eaf: the leave call of the LEAVE GAME handler, through a site slot (loader/t2r-hook.hpp). t2r-ext leave
+    // confirm holds the leave behind its ARE YOU SURE box: it answers true (held) and the rest is skipped.
+    static bool LeaveMatchLeave()
     {
         net::match::Get().Reset(net::match::ResetReason::LeaveToMenu);
+        return false;
+    }
+
+    // the handler's tail after the leave call (v1.08 0x180064eb4: the HUD globals, the matchmaking cancel, two flags); the
+    // ext runs it after a leave it let through later
+    void LeaveMatchTail()
+    {
         Despawn();
         net::matchmaking::Cancel();
         g_searching = false;
         g_lobby = Lobby::Idle;
+    }
+
+    void LeaveMatch()
+    {
+        if (T2R_SITE(0x180064EAF, &LeaveMatchLeave)()) return;
+        LeaveMatchTail();
     }
 
     bool ScoreboardShowing() { return TheMatch().endSeq == EndSeq::Scoreboard; }
@@ -1390,6 +1448,7 @@ namespace net::gui2 {
 
     void UpdateMenu()
     {
+        boot::TickExt();    // t2r-ext.dll: loaded on the first call, its t2r_tick() every frame (was tools/features/ext_loader.py)
         UpdateMenuMusic(CurPhase() == Phase::FrontEnd);
 
         {
@@ -1546,7 +1605,8 @@ namespace net::gui2 {
             if (liveTop == TO1_HUD("backpack-menu"))
                 backpackMenu(liveEntered);
 
-            updatePauseMenu();
+            // v1.08 call site 0x1800640E0 (t2r-ext Esc handler, options back): through a site slot
+            T2R_SITE(0x1800640E0, &updatePauseMenu)();
             if (PauseMenuOpen()) {
                 EnsureReticleDataSource();
                 RefreshScoreboard();
@@ -1698,8 +1758,9 @@ namespace net::gui2 {
 
             case Lobby::Countdown:
                 if (visible) {
-                    showMatchMap();
-                    fillLobby("", false, m);
+                    // v1.08 call sites 0x1800641A8 / 0x1800641B9 (t2r-ext countdown blink: silenced): through site slots
+                    T2R_SITE(0x1800641A8, &showMatchMap)();
+                    T2R_SITE(0x1800641B9, &fillLobby)("", false, m);
                 }
                 if (cd > 0)
                 {
@@ -1748,3 +1809,7 @@ namespace net::gui2 {
     int SecondaryWeaponStartingAmmo() { const auto w = gameplay::loadout::Selected(gameplay::weapons::Slot::Secondary);   return w.startingAmmoAmount ? w.startingAmmoAmount : 0; }
     int PurchasableWeaponStartingAmmo() { const auto w = gameplay::loadout::Selected(gameplay::weapons::Slot::Purchasable);   return w.startingAmmoAmount ? w.startingAmmoAmount : 0; }
 }
+
+// t2r-ext address table: this file's entries (tools/winmm_abi/abi_map.txt, loader/t2r-abi.hpp)
+#define T2R_ABI_TU 2
+#include "loader/t2r-abi-tu.inc"

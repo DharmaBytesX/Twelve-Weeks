@@ -12,6 +12,7 @@
 #include "net-debug.hpp"
 #include <safetyhook.hpp>
 #include <intrin.h>            // _InterlockedExchange / _ReadWriteBarrier
+#include "loader/t2r-hook.hpp"
 
 // ============================================================================
 //  Shared CreateAnimCmds hook. One machine is BOTH a sender (its own local
@@ -45,7 +46,8 @@ DWORD g_gameThreadId = 0;
 // native idle. A breathing idle at a replicated position is not "masking a failure" -- it is the
 // only non-broken thing to show, and the RELEASED log line makes it far louder than a silent
 // statue would be. Hold-vs-stale is this single threshold; there is no intermediate tier.
-static constexpr long kAnimStaleMs = 1500;
+// t2r-ext puppet smoothing raises it to 0x1FDC (abi_map.txt IMM row at the v1.08 cmp operand 0x180027247)
+static T2R_TUNABLE long kAnimStaleMs = 1500;
 
 // See NetSetSlotStreamAlive in anim.hpp. Plain volatile long: one game-thread writer, one
 // anim-thread reader, single machine word -- no barrier or interlock is required for a
@@ -64,7 +66,9 @@ static bool SlotStreamAlive(int slot)
 }
 // Consecutive accepted frames required before a released puppet is re-latched, so a stream
 // hovering at the boundary cannot flip between replay and native every frame.
-static constexpr long kAnimReacquireFrames = 3;
+// t2r-ext puppet smoothing sets it to 0 (no native frames while re-latching; v1.08: the jg at 0x1800271a1 made a jmp).
+// IMM row at the cmp imm8 0x1800271a0; the ext writes the source value, not the v1.08 operand.
+static T2R_TUNABLE long kAnimReacquireFrames = 3;
 
 // The ONLY thing the puppet ever gets besides a replayed list: a minimal, valid
 // bind-pose list ({header count=1} + {empty-pose -> slot 0} + {terminator}).
@@ -89,7 +93,8 @@ static uintptr_t EmitBindPoseList(uintptr_t a3) {
     return buf + 4ull * (cursorIn + 1);
 }
 
-static uintptr_t __fastcall hk_CreateAnimCmds(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
+// v1.08 FUN_180026ff0 / FUN_180026d60 (t2r-ext puppet anim replay / root apply): through slots, loader/t2r-hook.hpp
+static uintptr_t __fastcall hk_CreateAnimCmdsImpl(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
     if (!g_animSyncEnabled)                                      // kill switch: pure pass-through
         return g_hkCreateAnimCmds.call<uintptr_t>(a1, a2, a3);
 
@@ -187,13 +192,17 @@ static uintptr_t __fastcall hk_CreateAnimCmds(uintptr_t a1, uintptr_t a2, uintpt
     }
     uint32_t cursorIn = isLocal ? Rd<uint32_t>(a3 + 12) : 0;
     uintptr_t r = g_hkCreateAnimCmds.call<uintptr_t>(a1, a2, a3);
-    if (isLocal)
-        CaptureLocalList(a3, cursorIn, Rd<uint32_t>(a3 + 12));
+    if (isLocal)   // v1.08 call site 0x180027353 (t2r-ext puppet anim capture): through a site slot, loader/t2r-hook.hpp
+        T2R_SITE(0x180027353, &CaptureLocalList)(a3, cursorIn, Rd<uint32_t>(a3 + 12));
     return r;
 }
 
+T2R_HOOK_ENTRY static uintptr_t __fastcall hk_CreateAnimCmds(uintptr_t a1, uintptr_t a2, uintptr_t a3) {
+    return T2R_HOOKABLE(&hk_CreateAnimCmdsImpl)(a1, a2, a3);
+}
+
 static SafetyHookInline g_hkPostAnim;
-static uintptr_t __fastcall hk_PostAnim(uintptr_t obj) {
+static uintptr_t __fastcall hk_PostAnimImpl(uintptr_t obj) {
     uintptr_t r = g_hkPostAnim.call<uintptr_t>(obj);          // engine post-anim runs first
     if (obj && g_animSyncEnabled) {
         uintptr_t ac = Rd<uintptr_t>(obj + GO_ANIMCONTROL);
@@ -229,6 +238,8 @@ static uintptr_t __fastcall hk_PostAnim(uintptr_t obj) {
     return r;
 }
 
+T2R_HOOK_ENTRY static uintptr_t __fastcall hk_PostAnim(uintptr_t obj) { return T2R_HOOKABLE(&hk_PostAnimImpl)(obj); }
+
 // Install both receiver/sender anim hooks once (idempotent). Call from NetTick.
 void NetPuppetAnimInstall() {
     static bool s_installed = false;
@@ -258,3 +269,6 @@ void NetAnimTickEarly()
     // NetApplyRemoteAnim).
     NetPuppetAnimInstall();
 }
+
+#define T2R_ABI_TU 8
+#include "loader/t2r-abi-tu.inc"

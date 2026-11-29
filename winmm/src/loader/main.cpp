@@ -5,9 +5,14 @@
 #include "engine/memory.hpp"
 #include "net-patches.hpp"
 #include "log.hpp"
+#include "exe-build.hpp"
 
 #include <windows.h>
 #include <cstdio>
+
+#if T2R_LEVEL_HEAP
+namespace levelheap { void Apply(); }
+#endif
 
 static void OpenConsole() {
 #ifdef TO1_DEBUG
@@ -24,13 +29,15 @@ static void OpenConsole() {
 static BOOL Initialize(HMODULE self) {
 	HMODULE game = GetModuleHandleA(nullptr);
 
-	if (Utility::memory::get_module_name(game) != GAME_MODULE_NAME)
+	// tlou-ii.exe as before; tlou-ii-l.exe only as the build exe-l-map.inc was made for (stamp 687dfaa4)
+	const std::string name = Utility::memory::get_module_name(game);
+	if (name != GAME_MODULE_NAME && !(name == GAME_MODULE_NAME_L && exebuild::Current() == exebuild::Kind::NoAvx2))
 		return FALSE;
 
 	g_base = reinterpret_cast<uintptr_t>(game);
 
 	OpenConsole();
-	TO1_LOG("%s loading...\n", PROJECT_NAME);
+	TO1_LOG("%s loading... (%s)\n", PROJECT_NAME, exebuild::Name());
 
 	if (!boot::InitCore(game, self))
 		return FALSE;
@@ -44,6 +51,9 @@ static BOOL Initialize(HMODULE self) {
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
 	if (reason == DLL_PROCESS_ATTACH) {
 		DisableThreadLibraryCalls(hModule);
+#if T2R_LEVEL_HEAP
+		levelheap::Apply();         // before anything of the engine runs (memory map rows; checks the exe itself)
+#endif
 		winmm_proxy::ResolveReal();
 		Initialize(hModule);
 	}

@@ -171,11 +171,13 @@ public:
     bool PushState(const PlayerNetState& s, uint32_t sequence, float now);
 
     void Spawn(Vector3 position, Quaternion rotation);
+    void SpawnBody(Vector3 position, Quaternion rotation);   // Spawn's body: Spawn calls it through a t2r-ext hook slot
     void Die();
     void ReleaseToEngine();
     void SuspendForEngineAction();
     void ResumeFromEngineAction();
     void ReclaimFromEngine();
+    void ReclaimFromEngineBody();                            // as SpawnBody
     void TickDeath();
     void Respawn(Vector3 position, Quaternion rotation);
     void Reanchor(Vector3 position, Quaternion rotation);

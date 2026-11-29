@@ -124,6 +124,9 @@ static volatile uint32_t g_ns_tx_n[256], g_ns_tx_b[256];
 // host capacity report (re/host-capacity-1019.md): what the 30 s performance report (mem_probe.c perf_report_tick, op 0xCA trailer) says about OUR upload and
 // the loss we saw through the host's relay. Filled every 10 s stat window in a match; the report takes and clears it.
 static volatile uint32_t g_cap_tx_sum_kb, g_cap_tx_peak_kb, g_cap_n, g_cap_loss10;
+// packet loss limit (tools daemon.py loss_check): msg 7 received / lost per slot since the last 0xCA report (mem_probe.c perf_report_tick
+// trailer 3), keyed by the slot's roster name read when the counts are added (a slot whose name changes starts over: another player)
+static uint32_t g_lr_rx[T2R_MAX_PEERS], g_lr_lost[T2R_MAX_PEERS]; static char g_lr_nm[T2R_MAX_PEERS][24];
 static volatile uint64_t g_ns_tx_total;                   // never reset: every datagram byte winmm's low send got (hostbw.h demand)
 // One-way link detector (re/oneway-p2p-1019.md): in a match we SEND (>= OW_TX_BYTES since the last datagram we received) but nothing has arrived for
 // OW_QUIET_MS = the Steam P2P inbound path is dead (tester des: host, rx 0, the match ended 4-6 s after the start). Logs once per quiet spell and
@@ -461,8 +464,9 @@ static void ns_request_timer(void) {
 static uint64_t g_ns52_ok_ms[T2R_MAX_PEERS];
 static uint64_t ns52_stale_ms(uint32_t slot) { if (slot >= T2R_MAX_PEERS || !g_ns52_ok_ms[slot]) return 0; return GetTickCount64() - g_ns52_ok_ms[slot]; }
 typedef uint64_t (*fn_ns_apply)(uint8_t *, void *, uint32_t, float);
+static fn_ns_apply g_ns_apply_orig;                        // source winmm: the apply call's site slot value (PushStateAt)
 static uint64_t ns_apply_body(uint8_t *peer, void *data, uint32_t seq, float t) {
-    uint64_t r = ((fn_ns_apply)VMA(0x18004C490))(peer, data, seq, t);
+    uint64_t r = (g_ns_apply_orig ? g_ns_apply_orig : (fn_ns_apply)VMA(0x18004C490))(peer, data, seq, t);
     if (!peer) return r;
     uint32_t slot = *(uint32_t *)peer;
     if (slot >= T2R_MAX_PEERS) return r;
@@ -883,7 +887,18 @@ static void ns_call_to(uint8_t *c, uint8_t *st) {
 }
 // msg 7 receive call site 0x18005bf6c -> stub: mov r11, &g_ns_m7seq; mov [r11], r14d (the header seq);
 // mov rax, hook; jmp rax
+// source winmm: the call is RecvAnimCmds(slot, data, bits, skel, epoch, sendMs, seq) through a site slot
+typedef void (*ns_recv7_fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static ns_recv7_fn g_ns_recv7_hook;
+static void ns_recv7_src(uint64_t slot, uint64_t data, uint64_t bits, uint64_t skel, uint64_t epoch, uint64_t send_ms, uint64_t seq) {
+    g_ns_m7seq = (uint32_t)seq;
+    g_ns_recv7_hook(slot, data, bits, skel, epoch, send_ms);
+}
 static int ns_redirect_recv7(void *hook) {
+    if (t2r_abi_has_slot(0x18005BF6C)) {
+        g_ns_recv7_hook = (ns_recv7_fn)hook;               // (calls NetSetRemoteAnimCmds back by its old address)
+        return t2r_abi_hook(0x18005BF6C, (void *)ns_recv7_src, NULL);
+    }
     uint8_t *c = (uint8_t *)VMA(0x18005BF6C);
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x1800293A0)) return 0;
     uint8_t *st = alloc_near(c, 64); size_t o = 0;
@@ -938,6 +953,8 @@ static int ns_patch_anim_clock(void) {
     ns_patch(c, p, 12);
     return 1;
 }
+// source winmm: the replay clock's target is a filter call (slot, newest list time - 25 ms) through a site slot
+static float ns_clock_src(int slot, float def) { return (unsigned)slot < T2R_MAX_PEERS && g_ns_anim[slot].valid ? g_ns_anim[slot].tgt : def; }
 // send decision (0x18005d09b: inc dword [seq]; mov r15b,1) -> jmp stub: ns_send_gate() ? (inc, r15b=1, back
 // to 0x18005d0a4) : 0x18005d0de (xor r15d,r15d: this frame sends no msg 5 / 7). rsp is 16-aligned there;
 // no volatile register is live across the site.
@@ -1166,12 +1183,16 @@ static void install_netsmooth(void) {
     if (f) fclose(f);
     for (int i = 0; i < T2R_MAX_PEERS; i++) ns_reset(&g_ns[i]);
     ns_read_switches();
-    int a = ns_redirect_call(0x18005BD97, 0x18004C490, (void *)ns_apply_hook);
-    int c = g_ns_rebase ? ns_patch_anim_clock() : 0;
-    int g = ns_patch_send_gate();
+    // source winmm: the apply call, the clock target and the send decision are site slots (no stubs, no byte checks)
+    int a = t2r_abi_has_slot(0x18005BD97) ? t2r_abi_hook(0x18005BD97, (void *)ns_apply_hook, (void **)&g_ns_apply_orig)
+                                          : ns_redirect_call(0x18005BD97, 0x18004C490, (void *)ns_apply_hook);
+    int c = !g_ns_rebase ? 0 : t2r_abi_has_slot(0x180027E10) ? t2r_abi_hook(0x180027E10, (void *)ns_clock_src, NULL) : ns_patch_anim_clock();
+    int g = t2r_abi_has_slot(0x18005D09B) ? t2r_abi_hook(0x18005D09B, (void *)ns_send_gate, NULL) : ns_patch_send_gate();
     static const uint8_t lp[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
     uint8_t *ls = (uint8_t *)VMA(0x18005A9F0);
-    if (!memcmp(ls, lp, 16)) {
+    if (t2r_abi_hook(0x18005A9F0, (void *)ns_lowsend_hook, (void **)&g_ns_lowsend_tramp)) {
+        // source winmm: SendRaw's slot (slot first: its prologue can match the v1.08 bytes by chance)
+    } else if (!memcmp(ls, lp, 16)) {
         uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
         if (t) {
             memcpy(t, ls, 16);
@@ -1239,6 +1260,12 @@ static void feature_netsmooth(void) {
             if (!s->st_m5 && !s->st_frames) continue;
             double fr = s->st_frames ? (double)s->st_frames : 1.0;
             if (s->st_m7 >= 100) { uint32_t l10 = (uint32_t)(1000.0 * s->st_lost7 / (s->st_m7 + s->st_lost7)); if (l10 > g_cap_loss10) g_cap_loss10 = l10 > 255 ? 255 : l10; }
+            {   // per-peer loss for the 0xCA trailer 3 (the daemon's loss limit): the same REAL loss counts as the line below
+                uint8_t *pp = t2r_peer(sl); char nm[24]; memset(nm, 0, sizeof nm);
+                if (pp && !IsBadReadPtr(pp + 6, 24)) memcpy(nm, pp + 6, 24);
+                if (strncmp(nm, g_lr_nm[sl], 24)) { memcpy(g_lr_nm[sl], nm, 24); g_lr_rx[sl] = g_lr_lost[sl] = 0; }
+                g_lr_rx[sl] += s->st_m7; g_lr_lost[sl] += s->st_lost7;
+            }
             xlog("net stats: slot %u rx msg5 %.0f/s (rejected %u, seq gaps %u = %.1f%% - the host relays a state once per host frame, so these are mostly states it skipped, not lost datagrams; "
                  "REAL loss = msg7 seq gaps %u = %.1f%%), msg7 %.0f/s; sender frame %.1f ms, msg5 sample spacing %.1f ms; jitter mean %.0f peak %.0f max %.0f ms; "
                  "delay %.0f ms, loss ewma (msg7) %.0f%%; extrapolating %.1f%% of frames (held >100 ms %u), corrections %u (max %.2f m), snaps %u, teleports %u, clock resyncs %u; "

@@ -10,6 +10,7 @@
 #include "kill-feed.hpp"
 #include "net-debug.hpp"
 #include "gameplay/loadout/purchase.hpp"
+#include "loader/t2r-hook.hpp"
 
 namespace gameplay {
 
@@ -23,6 +24,9 @@ namespace gameplay {
     static long s_diagMarkSet = 0; // marks we started locally
     static long s_diagMarkNet = 0; // marks received from a teammate
     static long s_diagMarkRefuse = 0; // marks refused (friendly / self / bad slot)
+
+    // v1.08 FUN_18001cd40: the native as a function of its own, so its one call below can go through a site slot
+    static uint64_t WaitRaycastGetObject(int rc) { return DC::Call<"wait-raycast-get-object">(rc); }
 
     static bool ApplyMark(int slot, bool fromNet)
     {
@@ -90,7 +94,8 @@ namespace gameplay {
         else {
             uint64_t frame = DC::Call<"get-current-frame-count">();
             if (frame == s_aimKickFrame + 1) {
-                uint64_t hit = DC::Call<"wait-raycast-get-object">(s_aimRc);
+                // v1.08 call site 0x18001C58F (t2r-ext mark assist): through a site slot, loader/t2r-hook.hpp
+                uint64_t hit = T2R_SITE(0x18001C58F, &WaitRaycastGetObject)(s_aimRc);
                 s_aimTarget = 0;
                 if (hit) {
                     for (NetPlayer& p : NetPlayers::Remotes()) {
@@ -113,7 +118,8 @@ namespace gameplay {
         if (s_aimTarget != 0 && justPressed && DC::Call<"player-is-aiming?">()) {
             for (NetPlayer& p : NetPlayers::Remotes()) {
                 if (p.npcSid != s_aimTarget) continue;
-                if (ApplyMark(p.netSlot, /*fromNet=*/false)) {
+                // v1.08 call site 0x18001C6C2 (t2r-ext mark restart / Covert Training III): through a site slot
+                if (T2R_SITE(0x18001C6C2, &ApplyMark)(p.netSlot, /*fromNet=*/false)) {
                     SendMarkToTeammates(p.netSlot);
                     net::vox::PlayForLocal(net::vox::Scenario::MarkedEnemy);
                 }
@@ -193,3 +199,6 @@ namespace gameplay {
         s_diagMarkSet = s_diagMarkNet = s_diagMarkRefuse = 0;
     }
 }
+
+#define T2R_ABI_TU 12
+#include "loader/t2r-abi-tu.inc"
