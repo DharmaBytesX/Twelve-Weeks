@@ -138,3 +138,11 @@ then `sudo systemctl restart t2r-test-update`.
 | wall time for the run | 92 s | 19 s |
 
 The live Python process on fra sat at 54-71 MB RSS.
+
+## Mirror of the slim game data (last resort)
+
+`GET /files/mirror/<sha256>` serves `<data>/blobs/mirror/<sha256>` (prefix: `T2R_MIRROR_PREFIX`, default `mirror`). The launcher asks only after every
+GitHub attempt failed. Limits (src/mirror.rs): `T2R_MIRROR_DAILY_GB` (default 50, UTC day, 0 = mirror off), `T2R_MIRROR_MAX` (default 20 downloads
+at once), `T2R_MIRROR_PER_IP` (default 2). Over a limit: 503 with `Retry-After` and `{"error":"mirror busy","reason":"budget|busy|per-ip"}`.
+Only bytes sent count (a Range request counts its slice); a transfer that uses the day's budget up is cut. Counters are in memory (a restart resets
+the day). Log: `mirror start|end|refused <sha12> client <a.b.x.x>`.

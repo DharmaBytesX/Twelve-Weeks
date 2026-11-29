@@ -3,10 +3,11 @@ mod ban;
 mod daemonlog;
 mod files;
 mod http;
+mod mirror;
 mod reports;
 
 use api::{Api, Reply};
-use files::{is_blob_name, is_sha, serve_file, FileReply};
+use files::{is_blob_name, is_sha, serve_file, serve_file_acct, FileReply};
 use http::{is_loopback, pct_decode, read_head, send_json, Request};
 use reports::{Limits, RateLimiter};
 use serde_json::json;
@@ -57,6 +58,7 @@ pub struct Shared {
     report_limit: RateLimiter,
     clip_limit: RateLimiter,
     clip_lock: Mutex<()>,
+    mirror: mirror::Mirror,
     cache: Mutex<std::collections::HashMap<String, (Instant, Arc<Encoded>)>>,
 }
 
@@ -249,6 +251,9 @@ fn get(sh: &Shared, s: &mut TcpStream, req: &Request, peer: &SocketAddr) -> io::
     let data = &sh.cfg.data;
     let nofile = "{\"error\":\"no such file\"}";
     if let Some(n) = path.strip_prefix("/files/") {
+        if let Some(m) = n.strip_prefix(sh.mirror.prefix.as_str()).and_then(|r| r.strip_prefix('/')) {
+            return get_mirror(sh, s, req, peer, m);
+        }
         if !is_blob_name(n) {
             sh.stats.file_404.fetch_add(1, Ordering::Relaxed);
             return send_json(s, 404, nofile, head);
@@ -330,6 +335,38 @@ fn get(sh: &Shared, s: &mut TcpStream, req: &Request, peer: &SocketAddr) -> io::
         _ => Arc::new(encode(api::reply(404, &json!({"error": "not found"})))),
     };
     send_encoded(s, req, &e, head)
+}
+
+/// Last-resort copy of the slim game data: /files/<prefix>/<sha256> -> blobs/<prefix>/<sha256> (src/mirror.rs for the limits).
+fn get_mirror(sh: &Shared, s: &mut TcpStream, req: &Request, peer: &SocketAddr, name: &str) -> io::Result<()> {
+    let head = req.method == "HEAD";
+    let nofile = "{\"error\":\"no such file\"}";
+    if !is_sha(name) {
+        sh.stats.file_404.fetch_add(1, Ordering::Relaxed);
+        return send_json(s, 404, nofile, head);
+    }
+    let path = sh.cfg.data.join("blobs").join(&sh.mirror.prefix).join(name);
+    let r = plain(name, nofile);
+    if head {
+        return serve_file(sh, s, req, &path, &r); // headers only: no body, nothing counted
+    }
+    let (ip, _) = client_ip(req, peer);
+    match sh.mirror.admit(&ip, name) {
+        Ok(g) => serve_file_acct(sh, s, req, &path, &r, Some(&g)),
+        Err(why) => {
+            let after = sh.mirror.retry_after(why);
+            let (what, body) = match why {
+                mirror::Deny::Budget => ("daily budget used up", "{\"error\":\"mirror busy\",\"reason\":\"budget\"}"),
+                mirror::Deny::Busy => ("all slots busy", "{\"error\":\"mirror busy\",\"reason\":\"busy\"}"),
+                mirror::Deny::IpBusy => ("too many from one address", "{\"error\":\"mirror busy\",\"reason\":\"per-ip\"}"),
+            };
+            log!("mirror refused {} client {}: {}", &name[..12], mirror::mask_ip(&ip), what);
+            sh.stats.refused.fetch_add(1, Ordering::Relaxed);
+            http::send_body(s, 503, "application/json", &format!("Cache-Control: no-cache
+Retry-After: {}
+", after), body.as_bytes(), false)
+        }
+    }
 }
 
 fn plain<'a>(etag: &'a str, missing: &'a str) -> FileReply<'a> {
@@ -480,8 +517,10 @@ fn main() {
         report_limit: RateLimiter::new(reports::RATE_N, reports::RATE_WINDOW),
         clip_limit: RateLimiter::new(reports::CLIP_RATE_N, reports::RATE_WINDOW),
         clip_lock: Mutex::new(()),
+        mirror: mirror::Mirror::from_env(),
         cache: Mutex::new(std::collections::HashMap::new()),
     });
+    log!("{}", sh.mirror.describe());
     if let Some(sf) = sh.cfg.status_file.clone() {
         let out = sf.parent().map(|p| p.to_path_buf()).unwrap_or_default().join("t2r-launchers.json");
         let sh = sh.clone();

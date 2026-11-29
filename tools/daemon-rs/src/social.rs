@@ -1572,6 +1572,16 @@ impl Social {
     // py: social.py:724 Social._vbanned_in_match
     /// Names of the voice-banned players in the token's match (never the asker).
     fn vbanned_in_match(&self, token: &str) -> Vec<String> {
+        self.match_names_where(token, &|acct| self.vban_left(acct) != 0)
+    }
+
+    /// Names of the chat-muted players (mutes.txt or an automatic slur mute) in the token's match (never the asker): S_MUTE "cmuted".
+    /// The 202 client drops their MATCH / TEAM lines on arrival, so a client that does not ask the server first is not shown either.
+    fn cmuted_in_match(&self, token: &str) -> Vec<String> {
+        self.match_names_where(token, &|acct| self.mute_left(acct) != 0)
+    }
+
+    fn match_names_where(&self, token: &str, hit: &dyn Fn(&str) -> bool) -> Vec<String> {
         let Some(f) = self.match_peers.as_ref() else { return Vec::new() };
         let peers = match f(token) {
             Some(p) => p,
@@ -1582,7 +1592,7 @@ impl Social {
             if t == token {
                 continue;
             }
-            if self.vban_left(&self.acct(t)) != 0 {
+            if hit(&self.acct(t)) {
                 let n = self.h.name(t);
                 out.push(if n.is_empty() { token_name_fallback(t) } else { n });
                 if out.len() >= VBAN_SHOW {
@@ -2611,7 +2621,7 @@ impl Social {
             let why = if self.mute_left(me) != 0 { self.mute_why(me).chars().take(120).collect::<String>() } else { String::new() };
             let vb = self.vban_left(me);
             let vwhy = if vb != 0 { self.vban_why(me).chars().take(120).collect::<String>() } else { String::new() };
-            return json!({"ok": 1, "err": "", "why": why, "vban": vb, "vwhy": vwhy, "vbanned": self.vbanned_in_match(token)});
+            return json!({"ok": 1, "err": "", "why": why, "vban": vb, "vwhy": vwhy, "vbanned": self.vbanned_in_match(token), "cmuted": self.cmuted_in_match(token)});
         }
         if sub == S_VSPAM {
             return self.vspam(token, me, arg);
@@ -2645,7 +2655,9 @@ impl Social {
         let name = if n.is_empty() { token_name_fallback(token) } else { n };
         let mut muted: i64 = if self.mute_left(me) != 0 { 1 } else { 0 };
         if !self.slur(me, &name, if chan == "m" { "match" } else { "team" }, &body).is_empty() {
-            muted = 2; // (the line already went out peer to peer; from now on the account is muted)
+            // (from now on the account is muted. A 202 client sends a MATCH / TEAM line to the peers only after this reply says ok, and never sends a
+            // slur line, so "muted" here keeps the line off the match; an older client sent it before asking)
+            muted = 2;
         }
         let now = self.h.now();
         {

@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 
 const W: usize = 1920;
 const H: usize = 720;
-const BG: [u8; 3] = [14, 15, 17];
-const CREAM: [u8; 3] = [214, 206, 184];
+// white on deep black, like the rest of the server art (was cream on charcoal)
+const BG: [u8; 3] = [10, 10, 11];
+const INK: [u8; 3] = [238, 238, 236];
 const GREY: [u8; 3] = [150, 152, 156];
 const AV: usize = 236;
 const AV_CY: usize = 226;
@@ -536,10 +537,10 @@ fn ring() -> Img {
     let edge = ellipse_mask(n, n, 0.0, 0.0, (n - 1) as f32, (n - 1) as f32, Some(k as f32));
     for (i, p) in img.px.chunks_exact_mut(4).enumerate() {
         if outer[i] != 0 {
-            p.copy_from_slice(&[CREAM[0], CREAM[1], CREAM[2], 235]);
+            p.copy_from_slice(&[INK[0], INK[1], INK[2], 235]);
         }
         if edge[i] != 0 {
-            p.copy_from_slice(&[255, 255, 255, 40]);
+            p.copy_from_slice(&[INK[0], INK[1], INK[2], 40]);
         }
     }
     resize(&img, AV + 44, AV + 44)
@@ -553,7 +554,7 @@ pub fn render(art: &Path, name: &str, avatar_png: &[u8], number: Option<u64>, us
         None => Img::new(W, H, [BG[0], BG[1], BG[2], 255]),
     };
     let (w, h) = (im.w as f32, im.h as f32);
-    tracked(&mut im, w / 2.0, 40.0, "TWELVE WEEKS", &Face::new(&fonts.rough, 40.0), CREAM, 0.0);
+    tracked(&mut im, w / 2.0, 40.0, "TWELVE WEEKS", &Face::new(&fonts.rough, 40.0), INK, 0.0);
 
     let (cx, cy, r) = (im.w / 2, AV_CY, AV / 2);
     let margin = 60;
@@ -585,11 +586,14 @@ pub fn render(art: &Path, name: &str, avatar_png: &[u8], number: Option<u64>, us
 
     let clean = fonts.clean_name(name, username);
     let (face, txt, track) = name_face(&fonts, &clean, w - 360.0);
-    tracked(&mut im, w / 2.0, NAME_Y, &txt, &face, CREAM, track);
+    tracked(&mut im, w / 2.0, NAME_Y, &txt, &face, INK, track);
     let (x0, x1) = ((w / 2.0 - 360.0) as usize, (w / 2.0 + 360.0) as usize);
     for y in RULE_Y..RULE_Y + 2 {
         for x in x0..=x1.min(im.w - 1) {
-            im.px[(y * im.w + x) * 4..][..4].copy_from_slice(&[255, 255, 255, 110]);
+            let p = &mut im.px[(y * im.w + x) * 4..][..3];
+            for c in 0..3 {
+                p[c] = ((p[c] as u32 * 145 + INK[c] as u32 * 110) / 255) as u8;   // thin rule, INK at alpha 110
+            }
         }
     }
     let sub = match number.filter(|n| *n > 0) {

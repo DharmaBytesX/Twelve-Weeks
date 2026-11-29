@@ -1,4 +1,5 @@
 use crate::http::{http_date, parse_range, send_json, Request};
+use crate::mirror::Guard;
 use crate::Shared;
 use std::fs::File;
 use std::io::{self, Write};
@@ -56,7 +57,7 @@ fn throttle(sh: &Shared, n: u64) {
 }
 
 #[cfg(target_os = "linux")]
-fn send_range(sh: &Shared, s: &mut TcpStream, f: &File, start: u64, len: u64) -> io::Result<()> {
+fn send_range(sh: &Shared, s: &mut TcpStream, f: &File, start: u64, len: u64, acct: Option<&Guard>) -> io::Result<()> {
     use std::os::unix::io::AsRawFd;
     let mut off = start as libc::off_t;
     let mut left = len;
@@ -76,12 +77,15 @@ fn send_range(sh: &Shared, s: &mut TcpStream, f: &File, start: u64, len: u64) ->
         }
         left -= r as u64;
         sh.stats.sent.fetch_add(r as u64, Ordering::Relaxed);
+        if acct.map_or(false, |g| !g.add(r as u64)) {
+            return Err(io::Error::new(io::ErrorKind::Other, "mirror budget used up"));
+        }
     }
     Ok(())
 }
 
 #[cfg(not(target_os = "linux"))]
-fn send_range(sh: &Shared, s: &mut TcpStream, f: &File, start: u64, len: u64) -> io::Result<()> {
+fn send_range(sh: &Shared, s: &mut TcpStream, f: &File, start: u64, len: u64, acct: Option<&Guard>) -> io::Result<()> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = f;
     f.seek(SeekFrom::Start(start))?;
@@ -97,11 +101,19 @@ fn send_range(sh: &Shared, s: &mut TcpStream, f: &File, start: u64, len: u64) ->
         s.write_all(&buf[..n])?;
         left -= n as u64;
         sh.stats.sent.fetch_add(n as u64, Ordering::Relaxed);
+        if acct.map_or(false, |g| !g.add(n as u64)) {
+            return Err(io::Error::new(io::ErrorKind::Other, "mirror budget used up"));
+        }
     }
     Ok(())
 }
 
 pub fn serve_file(sh: &Shared, s: &mut TcpStream, req: &Request, path: &Path, r: &FileReply) -> io::Result<()> {
+    serve_file_acct(sh, s, req, path, r, None)
+}
+
+/// `acct`: the mirror's admission guard; every body byte sent is counted on it (a Range request counts only its slice).
+pub fn serve_file_acct(sh: &Shared, s: &mut TcpStream, req: &Request, path: &Path, r: &FileReply, acct: Option<&Guard>) -> io::Result<()> {
     let head_only = req.method == "HEAD";
     sh.stats.file_reqs.fetch_add(1, Ordering::Relaxed);
     let f = match File::open(path) {
@@ -149,7 +161,10 @@ pub fn serve_file(sh: &Shared, s: &mut TcpStream, req: &Request, path: &Path, r:
     if head_only || len == 0 {
         return Ok(());
     }
-    send_range(sh, s, &f, start, len)
+    if let Some(g) = acct {
+        g.start_log(start, len);
+    }
+    send_range(sh, s, &f, start, len, acct)
 }
 
 #[cfg(test)]

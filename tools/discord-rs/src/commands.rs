@@ -67,6 +67,7 @@ pub fn definitions(desk: bool) -> Value {
         cmd("ping", "Why your ping is high and how matches connect (P2P)", None, vec![]),
         cmd("cnd", "How Twelve Weeks keeps the risk of a cease and desist (C&D) from Sony low", None, vec![]),
         cmd("rank", "How ranks work and what the numbers mean", None, vec![]),
+        cmd("kofi", "How to support the developer personally (Ko-fi)", None, vec![]),
     ];
     if desk {
         let sub = |name: &str, description: &str, options: Vec<Value>| json!({"name": name, "type": 1, "description": description, "options": options});
@@ -346,6 +347,16 @@ async fn rank(bot: &Bot, it: &Interaction) {
     }
 }
 
+// support goes to the developer personally, never "support the mod" (no monetizing Sony's work)
+pub const KOFI_TEXT: &str = "## Support the developer
+Twelve Weeks is free. Nothing is sold and there are no paid perks.
+If you want to help, you can support the developer personally on Ko-fi: <https://ko-fi.com/kelliex3>
+It is a personal tip to the developer, not a payment for the mod. It is optional and gives you nothing extra in game or on Discord.";
+
+fn kofi_button() -> Value {
+    json!([{"type": 1, "components": [{"type": 2, "style": 5, "label": "Support the developer on Ko-fi", "url": "https://ko-fi.com/kelliex3"}]}])
+}
+
 pub const CND_TEXT: &str = "## Will Sony shut it down?
 Nobody can promise that, but we keep the risk low:
 - **Free.** Nothing is sold and there are no paid perks. The Ko-fi supports the developer only.
@@ -393,6 +404,7 @@ pub async fn command(bot: &Bot, it: &Interaction) {
         "singleplayer" => plain(bot, it, SINGLEPLAYER_TEXT, None).await,
         "mark" => plain(bot, it, MARK_TEXT, None).await,
         "spacewar" => plain(bot, it, SPACEWAR_TEXT, None).await,
+        "kofi" => plain(bot, it, KOFI_TEXT, Some(kofi_button())).await,
         "ping" => plain(bot, it, PING_TEXT, None).await,
         "cnd" => plain(bot, it, CND_TEXT, None).await,
         "rank" => rank(bot, it).await,
@@ -583,7 +595,7 @@ mod tests {
     fn command_set() {
         let all = definitions(true);
         let names: Vec<&str> = all.as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["lfg", "sneakpeek", "announce", "patchnotes", "welcome-preview", "files", "install", "singleplayer", "mark", "spacewar", "safe", "ping", "cnd", "rank", "known-issue", "report"]);
+        assert_eq!(names, ["lfg", "sneakpeek", "announce", "patchnotes", "welcome-preview", "files", "install", "singleplayer", "mark", "spacewar", "safe", "ping", "cnd", "rank", "kofi", "known-issue", "report"]);
         assert_eq!(definitions(false).as_array().unwrap().len(), 10);
         for c in all.as_array().unwrap() {
             let opts = c["options"].as_array().unwrap();
