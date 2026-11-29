@@ -53,4 +53,28 @@ namespace engine::clipfx {
     // trusted and `Fire` refuses (the caller falls back to plain spawn-particles).
     bool Check();
 
+    // ---- FireEffect filter seam (native sp_parity owner) ----------------------
+    // A view over the EffectAnimInfo `Fire` builds just before it calls the
+    // engine's FireEffect. `raw` lets a consumer read other fields. The ext also
+    // watched the engine's FireEffect vtable; that raw detour has no native
+    // equivalent, so this seam only sees events fired through `Fire`.
+    struct FireInfoView {
+        uint8_t*               raw = nullptr;
+        uint64_t               type = 0;      // info + 0x30
+        const uint8_t*         owner = nullptr; // info + 0x58: process handle
+        const Entry*           entry = nullptr;// info + 0x388: anim event entry
+    };
+
+    // Return true to suppress the event (`Fire` zeroes the result and skips the
+    // original FireEffect). `seen` runs first, for census / diagnostics.
+    using FireFilter = bool (*)(const FireInfoView& view) noexcept;
+    using FireSeen   = void (*)(const FireInfoView& view) noexcept;
+
+    void SetFireFilter(FireFilter fn) noexcept;
+    void SetFireSeen(FireSeen fn) noexcept;
+
+    // {ptr, id} handle -> live process (the ext's CfxeHandleObj). Guarded reads;
+    // nullptr when stale / unreadable.
+    uint8_t* ObjectFromHandle(const uint8_t* handle) noexcept;
+
 }

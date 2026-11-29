@@ -25,4 +25,8 @@ namespace net::audio::footsteps {
     bool GroundSpeed(uint8_t slot, float& out) noexcept;
     bool VerticalSpeed(uint8_t slot, float& out) noexcept;
 
+    // Configured sprint boundary (m/s) from t2r-footsteps.txt; 4.6 by default.
+    // SP parity scales this by gameplay::slowdown::Mul() for its sprint gate.
+    float SprintSpeed() noexcept;
+
 } // namespace net::audio::footsteps

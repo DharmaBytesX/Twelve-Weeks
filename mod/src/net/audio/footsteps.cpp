@@ -191,6 +191,12 @@ namespace net::audio::footsteps {
         return true;
     }
 
+    float SprintSpeed() noexcept
+    {
+        Config();
+        return g_cfg.sprint;
+    }
+
     void Reset()
     {
         for (int i = 0; i < kMaxNetPlayers; ++i)

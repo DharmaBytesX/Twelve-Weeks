@@ -563,6 +563,9 @@ namespace net::ui::death_ui {
 
         // ---- death sting + drone (native PCM sinks; no-op without data) ----
         if (out.stingDue || out.softStingAtEdge) {
+            // ext death_ui.c: the death sting ducks the shiv shock / drum pair,
+            // with the drum fade floored to SHD_FADE_MS by shivsting::Cut.
+            net::audio::shivsting::Cut(40, "death sting");
             death_sting::Play();
             // The ext arms its death drone on the same sting edge (including the
             // shiv / execution victim cue). The owner reads the actual sidechain

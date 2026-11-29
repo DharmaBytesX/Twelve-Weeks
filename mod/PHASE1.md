@@ -35,7 +35,7 @@ ext gate was flipped and no wire opcode was renumbered.
 | 1 | Native invocation (DC lookup → call) | `DcCall` / `*(rec+0x10)` | **exists** — `DC::Call`, `DC::Call_V2` | cached-native helper; convention doc |
 | 2 | Net event channel | `SendEvent` (winmm `0x18005DC60`, opcodes `0x41..0xAF`) | **exists** — `NetEventType` + `net::session::SendEvent` | slot reservation + exact-byte compatibility |
 | 3 | Widgets / HUD | `GUI2_FIND/CHILD`, `gui2-rxfm-*`; build 191 adds the `nrui.c` tab frame + `customize` / `achieve_ui` / `mfnr` / `lbnr` / `pmunlock` / `namerim` / `fac13ui` pages; build 201 adds `chat_widgets.py` (`canvas.hudRoot.t2rChat.chatBox`, depth 40 above death / end / intro screens) | **partial** — `GUI2::SPAWN_WIDGET`, `MENU2::*`; native core+owner scaffolds for `achieve`, `choose`, `customize` and `customize_challenges` use generated `anim-group.*` paths | widget-tree nav, transform, draw helper, `mod/widgets/` source; full GUI-pak parity for the build-191 pages and the build-201 chat panels unported |
-| 4 | PCM audio mixer | `waveOut*` in `loadseq.c`, `t2r-ext.c`; build 191 adds `vintage` / `voxchar` / `sendoff` and the `ach_chime` / `choose_vox` / `choose_music` / `revive_nr` cues | **partial** — `engine/pcm.*` (stream + voices + gain model); stings in `net/audio/*` | 3D voices, loop / crossfade, data wiring; the new build-191 cues are unported |
+| 4 | PCM audio mixer | `waveOut*` in `loadseq.c`, `t2r-ext.c`; build 191 adds `vintage` / `voxchar` / `sendoff` and the `ach_chime` / `choose_vox` / `choose_music` / `revive_nr` cues | **partial** — `engine/pcm.*` (stream + voices + gain model); stings in `net/audio/*` | 3D voices, loop / crossfade, data wiring; the new build-191 `sendoff` / private cue tables are unported (`vintage` / `voxchar` now have native owners) |
 | 5 | Camera control | render-cam switch + `*_tracks.h` | **partial** — `CAMERA::SET_CAMERA_POSITION/OVERRIDE_FOV`; read-only `engine/render-camera.*` observer (ext icam capture) | camera write path + track evaluator |
 | 6 | Pad injection | `padinject.c` (writes `Pad` before `Joypad::Update`) | **ported** — `engine/pad.*` (virtual presses / sticks via mid-hooks at rel32-scanned call sites; command-bit learning; activity stamp; dev-bot consumers still unported) | call-site scan needs live-exe verification |
 | 7 | Generated data pipeline | 91 headers (`tools/ext/GENERATED.md`; +6 private in build 191, +7 in build 199/200, + `vintage_bolt_built.h` via `__has_include`) | **partial** — `mod/cmake/*.py`, `mod/scripts/make-xvag.py` | wire ext generators / stub strategy / build-time header guard; `lb_sting.h` / `clanend_*` / `loadseq.h` / `melee_pose0.h` / `vox_pick.h` are new private rows |
@@ -262,26 +262,32 @@ ext's `g_msHoldUntil` / `g_msResumeAt` / `g_msNowatchUntil` / `g_msDead` plus `M
 `shiv-ground-execution-*` route to the sting / drum cut, `ctxdown` routes to neither, and any other
 victim-side move starts the exec cue. `shivsting`/`alertsting` now read the stun core for the
 back-shiv alert gate, and `shivsting` cuts / holds combat music through `music-hold` on a shiv
-victim start. Within this group every producer is a sink or an inert bridge: no PCM cue, DC music
-call or stun-network producer is wired, so ext remains the behaviour owner for those modules. The
-new final render-camera observer (`engine/render-camera.*`) is read-only and does not drive any cue
-here; the camera-writing path / track evaluator in §5 is still unported. The standalone
-`audio_core_test` harness covers the four cores without game headers.
+victim start. The DC sink is now native (`music-hold-bridge.*`), the paired-move victim edge
+dispatches the cue, and `death-ui.cpp` ducks the shiv pair with `Cut(40, "death sting")`; the pure
+rules live in `shivsting-core.hpp` and `shivsting_core_test.cpp`. Private PCM and a stun-network
+producer remain absent, so those inputs stay silent locally. The new final render-camera observer
+(`engine/render-camera.*`) is read-only and does not drive any cue here; the camera-writing path /
+track evaluator in §5 is still unported. The standalone `audio_core_test` harness covers the four
+cores without game headers.
 
-**Build 191 adds (unported).** `vintage.c` (Part I Vintage Rifle gunshot from `p1-vintage.pcm`,
-falling back to the hunting rifle event; re-timed bolt copies from `vintage_bolt_built.h`),
-`voxchar.c` (headless / KELLIE bodies borrow their faction's voice group), `sendoff.c` (birds /
-crows after the war horn), plus the new private `ach_chime.h`, `choose_vox.h`, `choose_music.h`,
-`revive_nr.h` and `sendoff_pcm.h` cue tables. They sit on the same `engine::pcm` mixer; none of the
-triggers or blobs is wired in the mod, and `loc.c` / `padinject.c` / `glass.c` / `afk.c` /
+**Build 191 addenda.** `vintage.c` and `voxchar.c` now have native sole owners: `vintage` reads
+`p1-vintage.pcm` at runtime (or falls back to the stock hunting-rifle `play-sound-at-joint` event)
+and gates the re-timed bolt copies behind `TO1_VINTAGE_BUILT` + `TO1_VINTAGE_BOLT_DATA` and
+`__has_include("vintage_bolt_built.h")`; `voxchar` repairs headless / KELLIE bodies through a
+safetyhook on `VoxController::SetCharacter`. Their pure cores have standalone tests, and both reset
+with the match and yield to the still-loaded ext. `sendoff.c` (birds / crows after the war horn),
+plus the new private `ach_chime.h`, `choose_vox.h`, `choose_music.h`, `revive_nr.h` and
+`sendoff_pcm.h` cue tables, remain unported. The private wave / generated bolt data and live
+audible A/B cannot be checked locally; `loc.c` / `padinject.c` / `glass.c` / `afk.c` /
 `requeue.c` had no build-191 behaviour change.
 
 **Gap.** Loop points and the crossfade used by `downed_music`, and the data wiring (item 7): the PCM
-blobs are private generators, so `net/audio/*` compiles with the `T2R_DATA_*` gates off and
-`Start()` / `Play()` are no-ops until the headers exist. The *routing* for the shiv / exec cues is
-ported in `xcam.*`, but no native `xcam_start` hook exists to call it; the shiv drum / exec PCM
-producers and the DC `MusicPlay` sink stay inert, and the stun producer is absent, so the ext still
-owns those behaviours. The remaining blade *triggers* (the melee-label hooks) are also unported.
+blobs are private generators, so `net/audio/*` compiles with the `TO1_*_PCM` / `T2R_DATA_*` gates
+off and `Start()` / `Play()` are no-ops until the headers exist. The *routing* for the shiv / exec
+cues is ported in `xcam.*` and fed by the paired-move victim edge; there is still no native final
+render-camera `xcam_start` hook, and the stun producer is absent. The shiv DC `MusicPlay` sink and
+death-edge cut are now native, so unlike the remaining PCM-gated cues those seams are live. The
+remaining blade *triggers* (the melee-label hooks) are also unported.
 
 **Deliverable.** `src/engine/pcm.hpp/.cpp` — done. Source the buffers from generated PCM headers
 (item 7). `mod/scripts/make-xvag.py` already exists and is the model for the generator wiring.

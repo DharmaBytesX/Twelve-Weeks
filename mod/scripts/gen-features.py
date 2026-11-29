@@ -146,7 +146,22 @@ OVERLAP = {
     "clan13": "net/online/net-session.cpp", "clancard": "net/online/net-session.cpp",
     "clanperk": "net/online/net-session.cpp", "clanend": "net/online/net-session.cpp",
     "friends13": "net/ui/*", "weather": "net/game/*", "modepick": "net/ui/net-gui2.cpp",
-    "shiv_sting": "net/audio/shivsting.cpp, engine/pcm.cpp",
+    "shiv_sting": ("net/audio/shivsting-core.hpp, net/audio/shivsting-pcm.hpp, "
+                    "net/audio/shivsting.{hpp,cpp}, net/audio/music-hold-bridge.{hpp,cpp}, "
+                    "net/audio/music-hold.*, gameplay/stun-lock.*, net/audio/xcam-bridge.*, "
+                    "net/ui/death-ui.cpp, loader/boot.cpp, net/game/net-replication.cpp, "
+                    "tests/shivsting_core_test.cpp"),
+    "sp_parity": ("net/audio/sp-parity-core.hpp, net/audio/sp-parity-data.hpp, "
+                   "net/audio/sp-parity.{hpp,cpp}, engine/clipfx.{hpp,cpp}, "
+                   "net/audio/footsteps.{hpp,cpp}, loader/boot.cpp, "
+                   "net/game/net-replication.cpp, tests/sp_parity_core_test.cpp"),
+    "vintage": ("net/audio/vintage-core.hpp, net/audio/vintage-pcm.hpp, "
+                 "net/audio/vintage-data.hpp, net/audio/vintage.{hpp,cpp}, "
+                 "engine/pcm.{hpp,cpp}, loader/boot.cpp, net/game/net-replication.cpp, "
+                 "tests/vintage_core_test.cpp"),
+    "voxchar": ("net/audio/voxchar-core.hpp, net/audio/voxchar.{hpp,cpp}, "
+                 "loader/boot.cpp, net/game/net-replication.cpp, "
+                 "tests/voxchar_core_test.cpp"),
     "alert_sting": ("net/audio/alertsting-core.hpp, net/audio/alertsting-pcm.hpp, "
                     "net/audio/alertsting.{hpp,cpp}, engine/pcm.cpp"),
     "alert_sting_stun_tone": ("net/audio/stun-tone-core.hpp, net/audio/stun-tone-pcm.hpp, "
@@ -208,11 +223,16 @@ OVERLAP = {
 STATUS = {
     "notice": "ported", "scopeglint": "ported", "notify": "ported",
     "denynote": "ported", "glass": "ported",
-    # The shiv shock-sting triggers now have a native xcam producer (the paired-move victim
-    # edge), but the private shiv PCM / DC music sinks are still absent, so shiv_sting stays
-    # in progress. alert_sting.c's four subfeatures are tracked separately: alert sting,
-    # stun tone, crossbow HUD and stun cough each own a pure core plus a data-gated sink.
-    "shiv_sting": "in progress", "alert_sting": "completed",
+    # shiv_sting is native-owned: paired producer, pure core, DC music sink and the
+    # death-edge Cut are wired; only private PCM stays behind TO1_SHIV_STING_PCM + shim.
+    # alert_sting.c's four subfeatures are tracked separately: alert sting, stun tone,
+    # crossbow HUD and stun cough each own a pure core plus a data-gated sink.
+    "shiv_sting": "completed", "alert_sting": "completed",
+    # sp_parity / vintage / voxchar are native sole owners with pure cores: mesh-config
+    # swaps + Agility quiet / sound census, the Part I rifle shot with a guarded bolt
+    # carrier, and the SetCharacter faction fallback. Private PCM / generated data,
+    # the ext FireEffect watch hook and live A/B remain honest gaps; see FEATURES.md.
+    "sp_parity": "completed", "vintage": "completed", "voxchar": "completed",
     "alert_sting_stun_tone": "ported",
     "alert_sting_crossbow_hud": "ported",
     "alert_sting_stun_cough": "ported",

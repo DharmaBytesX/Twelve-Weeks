@@ -68,6 +68,9 @@
 #include "intvox.hpp"
 #include "pmsfx.hpp"
 #include "footsteps.hpp"
+#include "sp-parity.hpp"
+#include "vintage.hpp"
+#include "voxchar.hpp"
 #include "vox-effort.hpp"
 #include "bomb-roll.hpp"
 #include "death-theme.hpp"
@@ -2409,6 +2412,9 @@ namespace net::replication {
             net::audio::pmsfx::Reset();
             net::audio::explus::Reset();
             net::audio::footsteps::Reset();
+            net::audio::sp_parity::Reset();
+            net::audio::vintage::Reset();
+            net::audio::voxchar::Reset();
             net::audio::effort::Reset();
             net::audio::bomb_roll::Reset();
             net::audio::death_theme::Reset();

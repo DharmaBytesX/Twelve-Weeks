@@ -711,6 +711,16 @@ namespace engine::pcm {
         return v;
     }
 
+    Voice PlayAtEntityRange(const Sample* src, int n, float gain, int rate,
+                            StringId64 ent, float rnear, float rfar)
+    {
+        g_mixRnear = rnear;
+        g_mixRfar  = rfar > rnear ? rfar : rnear + 0.1f;
+        const Voice v = PlayAt(src, n, gain, rate, ent, nullptr);
+        g_mixRnear = g_mixRfar = 0.0f;
+        return v;
+    }
+
     int ActiveVoices()
     {
         if (g_mixState.load(std::memory_order_acquire) != 1)

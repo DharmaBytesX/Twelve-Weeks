@@ -10,6 +10,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -29,6 +30,32 @@ namespace engine::clipfx {
         }
 
         int g_ok = -1;      // exe code verified
+
+        // The sp_parity callbacks are consulted only for events this owner fires
+        // through Fire() below. The ext also watched the engine's FireEffect
+        // vtable; that raw detour is deliberately not reproduced here.
+        std::atomic<FireFilter> g_filter{ nullptr };
+        std::atomic<FireSeen>   g_seen{ nullptr };
+
+        bool FilterEvent(const FireFilter& filter, const FireSeen& seen,
+                         uint8_t* info, const Entry* fallback) noexcept
+        {
+            if (!filter && !seen)
+                return false;
+            FireInfoView view;
+            view.raw = info;
+            if (engine::ptr::Readable(reinterpret_cast<uintptr_t>(info) + 0x30, 8))
+                view.type = *reinterpret_cast<const uint64_t*>(info + 0x30);
+            if (engine::ptr::Readable(reinterpret_cast<uintptr_t>(info) + 0x58, 8))
+                view.owner = *reinterpret_cast<const uint8_t* const*>(info + 0x58);
+            if (engine::ptr::Readable(reinterpret_cast<uintptr_t>(info) + 0x388, 8))
+                view.entry = *reinterpret_cast<const Entry* const*>(info + 0x388);
+            else
+                view.entry = fallback;
+            if (seen)
+                seen(view);
+            return filter && filter(view);
+        }
 
         // The joint's world position reads finite (ext CfxeJointSidOk). Missing / unreadable
         // counts as NOT finite here, so a bad joint is swapped / skipped.
@@ -171,6 +198,31 @@ namespace engine::clipfx {
         return g_ok != 0;
     }
 
+    void SetFireFilter(FireFilter fn) noexcept
+    {
+        g_filter.store(fn, std::memory_order_release);
+    }
+
+    void SetFireSeen(FireSeen fn) noexcept
+    {
+        g_seen.store(fn, std::memory_order_release);
+    }
+
+    uint8_t* ObjectFromHandle(const uint8_t* handle) noexcept
+    {
+        if (!handle || !engine::ptr::Readable(reinterpret_cast<uintptr_t>(handle), 12))
+            return nullptr;
+        const uint8_t* p = *reinterpret_cast<const uint8_t* const*>(handle);
+        const uint32_t id = *reinterpret_cast<const uint32_t*>(handle + 8);
+        if (!p || !id || !engine::ptr::Readable(reinterpret_cast<uintptr_t>(p) + 8, 8))
+            return nullptr;
+        uint8_t* obj = *reinterpret_cast<uint8_t* const*>(p + 8);
+        if (!obj || !engine::ptr::Readable(reinterpret_cast<uintptr_t>(obj) + 0x94, 4)
+            || *reinterpret_cast<const uint32_t*>(obj + 0x94) != id)
+            return nullptr;
+        return obj;
+    }
+
     uint64_t Fire(uint8_t* obj, uint64_t clip, const Entry* e, bool ownBuilder)
     {
         if (!obj || !e || !Check())
@@ -211,7 +263,6 @@ namespace engine::clipfx {
             : reinterpret_cast<void*>(exe + 0x1b0c160);
 
         void** evt = *reinterpret_cast<void***>(ec);
-        // The slot is the exe's FireEffect or a hook installed into it; either is callable.
         if (!evt || !evt[0x48 / 8])
             return 0;
 
@@ -230,6 +281,17 @@ namespace engine::clipfx {
         reinterpret_cast<Ctor>(exe + 0x1c2ec30)(info);
         using Builder = void(__fastcall*)(void*, void*, void*);
         reinterpret_cast<Builder>(builder)(obj, &msg, info);
+
+        // Native sp_parity seam: the census sees the built event before the drop
+        // filter, and a kept event suppresses FireEffect entirely. This covers
+        // events fired by this owner; the ext's engine-side vtable watcher has no
+        // native equivalent (honest gap). No exe vtable patch is involved.
+        if (FilterEvent(g_filter.load(std::memory_order_acquire),
+                        g_seen.load(std::memory_order_acquire), info, e)) {
+            std::memset(out, 0, sizeof out);
+            return 1;
+        }
+
         using FireFn = void*(__fastcall*)(void*, void*, void*);
         reinterpret_cast<FireFn>(evt[0x48 / 8])(ec, out, info);
         return out[0] ? out[0] : 1;

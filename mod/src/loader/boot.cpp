@@ -39,6 +39,7 @@
 #include "net/game/glass.hpp"
 #include "engine/pcm.hpp"
 #include "net/audio/shivsting.hpp"
+#include "net/audio/music-hold-bridge.hpp"
 #include "net/audio/alertsting.hpp"
 #include "net/audio/stun-tone.hpp"
 #include "net/audio/crossbow-hud.hpp"
@@ -50,6 +51,9 @@
 #include "net/audio/intfoley.hpp"
 #include "net/audio/intvox.hpp"
 #include "net/audio/footsteps.hpp"
+#include "net/audio/sp-parity.hpp"
+#include "net/audio/vintage.hpp"
+#include "net/audio/voxchar.hpp"
 #include "net/audio/vox-effort.hpp"
 #include "net/audio/bomb-roll.hpp"
 #include "net/audio/death-theme.hpp"
@@ -272,6 +276,7 @@ namespace boot {
 		{
 			net::match::melee_bridge::Install();  // installs the wire / hit / dodge sinks (kEnabled == true)
 			net::match::melee_bridge::Tick();     // hitrel / dodge / hitreact / exchange cores + local dodge press
+			net::audio::music_hold_bridge::Init(); // DC sink for the pure music_hold state
 			net::audio::xcam_bridge::Init();      // gated dispatch sink for xcam -> exec / shiv audio
 			net::audio::music_sight::Install();   // gated native MusicSlotSeen / Cos samplers
 			engine::pad::Tick();      // virtual pad: learned input bits + injection heartbeat (ported from tools/ext/padinject.c)
@@ -324,6 +329,9 @@ namespace boot {
 
 		static void Audio(uint64_t now)
 		{
+			net::audio::sp_parity::Tick(now); // SP foley / Agility quiet / sound census / reload vox (before footsteps)
+			net::audio::voxchar::Tick(now); // missing head voice -> faction group (safetyhook, ext yields)
+			net::audio::vintage::Tick(); // Vintage Rifle shot from Part I PCM or the stock hunting rifle event
 			net::audio::shivsting::Tick();  // shiv victim shock sting + drums (ported from tools/ext/shiv_sting.c)
 			net::audio::near_miss::Tick();  // immersion shot-ray whizz -> alert sting (before the sting's delayed play)
 			net::audio::alertsting::Tick(); // alert sting (ported from tools/ext/alert_sting.c)

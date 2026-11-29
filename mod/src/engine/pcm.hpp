@@ -105,6 +105,12 @@ namespace engine::pcm {
     Voice PlayAtRange(const Sample* src, int n, float gain, int rate,
                       const float* wpos, float rnear, float rfar);
 
+    // The same short range, but placed on a body (npcSid) instead of a world position;
+    // the voice follows that body live like PlayAt. Needed by the Vintage rifle shot,
+    // whose positional wave belongs to the shooter's puppet, not a fixed point.
+    Voice PlayAtEntityRange(const Sample* src, int n, float gain, int rate,
+                            StringId64 ent, float rnear, float rfar);
+
     // Recompute every live 3D voice's target gain/pan from the listener and each source's
     // live position. Call once per frame (boot::FrameTick). ext sfx_voices_update.
     void VoicesUpdate();
