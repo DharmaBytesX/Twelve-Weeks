@@ -73,6 +73,12 @@ pub fn ac_tick() {}
 pub fn hwid_op(_pl: &[u8], _ip: Option<&str>) -> Vec<u8> {
     msg(0xB3, b"ok=0")
 }
+/// acscan.py is not in the public build (Python: `acscan is None`: op 0xC2 falls through)
+pub const ACSCAN: bool = false;
+/// the anti-cheat scan report (op 0xC2): the reply
+pub fn acscan_op(_pl: &[u8], _addr: &Addr) -> Vec<u8> {
+    msg(0xC3, b"ok=0")
+}
 /// the install file report (op 0xA1): the reply
 pub fn attest_op(_pl: &[u8], _addr: &Addr) -> Vec<u8> {
     msg(0xA3, b"ok=0")
@@ -95,6 +101,9 @@ pub fn is_banned(_token: &str, _name: Option<&str>, _ip: Option<&str>) -> bool {
     false
 }
 pub fn ip_banned(_ip: &str) -> Option<String> {
+    None
+}
+pub fn ban_key(_token: &str, _name: Option<&str>, _ip: Option<&str>) -> Option<String> {
     None
 }
 /// `t2r-daemon selftest kp` (private build only)

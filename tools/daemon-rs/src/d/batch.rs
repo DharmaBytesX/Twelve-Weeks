@@ -106,7 +106,7 @@ pub fn handle_leave(addr: Addr, st: &ConnSt) -> db::DbResult<()> {
                 let ld = LOADED.lock();
                 rest.iter().all(|p| ld.contains(p))
             };
-            if all_in || (!pl_l.is_empty() && pl_l[0] == token) {
+            if all_in || (!pl_l.is_empty() && pl_l[0] == token && !DED.is_dedicated(&pl_l)) {
                 // (the host left: survivors back to the queue now)
                 maybe_game_start(&rest[0])?;
             }
@@ -131,6 +131,10 @@ pub fn handle_match_end(addr: Addr, st: &ConnSt, batch: &Batch) -> db::DbResult<
             continue;
         }
         let players = MM.players_of(token);
+        if players.as_ref().is_some_and(|p| DED.is_dedicated(p)) {
+            dlog!("MATCH-END ignored (a dedicated match: its match server books the result)", pa(addr), tag(token));
+            continue;
+        }
         let host_t: Option<String> = if hm_has { HM.host_token(token) } else { players.as_ref().and_then(|p| p.first().cloned()) };
         let players_v: Vec<String> = players.clone().unwrap_or_default();
         if !players_v.is_empty() {
@@ -152,95 +156,111 @@ pub fn handle_match_end(addr: Addr, st: &ConnSt, batch: &Batch) -> db::DbResult<
             continue;
         }
         let winner = winner as i64;
-        let left_early: HashSet<String> = {
-            let g = MM.lock.lock();
-            g.mid_locked(token).and_then(|m| g.departed.get(&m).cloned()).unwrap_or_default()
-        };
         let mid_r = MM.mid_of(token);
-        if let Some(m) = &mid_r {
-            if RESULT_BOOKED.lock().contains(m) {
-                dlog!("MATCH-END repeated for", m, "- already booked, ignored");
-                continue;
-            }
-            RESULT_BOOKED.lock().insert(m.clone());
-        }
-        record_result(&players_v, winner, &left_early, mid_r.as_deref())?;
-        if let Some(m) = &mid_r {
-            // the clan chronicle: did this player's team win (read by clan_match_facts)
-            for (i, t) in players_v.iter().enumerate() {
-                if !left_early.contains(t) {
-                    let v = if winner == 2 { None } else { Some(team_in(m, i as i64, Some(t)) == winner) };
-                    CLAN_WIN.lock().insert((t.clone(), m.clone()), v);
-                }
-            }
-            {
-                let mut cw = CLAN_WIN.lock();
-                if cw.len() > 600 {
-                    cw.shift_remove_index(0);
-                }
-            }
-            // who played on which team and who won: the RAIDS page's MATCH STATS list (clan_ingame section 5)
-            let ros: Vec<(String, String, i64, bool)> = players_v
-                .iter()
-                .enumerate()
-                .map(|(i, t)| {
-                    let g = get_name(t);
-                    let nm = if !g.is_empty() {
-                        g
-                    } else {
-                        match token_name(t) {
-                            Some(n) if !n.is_empty() => n,
-                            _ => "?".to_string(),
-                        }
-                    }; // (names outside _dblock: deadlock)
-                    (t.clone(), nm, team_in(m, i as i64, Some(t)), left_early.contains(t))
-                })
-                .collect();
-            let mapname = CLAN_MAP.lock().get(m).cloned().unwrap_or_default();
-            match db::with_write(|c| {
-                clan_ingame_stats_roster(c, m, &mapname, &ros, winner)?;
-                Ok(())
-            }) {
-                Ok(()) => {}
-                Err(db::DbErr::Abandoned) => return Err(db::DbErr::Abandoned),
-                Err(e) => dlog!("CLAN match roster failed", e),
-            }
-        }
-        if let Some(m) = &mid_r {
-            if END_BY_REPORTS.lock().contains(m) {
-                // the daemon closed the match from the clients' reports first: the late result still books the win, the closers already ran
-                dlog!("MATCH-END after the client-report close of", m, "- winner booked, nothing closed twice");
-                continue;
-            }
-        }
-        let mid_now = MM.mid_of(token);
-        clan_match_ended(&players_v, mid_now.as_deref().unwrap_or(""));
-        loaded_clear_match(mid_now.as_deref().unwrap_or(""), &players_v);
-        // free the match for requeue only after the scoreboard: dropping it at once made the clients quit to the menu right away
-        let mid_end = MM.mid_of(token);
-        if let Some(m) = &mid_end {
-            MM.end(m);
-            INT.end(m, Some(winner));
-            GL.end(m);
-        }
-        live_save(None); // fuzz seed 243: a restart in the 9 s scoreboard hold re-adopted the ended match as running
-        let p0 = players_v[0].clone();
-        let pl_c = players_v.clone();
-        py_timer(
-            9.0,
-            Box::new(move || {
-                match &mid_end {
-                    Some(m) => MM.drop_mid(m),
-                    None => MM.leave(&p0),
-                }
-                if let Some(m) = &mid_end {
-                    HM.end(m);
-                }
-                forget_match_state(&pl_c);
-                evt!("freed", on(&mid_end), tags(&pl_c));
-            }),
-        );
+        book_match_end(&players_v, mid_r.as_deref(), winner, Some(token))?;
     }
+    Ok(())
+}
+
+// py: daemon.py:9023 book_match_end: book a match result (the host's op 0x12, or a dedicated match server's result) and free the match after the scoreboard.
+/// `via_token`: the host's own op 0x12 path looks the match up again by the reporting token after the booking (as before the split); a
+/// dedicated result has no token and works on `mid_r` alone.
+pub fn book_match_end(players_v: &[String], mid_r: Option<&str>, winner: i64, via_token: Option<&str>) -> db::DbResult<()> {
+    let mid_r: Option<String> = mid_r.map(|m| m.to_string());
+    let left_early: HashSet<String> = {
+        let g = MM.lock.lock();
+        mid_r.as_ref().and_then(|m| g.departed.get(m).cloned()).unwrap_or_default()
+    };
+    if let Some(m) = &mid_r {
+        if RESULT_BOOKED.lock().contains(m) {
+            dlog!("MATCH-END repeated for", m, "- already booked, ignored");
+            return Ok(());
+        }
+        RESULT_BOOKED.lock().insert(m.clone());
+    }
+    record_result(&players_v, winner, &left_early, mid_r.as_deref())?;
+    if let Some(m) = &mid_r {
+        // the clan chronicle: did this player's team win (read by clan_match_facts)
+        for (i, t) in players_v.iter().enumerate() {
+            if !left_early.contains(t) {
+                let v = if winner == 2 { None } else { Some(team_in(m, i as i64, Some(t)) == winner) };
+                CLAN_WIN.lock().insert((t.clone(), m.clone()), v);
+            }
+        }
+        {
+            let mut cw = CLAN_WIN.lock();
+            if cw.len() > 600 {
+                cw.shift_remove_index(0);
+            }
+        }
+        // who played on which team and who won: the RAIDS page's MATCH STATS list (clan_ingame section 5)
+        let ros: Vec<(String, String, i64, bool)> = players_v
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let g = get_name(t);
+                let nm = if !g.is_empty() {
+                    g
+                } else {
+                    match token_name(t) {
+                        Some(n) if !n.is_empty() => n,
+                        _ => "?".to_string(),
+                    }
+                }; // (names outside _dblock: deadlock)
+                (t.clone(), nm, team_in(m, i as i64, Some(t)), left_early.contains(t))
+            })
+            .collect();
+        let mapname = CLAN_MAP.lock().get(m).cloned().unwrap_or_default();
+        match db::with_write(|c| {
+            clan_ingame_stats_roster(c, m, &mapname, &ros, winner)?;
+            Ok(())
+        }) {
+            Ok(()) => {}
+            Err(db::DbErr::Abandoned) => return Err(db::DbErr::Abandoned),
+            Err(e) => dlog!("CLAN match roster failed", e),
+        }
+    }
+    if let Some(m) = &mid_r {
+        if END_BY_REPORTS.lock().contains(m) {
+            // the daemon closed the match from the clients' reports first: the late result still books the win, the closers already ran
+            dlog!("MATCH-END after the client-report close of", m, "- winner booked, nothing closed twice");
+            return Ok(());
+        }
+    }
+    let mid_now = match via_token {
+        Some(t) => MM.mid_of(t),
+        None => mid_r.clone(),
+    };
+    clan_match_ended(&players_v, mid_now.as_deref().unwrap_or(""));
+    loaded_clear_match(mid_now.as_deref().unwrap_or(""), &players_v);
+    // free the match for requeue only after the scoreboard: dropping it at once made the clients quit to the menu right away
+    let mid_end = match via_token {
+        Some(t) => MM.mid_of(t),
+        None => mid_r.clone(),
+    };
+    if let Some(m) = &mid_end {
+        MM.end(m);
+        INT.end(m, Some(winner));
+        GL.end(m);
+    }
+    live_save(None); // fuzz seed 243: a restart in the 9 s scoreboard hold re-adopted the ended match as running
+    let p0 = players_v[0].clone();
+    let pl_c = players_v.to_vec();
+    py_timer(
+        9.0,
+        Box::new(move || {
+            match &mid_end {
+                Some(m) => MM.drop_mid(m),
+                None => MM.leave(&p0),
+            }
+            if let Some(m) = &mid_end {
+                HM.end(m);
+            }
+            forget_match_state(&pl_c);
+            evt!("freed", on(&mid_end), tags(&pl_c));
+        }),
+    );
+
     Ok(())
 }
 
@@ -339,7 +359,7 @@ pub fn maybe_game_start(token: &str) -> db::DbResult<bool> {
             let g = MM.lock.lock();
             (g.matches.get(&mid).cloned().unwrap_or_default(), g.launched.contains(&mid))
         };
-        if launched_m && !pl_m.is_empty() && !active.contains(&pl_m[0]) && prestart_host_lost(&mid, &pl_m, &active) {
+        if launched_m && !pl_m.is_empty() && !active.contains(&pl_m[0]) && !DED.is_dedicated(&pl_m) && prestart_host_lost(&mid, &pl_m, &active) {
             return Ok(false); // the host (slot 0) left during the load: nobody can start this match
         }
     }
@@ -379,6 +399,9 @@ pub fn maybe_game_start(token: &str) -> db::DbResult<bool> {
             dlog!("jip: GAME-START 0x0a ->", tag(j), "(joined the running match", mid, format!("after {} s)", py::fixed(after, 0)));
             evt!("jip-start", mid, tag(j));
         }
+        if !go.is_empty() && DED.is_dedicated(&players.clone().unwrap_or_default()) {
+            dedicated_sync(&players.clone().unwrap_or_default(), None); // (dedicated) the match server learns the joiner(s) now, not at its next 1 s sync
+        }
         if !go.is_empty() {
             live_save(None); // (fuzz 10-19: a daemon restart within 10 s of a joiner's GAME-START forgot the joiner)
         }
@@ -405,7 +428,11 @@ pub fn maybe_game_start(token: &str) -> db::DbResult<bool> {
             add_matches(&active)?; // (11-17: a private match is not a played match on the leaderboard)
         }
         clan_match_started(&players, &mid);
-        HM.start(&mid, &players);
+        let ded = DED.is_dedicated(&players);
+        if !ded {
+            // a dedicated match has no player host to migrate (hostmig stays out of it)
+            HM.start(&mid, &players);
+        }
         let gone_already = !MM.lock.lock().matches.contains_key(&mid);
         if gone_already {
             // (fuzz 10-19 seed 86: the last player left between the GAME-START and this line; its leave had already run HM.end)
@@ -417,13 +444,16 @@ pub fn maybe_game_start(token: &str) -> db::DbResult<bool> {
         };
         for p in &left_before {
             // S4: left during the load: its slot is gone from the first frame (a lost host migrates at once)
-            if MM.mid_of(p).is_none() {
+            if MM.mid_of(p).is_none() && !ded {
                 HM.depart(p, "left before the start");
             }
         }
         let mode_in = MODEQ.match_mode(&mid);
         let mode = INT.start(&mid, &players, map_index(&players), &|s: usize| team_of(s as i64), mode_in.as_deref());
         dlog!("MODE", mode, tags(&players));
+        if ded {
+            dedicated_sync(&players, Some(&mode));
+        }
         live_save(None);
     }
     Ok(true)
@@ -436,6 +466,7 @@ pub const EXT_PRESENCE_OPS: [u8; 18] = [0xBC, 0xCC, 0xD6, 0xE0, 0xE2, 0xE3, 0xE4
 
 const OP_HWID: u8 = 0xB2;
 const OP_ATTEST_REQ: u8 = 0xA1;
+const OP_ACSCAN_REQ: u8 = 0xC2;
 const OP_PRIV_REQ: u8 = 0xF8;
 
 /// Python `rep` truthiness for bytes
@@ -581,6 +612,21 @@ pub fn handle_batch(conn: &Conn, addr: Addr, st: &mut ConnSt, batch: &mut Batch)
         return Ok(());
     }
 
+    // --- unlock progress restore (op 0xAC -> 0xAD) / customization copy upload (op 0xAE -> 0xAF), the ext's own short connection ---
+    if has(0xAC) || has(0xAE) {
+        for (op, pl) in batch.iter() {
+            let rep = match *op {
+                0xAC => restore_op(pl),
+                0xAE => czcopy_op(pl),
+                _ => None,
+            };
+            if let Some(rep) = non_empty(rep) {
+                conn.sendall(&rep)?;
+            }
+        }
+        return Ok(());
+    }
+
     // --- the in-game CLAN page (to1/clan13): op 0xB6, see clan13_op ---
     if has(0xB6) {
         for (op, pl) in batch.iter() {
@@ -657,7 +703,15 @@ pub fn handle_batch(conn: &Conn, addr: Addr, st: &mut ConnSt, batch: &mut Batch)
         }
         return Ok(());
     }
-    // --- anti-cheat scan report (op 0xC2, acscan.py) // PRIVATE HOOK: the public build has no acscan, so the op falls through like Python's `acscan is None` ---
+    // --- anti-cheat scan report (op 0xC2, acscan.py; private): the public build has no acscan, so the op falls through like Python's `acscan is None` ---
+    if has(OP_ACSCAN_REQ) && acscan_on() {
+        for (op, pl) in batch.iter() {
+            if *op == OP_ACSCAN_REQ {
+                conn.sendall(&acscan_op(pl, &addr))?;
+            }
+        }
+        return Ok(());
+    }
     // --- install check file report from t2r-ext (its own short connection): op 0xA1, see attest_op ---
     if has(OP_ATTEST_REQ) {
         for (op, pl) in batch.iter() {
@@ -1172,5 +1226,9 @@ pub fn spawn_t(name: &str, f: impl FnOnce() + Send + 'static) {
         f();
         return;
     }
-    let _ = std::thread::Builder::new().name(name.to_string()).stack_size(256 * 1024).spawn(f);
+    let nm = name.to_string();
+    let _ = std::thread::Builder::new().name(name.to_string()).stack_size(256 * 1024).spawn(move || {
+        crate::heap::set_kind_name(&nm);
+        f()
+    });
 }

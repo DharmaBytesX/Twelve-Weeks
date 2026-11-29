@@ -17,6 +17,8 @@ default = []
 # The private modules (anti-cheat, identity, install check) live in ./private (never on GitHub).
 # Without this feature the daemon builds with neutral stubs (src/privstub.rs).
 private = []
+# mimalloc as the global allocator (default: the libc malloc, counted; on glibc tuned + trimmed, see src/heap.rs).
+mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 indexmap = "2"
@@ -26,6 +28,7 @@ rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 t2r-clanstory = { path = "../clanstory-rs" }
 parking_lot = "0.12"
+mimalloc = { version = "0.1", default-features = false, optional = true }
 getrandom = "0.2"
 sha2 = "0.10"
 regex = { version = "1", default-features = false, features = ["std", "perf", "unicode-perl", "unicode-case", "unicode-gencat"] }

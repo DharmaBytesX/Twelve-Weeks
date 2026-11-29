@@ -3,8 +3,12 @@ mod c_util;
 mod clan;
 mod clock;
 mod d;
+mod ded_client;
 mod gen_modes;
 mod gunlimit;
+mod heap;
+#[global_allocator]
+static GLOBAL: heap::Counting = heap::Counting;
 mod hostcap;
 mod hostmig;
 mod interrogation;
@@ -176,6 +180,7 @@ fn run_serve() -> i32 {
 }
 
 fn main() {
+    heap::tune();
     let args: Vec<String> = std::env::args().collect();
     let code = match args.get(1).map(|s| s.as_str()) {
         Some("serve") | None => run_serve(),

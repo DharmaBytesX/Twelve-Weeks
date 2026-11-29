@@ -97,7 +97,11 @@ pub fn notice_items(token: &str, lang: Option<&str>) -> Vec<notices::Item> {
     // not in a match: its searches fail -> the 'v' notice
     let refused = cv_ne_sv && version_refusal(token).is_some_and(|r| !r.is_empty());
     let stale = cv.as_deref().is_some_and(|c| !tv.is_empty() && c != tv) || (cv_ne_sv && !refused);
-    NOTICES.active(stale, refused, &lang)
+    // admin site personal notices first: they are meant for this player alone
+    let mut out = NOTICES.personal_for(token);
+    out.extend(NOTICES.active(stale, refused, &lang));
+    out.truncate(notices::MAX_LINES);
+    out
 }
 
 // py: daemon.py:7405 notice_op
@@ -451,7 +455,20 @@ pub fn interrogation_op(pl: &[u8]) -> Option<Vec<u8>> {
     let (token, sub, seq, args) = INT.parse_request(pl)?;
     readopt_claim(&token); // 11-03: a poll right after a daemon restart must find the restored record
     int_rebind(&token);
-    Some(msg(interrogation::OP_REPLY, INT.event(&token, sub, seq, &args).as_bytes()))
+    let text = INT.event(&token, sub, seq, &args);
+    if DED.enabled() && text.contains(" win=") {
+        let win: i64 = text.split_once(" win=").and_then(|(_, r)| r.split(' ').next()).and_then(|w| w.trim().parse::<i64>().ok()).unwrap_or(-1);
+        let players = if win == 0 || win == 1 { MM.players_of(&token) } else { None };
+        if let Some(p) = players.filter(|p| DED.is_dedicated(p)) {
+            DED.end(match_sid(&p), win, "interrogation"); // the lockbox win: the match server ends the match (its result books it)
+        }
+    }
+    if DED.enabled() {
+        if let Some(p) = MM.players_of(&token).filter(|p| DED.is_dedicated(p)) {
+            dedicated_intstate(&p); // every stage / intel change reaches the match server (its time-out decision)
+        }
+    }
+    Some(msg(interrogation::OP_REPLY, text.as_bytes()))
 }
 
 // py: daemon.py:7756 int_rebind
@@ -651,7 +668,7 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
     let lost = SESS_LOST.lock().remove(token);
     let all_players = MM.players_of(token);
     let migrating = HM.enabled && HM.has(token);
-    let was_host = if migrating { HM.host_token(token).as_deref() == Some(token) } else { all_players.as_ref().is_some_and(|p| p.first().map(|s| s.as_str()) == Some(token)) };
+    let was_host = if migrating { HM.host_token(token).as_deref() == Some(token) } else { all_players.as_ref().is_some_and(|p| p.first().map(|s| s.as_str()) == Some(token) && !DED.is_dedicated(p)) };
     let pre_mid = MM.mid_of(token);
     if let Some(pre_mid) = &pre_mid {
         let lastd = CLAN_LAST_DEPART.lock().get(pre_mid).cloned();
@@ -663,8 +680,9 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
             None => clock::now(),
         };
         CLAN_LEFT_AT.lock().insert((token.to_string(), pre_mid.clone()), t);
-        let mut why_ex = clan_leave_excuse(token, pre_mid, why, at);
-        if why_ex.is_none() && (lastd.as_ref().is_some_and(|l| l.1 != token && t - l.0 <= *CLAN_EXCUSE_S) || host_lost) {
+        let banned = why == "banned"; // (admin::ban_kick: a banned player's leave is never excused)
+        let mut why_ex = if banned { None } else { clan_leave_excuse(token, pre_mid, why, at) };
+        if !banned && why_ex.is_none() && (lastd.as_ref().is_some_and(|l| l.1 != token && t - l.0 <= *CLAN_EXCUSE_S) || host_lost) {
             why_ex = Some(if host_lost {
                 "host lost (migration pending)".to_string()
             } else {
@@ -672,7 +690,7 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
                 format!("{} s after {} left", py::fixed(t - l.0, 0), tag(&l.1))
             });
         }
-        if why_ex.is_none() && migrating {
+        if !banned && why_ex.is_none() && migrating {
             // 10-28 07a228ac: the host hitched, the others moved on without it, its ext heard 'replaced as host - leaving the match' and sent the
             // 0x02 itself: that leave was the server's decision, not the player's
             if let Some(rep) = HM.replaced_age(token) {

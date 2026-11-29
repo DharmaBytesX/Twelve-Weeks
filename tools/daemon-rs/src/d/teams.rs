@@ -576,6 +576,11 @@ pub static HOST_SWAP_SKILL: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T
 
 // py: daemon.py:6196 team_order
 pub fn team_order(players: &[String]) -> Vec<String> {
+    team_order_d(players, false)
+}
+
+// py: daemon.py:6895 team_order(players, ded): `ded` = the dedicated match's players (no host: ded_order, the same team_of(slot) rule)
+pub fn team_order_d(players: &[String], ded: bool) -> Vec<String> {
     let party_of: HashMap<String, String> = players.iter().filter_map(|t| PARTIES.pid(t).filter(|p| !p.is_empty()).map(|p| (t.clone(), p))).collect();
     let sk: Option<HashMap<String, f64>> = if team_balance_on() { Some(player_skill(players)).filter(|s| !s.is_empty()) } else { None };
     let top: HashSet<String> = if sk.is_some() { top_players(players) } else { HashSet::new() };
@@ -595,6 +600,9 @@ pub fn team_order(players: &[String]) -> Vec<String> {
         let s1: f64 = py_sum(&t1.iter().map(|x| sk[x]).collect::<Vec<_>>());
         let f = |team: &[String]| team.iter().map(|x| format!("{} {}{}", tag(x), py::fixed(sk[x], 2), if top.contains(x) { " TOP" } else { "" })).collect::<Vec<_>>().join(",");
         dlog!(format!("TEAMS balanced: {} v {} | {} v {}", py::fixed(s0, 2), py::fixed(s1, 2), f(&t0), f(&t1)));
+    }
+    if ded {
+        return ded_order(&t0, &t1);
     }
     let bo: Vec<String> = if players.len() >= 3 { best_host_order(players) } else { Vec::new() };
     let mut host: Option<String> = bo.first().cloned();
@@ -873,7 +881,7 @@ pub fn team_swap_now(mid: &str, slot: i64, tok: &str, want: i64, why: &str) -> O
     }
     let n = team_counts_in(mid, &pl, &dep);
     dlog!(format!("TEAMS swap ({}): {} (match {} slot {}) team {} -> {} IN THE MATCH (its ext applies it; teams now {} v {})", why, tag(tok), mid, slot, cur, want, n[0], n[1]));
-    evt!(if why == "admin" { "admin-move-team" } else { "auto-balance" }, tag(tok), mid, format!("team {} -> {} in match (slot {}{})", cur, want, slot, if slot == 0 { ", host" } else { "" }));
+    evt!(if why == "admin" { "admin-move-team" } else { "auto-balance" }, tag(tok), mid, format!("team {} -> {} in match (slot {}{})", cur, want, slot, if slot == 0 && !DED.is_dedicated(&pl) { ", host" } else { "" }));
     Some(n)
 }
 
@@ -945,7 +953,10 @@ pub fn auto_balance_tick() {
             dlog!(format!("TEAMS auto-balance: match {} is {} v {} - not now ({})", mid, n[0], n[1], w));
             continue;
         }
-        let hslot = if HM.enabled { HM.host_info(&mid).map(|h| h.host).unwrap_or(0) } else { 0 };
+        let mut hslot: i64 = if HM.enabled { HM.host_info(&mid).map(|h| h.host as i64).unwrap_or(0) } else { 0 };
+        if DED.is_dedicated(&pl) {
+            hslot = -1; // (a dedicated match has no host: slot 0 may move like any other)
+        }
         let mut moved_any = false;
         while (n[0] - n[1]).abs() >= 2 {
             let big = if n[0] > n[1] { 0 } else { 1 };
@@ -955,7 +966,7 @@ pub fn auto_balance_tick() {
                 if dep.contains(t) || t.starts_with(&ph) || team_in(&mid, i as i64, Some(t)) != big {
                     continue;
                 }
-                if i == hslot || now - TS_CAP.lock().get(t).copied().unwrap_or(0.0) >= TS_CAP_S {
+                if i as i64 == hslot || now - TS_CAP.lock().get(t).copied().unwrap_or(0.0) >= TS_CAP_S {
                     continue;
                 }
                 let pid = PARTIES.pid(t).filter(|p| !p.is_empty());
@@ -1024,7 +1035,8 @@ pub fn admin_move_team(pid: &str) -> Value {
             Some(_) => json!({"ok": true, "name": nm, "to_team": want, "match": mid, "mode": "in-match", "note": "stays in the match on the other team (applied within ~3 s)"}),
         };
     }
-    if slot == 0 {
+    let ded_m = MM.lock.peek(|g| g.matches.get(&mid).cloned()).is_some_and(|p| DED.is_dedicated(&p));
+    if slot == 0 && !ded_m {
         return json!({"ok": false, "error": format!("{} hosts this match and its game is too old to switch teams in the match (no t2r-ext team swap seen in the last {} s) - a host cannot be kicked to rejoin", nm, TS_CAP_S as i64)});
     }
     MM.lock.lock().move_team.insert(tok.clone(), (mid.clone(), want, clock::now() + 900.0));
@@ -1109,14 +1121,6 @@ pub fn install_steamid(token: &str) -> u64 {
     sid
 }
 
-/// a connection of its own (`dbc()`), never under the daemon's database lock
-fn dbc() -> rusqlite::Result<rusqlite::Connection> {
-    let c = rusqlite::Connection::open(&db::CFG.path)?;
-    c.busy_timeout(std::time::Duration::from_secs(10))?;
-    c.execute_batch("PRAGMA synchronous=FULL")?;
-    Ok(c)
-}
-
 // py: daemon.py:6602 class _SocialHost
 pub struct SocialHostImpl;
 
@@ -1129,7 +1133,18 @@ impl SocialHost for SocialHostImpl {
         crate::log::line(&v);
     }
     fn with_db(&self, f: &mut dyn FnMut(&rusqlite::Connection) -> rusqlite::Result<()>) -> rusqlite::Result<()> {
-        let c = dbc()?;
+        // 11-27: through DBLOCK and its write connection, no connection of its own. The social ops (~25 a second live: launcher + in-game
+        // friends polls) each held the SQLite write lock (BEGIN IMMEDIATE) on a separate connection; DBLOCK writers then failed their
+        // read-to-write upgrade at once ("database is locked") or waited in SQLite's busy poll while holding DBLOCK, and every request behind
+        // DBLOCK waited with them (boot replies past the client's 15 s window = the title-page loop, poll requests abandoned).
+        // Safe to nest: the closure takes no lock that a DBLOCK holder waits on in the other order (MM.lock only with try_lock_for, see
+        // alive_tokens / mm_state; names / steam ids are pooled read-only reads), and the callers (social_op, Social.tick from the matchmaker
+        // loop, clog_flush) hold no other lock. A DBLOCK re-entry on this thread is refused (db::lock), never a self-deadlock.
+        let mut l = db::lock().map_err(|e| match e {
+            db::DbErr::Sql(e) => e,
+            _ => rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), Some("database lock wait abandoned".into())),
+        })?;
+        let c = l.conn()?;
         // (Python: sqlite3 begins the transaction at the first write; a deferred BEGIN here took a read lock first and the upgrade failed at once with "database is locked" when another thread wrote: IMMEDIATE waits for the lock)
         c.execute_batch("BEGIN IMMEDIATE")?;
         match f(&c) {

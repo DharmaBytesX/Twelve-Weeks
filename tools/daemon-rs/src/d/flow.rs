@@ -202,7 +202,14 @@ pub fn match_start_frame(tok: &str, players: &[String]) -> Vec<u8> {
             (i as i64, if g.is_empty() { format!("PLAYER {}", i + 1) } else { g })
         })
         .collect();
-    let relay = if match_p2p_get(&key_of(players)).unwrap_or(false) { Some(("127.0.0.1".to_string(), BRIDGES.port(tok))) } else { None };
+    let mut relay = if match_p2p_get(&key_of(players)).unwrap_or(false) { Some(("127.0.0.1".to_string(), BRIDGES.port(tok))) } else { None };
+    if DED.is_dedicated(players) {
+        // dedicated: the relay is the region's (ip, udp), the pair 0xC5 listed - the ext's 'dedicated' test (the slot may be 0)
+        if let Some(r) = DED.region_of(match_sid(players)) {
+            relay = Some((r.ip.clone(), r.udp));
+        }
+        dedicated_sync(players, None);
+    }
     let mid = if players.iter().any(|t| t == tok) { MM.mid_of(tok) } else { None };
     let swapped = mid.as_ref().is_some_and(|m| TEAM_SWAP.lock().get(m).is_some_and(|s| !s.is_empty()));
     let rec = if swapped {

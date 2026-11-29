@@ -175,6 +175,10 @@ pub fn book_fits(members: &[String], newcomers: &[String], rq: &Requeue, queue: 
     }
     if *MM_PING_GATE && *PING_KICK_MS > 0 && allp.len() >= 2 {
         let now = clock::now();
+        let dp = if DED.enabled() && allp.len() as i64 <= *MAX_PLAYERS { DED.plan(&allp, dedicated_limit_ms(), Some(&|t: &str| PARTIES.members(t))) } else { None };
+        if let Some(dp) = dp {
+            return dp.2.is_empty(); // dedicated: everybody's RTT to one region (no pair pings)
+        }
         let (_kept, dropped, _h, _i) = hostmig::ping_fit(
             &allp,
             &|a, b| _ping_gate(a, b, now),
@@ -273,7 +277,11 @@ impl MMState {
     // py: daemon.py:5497 _forget
     pub fn forget_locked(&mut self, mid: &str) {
         PRIV.match_over(mid);
-        self.matches.shift_remove(mid);
+        if let Some(fpl) = self.matches.shift_remove(mid) {
+            if DED.is_dedicated(&fpl) {
+                DED.forget(match_sid(&fpl)); // (dedicated) its matchd drops the match too
+            }
+        }
         self.qtime.remove(mid);
         self.formed.remove(mid);
         self.launched.remove(mid);
@@ -313,6 +321,7 @@ impl MMState {
             self.queue.shift_remove(t);
             self.rq.drop(t);
         }
+        DED.unflag(match_sid(&players)); // (the same lineup that played dedicated before hashes to the same sid)
         self.matches.insert(mid.clone(), players.clone());
         self.formed.insert(mid.clone(), clock::now());
         self.hold_since = 0.0;
@@ -425,7 +434,8 @@ impl MMState {
     // py: daemon.py:5462 fast_want
     pub fn fast_want(&self, ready: &[String], online: &HashSet<String>, quiet: f64, now: f64) -> (i64, &'static str) {
         let step = if *FAST_STEP > 0.0 { *FAST_STEP } else { *FILL_WAIT };
-        let mut want = if step > 0.0 { std::cmp::max(*MIN_PLAYERS, *MATCH_SIZE - float_floordiv(quiet, step) as i64) } else { *MIN_PLAYERS };
+        let floor = std::cmp::min(*FILL_FLOOR, msize(ready));
+        let mut want = if step > 0.0 { std::cmp::max(floor, msize(ready) - float_floordiv(quiet, step) as i64) } else { floor };
         let mut why = "step";
         let mut inm: HashSet<&String> = HashSet::new();
         for (mid, pl) in &self.matches {
@@ -481,7 +491,9 @@ impl MMState {
                 }
             }
         }
-        *MATCH_SIZE - res.len() as i64
+        let mut seats: Vec<String> = lb.members.clone();
+        seats.extend(incoming.iter().filter(|t| !lb.members.contains(*t)).cloned());
+        msize(&seats) - res.len() as i64
     }
 
     // py: daemon.py:5038 _book_jip_hold
@@ -513,7 +525,7 @@ impl MMState {
             }
             let dep = self.departed.get(mid);
             let act: Vec<String> = pl.iter().filter(|t| !dep.is_some_and(|d| d.contains(*t))).cloned().collect();
-            if act.len() as i64 + need > *MATCH_SIZE {
+            if act.len() as i64 + need > (if !pl.is_empty() && DED.is_dedicated(pl) { *MAX_PLAYERS } else { *MATCH_SIZE }) {
                 continue;
             }
             let joining: HashSet<String> = self.joining.keys().cloned().collect();
@@ -536,13 +548,32 @@ impl MMState {
         let qk: Vec<String> = self.queue.keys().cloned().collect();
         let pubq = PRIV.split_ready(&qk).0;
         let mut tick: HashSet<String> = if *REQUEUE && *LOBBY_KEEP { self.rq.tokens().into_iter().collect() } else { HashSet::new() };
-        let full = pubq.len() as i64 >= *MATCH_SIZE;
+        let full = pubq.len() as i64 >= msize(&pubq);
         let mut sorted_pub = pubq.clone();
         sorted_pub.sort_by(|a, b| {
             let (x, y) = (self.queue.get(a).copied().unwrap_or(now), self.queue.get(b).copied().unwrap_or(now));
             x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal)
         });
+        // (11 min search): a party member that searches while a mate does not search at all (its party lead stayed on
+        // the menu) can never start, and a lobby only launches when every member is ready. In a shared lobby it held every other member
+        // back without a log line (lobby Lc9324fcf: SnowLeopard, lead jayjayrobi10 on the menu, 6 others waited ~9 min). Such a member
+        // stays out of the book until its whole party searches. (A mate that searches but is held for a moment - requeue, a late poll -
+        // does not count: the party keeps its lobby.)
+        let party_off: HashSet<String> = sorted_pub
+            .iter()
+            .filter(|t| PARTIES.pid(t).and_then(|p| held.get(&p)).is_some_and(|miss| miss.iter().any(|m| !self.queue.contains_key(m))))
+            .cloned()
+            .collect();
         for t in &sorted_pub {
+            if party_off.contains(t) {
+                if let Some(lid) = self.book.lobby_of(t).map(|s| s.to_string()) {
+                    let unit = book_unit(t);
+                    if self.book.members(&lid).iter().any(|m| !unit.contains(m)) {
+                        self.book.remove(t, "its party is not searching (a party mate is not in the search) - out of the lobby until it is", Some(now), 0.0);
+                    }
+                }
+                continue;
+            }
             if self.book.lobby_of(t).is_some() {
                 self.book.back(t);
                 continue;
@@ -613,7 +644,24 @@ impl MMState {
         for olid in order {
             let Some(lb) = self.book.get(&olid).cloned() else { continue }; // (the Python loop reads the live lobby: an earlier pass step may have emptied it)
             let mem = lb.members.clone();
-            if mem.is_empty() || !lb.away.is_empty() || lb.hold || now < lb.wait_until || mem.iter().any(|t| !rset.contains(t)) {
+            if mem.is_empty() || !lb.away.is_empty() || lb.hold || now < lb.wait_until {
+                continue;
+            }
+            let nr: Vec<String> = mem.iter().filter(|t| !rset.contains(*t)).cloned().collect();
+            if !nr.is_empty() {
+                // this wait had no log line; say who the lobby waits for (once per 60 s per lobby and set of names)
+                if mem.len() >= 2 {
+                    if self.party_split_log.len() > 500 {
+                        self.party_split_log.clear();
+                    }
+                    let mut key = vec!["~not-ready".to_string()];
+                    key.extend(nr.iter().cloned());
+                    let k = (lb.lid.clone(), key);
+                    if self.party_split_log.get(&k).copied().unwrap_or(0.0) < now - 60.0 {
+                        self.party_split_log.insert(k, now);
+                        dlog!("LOBBY-BOOK: lobby", lb.lid, "waits for member(s) not ready yet", tags(&nr), "of", tags(&mem));
+                    }
+                }
                 continue;
             }
             // 11-25 R-5ZCJ: a party starts together. A searching mate of a member that is not in this lobby: no start; a mate sitting in
@@ -741,7 +789,9 @@ impl MMState {
             }
         }
         let quiet = now - lb.map(|l| l.last_join).unwrap_or(self.last_arrival);
-        let mut want = if *FILL_WAIT > 0.0 { std::cmp::max(*MIN_PLAYERS, *MATCH_SIZE - float_floordiv(quiet, *FILL_WAIT) as i64) } else { *MIN_PLAYERS };
+        let msz = msize(&ready); // (dedicated: ENGINE_SLOTS)
+        let floor = std::cmp::min(*FILL_FLOOR, msz);
+        let mut want = if *FILL_WAIT > 0.0 { std::cmp::max(floor, msz - float_floordiv(quiet, *FILL_WAIT) as i64) } else { floor };
         if fill_rule() == "fast" {
             want = self.fast_want(&ready, online, quiet, now).0;
         } else if *MAX_WAIT > 0.0 && !ready.is_empty() && now - self.queue.get(&ready[0]).copied().unwrap_or(now) >= *MAX_WAIT {
@@ -749,7 +799,7 @@ impl MMState {
         }
         let want0 = want;
         if !lob.is_empty() {
-            want = *MIN_PLAYERS;
+            want = std::cmp::min(want0, floor);
         }
         let single = lb.map(|l| book_single_unit(&l.members)).unwrap_or(true);
         if *JIP && !self.matches.is_empty() && (ready.len() as i64) < *MATCH_SIZE && lob.is_empty() && single {
@@ -799,7 +849,7 @@ impl MMState {
         } else {
             Vec::new()
         };
-        if !settling.is_empty() && (ready.len() as i64) < *MATCH_SIZE && ready.len() as i64 >= want {
+        if !settling.is_empty() && (ready.len() as i64) < msz && ready.len() as i64 >= want {
             if self.hold_since == 0.0 {
                 self.hold_since = now;
             }
@@ -839,7 +889,38 @@ impl MMState {
             r.extend(ready.iter().filter(|t| !lob.contains(*t)).cloned());
             ready = r;
         }
-        if *MM_PING_GATE && *PING_KICK_MS > 0 && ready.len() >= 2 {
+        // DEDICATED (T2R_DEDICATED, default off): a region's match server hosts when every kept player's RTT to it is within the limit (their op 0xC4
+        // reports, never pair pings); no healthy region within the limit, or switched off = the player-hosted formation below
+        let mut dplan: Option<(std::sync::Arc<Region>, Vec<String>, Vec<String>)> = None;
+        if DED.enabled() && !ready.is_empty() {
+            let dlim = dedicated_limit_ms();
+            dplan = DED.plan(&ready, dlim, Some(&|t: &str| PARTIES.members(t)));
+            if dplan.as_ref().is_some_and(|p| (p.1.len() as i64) < *MIN_PLAYERS || (lb.is_some() && p.1.len() as i64 > *MAX_PLAYERS)) {
+                dplan = None; // (a whole lobby of 8 formed before the region came up goes player-hosted)
+            }
+            if let Some(p) = &dplan {
+                if !p.2.is_empty() {
+                    let lim_s = dlim.map(|l| l.to_string()).unwrap_or_else(|| "None".to_string());
+                    let far: Vec<String> = p.2.iter().map(|t| format!("{} {} ms", tag(t), oi(DED.rtt(t, &p.0)))).collect();
+                    dlog!("DEDICATED-GATE", p.0.name, format!("- not matched with them (over {} ms to the region):", lim_s), far.join(", "), "| kept", tags(&p.1));
+                    if lb.is_some() {
+                        for t in &p.2 {
+                            self.book.remove(t, &format!("over {} ms to the match server region", lim_s), Some(now), lobbybook::BACKOUT_BLOCK_S);
+                        }
+                    }
+                    ready = p.1.clone();
+                    if !lob.is_empty() {
+                        lob.retain(|t| ready.contains(t));
+                        if (lob.len() as i64) < *MIN_PLAYERS {
+                            lob = Vec::new();
+                            lob_keep = 0;
+                            want = want0;
+                        }
+                    }
+                }
+            }
+        }
+        if dplan.is_none() && *MM_PING_GATE && *PING_KICK_MS > 0 && ready.len() >= 2 {
             let lim = ping_match_ms();
             let pg = |a: &str, b: &str| _ping_gate(a, b, now);
             let members = |t: &str| PARTIES.members(t);
@@ -893,7 +974,8 @@ impl MMState {
                 ready = r;
             }
         }
-        let size = if !lob.is_empty() { std::cmp::max(*MIN_PLAYERS, *MATCH_SIZE - lob_keep) } else { *MATCH_SIZE };
+        let cap = if dplan.is_some() { *MAX_PLAYERS } else { *MATCH_SIZE }; // (a dedicated match has all ENGINE_SLOTS seats: its server sits outside them)
+        let size = if !lob.is_empty() { std::cmp::max(*MIN_PLAYERS, cap - lob_keep) } else { cap };
         let mut players = if ready.len() as i64 >= want { social::pick_units(&ready, &PARTIES, size) } else { Vec::new() };
         if let Some(l) = lb {
             if !players.is_empty() && players.iter().collect::<HashSet<_>>() != ready.iter().collect::<HashSet<_>>() {
@@ -931,7 +1013,8 @@ impl MMState {
             if players.len() > 2 && players.len() % 2 == 1 && std::env::var("T2R_EVEN_ONLY").is_ok_and(|v| !v.is_empty()) {
                 players.pop();
             }
-            let players = team_order(&players);
+            let ded = dplan.as_ref().map(|p| p.0.clone());
+            let players = team_order_d(&players, ded.is_some());
             let mid = rnd::token_hex("daemon:_form_pick", 4);
             let mut qt = IndexMap::new();
             for t in &players {
@@ -940,6 +1023,13 @@ impl MMState {
             self.qtime.insert(mid.clone(), qt);
             for t in &players {
                 self.queue.shift_remove(t);
+            }
+            if let Some(ded) = &ded {
+                // the per-match flag: the region's match server is a hub outside the seats, slot = index as ever
+                DED.assign(match_sid(&players), ded);
+                dlog!("MATCH dedicated", mid, "region", ded.name, format!("sid {:08x}", match_sid(&players)));
+            } else {
+                DED.unflag(match_sid(&players)); // (the same lineup that played dedicated before hashes to the same sid)
             }
             let gs: HashSet<String> = if *REQUEUE { self.rq.formed(&mid, &players) } else { HashSet::new() };
             for t in &players {
@@ -969,7 +1059,7 @@ impl MMState {
         if throttle(&mut self.wait_logged, now, 20.0) {
             let fr = fill_rule();
             let stp = if fr == "fast" && *FAST_STEP > 0.0 { *FAST_STEP } else { *FILL_WAIT };
-            let nxt = if stp > 0.0 && want > *MIN_PLAYERS { stp - py::fmod(quiet, stp) } else { 0.0 };
+            let nxt = if stp > 0.0 && want > *FILL_FLOOR { stp - py::fmod(quiet, stp) } else { 0.0 };
             let nq: Vec<String> = self.queue.keys().filter(|t| !ready.contains(*t)).cloned().collect();
             let nxt_s = if nxt != 0.0 { format!("next step-down in {} s", fmt0(nxt)) } else { "at the minimum".to_string() };
             let mut tail: Vec<String> = Vec::new();
@@ -981,10 +1071,10 @@ impl MMState {
             }
             let head = format!("{}", tail.join(" "));
             if tail.is_empty() {
-                dlog!("QUEUE-WAIT", "rule", fr, "ready", tags(&ready), "want", want, format!("(min {}, size {})", *MIN_PLAYERS, *MATCH_SIZE),
+                dlog!("QUEUE-WAIT", "rule", fr, "ready", tags(&ready), "want", want, format!("(min {}, floor {}, size {})", *MIN_PLAYERS, *FILL_FLOOR, *MATCH_SIZE),
                     format!("quiet {} s", fmt0(quiet)), nxt_s, "| queued not ready:", tags(&nq));
             } else {
-                dlog!("QUEUE-WAIT", "rule", fr, "ready", tags(&ready), "want", want, format!("(min {}, size {})", *MIN_PLAYERS, *MATCH_SIZE),
+                dlog!("QUEUE-WAIT", "rule", fr, "ready", tags(&ready), "want", want, format!("(min {}, floor {}, size {})", *MIN_PLAYERS, *FILL_FLOOR, *MATCH_SIZE),
                     format!("quiet {} s", fmt0(quiet)), nxt_s, "| queued not ready:", tags(&nq), head);
             }
         }
@@ -1304,6 +1394,9 @@ impl MatchMaker {
         let qt = g.qtime.remove(&mid).unwrap_or_default();
         g.formed.remove(&mid);
         let now = clock::now();
+        if !players.is_empty() && DED.is_dedicated(&players) {
+            DED.forget(match_sid(&players));
+        }
         let others: Vec<String> = players.iter().filter(|t| t.as_str() != token).cloned().collect();
         for t in &others {
             g.queue.insert(t.clone(), qt.get(t).copied().unwrap_or(now));
