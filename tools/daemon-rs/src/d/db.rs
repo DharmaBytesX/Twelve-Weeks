@@ -85,7 +85,7 @@ pub static ABANDONED: AtomicU64 = AtomicU64::new(0);
 /// py: RO_READS [lock-free reads, fallbacks]
 pub static RO_READS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 struct SiteStat {
     n: u64,
     hold_us: u64,
@@ -97,9 +97,10 @@ struct Writer {
     conn: Option<Connection>,
     ident: Option<(u64, bool)>,
     stats: HashMap<(&'static str, u32), SiteStat>,
+    stats_since: Instant,
 }
 
-static DBLOCK: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer { conn: None, ident: None, stats: HashMap::new() }));
+static DBLOCK: LazyLock<Mutex<Writer>> = LazyLock::new(|| Mutex::new(Writer { conn: None, ident: None, stats: HashMap::new(), stats_since: Instant::now() }));
 
 fn db_ident(path: &str) -> Option<(u64, bool)> {
     let md = std::fs::metadata(path).ok()?;
@@ -173,14 +174,11 @@ impl Drop for DbLock<'_> {
     fn drop(&mut self) {
         HELD.with(|h| h.set(false));
         let held_us = self.t0.elapsed().as_micros() as u64;
-        let wait_us = self.wait_us;
         let st = self.g.stats.entry((self.at.file(), self.at.line())).or_default();
         st.n += 1;
         st.hold_us += held_us;
-        st.wait_us += wait_us;
-        if held_us > st.max_us {
-            st.max_us = held_us;
-        }
+        st.max_us = st.max_us.max(held_us);
+        st.wait_us += self.wait_us;
         if *HOLD_LOG_MS > 0 {
             let ms = self.t0.elapsed().as_millis() as u64;
             if ms >= *HOLD_LOG_MS {
@@ -204,35 +202,13 @@ fn locked(g: MutexGuard<'static, Writer>, w0: Instant) -> DbLock<'static> {
     DbLock { g, t0: Instant::now(), at, wait_us }
 }
 
-static LOCK_STATS_S: LazyLock<f64> = LazyLock::new(|| env_parse("T2R_DB_LOCK_STATS_S", 60.0));
-static LOCK_STATS_LAST: Mutex<Option<Instant>> = Mutex::new(None);
-
 pub fn lock_stats_line() -> Option<String> {
-    if *LOCK_STATS_S <= 0.0 {
-        return None;
-    }
-    let span = {
-        let mut last = LOCK_STATS_LAST.lock();
-        let now = Instant::now();
-        match *last {
-            None => {
-                *last = Some(now);
-                return None;
-            }
-            Some(t) => {
-                let d = now.duration_since(t).as_secs_f64();
-                if d < *LOCK_STATS_S {
-                    return None;
-                }
-                d
-            }
-        }
-    };
-    let stats = {
+    let (stats, span) = {
         let mut g = DBLOCK.try_lock_for(Duration::from_millis(200))?;
-        std::mem::take(&mut g.stats)
+        let span = g.stats_since.elapsed().as_secs_f64();
+        g.stats_since = Instant::now();
+        (std::mem::take(&mut g.stats), span)
     };
-    *LOCK_STATS_LAST.lock() = Some(Instant::now());
     let mut rows: Vec<((&'static str, u32), SiteStat)> = stats.into_iter().collect();
     if rows.is_empty() {
         return None;
@@ -387,25 +363,19 @@ pub fn db_read<R>(f: impl Fn(&Connection) -> rusqlite::Result<R>) -> DbResult<R>
     with_write(|c| Ok(f(c)?))
 }
 
-pub fn db_read_only<R>(f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Option<R> {
+pub fn db_read_snapshot<R>(f: impl FnOnce(&Connection) -> rusqlite::Result<R>) -> Option<R> {
     if !CFG.ro_reads {
         return None;
     }
-    let Ok(e) = ro_get() else {
-        RO_READS[1].fetch_add(1, Ordering::Relaxed);
-        return None;
-    };
-    match f(&e.conn) {
-        Ok(v) => {
-            RO_READS[0].fetch_add(1, Ordering::Relaxed);
-            ro_put(e);
-            Some(v)
-        }
-        Err(_) => {
-            RO_READS[1].fetch_add(1, Ordering::Relaxed);
-            None
-        }
-    }
+    let r = ro_get().and_then(|e| {
+        e.conn.execute_batch("BEGIN")?;
+        let v = f(&e.conn)?;
+        e.conn.execute_batch("COMMIT")?;
+        ro_put(e);
+        Ok(v)
+    });
+    RO_READS[usize::from(r.is_err())].fetch_add(1, Ordering::Relaxed);
+    r.ok()
 }
 
 // py: daemon.py:791 _db_ok

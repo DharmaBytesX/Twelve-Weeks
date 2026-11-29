@@ -76,7 +76,8 @@ pub const FEED_LINES: usize = 6; // lines per op 0xB4 reply (t2r-ext FEED_MAX)
 // py: daemon.py:2416 feed_latest
 /// Clan feed lines for the main menu widget (op 0xB4): [(id, text), ...] <= limit, each one line. [] without a clan.
 pub fn feed_latest(token: &str, limit: usize, lang: &str) -> Vec<(String, String)> {
-    let ro = db::db_read_only(|c| {
+    let ro = db::db_read_snapshot(|c| {
+        cl::ensure(c)?;
         let tid = clan_key_r(c, token)?;
         Ok(clan_story::live_for_widget_ro(c, &tid, limit, lang, None))
     });
