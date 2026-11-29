@@ -115,11 +115,13 @@ namespace Patterns {
 	TO1_PATTERN(LoadActorByName, L"48 89 5c 24 08 48 89 6c 24 10 48 89 74 24 18 57 48 83 ec 50 40 32 ff 41 0f b6 e8 48 8b f1 bb 02 00 00 00");
 	TO1_PATTERN(UnloadActorByName, L"48 89 5c 24 10 48 89 74 24 18 57 48 83 ec 50 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 44 24 40 45 33 c0");
 	TO1_PATTERN(LoadLevelSet, L"48 89 5c 24 10 48 89 74 24 18 57 b8 b0 ea 00 00 e8 ?? ?? ?? ?? 48 2b e0 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 a0 ea 00 00");
-	TO1_PATTERN(LookupObject, L"40 53 56 57 48 83 EC 40 48 8B 05 E9 2A C4 01 48 33 C4 48 89 44 24 30 48 63 41 0C 8B DA 48 8B F9");
+	// ?? where tlou-ii-l.exe (no-AVX2 build) has other bytes: LookupObject, LevelDefDebugBreak, CommonMainWin_SystemInit and
+	// FixedSizeHeap_AddIndex (rip / rel32 operands, frame size). Each still hits once, at the same function, in both exes.
+	TO1_PATTERN(LookupObject, L"40 53 56 57 48 83 EC 40 48 8B 05 ?? ?? ?? 01 48 33 C4 48 89 44 24 30 48 63 41 0C 8B DA 48 8B F9");
 	TO1_PATTERN(SkelOverrideHook_1, L"48 83 EC 38 ?? ?? ?? ?? 06 ?? ?? ?? ?? 74 3A 84 C0 75 ?? ?? ?? ?? 48 8D 54 24 20 ?? ?? ?? ?? 00 00 48 B9 FA");
 	TO1_PATTERN(SkelOverrideHook_2, L"48 83 EC 38 ?? ?? ?? ?? 06 ?? ?? ?? ?? 74 49");
 	TO1_PATTERN(TestTasksMenu, L"48 89 5c 24 08 48 89 74 24 10 48 89 7c 24 18 55 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 70 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 45 f8 b9 e0 00 00 00", +0x92);
-	TO1_PATTERN(LevelDefDebugBreak, L"e8 81 ad 77 ff cc 48 85 f6 0f 84 93 00 00 00 33 c9 ff d6 e9 8a 00 00 00 48 85 db 75 68 e8 e4 b3 77");
+	TO1_PATTERN(LevelDefDebugBreak, L"e8 ?? ?? ?? ff cc 48 85 f6 0f 84 93 00 00 00 33 c9 ff d6 e9 8a 00 00 00 48 85 db 75 68 e8 ?? ?? ??");
 	TO1_PATTERN(FileSystem_MountArchiveSync, L"40 53 55 56 57 41 54 41 56 41 57 48 81 ec 40 08 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 30 08 00 00 48 8b bc 24 a0 08 00 00 49 8b e8 4d 8b f9 4c 8b f2 48 8b cd 48 8d 54 24 30 45 33 c9 41 b8 ff 03 00 00");
 	TO1_PATTERN(StorageCore_OpenFileUtf8, L"40 53 48 81 ec 50 02 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 84 24 40 02 00 00 48 8b d9 c7 44 24 28 04 01 00 00 48 8d 44 24 30 4c 8b c2 33 d2 48 89 44 24 20 b9 e9 fd 00 00 41 b9 ff ff ff ff");
 	TO1_PATTERN(FileSystem_ArchiveSystem_Add, L"40 55 53 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 f8 fb ff ff 48 81 ec 08 05 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 f0 03 00 00 45 8b e1 49 8b f8 4c 8b f2 48 8b f1 48 85 d2 0f 84 c4 03 00 00 4d 85 c0 0f 84 bb 03 00 00 48 c7");
@@ -135,7 +137,7 @@ namespace Patterns {
 
 	TO1_PATTERN(EngineComponents_s_ndConfig, L"48 8d 0d ?? ?? ?? ?? b8 04 00 00 00 48 8d 89 80 00 00 00 c5 f8 10 03 48 8d 9b 80 00 00 00 c5 f8 11 41 80 c5 f8 10 4b 90 c5 f8 11 49 90 c5 f8 10 43 a0 c5 f8 11 41 a0 c5 f8 10 4b b0 c5 f8 11 49 b0 c5 f8 10 43 c0 c5 f8 11 41 c0 c5 f8 10 4b d0 c5 f8 11 49");
 	TO1_PATTERN(CommonGame_CommonGameLoop_GameLoopUpdate, L"c6 05 ?? ?? ?? ?? 01 c6 05 ?? ?? ?? ?? 00 48 8b 05 ?? ?? ?? ?? 48 ff c8 48 83 f8 0b 0f 87 ?? ?? ?? ?? 48 8d 0d", +0xf0);
-	TO1_PATTERN(CommonGame_CommonMainWin_SystemInit, L"48 89 5c 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 90 fa ff ff 48 81 ec 70 06 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 60 05 00 00 49 8b f8 4c 63 fa 44 89 7c 24 44 4c 8b e9 49 8b 00 48 89 05");
+	TO1_PATTERN(CommonGame_CommonMainWin_SystemInit, L"48 89 5c 24 20 55 56 57 41 54 41 55 41 56 41 57 48 8d ac 24 ?? fa ff ff 48 81 ec ?? 06 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85 ?? 05 00 00 49 8b f8 4c 63 fa 44 89 7c 24 44 4c 8b e9 49 8b 00 48 89 05");
 	TO1_PATTERN(CommonGame_CommonMainWin_SystemInitReturn, L"48 89 45 c8 33 d2 8d 4a 1f e8 ?? ?? ?? ?? 48 8d 54 24 70 48 8b c8 e8 ?? ?? ?? ?? 4c 8b cf 44 8b 44 24 44 41 0f b6 d7 48 8b cb e8 ?? ?? ?? ?? 48 8b cb e8 ?? ?? ?? ?? 84 c0 0f 94 c2 48 8d 0d ?? ?? ?? ?? e8 ?? ?? ?? ?? 45 84 e4 74 05", +0x86);
 	TO1_PATTERN(CommonGame_IAllocator_Init, L"48 89 5c 24 10 55 56 57 41 54 41 55 41 56 41 57 48 8b ec 48 83 ec 50 4c 63 f9 4c 8b f2 33 c9 e8 ?? ?? ?? ?? 84 c0 c7 45 40 07 00 00 00 48 8d 3d ?? ?? ?? ?? 48 8d 1d ?? ?? ?? ?? 48 8d 15 ?? ?? ?? ?? 48 0f 45 df 48 8d 4d 40");
 	TO1_PATTERN(CommonGame_IAllocator_s_TaggedGpuDevHeap, L"48 83 ec 28 48 8d 15 ?? ?? ?? ?? 48 8d 0d ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 8d 0d ?? ?? ?? ?? 48 83 c4 28 e9 ?? ?? ?? ?? cc cc cc cc cc cc cc cc cc 48 83 ec 28 48 8d 0d ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 8d 0d ?? ?? ?? ?? 48 83 c4 28 e9 ?? ?? ?? ?? 48 83 ec 28 48 8d 0d ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 8d 0d ?? ?? ?? ?? 48 83 c4 28 e9 ?? ?? ?? ??", +0x54);
@@ -163,7 +165,7 @@ namespace Patterns {
 	TO1_PATTERN(Memory_TaggedHeap_TaggedGpuDevHeap, L"8b 07 48 8d 0d ?? ?? ?? ?? 48 8b 5c 24 40 48 89 34 c1 48 8b 74 24 48 48 83 c4 30 5f c3 cc cc 48 89 0d ?? ?? ?? ?? c3 cc cc cc cc cc cc cc cc 48 89 0d ?? ?? ?? ?? c3 cc cc cc cc cc cc cc cc 48 89 0d ?? ?? ?? ?? c3 cc cc cc cc cc cc cc cc 48 89 0d ?? ?? ?? ?? c3", +0x3F);
 	TO1_PATTERN(Memory_FixedSizeHeap_FreeIndex, L"48 89 5c 24 10 48 89 74 24 18 41 56 48 83 ec 30 45 33 c0 48 8b f2 48 8b d9 4c 39 41 40 74 24 48 8b 09 48 8b c2 48 2b c1");
 	TO1_PATTERN(Memory_FixedSizeHeap_Copy, L"48 89 5c 24 20 56 48 83 ec 30 48 83 79 30 00 48 8b f2 48 89 6c 24 40 48 8b d9 48 89 7c 24 48 4c 89 74 24 50 0f 85 ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 8b f8 48 85 c0 74 04 b1 01 ff d7");
-	TO1_PATTERN(Memory_FixedSizeHeap_AddIndex, L"44 8b 51 28 33 d2 4c 8b d9 49 83 ea 01 74 2c 4c 8b 41 10 0f 1f 40 00 66");
+	TO1_PATTERN(Memory_FixedSizeHeap_AddIndex, L"44 8b 51 28 33 d2 4c 8b d9 49 83 ea 01 74 ?? 4c 8b 41 10 ?? ?? ?? ?? ??");
 	TO1_PATTERN(ScriptManager_g_ScriptManagerGlobals, L"48 89 5c 24 08 48 89 74 24 10 48 89 7c 24 18 55 41 54 41 55 41 56 41 57 48 8d ac 24 20 fd ff ff 48 81 ec e0 03 00 00 48 8b 05 ?? ?? ?? ?? 48 33 c4 48 89 85", +0x42);
 	TO1_PATTERN(ScriptManager_InitializeReturn, L"80 3D ?? ?? ?? ?? 00 75 19 4D 8B CD 41 B8 13 0F 00 00 49 8B D4 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 90", +0x22);
 	TO1_PATTERN(ScriptManager_InitializeModuleIndexReturn, L"80 3d ?? ?? ?? ?? 00 75 19 4d 8b cd 41 b8 33 10 00 00 48 8b d7 48 8d 0d ?? ?? ?? ?? e8 ?? ?? ?? ?? 90 48 8d 0d ?? ?? ?? ?? e8 ?? ?? ?? ?? 48 8b f8 48", +0xa8);

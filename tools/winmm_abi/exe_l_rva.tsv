@@ -1,0 +1,159 @@
+# tlou-ii.exe RVA -> tlou-ii-l.exe RVA for every T2R_RVA literal of winmm/src (exe_l_rva.py writes loader/exe-l-map.inc).
+# Source: tools/ext/exe_l/winmm-map.tsv (the byte-patched winmm-l, A/B match 11-25) and tools/re/exe_l_map.py (11-27).
+steam	l	source
+1000	1000	exe_l_map high code-exact+off
+342130	342180	winmm-map high code-exact+off
+394c10	395440	winmm-map high code-exact+off
+395360	395b90	winmm-map high code-exact+off
+40afe0	40b770	winmm-map high code-exact+off
+4fc3a0	4fd1c0	winmm-map high code-call-start
+6a3170	6a4eb0	winmm-map high code-exact+off
+6ab1a0	6ad6f0	winmm-map high code-exact+off
+816ea0	81b5c0	winmm-map high code-exact+off
+87e2ae	8848ee	winmm-map high code-exact+off
+87e2c3	884903	winmm-map high code-exact+off
+8b54df	8bbdcf	winmm-map medium manual (level_heap2 BUDGET_RVA, bytes checked)
+ad3e80	add230	winmm-map high code-exact+off
+ad9540	ae2890	winmm-map high code-call-start
+b59dd0	b63d30	winmm-map high code-exact+off
+b5d010	b66ff0	winmm-map high code-call-start
+b5df40	b67f20	winmm-map high code-exact+off
+b63250	b6d260	winmm-map high code-exact+off
+bbd630	bc79e0	winmm-map high code-exact+off
+bdc1f0	be65d0	winmm-map high code-exact+off
+bdeb90	be8fc0	winmm-map high code-exact+off
+bf3270	bfd5f0	winmm-map high code-vtable-start
+c72670	c7cb90	winmm-map high code-vote
+caddd8	cb8308	exe_l_map high code-exact+off
+cb3060	cbd550	winmm-map high code-exact+off
+cd3d50	cde240	winmm-map high code-exact+off
+d2d2b0	d381f0	winmm-map high code-vote
+d90800	d9bc70	winmm-map high code-exact+off
+dab150	db64b0	winmm-map high code-exact+off
+db9960	dc4d10	winmm-map high code-exact+off
+dc0360	dcb780	winmm-map high code-exact+off
+dc38e0	dceca0	winmm-map medium code-order-start
+dfbce0	e074f0	winmm-map high code-order~0.82-start
+e41b10	e4da80	exe_l_map high code-call-start
+e51870	e5d820	exe_l_map high code-exact-dup+off
+e51920	e5d8d0	exe_l_map high code-func-end (exact-dup)
+ebed00	ecb650	winmm-map high code-order~0.85-start
+eca210	ed6a80	winmm-map high code-exact+off
+eda170	ee6bd0	winmm-map high code-order~0.91-start
+edc870	ee9330	winmm-map high code-exact-dup+off
+ede220	eeace0	winmm-map high code-vote
+ef8fe0	f05df0	winmm-map high code-call-start
+f71b80	f7fb30	winmm-map high code-exact+off
+f71d34	f7fce4	winmm-map high code-func-end (exact)
+f72e90	f80ec0	winmm-map high code-exact+off
+f73227	f81257	winmm-map high code-func-end (exact)
+f744c0	f82570	winmm-map high code-exact+off
+f7460d	f826bd	winmm-map high code-func-end (exact)
+f75180	f83270	winmm-map high code-exact+off
+f75561	f83651	winmm-map high code-func-end (exact)
+f75880	f839b0	winmm-map high code-exact-dup+off
+f7590d	f83a3d	winmm-map high code-func-end (exact-dup)
+f75cf0	f83e60	winmm-map high code-exact+off
+f75dbd	f83f2d	winmm-map high code-func-end (exact)
+f762c0	f84470	winmm-map high code-exact+off
+f76475	f84625	winmm-map high code-func-end (exact)
+f79f90	f88240	winmm-map high code-exact+off
+f7b310	f895c0	winmm-map high code-exact-dup+off
+f7b39d	f8964d	exe_l_map high code-func-end (exact-dup)
+f7b740	f899f0	winmm-map high code-exact+off
+1160970	11710c0	winmm-map high code-vote
+1161390	1171b00	winmm-map high code-exact+off
+11619f0	1172160	winmm-map high code-exact+off
+1163a40	1174200	winmm-map high code-exact+off
+1163d80	1174540	winmm-map high code-vote
+1182d5b	1193b67	winmm-map medium code-region-aligned (run -0/+0, func 1182c6b unmatched, regi
+1184462	11952a6	winmm-map high code-call-aligned (run -69/+377)
+118cef0	119ddf0	winmm-map high code-call-start
+118f920	11a0840	winmm-map high code-exact+off
+11a0280	11b1240	winmm-map high code-call-start
+11c7070	11d8360	winmm-map high code-vote
+11c8b00	11d9df0	winmm-map high code-exact+off
+120e7e0	1220030	winmm-map high code-exact+off
+122db10	123f3d0	winmm-map high code-exact-dup+off
+1257740	1269ef0	winmm-map high code-vote
+1270a80	12833c0	winmm-map high code-gap+off (gap 1270a40-1270ae0 -> 1283380-1283420)
+129d890	12b0780	winmm-map high code-exact+off
+12d5660	12e8760	exe_l_map high code-exact+off
+1340b10	1354900	winmm-map high code-vote
+1341470	1355260	winmm-map high code-vote
+1342560	1356350	winmm-map high code-exact+off
+1351a30	1365bc0	winmm-map high code-exact+off
+1353420	1367630	winmm-map high code-call-start
+1353b80	1367ee0	winmm-map high code-call-start
+13949d6	13aa896	winmm-map high code-exact+off
+1394ca0	13aab60	winmm-map high code-exact+off
+1395664	13ab4f1	winmm-map high code-call-aligned (run -10/+8)
+13956c9	13ab559	winmm-map high code-call-aligned (run -17/+65)
+13d75b0	13ed890	exe_l_map high code-exact+off
+14427a0	1459070	winmm-map high code-exact+off
+14440d0	145a9a0	winmm-map high code-vote
+1444a80	145b350	winmm-map high code-exact+off
+1444d80	145b650	winmm-map high code-exact+off
+14cf860	14e6690	winmm-map high code-exact+off
+14f1110	1508590	winmm-map high code-call-start
+14f1ac0	1508f40	winmm-map high code-call-start
+14f1b40	1508fc0	winmm-map high code-order~0.90-start
+14f1fc0	1509450	winmm-map high code-exact+off
+15a1315	15b9655	winmm-map high code-exact+off
+15a132d	15b966d	winmm-map high code-exact+off
+15a13d3	15b9713	winmm-map high code-exact+off
+15a13de	15b971e	winmm-map high code-exact+off
+15b20c0	15ca4f0	exe_l_map high code-call-start
+15ba320	15d27a0	winmm-map high code-exact+off
+15f9980	1612130	winmm-map high code-gap+off (gap 15f9960-15f99a0 -> 1612110-1612150)
+15fdce0	16164c0	winmm-map high code-call-start
+1601830	161a090	winmm-map high code-vote
+161c1e0	1635210	winmm-map high code-exact+off
+167e1f0	1698180	winmm-map high code-exact+off
+1a50620	1a70440	exe_l_map high code-vote
+1a52c90	1a72ae0	winmm-map high code-vote
+1a53630	1a73480	winmm-map high code-vote
+1b98130	1bb9b60	winmm-map high code-exact+off
+1c7b8f0	1c9ec70	winmm-map high code-call-start
+1c7ff20	1ca32b0	winmm-map high code-exact+off
+1c82970	1ca5d00	winmm-map high code-exact+off
+1cd2140	1cf62d0	winmm-map high code-exact+off
+1cd4870	1cf8a50	winmm-map high code-exact+off
+1cde8f0	1d02b90	winmm-map high code-order~0.95-start
+1ce2320	1d06680	exe_l_map high code-call-start
+1ceb020	1d0f440	winmm-map high code-exact+off
+1ceb380	1d0f7a0	winmm-map high code-exact+off
+1d58840	1d7e8b0	winmm-map high code-exact+off
+1d59650	1d7f6e0	winmm-map high code-call-start
+1e078e0	1e2fe40	winmm-map high code-exact+off
+1e0d600	1e35be0	winmm-map high code-call-start
+1e143c0	1e3cc50	winmm-map high code-exact+off
+1e236a0	1e4c0f0	winmm-map high code-vote
+1e47930	1e706c0	winmm-map high code-exact+off
+1e4ee00	1e77c00	winmm-map high code-exact+off
+1e5b4d0	1e841b0	winmm-map high code-vote
+1e5b7c0	1e844a0	winmm-map high code-exact+off
+1e8f190	1eb8620	winmm-map high code-exact+off
+1e91510	1eba9a0	winmm-map high code-exact+off
+1e99ea0	1ec3450	exe_l_map high code-vote
+1f21500	1f4be70	winmm-map high code-vote
+1f21570	1f4bee0	winmm-map high code-exact-dup+off
+1feb9a0	201aa30	winmm-map high code-exact+off
+202a910	205a4c0	winmm-map high code-exact+off
+287143c	28a6a7c	winmm-map high code-exact+off
+28afc14	28e5254	exe_l_map high code-exact+off
+2a8c000	2ac1000	winmm-map high data-ref x2
+2c3eaa0	2c73ce0	winmm-map medium manual (level heap row 2, bytes checked)
+2c3eb00	2c73d40	winmm-map medium manual (level heap row 5, bytes checked)
+2c3ece0	2c73f20	winmm-map medium manual (level heap row 0x55, bytes checked)
+2c401c0	2c75400	winmm-map medium manual (level heap row 0xcb, bytes checked)
+35bd410	35f5410	winmm-map high data-ref x1
+380a398	38423a8	winmm-map high data-ref x2
+4104340	413c340	winmm-map high data-ref x1
+82476c4	827f6c4	exe_l_map high data-ref x6
+8248270	8280270	exe_l_map high data-ref x1
+824cbd8	8284bd8	winmm-map high data-ref x10
+84f8520	8530520	winmm-map high data-ref x65
+8e04a10	8e3ca10	exe_l_map high data-ref x14
+93bd110	93f5110	exe_l_map high data-ref x87
+949f7a6	94d77a6	winmm-map high data-ref x1309

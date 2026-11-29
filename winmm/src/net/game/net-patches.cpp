@@ -7,6 +7,7 @@
 #include <cstring>
 #include <safetyhook.hpp>
 #include "engine/memory.hpp"
+#include "loader/exe-build.hpp"
 
 uintptr_t g_base = reinterpret_cast<uintptr_t>(GetModuleHandle(nullptr));
 
@@ -47,9 +48,9 @@ namespace net::patch {
         }
 
         void GuardProcessListLinks(uintptr_t base) {
-            g_singletonNode = base + 0x380A398;   // off_14380A398
-            g_hkProcLink   = safetyhook::create_inline((void*)(base + 0x1A52C90), (void*)hk_ProcLink);
-            g_hkProcUnlink = safetyhook::create_inline((void*)(base + 0x1A53630), (void*)hk_ProcUnlink);
+            g_singletonNode = base + T2R_RVA(0x380A398);   // off_14380A398
+            g_hkProcLink   = safetyhook::create_inline((void*)(base + T2R_RVA(0x1A52C90)), (void*)hk_ProcLink);
+            g_hkProcUnlink = safetyhook::create_inline((void*)(base + T2R_RVA(0x1A53630)), (void*)hk_ProcUnlink);
         }
     }
 }
@@ -65,7 +66,7 @@ SafetyHookMid g_hkHudRootGuard;
 static void hk_HudRootGuard(SafetyHookContext& ctx)
 {
     if (ctx.rax == 0)
-        ctx.rip = g_base + 0x87E2C3;
+        ctx.rip = g_base + T2R_RVA(0x87E2C3);
 }
 
 SafetyHookInline g_hkRestoreStats;
@@ -89,7 +90,7 @@ static __int64 __fastcall hk_DrawItem(uintptr_t* a1, char a2, uintptr_t a3, uint
 
 namespace net::patch {
     namespace {
-        constexpr uint32_t kRvaMatRingLoad = 0x1395664;   // mov r12,[r15+r14*8+38h]
+        const uint32_t kRvaMatRingLoad = T2R_RVA(0x1395664);   // mov r12,[r15+r14*8+38h]
         constexpr int      kRingMaxNodes   = 64;          // walk bound; real rings are tiny
         constexpr uint32_t kRingMaxParams  = 256;         // sub_14184C910's reflection copy cap
 
@@ -145,10 +146,10 @@ namespace net::patch {
 
 namespace net::patch {
     namespace {
-        constexpr uint32_t kRvaMatPatchCount = 0x824CBD8;   // g_numMaterialPatches
-        constexpr uint32_t kRvaMatAddAssert  = 0x13949D6;   // site 1 assert block
-        constexpr uint32_t kRvaMatTblAssert  = 0x13956C9;   // site 2 assert block
-        constexpr uint32_t kRvaMatDrain      = 0x1394CA0;   // the per-frame drain
+        const uint32_t kRvaMatPatchCount = T2R_RVA(0x824CBD8);   // g_numMaterialPatches
+        const uint32_t kRvaMatAddAssert  = T2R_RVA(0x13949D6);   // site 1 assert block
+        const uint32_t kRvaMatTblAssert  = T2R_RVA(0x13956C9);   // site 2 assert block
+        const uint32_t kRvaMatDrain      = T2R_RVA(0x1394CA0);   // the per-frame drain
 
         uint32_t* g_matPatchCount = nullptr;
         SafetyHookInline g_hkMatDrain;
@@ -193,12 +194,12 @@ namespace net::patch {
     }
 }
 
-constexpr uint32_t kRvaOwnerVCall = 0x15A1315;
-constexpr uint32_t kRvaOwnerNull = 0x15A132D;
-constexpr uint32_t kRvaPurecall = 0x287143C;
-constexpr uint32_t kRvaTextBegin = 0x0001000;
-constexpr uint32_t kRvaTextEnd = 0x2A8C000;
-constexpr uint32_t kImageEnd = 0x9A68000;
+const uint32_t kRvaOwnerVCall = T2R_RVA(0x15A1315);
+const uint32_t kRvaOwnerNull = T2R_RVA(0x15A132D);
+const uint32_t kRvaPurecall = T2R_RVA(0x287143C);
+const uint32_t kRvaTextBegin = T2R_RVA(0x0001000);
+const uint32_t kRvaTextEnd = T2R_RVA(0x2A8C000);
+const uint32_t kImageEnd = exebuild::ImageSize();   // SizeOfImage: 0x9A68000 tlou-ii.exe, 0x9AA0000 tlou-ii-l.exe
 
 SafetyHookMid g_hkOwnerVCall;
 long g_dDeadOwner = 0;
@@ -226,9 +227,9 @@ void hk_OwnerVCallGuard(SafetyHookContext& ctx)
     ctx.rip = g_base + kRvaOwnerNull;
 }
 
-constexpr uint32_t kRvaAbort = 0x28AFC14;
-constexpr uint32_t kRvaOwnerTail = 0x15A13D3;
-constexpr uint32_t kRvaOwnerTailEnd = 0x15A13DE;
+const uint32_t kRvaAbort = T2R_RVA(0x28AFC14);
+const uint32_t kRvaOwnerTail = T2R_RVA(0x15A13D3);
+const uint32_t kRvaOwnerTailEnd = T2R_RVA(0x15A13DE);
 
 SafetyHookInline g_hkPurecall;
 SafetyHookMid g_hkOwnerTail;
@@ -253,8 +254,8 @@ extern "C" void NetPatch() {
     ClampMaterialPatchQueue(g_base); // AddMaterialToQueue assert on leaving a match (see the block above)
     g_hkMatRing = safetyhook::create_mid(g_base + kRvaMatRingLoad, hk_MatRingGuard);
 
-    g_hkWidgetFirstChild = safetyhook::create_inline(g_base + 0x1340B10, hk_WidgetFirstChild); // untested. HUD2::Root is momentarily returning null causing the crash, this should fix it. ------ no longer needed since using NPCs as clients
-    g_hkHudRootGuard = safetyhook::create_mid(g_base + 0x87E2AE, hk_HudRootGuard);
+    g_hkWidgetFirstChild = safetyhook::create_inline(g_base + T2R_RVA(0x1340B10), hk_WidgetFirstChild); // untested. HUD2::Root is momentarily returning null causing the crash, this should fix it. ------ no longer needed since using NPCs as clients
+    g_hkHudRootGuard = safetyhook::create_mid(g_base + T2R_RVA(0x87E2AE), hk_HudRootGuard);
 
     // Increase level defs (pak68.txt)
     Utility::memory::StaticMemoryMapPatch(MemoryMapId::ALLOCATION_LEVEL_DEFS, 4608000ull + 4ull * 1024 * 1024);
@@ -262,14 +263,14 @@ extern "C" void NetPatch() {
     TO1_LOG("net-patch: Increased ALLOCATION_LEVEL_DEFS, ALLOCATION_APP_CPU_UNACCOUNTED.\n"); // for pak68.txt level defs
 
 
-    g_hkRestoreStats = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x342130), reinterpret_cast<void*>(hk_RestoreStats));
+    g_hkRestoreStats = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x342130)), reinterpret_cast<void*>(hk_RestoreStats));
     TO1_LOG("net-patch: Stats hook installed.\n"); // stops player from being applied data from save game
 
     // another crash fix
-    g_hkDrawItem = safetyhook::create_inline(g_base + 0x129D890, hk_DrawItem);
+    g_hkDrawItem = safetyhook::create_inline(g_base + T2R_RVA(0x129D890), hk_DrawItem);
 
     // block save files
-    g_hkApplySaveData = safetyhook::create_inline(g_base + 0x120E7E0, hk_ApplySaveData);
+    g_hkApplySaveData = safetyhook::create_inline(g_base + T2R_RVA(0x120E7E0), hk_ApplySaveData);
 
 
     // gui2 crash fix

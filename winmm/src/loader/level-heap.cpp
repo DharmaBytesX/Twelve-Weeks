@@ -14,6 +14,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "exe-build.hpp"
+
 #if T2R_LEVEL_HEAP
 
 namespace levelheap {
@@ -42,7 +44,7 @@ namespace levelheap {
 	constexpr uint64_t kRbMove = 1024ull << 20;    // whole 64 MB render buffer chunks
 	constexpr uint32_t kBudgetRva = 0x8B54DF;
 	constexpr uint64_t kBudget = 0x364600000ull;
-	constexpr uint32_t kTabLo = 0x2C3EAA0, kTabHi = 0x2C401C0 + 32;
+	constexpr uint32_t kTabLo = 0x2C3EAA0, kTabHiRow = 0x2C401C0;   // tlou-ii.exe RVAs (T2R_RVA at use)
 
 #pragma section(".t2rlh", read, write)
 	__declspec(allocate(".t2rlh")) volatile Section g_section = {
@@ -74,28 +76,34 @@ namespace levelheap {
 		// folder, where these RVAs are something else (builds 192 / 193 faulted there)
 		const uint32_t lfanew = *reinterpret_cast<const uint32_t*>(exe + 0x3C);
 		if (lfanew > 0x1000) return;
-		const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(exe + lfanew);
-		if (nt->OptionalHeader.SizeOfImage != 0x9A68000 || nt->FileHeader.TimeDateStamp != 0x687DF976) return;
+		// tlou-ii.exe 687df976 / 9a68000, or tlou-ii-l.exe 687dfaa4 / 9aa0000 (same rows and values, other RVAs: the
+		// section then reports the -l RVAs, as the byte-patched winmm-l did)
+		const exebuild::Kind kind = exebuild::Current();
+		if (kind == exebuild::Kind::Unknown) return;
+		if (kind == exebuild::Kind::NoAvx2 && s.rows[0].rva == 0x2C3EAA0)
+			for (auto& r : s.rows) r.rva = T2R_RVA(r.rva);
+		const uint32_t budgetRva = T2R_RVA(kBudgetRva), tabLo = T2R_RVA(kTabLo), tabHi = T2R_RVA(kTabHiRow) + 32;
+		if (!budgetRva || !tabLo || tabHi == 32) return;
 		for (const auto& r : const_cast<const Section&>(s).rows) {
 			const uint8_t* row = exe + r.rva;
 			if (*reinterpret_cast<const uint32_t*>(row) != r.id || *reinterpret_cast<const uint32_t*>(row + 4) != r.context ||
 				*reinterpret_cast<const uint64_t*>(row + 8) != r.original)
 				return;
 		}
-		uint8_t* budget = exe + kBudgetRva;
+		uint8_t* budget = exe + budgetRva;
 		if (*reinterpret_cast<const uint64_t*>(budget) != s.budgetOriginal) return;
 		s.status = 3;
 		if (!Put64(budget, s.budgetNew, PAGE_EXECUTE_READWRITE)) return;   // budget first (code page)
 		s.status = 5;
 		DWORD old = 0, tmp = 0;
-		if (!VirtualProtect(exe + kTabLo, kTabHi - kTabLo, PAGE_READWRITE, &old)) {
+		if (!VirtualProtect(exe + tabLo, tabHi - tabLo, PAGE_READWRITE, &old)) {
 			// rows not writable: put the budget back (the sums must stay matched)
 			if (Put64(budget, s.budgetOriginal, PAGE_EXECUTE_READWRITE)) s.status = 3;
 			return;
 		}
 		for (const auto& r : const_cast<const Section&>(s).rows)
 			*reinterpret_cast<uint64_t*>(exe + r.rva + 8) = r.size;
-		VirtualProtect(exe + kTabLo, kTabHi - kTabLo, old, &tmp);
+		VirtualProtect(exe + tabLo, tabHi - tabLo, old, &tmp);
 		s.status = 1;
 	}
 }

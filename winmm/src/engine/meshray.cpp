@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include "loader/exe-build.hpp"
 
 namespace engine::meshray {
 
@@ -16,9 +17,9 @@ namespace engine::meshray {
 
 	namespace {
 
-		constexpr uintptr_t kMeshRayCasterPtrRva = 0x8E04A10; // g_meshRayCaster_148E04A10
-		constexpr uintptr_t kCastRayJobRva       = 0x15B20C0; // MeshRayCaster_CastRayJob_1415B20C0
-		constexpr uintptr_t kGameFrameNumberRva  = 0x12D5660; // GameFrameNumber_1412D5660
+		const uintptr_t kMeshRayCasterPtrRva = T2R_RVA(0x8E04A10); // g_meshRayCaster_148E04A10
+		const uintptr_t kCastRayJobRva       = T2R_RVA(0x15B20C0); // MeshRayCaster_CastRayJob_1415B20C0
+		const uintptr_t kGameFrameNumberRva  = T2R_RVA(0x12D5660); // GameFrameNumber_1412D5660
 
 		constexpr uint64_t kSidWaterWetness = SID("water-wetness");
 		constexpr uint64_t kSidPassthrough  = SID("passthrough");

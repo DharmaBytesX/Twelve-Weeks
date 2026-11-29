@@ -6,6 +6,7 @@
 #include "net-debug.hpp"
 
 #include <safetyhook.hpp>
+#include "loader/exe-build.hpp"
 
 namespace gameplay {
 
@@ -18,7 +19,7 @@ namespace gameplay {
     static char __fastcall hk_HasUpgrade(uint64_t id, char noSuppressMask)
     {
         if (id == kHealSpeedUpgrade && perks::IsActive(PerkId::FIRSTAIDTRAINING)) {
-            *reinterpret_cast<float*>(g_base + 0x4104340) = kHealSpeed;
+            *reinterpret_cast<float*>(g_base + T2R_RVA(0x4104340)) = kHealSpeed;
             return 1;
         }
         return s_hkHasUpgrade.unsafe_fastcall<char>(id, noSuppressMask);
@@ -28,7 +29,7 @@ namespace gameplay {
     {
         if (s_installed) return;
         s_hkHasUpgrade = safetyhook::create_inline(
-            reinterpret_cast<void*>(g_base + 0xD2D2B0), hk_HasUpgrade);
+            reinterpret_cast<void*>(g_base + T2R_RVA(0xD2D2B0)), hk_HasUpgrade);
         s_installed = true;
         TO1_LOG("[firstaidtraining] heal speed hook installed\n");
     }

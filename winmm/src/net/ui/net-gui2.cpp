@@ -23,6 +23,7 @@
 #include "gameplay/loadout/loadout.hpp"
 #include "gameplay/loadout/purchase.hpp"
 #include "loader/t2r-hook.hpp"
+#include "loader/exe-build.hpp"
 
 // Values t2r-ext rewrote inside v1.08 instructions or .rdata, here variables the code reads each time (abi_map.txt IMM / DATA
 // rows, loader/t2r-hook.hpp T2R_TUNABLE):
@@ -67,7 +68,7 @@ namespace {
     bool hovered(StringId64 widgetPath)
     {
         if (!widgetPath) return false;
-        auto isHovered = GameFn<char(__fastcall*)(StringId64)>(0x1E91510);
+        auto isHovered = GameFn<char(__fastcall*)(StringId64)>(T2R_RVA(0x1E91510));
         return isHovered(widgetPath) != 0;
     }
 
@@ -273,8 +274,8 @@ namespace {
         const StringId64* options = DsOptions(ds, count);
         if (!options)
             return g_hkDsGetItemData.fastcall<void*>(ds, index, widget);
-        auto alloc    = GameFn<void* (__fastcall*)(int)>(0x122DB10);
-        auto wrapList = GameFn<void* (__fastcall*)(void*, int)>(0x14CF860);
+        auto alloc    = GameFn<void* (__fastcall*)(int)>(T2R_RVA(0x122DB10));
+        auto wrapList = GameFn<void* (__fastcall*)(void*, int)>(T2R_RVA(0x14CF860));
         if (index < 0 || index >= count) index = 0;
         void** arr = static_cast<void**>(alloc(8));
         char*  box = static_cast<char*>(alloc(16));
@@ -320,21 +321,21 @@ namespace {
         if (!hooked)
         {
             hooked = true;
-            g_hkDsGetItemData = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1C7B8F0), reinterpret_cast<void*>(hk_DsGetItemData));
-            g_hkDsGetRange    = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1C7FF20), reinterpret_cast<void*>(hk_DsGetRange));
-            g_hkDsGetValuePtr = safetyhook::create_inline(reinterpret_cast<void*>(g_base + 0x1C82970), reinterpret_cast<void*>(hk_DsGetValuePtr));
+            g_hkDsGetItemData = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1C7B8F0)), reinterpret_cast<void*>(hk_DsGetItemData));
+            g_hkDsGetRange    = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1C7FF20)), reinterpret_cast<void*>(hk_DsGetRange));
+            g_hkDsGetValuePtr = safetyhook::create_inline(reinterpret_cast<void*>(g_base + T2R_RVA(0x1C82970)), reinterpret_cast<void*>(hk_DsGetValuePtr));
             TO1_LOG("[GUI2] data-source selector hooks: items=%d range=%d value=%d\n",
                 g_hkDsGetItemData ? 1 : 0, g_hkDsGetRange ? 1 : 0, g_hkDsGetValuePtr ? 1 : 0);
         }
         static bool created = false;
         if (!created)
         {
-            auto createDs = GameFn<void* (__fastcall*)(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t)>(0x1E47930);
-            void* ds = createDs(reinterpret_cast<void*>(g_base + 0x949F7A6),
+            auto createDs = GameFn<void* (__fastcall*)(void*, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t)>(T2R_RVA(0x1E47930));
+            void* ds = createDs(reinterpret_cast<void*>(g_base + T2R_RVA(0x949F7A6)),
                 SID("Menu2::DataSourceSelector"), kDsReticleMode, SID("TO1_RETICLE"), 0, 0);
-            void* fpsDs = createDs(reinterpret_cast<void*>(g_base + 0x949F7A6),
+            void* fpsDs = createDs(reinterpret_cast<void*>(g_base + T2R_RVA(0x949F7A6)),
                 SID("Menu2::DataSourceSelector"), kDsMenuFpsCap, SID("TO1_MENU_FPS_CAP"), 0, 0);
-            void* radarDs = createDs(reinterpret_cast<void*>(g_base + 0x949F7A6),
+            void* radarDs = createDs(reinterpret_cast<void*>(g_base + T2R_RVA(0x949F7A6)),
                 SID("Menu2::DataSourceSelector"), kDsRadarMode, SID("TO1_MENU_RADAR"), 0, 0);
             created = (ds != nullptr) && (fpsDs != nullptr) && (radarDs != nullptr);
             TO1_LOG("[GUI2] to1-reticle-mode data source: %p, to1-menu-fps-cap: %p, to1-radar-mode: %p\n", ds, fpsDs, radarDs);
@@ -1028,9 +1029,9 @@ namespace net::gui2 {
 
     static void SetDeathBannerWeaponIcon(const char* weaponName)
     {
-        auto getSystem  = GameFn<uintptr_t(__fastcall*)(int)>(0x1270A80);
-        auto findWidget = GameFn<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(0x1E8F190);
-        auto setAlpha   = GameFn<void(__fastcall*)(uintptr_t, float)>(0x1E5B4D0);
+        auto getSystem  = GameFn<uintptr_t(__fastcall*)(int)>(T2R_RVA(0x1270A80));
+        auto findWidget = GameFn<uintptr_t(__fastcall*)(uintptr_t, uint64_t)>(T2R_RVA(0x1E8F190));
+        auto setAlpha   = GameFn<void(__fastcall*)(uintptr_t, float)>(T2R_RVA(0x1E5B4D0));
         const uintptr_t gui2System = getSystem(23);
         for (const auto& entry : kDeathBannerIconLeaves) {
             const uintptr_t path = DeathBannerPath(entry.leaf);
@@ -1262,8 +1263,8 @@ namespace net::gui2 {
         if (GUI2::WIDGET_EXISTS(w_deathBanner)) GUI2::SET_WIDGET_VISIBLE(w_deathBanner, s_deathBannerWanted && show);
     }
 
-    constexpr uint32_t kHud2RootGetRva = 0x1F21500;
-    constexpr uint32_t kHud2RootGetHealthAndAmmoRva = 0xF79F90;
+    const uint32_t kHud2RootGetRva = T2R_RVA(0x1F21500);
+    const uint32_t kHud2RootGetHealthAndAmmoRva = T2R_RVA(0xF79F90);
     constexpr uintptr_t kGui2WidgetSetVisibleVtblOffset = 744;
 
     static bool NativeHudCovered()
