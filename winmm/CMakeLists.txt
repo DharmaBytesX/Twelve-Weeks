@@ -77,6 +77,7 @@ option(T2R_LEVEL_HEAP "Main level heap +512 MB, render buffer +1024 MB at DLL at
 set(T2R_MM_PORT "7001" CACHE STRING "Matchmaker helper port on 127.0.0.1 (7001 release, 7101 test instances)")
 option(T2R_NET_STATE2 "Packed State on the wire, protocol + 10 (peers and matchd must match)" OFF)
 option(T2R_NET_PACK "AnimCmd inside the State packet as keyframes + deltas, protocol + 20 (needs T2R_NET_STATE2)" OFF)
+option(T2R_ANIM2_SCALE "Anim deltas predict clip phases with a sent time scale, protocol + 1 with T2R_NET_PACK (no hub accepts it yet)" OFF)
 set(TO1_PACK_PLACEHOLDER_BYTES "65560" CACHE STRING
     "TO1_EXTERNAL_PACK: placeholder size; tools/t2r_pack.py write_dll_stub needs 24 + 0x10000")
 
@@ -292,6 +293,7 @@ target_compile_definitions(tlou-ii-mp PRIVATE
     T2R_MM_PORT=${T2R_MM_PORT}
     T2R_NET_STATE2=$<BOOL:${T2R_NET_STATE2}>
     T2R_NET_PACK=$<BOOL:${T2R_NET_PACK}>
+    T2R_ANIM2_SCALE=$<BOOL:${T2R_ANIM2_SCALE}>
     $<$<CONFIG:TO1Debug>:TO1_DEBUG>
     $<$<CONFIG:TO1Release>:TO1_RELEASE>)
 

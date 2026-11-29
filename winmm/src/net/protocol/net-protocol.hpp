@@ -30,10 +30,13 @@ constexpr uint32_t kNetMagic = 0x4F523254;   // 'T2RO'
 #ifndef T2R_NET_PACK
 #define T2R_NET_PACK 0
 #endif
+#ifndef T2R_ANIM2_SCALE
+#define T2R_ANIM2_SCALE 0
+#endif
 #if T2R_NET_PACK && !T2R_NET_STATE2
 #error "T2R_NET_PACK needs T2R_NET_STATE2"
 #endif
-constexpr uint16_t kProtocolVersion = (T2R_NET_SLOTS == 4 ? 41 : 42 + (T2R_NET_SLOTS - 8)) + (T2R_NET_PACK ? 30 : T2R_NET_STATE2 ? 10 : 0);
+constexpr uint16_t kProtocolVersion = (T2R_NET_SLOTS == 4 ? 41 : 42 + (T2R_NET_SLOTS - 8)) + (T2R_NET_PACK ? 30 : T2R_NET_STATE2 ? 10 : 0) + (T2R_NET_PACK && T2R_ANIM2_SCALE ? 1 : 0);
 constexpr uint16_t kNetDefaultPort = 7777;
 constexpr int      kMaxAnimCmdDwords = 1280;
 constexpr int      kMaxNetPlayers = T2R_NET_SLOTS;

@@ -39,6 +39,10 @@ enum : uint32_t {
 constexpr uint64_t SID_LEGFIXIK = 0xAE11F3FB9EB0B934ull;
 constexpr uint32_t kMaxDw = 1280;          // kMaxAnimCmdDwords
 constexpr uint32_t kMaxN = 31;             // D frames per K at most (5-bit n)
+#ifndef T2R_ANIM2_SCALE
+#define T2R_ANIM2_SCALE 0
+#endif
+constexpr uint32_t kNBits = T2R_ANIM2_SCALE ? 14 : 5;
 enum : uint8_t { KIND_K = 1, KIND_D = 2, KIND_RAWK = 3 };
 constexpr uint32_t kSecHeadD = 3, kSecHeadK = 10;
 
@@ -467,11 +471,18 @@ static bool DecodeKBody(R& r, KStore& K, RxDict& dict) {
 
 // ---- D body ---------------------------------------------------------------------
 // phase: '0' = predicted; '10' + [4] zigzag-1 (residual 1..16 away); '110' + [16] Q8.8; '111' + [32] exact
+static inline int32_t PhasePred(int32_t step, uint32_t n) {
+    if (T2R_ANIM2_SCALE) {
+        const int64_t p = (int64_t)step * (int64_t)n + 128;
+        return (int32_t)(p >= 0 ? p / 256 : -((255 - p) / 256));
+    }
+    return (int32_t)n * step;
+}
 static inline void PutPhaseD(W& w, uint32_t t, uint32_t k, int32_t step, uint32_t n) {
     int32_t qt, qk;
     if (PhaseQ(t, qt)) {
         if (PhaseQ(k, qk)) {
-            const int32_t res = qt - (qk + (int32_t)n * step);
+            const int32_t res = qt - (qk + PhasePred(step, n));
             if (res == 0) { w.put(0, 1); return; }
             const uint32_t z = Zig(res);
             if (z <= 16) { w.put(2, 2); w.put(z - 1, 4); return; }
@@ -483,13 +494,13 @@ static inline void PutPhaseD(W& w, uint32_t t, uint32_t k, int32_t step, uint32_
 static inline bool GetPhaseD(R& r, uint32_t k, int32_t step, uint32_t n, uint32_t& t) {
     if (!r.get(1)) {
         int32_t qk; if (!PhaseQ(k, qk)) return false;
-        const int32_t q = qk + (int32_t)n * step;
+        const int32_t q = qk + PhasePred(step, n);
         if (q < 0 || q > 65535) return false;
         t = PhaseFromQ(q); return true;
     }
     if (!r.get(1)) {
         int32_t qk; if (!PhaseQ(k, qk)) return false;
-        const int32_t q = qk + (int32_t)n * step + Unzig((uint32_t)r.get(4) + 1);
+        const int32_t q = qk + PhasePred(step, n) + Unzig((uint32_t)r.get(4) + 1);
         if (q < 0 || q > 65535) return false;
         t = PhaseFromQ(q); return true;
     }
@@ -566,7 +577,7 @@ constexpr uint32_t kMaxLcsCells = 160000;
 
 template <class TxDict>
 static bool EncodeDBody(W& w, const KStore& K, const uint32_t* l, uint32_t n, bool sameShape, uint32_t nn, TxDict& dict) {
-    w.put(nn, 5);
+    w.put(nn, kNBits);
     if (sameShape) {
         w.put(0, 1);
         for (uint32_t j = 0; j < K.nf; j++) PutFieldD(w, K, j, l[K.f[j].at], nn);
@@ -624,7 +635,7 @@ static bool EncodeDBody(W& w, const KStore& K, const uint32_t* l, uint32_t n, bo
 template <class RxDict>
 static uint32_t DecodeDBody(R& r, const KStore& K, uint32_t* out, uint32_t maxDw, RxDict& dict) {
     if (!K.have) return 0;
-    const uint32_t nn = (uint32_t)r.get(5);
+    const uint32_t nn = (uint32_t)r.get(kNBits);
     if (!r.ok || nn == 0) return 0;
     if (!r.get(1)) {
         if (K.n > maxDw) return 0;
@@ -757,14 +768,14 @@ struct Tx {
             const bool shape = SameShape(q, n, K.l, K.n, f, nf);
             tx.begin();
             W w(out + kSecHeadD, cap - kSecHeadD);
-            const uint32_t nn = sinceK + 1;
+            const uint32_t nn = T2R_ANIM2_SCALE ? PhaseScale(q, n, sinceK + 1) : sinceK + 1;
             if (EncodeDBody(w, K, q, n, shape, nn, tx)) {
                 const uint32_t len = kSecHeadD + (w.pos + 7) / 8;
                 out[0] = (uint8_t)(KIND_D | (K.kid << 2)); memcpy(out + 1, &msLo, 2);
                 if (len * 2 <= kBytes + kSecHeadD) {           // a D bigger than half a K: send a K instead
                     const uint32_t cn = mirror.Decode(out, len, chk, kMaxDw, self);
                     if (cn == n && !memcmp(chk, q, (size_t)n * 4)) {
-                        sinceK = nn;
+                        sinceK = sinceK + 1;
                         if (shape) { st.d++; st.dBytes += len; } else { st.dEdit++; st.dEditBytes += len; }
                         Remember(q, n);
                         return len;
@@ -799,6 +810,39 @@ struct Tx {
         st.k++; st.kBytes += len;
         Remember(q, n);
         return len;
+    }
+
+    uint32_t PhaseScale(const uint32_t* q, uint32_t n, uint32_t frames) const {
+        static int32_t cand[kMaxFields];
+        uint32_t nc = 0;
+        for (uint32_t i = 0; i < n; ) {
+            const uint32_t sz = Sz(q[i]);
+            if (!sz || i + sz > n) break;
+            if (Op(q[i]) == OP_CLIP && Packable(&q[i], sz)) {
+                for (uint32_t c = 0; c < K.nc; c++) {
+                    const uint32_t* kc = &K.l[K.cmdAt[c]];
+                    const int16_t fi = K.cmdField[c];
+                    if (fi < 0 || Op(kc[0]) != OP_CLIP || kc[2] != q[i + 2] || kc[3] != q[i + 3] || kc[4] != q[i + 4]) continue;
+                    int32_t a, b;
+                    const int32_t st = K.step[fi];
+                    if (st > 0 && PhaseQ(q[i + 5], a) && PhaseQ(kc[5], b) && a > b && nc < kMaxFields)
+                        cand[nc++] = (int32_t)(((int64_t)(a - b) * 256 + st / 2) / st);
+                    break;
+                }
+            }
+            i += sz;
+        }
+        if (!nc) return frames * 256u;
+        for (uint32_t i = 1; i < nc; i++) {
+            const int32_t v = cand[i];
+            uint32_t j = i;
+            while (j > 0 && cand[j - 1] > v) { cand[j] = cand[j - 1]; j--; }
+            cand[j] = v;
+        }
+        int32_t s = cand[nc / 2];
+        if (s < 1) s = 1;
+        if (s > 16383) s = 16383;
+        return (uint32_t)s;
     }
 
     void Remember(const uint32_t* q, uint32_t n) { memcpy(prev, q, (size_t)n * 4); prevN = n; havePrev = true; }
