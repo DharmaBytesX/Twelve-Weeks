@@ -775,7 +775,7 @@ struct Tx {
                 if (len * 2 <= kBytes + kSecHeadD) {           // a D bigger than half a K: send a K instead
                     const uint32_t cn = mirror.Decode(out, len, chk, kMaxDw, self);
                     if (cn == n && !memcmp(chk, q, (size_t)n * 4)) {
-                        sinceK = sinceK + 1;
+                        sinceK++;
                         if (shape) { st.d++; st.dBytes += len; } else { st.dEdit++; st.dEditBytes += len; }
                         Remember(q, n);
                         return len;
