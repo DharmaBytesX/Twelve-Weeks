@@ -64,6 +64,7 @@
 #include "net/audio/music-tier.hpp"
 #include "net/audio/music-sight.hpp"
 #include "net/audio/near-miss.hpp"
+#include "net/audio/immersion.hpp"
 #include "net/audio/exec-music.hpp"
 #include "net/audio/xcam-bridge.hpp"
 #include "net/audio/bladesfx.hpp"
@@ -77,6 +78,9 @@
 #include "net/match/exec-gore.hpp"
 #include "net/match/paired-hooks.hpp"
 #include "net/match/skill-sync.hpp"
+#include "net/match/joelmm.hpp"
+#include "net/match/mp-snow.hpp"
+#include "net/match/weather.hpp"
 #include "net/gift/gift.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/social/friends13.hpp"
@@ -297,6 +301,8 @@ namespace boot {
 			net::gift::Install();             // native gift stock / hand-out owner (ext wins when loaded)
 			net::gift::Tick();                // stock broadcast, ACK, inventory and prompt feeds
 			net::audio::bomb_roll::Install(); // one-shot throw-projectile hook for bomb impact / roll audio
+			net::match::joelmm::Tick(now, engine::frame::Count()); // Joel pose-database rewrites (inert without the paks)
+			net::match::mp_snow::Tick(now, engine::frame::Count()); // winter garment snow (inert without the tables)
 			InstallNoticeHooksOnce();
 		}
 
@@ -349,6 +355,7 @@ namespace boot {
 			net::audio::vintage::Tick(); // Vintage Rifle shot from Part I PCM or the stock hunting rifle event
 			net::audio::shivsting::Tick();  // shiv victim shock sting + drums (ported from tools/ext/shiv_sting.c)
 			net::audio::near_miss::Tick();  // immersion shot-ray whizz -> alert sting (before the sting's delayed play)
+			net::audio::immersion::Tick(now); // immersion breath / health screen / stun blur / end duck (ext immersion.c)
 			net::audio::alertsting::Tick(); // alert sting (ported from tools/ext/alert_sting.c)
 			net::audio::stun_tone::Tick();  // stun concussion bed / unconfirmed fade (alert_sting.c siblings)
 			net::audio::bomb_roll::Tick();  // watched bomb positions -> impact / roll waves
@@ -401,6 +408,7 @@ namespace boot {
 			engine::down_cam::Tick();        // authored down-cam hold / springs / lens (ext downcam.c)
 			net::match::death_react::Tick(); // directional death clips / camera / ragdoll gates (ext deathreact.c)
 			net::match::feel::Tick();        // blood trails / pools, wounded gait, walk key, hit reactions (ext feel.c)
+			net::match::weather::Tick(now);  // host blizzard 0xAC, doorway fog, wind pin, storm beds (ext weather.c)
 		}
 
 		static void Late()

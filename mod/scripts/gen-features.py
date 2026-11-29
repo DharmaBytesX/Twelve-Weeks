@@ -145,7 +145,19 @@ OVERLAP = {
     "outage": "net/online/net-connect.cpp", "rpcstate": "loader/ (launcher IPC)",
     "clan13": "net/online/net-session.cpp", "clancard": "net/online/net-session.cpp",
     "clanperk": "net/online/net-session.cpp", "clanend": "net/online/net-session.cpp",
-    "friends13": "net/ui/*", "weather": "net/game/*", "modepick": "net/ui/net-gui2.cpp",
+    "friends13": "net/ui/*", "modepick": "net/ui/net-gui2.cpp",
+    "immersion": ("net/audio/immersion-core.hpp, net/audio/immersion-feel-core.hpp, "
+                  "net/audio/immersion-pcm.hpp, net/audio/immersion.{hpp,cpp}, "
+                  "net/audio/bomb-roll.cpp, loader/boot.cpp, net/game/net-replication.cpp, "
+                  "tests/immersion_core_test.cpp, tests/immersion_feel_core_test.cpp"),
+    "joelmm": ("net/match/joelmm-core.hpp, net/match/joelmm.{hpp,cpp}, "
+               "loader/boot.cpp, net/game/net-replication.cpp, tests/joelmm_core_test.cpp"),
+    "mpsnow": ("net/match/mp-snow-core.hpp, net/match/mp-snow.{hpp,cpp}, "
+               "loader/boot.cpp, net/game/net-replication.cpp, tests/mp_snow_core_test.cpp"),
+    "weather": ("net/match/weather-core.hpp, net/match/weather-data.hpp, "
+                "net/match/weather.{hpp,cpp}, net/protocol/net-protocol.hpp, "
+                "net/game/net-replication.cpp, loader/boot.cpp, "
+                "tests/weather_core_test.cpp"),
     "shiv_sting": ("net/audio/shivsting-core.hpp, net/audio/shivsting-pcm.hpp, "
                     "net/audio/shivsting.{hpp,cpp}, net/audio/music-hold-bridge.{hpp,cpp}, "
                     "net/audio/music-hold.*, gameplay/stun-lock.*, net/audio/xcam-bridge.*, "
@@ -253,9 +265,9 @@ STATUS = {
     "alert_sting_stun_cough": "ported",
     # immersion.c's near-miss producer is fully native (shot-ray wire, atomic ring / pending /
     # hit-cancel state, two-ray LOS, pan / RNG / gain and the alert-sting handoff); its
-    # private whizz waves stay behind TO1_BULLET_BY_PCM. The module's other SP feel work
-    # (breath / effort vox, ...) is NOT ported, so FEATURES.md splits the module into two
-    # rows and only the near-miss one gets this status.
+    # private whizz waves stay behind TO1_BULLET_BY_PCM. FEATURES.md keeps it as a split row
+    # because it is an Audio (PCM) producer, while the remaining breath / effort + SP-feel
+    # scope is a Feel & cosmetics owner in the main row. Both are now native.
     "immersion_near_miss": "completed",
     # The four remaining stealth / audio modules now have native sole owners with
     # pure cores and guarded private-data sinks: bomb-roll (throw-projectile hook,
@@ -321,6 +333,18 @@ STATUS = {
     # private gunexec_aim.h producer and live-A/B gaps remain.
     "bloodbuild": "completed", "clipfx": "completed", "deathreact": "completed",
     "downcam": "completed", "feel": "completed",
+    # The remaining Feel & cosmetics ext modules now have native sole owners with pure
+    # cores, standalone tests, boot tick / session reset wiring and pinned wire receive:
+    # immersion's breath voice + health / stun / end-duck layers, Joel MM, MP snow and
+    # the host-timed blizzard (NEVT_WEATHER 0xAC). Generated / private data stays behind
+    # guarded headers (TO1_SP_HUD_PCM, JOELMM_BUILT, T2R_MP_SNOW_BUILT,
+    # weather-data.hpp), so those branches are inert in the baseline build. The blizzard's
+    # doorway fog shift, wind pin and region-bed hooks are live, using the native render
+    # camera, pinned safetyhook RVAs and producer / generated door and hold tables.
+    # Sidecars stay read-only and every entry yields while the ext is loaded. See
+    # FEATURES.md for the honest gaps.
+    "immersion": "completed", "joelmm": "completed",
+    "mpsnow": "completed", "weather": "completed",
 }
 
 # Curated notes for the logic / contract headers (the header table has no status column;
@@ -395,8 +419,9 @@ for m in modules:
     })
 
 # The unity build lists immersion.c once, but FEATURES.md tracks two separate scopes:
-# the ported near-miss producer (Audio / PCM) and the unported SP breath / effort vox
-# work (Feel & cosmetics). Keep the split here so regeneration preserves both statuses.
+# the near-miss shot-ray producer (Audio / PCM) and the breath / effort + SP-feel owner
+# (Feel & cosmetics). Both are ported; keep the split here so regeneration preserves
+# both statuses and the near-miss row's pinned 0xAF wire notes.
 for r in rows:
     if r["base"] == "immersion":
         rows.append({
@@ -521,6 +546,27 @@ FEEL_DETAIL = {
         "TLOU2 SP feel: blood trail + pools, wounded gait, walk key and visual-only "
         "additive hit reactions (0x73)",
         "net, camera, pad",
+    ),
+    "immersion": (
+        "SP breath / effort voice for our player (sprint recover, wounded, heal, stealth, "
+        "throw) plus health screen, stun blur, heartbeat / tinnitus and end-duck mix",
+        "net, audio, camera, hook, data",
+    ),
+    "joelmm": (
+        "Joel locomotion for male looks: switches the pose-database sid in the resident "
+        "motion-matching settings (inert until JOELMM_BUILT / the Joel paks ship)",
+        "hook, data",
+    ),
+    "mpsnow": (
+        "snow on the winter map characters (inert until T2R_MP_SNOW_BUILT / the re-pointed "
+        "material tables ship; force / off sidecars stay read-only)",
+        "camera, data",
+    ),
+    "weather": (
+        "random winter blizzard: SP's three blizzard render layers, doorway fog "
+        "shift, (1,0) wind pin and storm wind beds, host-timed "
+        "(MSG_WEATHER 0xAC / NEVT_WEATHER 0xAC), eased over 20 s",
+        "net, camera, hook, data",
     ),
 }
 for r in rows:

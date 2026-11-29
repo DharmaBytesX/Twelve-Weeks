@@ -5,6 +5,8 @@
 
 #include "bomb-roll-pcm.hpp"
 
+#include "immersion.hpp"
+
 #include "boot.hpp"
 #include "log.hpp"               // script.hpp's template diagnostics use TO1_LOG
 #include "engine/flag.hpp"
@@ -59,8 +61,13 @@ namespace net::audio::bomb_roll {
             DcValue ret = s_throwHook.fastcall<DcValue>(argc, argv, second);
             const uint64_t sid = ret.val[0];
             const int kind = (argv && argc > 2) ? KindFromSid(argv[2].val[0]) : 0;
+            const int slot = NextFeedSlot();
             if (sid && kind)
-                Watch(sid, kind, NextFeedSlot());
+                Watch(sid, kind, slot);
+            // ext send_hook type 2 stamps g_own_throw_ms only for our own throw
+            // (slot < 0); the native breath owner reads the stamp in its 100 ms poll.
+            if (slot < 0)
+                net::audio::immersion::NoteThrow(::GetTickCount64());
             t_nextSlot = -1;                    // one-shot, even when this throw is not ours
             return ret;
         }

@@ -90,6 +90,10 @@
 #include "music-sight.hpp"
 #include "engine/render-camera.hpp"
 #include "near-miss.hpp"
+#include "immersion.hpp"
+#include "net/match/joelmm.hpp"
+#include "net/match/mp-snow.hpp"
+#include "net/match/weather.hpp"
 #include "music-hold.hpp"
 #include "exec-music.hpp"
 #include "shivsting.hpp"
@@ -2346,6 +2350,14 @@ namespace net::replication {
             break;
         }
 
+        // ext MSG_WEATHER 0xAC: the host's current storm strength. The raw pod is
+        // handed to the weather owner, which validates version / length and decodes
+        // it with the same core rules the standalone test covers.
+        case NEVT_WEATHER: {
+            net::match::weather::OnWire(static_cast<int>(senderSlot), data, size);
+            break;
+        }
+
         // ext MSG_SHOTRAY 0xAF: the line the sender's shot flew, consumed by our near-miss
         // whizz receiver. Its geometry / gate is entirely in net/audio/near-miss.*.
         case NEVT_SHOTRAY: {
@@ -2427,6 +2439,9 @@ namespace net::replication {
             net::match::exec_gore::Reset();    // drops the armed gun exec + latched weapon SID
             net::match::death_react::Reset();
             net::match::feel::Reset();
+            net::match::joelmm::Reset();       // guarded Joel MM scan / cached pose slots
+            net::match::mp_snow::Reset();      // guarded winter garment melt / apply state
+            net::match::weather::Reset();      // host plan / ramp / bed / force file caches
             net::gift::Reset();
             net::match::skill_sync::Reset();
             net::netsmooth::bridge::ResetAll();
@@ -2458,6 +2473,7 @@ namespace net::replication {
             ::engine::clipfx::Reset();       // keeps the installed watch, clears its verdict / replay state
             ::engine::down_cam::Reset();     // clears the authored camera hold / blend
             net::audio::near_miss::Reset();
+            net::audio::immersion::Reset();  // breath / screen / heart / tinnitus / muffle state
             net::audio::alertsting::Reset();  // alert-sting quiet / gap / delayed-play clocks
             net::audio::stun_tone::Reset();
             net::audio::crossbow_hud::Reset();

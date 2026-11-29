@@ -238,6 +238,11 @@ enum NetEventType : uint8_t {
     NEVT_MEX         = 0x9C,   // ext MSG_MEX: melee exchange window
     NEVT_MV3         = 0x9E,   // ext MSG_MV3: melee-v3 bubble / inputs / hash
 
+    // ext MSG_WEATHER 0xAC (tools/ext/weather.c): the host's current blizzard strength.
+    // Pinned to the ext's exact byte for cutover interop. See WeatherEvent for the
+    // 4-byte body; the host broadcasts it every second and clients go calm after 10 s.
+    NEVT_WEATHER     = 0xAC,   // WeatherEvent
+
     // ext MSG_SHOTRAY 0xAF: where the sender's shot actually flew (immersion.c whizz-bys).
     // Pinned to the ext's exact byte for cutover interop. NOTE: 0xAF is also a daemon tag inside
     // the 0xE3 report (NetDaemonOp::kAfkTrailer) -- a different wire, so there is no collision.
@@ -440,6 +445,17 @@ struct ShotRayEvent {
     uint8_t lenM;
 };
 static_assert(sizeof(ShotRayEvent) == 17, "ShotRayEvent layout");
+
+// ext MSG_WEATHER payload (4 bytes): [u8 ver 1][u8 on][u16 strength x 10000].
+// Broadcast by the host to 0xff. WeatherEvent is the wire shape; the owner decodes
+// the raw bytes through weather-core.hpp so version / length validation and the
+// `on == 0` hard clear use the same tested rules as the ext.
+struct WeatherEvent {
+    uint8_t  ver;
+    uint8_t  on;
+    uint16_t strength;
+};
+static_assert(sizeof(WeatherEvent) == 4, "WeatherEvent layout");
 
 // ext MSG_STUN_BURST payload: [f32 pos x3] ([u64 sid] is appended by a current build and is
 // optional here -- the native receiver reads only the fixed 12-byte prefix). The ext rejects
