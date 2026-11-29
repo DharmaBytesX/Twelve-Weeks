@@ -16,6 +16,7 @@
 #include "net/match/downed-state.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/match/net-player.hpp"
+#include "net/social/clanperk.hpp"
 #include "net/online/net-session.hpp"
 #include "net/protocol/net-protocol.hpp"
 #include "net/ui/death-ui.hpp"
@@ -102,7 +103,7 @@ namespace net::match::downed_bridge {
                        NetPlayers::BySlot(slot).IsActiveRemote();
             }
             float LocalHp() override { return engine::local_player::Health(); }
-            float BleedMul() override { return 1.0f; }
+            float BleedMul() override { return net::clan::perk::BleedMultiplier(); }
             float DownHpMul() override { return 1.0f; }
             void SendDowned(const uint8_t body[6]) override
             {

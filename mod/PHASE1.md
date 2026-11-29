@@ -414,11 +414,13 @@ the report retry); the 2013 CLAN page data (0xB6 ask / 0xB7 reply) is native via
 and `NoteCountdownChoose`; and both `g_mmBack` producers (party gate and Steam helper not
 connected) are native via `net-gui2.cpp` / `net/online/steam-status.*`; requeue's own Steam-only
 settle gate (ext `g_steamOnly && !SteamConnected()`) is native too. The mod now owns the
-`to1/clan-postmatch` / `to1/clan-event` page lifecycle (push / populate / input / pop) in
-`postmatch-screens.*`, behind `IS_PAGE_ON_STACK` guards so the ext's earlier push is adopted
-rather than duplicated; only `to1/clan13` / its `clan13x` scoreboard stay ext-owned (observed
-through their stack edges). The 0xE2 wire report stays ext-owned too: `net::clan::ArmPost()`
-arms the native page latch locally at match end, with no duplicate send. Net-direct's `Eligible` now mirrors the ext's
+`to1/clan13x` scoreboard and the `to1/clan-postmatch` / `to1/clan-event` page lifecycle (push /
+populate / input / pop) in `postmatch-screens.*`, behind `IS_PAGE_ON_STACK` guards so the ext's
+earlier push is adopted rather than duplicated; only the five-tab `to1/clan13` page itself stays
+ext-owned (observed through its stack edges). The scoreboard follows the ext's `g_pm.sb`
+ordering (scoreboard first, supply counter after), with a 600 s watchdog and a native
+`won` / `map` latch taken at match end. The 0xE2 wire report stays ext-owned too:
+`net::clan::ArmPost()` arms the native page latch locally at match end, with no duplicate send. Net-direct's `Eligible` now mirrors the ext's
 `NdTypeOk` exactly: the reserved melee opcodes (`0x6C`, `0x97..0x9A`, `0x9C`, plus PSYNC `0x4B`
 and MV3 `0x9E` minus their PING / PONG) take the direct path too, so a ported client and an ext
 client stay interoperable. This is a transport decision, independent of the now-live melee bridge.
@@ -453,11 +455,17 @@ the end sequence), so a single value is shared by all consumers.
 
 **Post-match screen latches (ported).** `net/ui/postmatch-screens.*` is the native home of the
 five ext bools that hold requeue's settle after a match, and now owns the push / populate /
-input / pop lifecycle of two of their pages:
+input / pop lifecycle of three of their pages:
 
 - **clan13x** — the post-match scoreboard page (`to1/clan13x`; ext `Cl13PostActive` / `g_c13x.post`).
-  Still ext-owned; the mod only observes its stack edges (and does not sequence the ext's
-  `g_pm.sb` scoreboard-first gate).
+  Native end to end: `BeginMatchOver()` latches `won` / `map` (`PostWon()` uses the native
+  winner byte first, then our-POV lives; the map name is uppercased with a `MATCH` fallback),
+  the section-5 asker supplies the player rows, and the pure `ScoreboardAdvance()` owns the
+  ext's `g_pm.sb` phases (due → up → done) with a 600 s watchdog. The mod fills the header,
+  section totals and player rows and reads CONTINUE / F / Esc / menu-back; an ext push is
+  adopted behind `IS_PAGE_ON_STACK` rather than duplicated. The generated widget JSON / GUI pak
+  is not in this checkout, so `anim-group.mst2.*` writes are inert until a private pak supplies
+  the page.
 - **clan-postmatch** — the supply-counter page (`to1/clan-postmatch`; ext `g_pm.pending`). Native
   end to end: the decision / latch via `net/online/clan-state.*` (`PmReady` + the 0xE2 retry),
   the local arm via `ArmPost()` at match end, and the page lifecycle in `postmatch-screens.*`.
@@ -478,17 +486,65 @@ input / pop lifecycle of two of their pages:
 
 Each page latch is sampled once per frame from `MENU2::IS_PAGE_ON_STACK`; `ScreensDone()` is the
 single aggregate requeue consumes in `PostMatchScreensDone()`, replacing the old `return true`
-stub. The mod pushes / populates / reads input / pops `to1/clan-postmatch` and `to1/clan-event`
-itself when it owns the latch, but always behind `IS_PAGE_ON_STACK` so an ext push is adopted
-rather than duplicated; `to1/clan13` / `clan13x` stay ext-owned. `kPopOnMmBack == false` because
-net-gui2 already pops the page it refuses (the mod shows the refusal as a toast and pops
+stub. The mod pushes / populates / reads input / pops `to1/clan13x`, `to1/clan-postmatch` and
+`to1/clan-event` itself when it owns the latch, but always behind `IS_PAGE_ON_STACK` so an ext
+push is adopted rather than duplicated; only `to1/clan13` stays ext-owned. `kPopOnMmBack == false`
+because net-gui2 already pops the page it refuses (the mod shows the refusal as a toast and pops
 immediately instead of queueing a player the helper cannot host). The native `g_pm.pending` /
 `g_ev.pending` latches are closed by those same page
 enter/exit edges (with a bounded watchdog if a page never appears), so a stuck latch cannot hold
-requeue's settle after a clan match. The 2013 CLAN page data is native too:
-`net/social/clan-page-core.hpp` is the pure port of `tools/ext/clan13.h` and
-`net/social/clan-page-data.*` owns the 0xB6 ask / 0xB7 reply (bounded 64 KB, section versions and
-snapshot getters), with only the `to1/clan13` widgets left to the ext.
+requeue's settle after a clan match. The 2013 CLAN page data and frame decisions are native too:
+`net/social/clan-page-core.hpp` is the pure port of `tools/ext/clan13.h` plus the frame / grid
+constants, per-tab ask order, section-5 verification, backoff rules, awards, seen-sidecar fold and
+row clipping; `net/social/clan-page-data.*` owns the 0xB6 ask / 0xB7 reply (bounded 64 KB, section
+versions, `SetTab()`, snapshot getters and the read / write seen journal); `clan-state.hpp` supplies
+the clamped `PostAskDay()` latch. `tests/clan_core_test.cpp` covers those pure rules and the
+authoritative const / tab-switch checks pass. `BeginMatchOver()` is the native producer of the
+scoreboard's `won` / `map` inputs. Only the five-tab `to1/clan13` widget push / render stays
+ext-owned (no `mod/widgets` / `mod/psarc` here); the `to1/clan13x` glue is native but its widget
+writes are inert without the private generated page.
+
+**Clan card / perks / end screens (native owners, ported with honest gates).** The three sibling
+2013 clan modules now have native owners beside the CLAN page data, each with a pure core
+header and a standalone C++17 test, all yielding while `boot::ExtLoaded()` and writing no
+toggle sidecar:
+
+- `net/social/clancard.*` owns the corner card (ext `clancard.c`): pure core holds the `sc=`
+  status tail, the spawn-moment gate, perk-pop wording and the 550 ms slide / 250 ms fade-in /
+  3500 ms hold / 450 ms fade-out schedule. `Show()` keeps the ext return contract (`1` queued,
+  `0` no widgets / toast fallback, `2` not a spawn moment); the owner resolves
+  `perkPop.perkPopRow.*` from the loaded GUI pak and fails closed to the caller's toast when
+  absent, and dedupes / caps the four-deep queue. The ESC `pauseStatus.pst0..3` rows re-assert
+  every 3 s or on content change and hide when `chat::PauseOwns()` (the chat panel owns that
+  slot when its widgets exist). Portraits are opt-in via `t2r-clan-portraits.txt`.
+- `net/social/clanperk.*` owns clan-supply perks (ext `clanperk.c`): pure core holds the `pk=`
+  tail parse, caps `{2,3,2,1,2}`, the 90 s grant gap, struggle reasons, item order
+  medkit / clip / parts and the `31` / `32` report labels. Spawn grants fire at the end of
+  `GiveLocalLoadout()` using `gameplay::purchase::ReserveCap()`; a native `TeamGap()` reads the
+  lobby's pinned reinforcement counts. Own downs clear the streak / re-arm help, uses go
+  through `net::clan::NotePerkUse()` so `Report()` appends labels exactly like ext, and
+  bleed-out gets the 1.25x multiplier through the downed sink. Pops use `clancard::Show()`
+  with toast / stinger fallback. `perkvoice.pcm` is absent (voice gate logs an honest skip);
+  `NoteExhausted()` / `GearUpLine()` are public seams without an in-tree stamina / gear-up
+  producer.
+- `net/social/clanend.*` owns the end screens (ext `clanend.c`, side stage 10): pure core holds
+  the section-7 roll parse (`E kind n more remembered won played` / `R name pid`), the entry
+  gate, `CE_ART/CE_WAIT/CE_GO/CE_RANK/CE_DONE` phases, the 1.9 s / 2.6 s roll clock, rank / stat
+  timings, stat wording and the ext `1` / `2` / `0` tick return. `net/ui/choose.*` hands the side
+  stage over only when the finished clan matches and `anim-group.end` is in the loaded pak;
+  `clanend` then owns the menu / mouse edges (choose returns before consuming them), asks
+  section 7 through the shared 0xB6 slot and fills faces, strike reveals, subtitle, rank / tally
+  text and the four stat rows. START A NEW CLAN crossfades back to the faction pick, BACK pops
+  the page and READ THE JOURNAL pushes `to1/clan13` on its `T_JR` tab behind
+  `IS_PAGE_ON_STACK`; a pushed journal keeps the finished phase. Animations are not skippable.
+  The private stroke / dust tables and `clanend.pcm` are absent, so chalk pieces, dust and the
+  music / bed voices are inert seams and the camera uses a documented depth spread — no fake
+  assets are shipped.
+
+All three owners are wired into `boot::FrameTick()` / `tick::Session()` and
+`net::replication::ResetRuntime()`; their tick ordering keeps native authoritative last-writer
+semantics without renumbering any wire opcode. Tests: `tests/clancard_core_test.cpp`,
+`tests/clanperk_core_test.cpp` and `tests/clanend_core_test.cpp` all pass.
 
 **Death screen (native-owned).** `net/ui/death-ui.*` is the native victim-POV death screen;
 `tests/death_ui_core_test.cpp` exercises the pure core with no game headers. The core ports the
@@ -918,12 +974,15 @@ mechanism-level split is:
 - **Net / daemon (§2, §7):** `MSG_CHAT 0xC7` (version / channel / seq / byte length / UTF-8, three
   sends at 0 / 150 / 450 ms, seq dedupe), `0xD8` subs `15..19` plus sub `14` `S_CHAT`, `S_PSAY` /
   `S_PCHAT`, the `0xBC` sub `0` / `0xBD` reply fields `rq` / `rqw` / `rqs` / `rqb` / `rqp` and
-  `0xBC` sub `3` window-close notice, `MSG_BACKPACK`'s trailing stance byte, `MSG_EXPBOW_BURST`
+  `0xBC` sub `3` window-close notice, `MSG_BACKPACK`'s trailing stance byte (now sent / read
+  natively by `net/match/backpack.*` with a 12-byte legacy fallback), `MSG_EXPBOW_BURST`
   byte 12 (Launcher), the `0xCA` msg-7 loss trailer and `0xA1` to `0xA3` install check. The requeue
   reply fields and sub-3 notice are now read / sent natively by `net/online/requeue.*`; the rest
   are ext wire facts to document, not slots to renumber here.
 - **Gameplay / diagnostics:** `loadheap.c` (level + PSO heap pages, peaks, render-buffer sizes),
-  stance-aware `backpack.c`, instant Scavenger II+ satchel booking in `itemspots.c`, Launcher
+  stance-aware `backpack.c` (now native via `net/match/backpack-core.hpp` + `backpack.*`, with
+  stance-keyed track rows and gated `bp_track.h` seeds), instant Scavenger II+ satchel booking in
+  `itemspots.c`, Launcher
   blast / stun handling in `expbow2013.c` / `explosives2013.c`, lockbox stage toasts + PCM stingers
   in `interrogation.c` (`lb_sting.h`) and the marker ring rule in `interrogation_hud.c`,
   `netdiag.c`'s internet-check redirect, packet-loss text in `kicknote.c`, the `CZ_SUP_MAX` 512 /
@@ -1041,7 +1100,9 @@ which is the Phase-2 cutover pattern in miniature.
 | `mod/src/engine/anim-prims.hpp` + `.cpp` | **new** — `AnimateFrom` / `AnimLen` (ext `animate_` recipe + `get-animation-duration`) |
 | `mod/src/engine/backpack-prop.hpp` + `.cpp` | **new** — own-side backpack hand-off (ext `feature_backpack_prop`); build-191 `bp_look_prop` → `cz_bag_look_sid` composed-bag hook ported as an inert producer seam (`SetComposedBagLook` / `ComposedBagLook`, 16 slots; no composer registered) |
 | `mod/src/engine/armor-rig.hpp` + `.cpp` | **new** — skinned-armour tables + `look2` resolver + per-body apply (ext `ARMOR_RIG_*` / `ArmorRigApply`); the armour-visual driver is unported |
-| `mod/src/net/match/backpack.hpp` + `.cpp` | **new** — TAB backpack wire + prop state machine + engine prop spawn (ext `backpack.c` + `bp_pick`) |
+| `mod/src/net/match/backpack-core.hpp` | **new** — pure build-199 stance core: 13-byte phase wire with 12-byte legacy decode, stance / clip / timing tables, sampling / follow, outro thresholds, 12 `BPT_C` rows, chunk / sample validators and clip choice; standalone harness in `mod/tests/backpack_core_test.cpp` |
+| `mod/src/net/match/backpack-track-data.hpp` | **new** — guarded bridge for private generated `bp_track.h` seeds (`TO1_BP_TRACK_DATA` + private `bp_track_generated.hpp`); inert with an honest log when absent, never committed with the data |
+| `mod/src/net/match/backpack.hpp` + `.cpp` | **new** — TAB backpack wire + prop state machine + engine prop spawn (ext `backpack.c` + `bp_pick`): stance-aware owner / puppet phases, per-stance track replay and BPT2 / BPR2 saves with legacy reads |
 | `mod/src/engine/clipfx-core.hpp` | **new** — pure 24-byte `part-effect` entry validation and role-aware `bm-*` mask filter (ext `clipfx.c`); standalone C++17 harness in `mod/tests/clipfx_core_test.cpp` |
 | `mod/src/engine/clipfx.hpp` + `.cpp` | **modified** — engine `part-effect` anim-event fire path (ext `clipfx.c`) plus a native `FireEffect` watch (`safetyhook::create_inline` at `exe+0x38a260`, prologue-checked) for paired-move engine/ours verdicts and an `SfxProcess` joint fallback (`safetyhook::create_mid` at `exe+0x1ddc747`, pinned bytes + sidecar gate); `FireFilter` / `FireSeen` feed `sp_parity` without a raw vtable write |
 | `mod/tests/clipfx_core_test.cpp` | **new** — standalone C++17 harness for the clip-effect entry / mask rules (`CLIPFX_CORE_TEST_OK`) |
@@ -1072,17 +1133,22 @@ which is the Phase-2 cutover pattern in miniature.
 | `mod/tests/audio_core_test.cpp` | **new** — standalone C++17 harness for the stun / music-hold / exec-music / xcam cores and the tier / sight pure helpers (`AUDIO_CORE_TEST_OK`); no game headers |
 | `mod/src/net/match/match-liveness.hpp` + `.cpp` | **new** — shared once-per-frame match-end latch (ext `g_wasLive`): engine substate 6 / end banner via `engine/lobby.*` with a mod-phase fallback; `Live()` / `WasLive()` / `MatchOver()` / `MatchEndHold()` consumed by requeue, friends13, `player_status` + AFK |
 | `mod/src/net/match/kick-state.hpp` + `.cpp` | **new** — shared kick timestamp / text tests (ext `g_kickMs` / `MsgIsKick` / `MsgIsMove`), fed by the notice kind-'p' line, consumed by requeue + notice |
-| `mod/src/net/ui/postmatch-screens.hpp` + `.cpp` | **new** — post-match / menu latches (ext clan13x `Cl13PostActive`, `g_pm.pending`, `g_ev.pending`, GEAR UP `g_loState`, `g_mmBack`) plus the mod-owned `to1/clan-postmatch` / `to1/clan-event` page lifecycle (push behind `IS_PAGE_ON_STACK`, populate / fades / counters / survivor dots, `menu-select` / `menu-back` edges, fade-out + pop): sampled once/frame from the menu stack; `ScreensDone()` is requeue's single gate; native `g_loState` via `NoteLoadout*` / `NoteCountdownChoose`, `g_mmBack` pop seam gated (`kPopOnMmBack == false`); `to1/clan13` / `clan13x` stay ext-owned |
+| `mod/src/net/ui/postmatch-screens.hpp` + `.cpp` | **new** — post-match / menu latches (ext clan13x `Cl13PostActive`, `g_pm.pending`, `g_ev.pending`, GEAR UP `g_loState`, `g_mmBack`) plus the mod-owned `to1/clan13x` / `to1/clan-postmatch` / `to1/clan-event` page lifecycle (push behind `IS_PAGE_ON_STACK`, populate / fades / counters / survivor dots, `menu-select` / `menu-back` edges, fade-out + pop): sampled once/frame from the menu stack; `ScreensDone()` is requeue's single gate; the `g_pm.sb` scoreboard-first phases and 600 s watchdog come from the pure `ScoreboardAdvance()` core; native `g_loState` via `NoteLoadout*` / `NoteCountdownChoose`, `g_mmBack` pop seam gated (`kPopOnMmBack == false`); only `to1/clan13` stays ext-owned, and the `clan13x` widget writes are inert without a private GUI pak |
 | `mod/src/net/ui/net-gui2.cpp` + `mod/src/engine/pad.hpp/.cpp` | **modified** — native escscore (ext `escscore.c`): Esc / pad Start edge toggles end-scoreboard anim-group visibility/alpha during `EndSeq::Scoreboard`; `t2r-no-end-peek.txt` opt-out; end clock keeps running. Pad edge uses XInput Start/Back fallback + `engine::pad::Held` command probing/Watch (no ext t2rBanner card widget). |
 | `mod/src/net/ui/death-ui.hpp` + `.cpp` | **new** — native-owned victim-POV death screen (ext `death_ui.c`): pure timeline/tables core (9 tracks, 33 SP tips + MF_TIPS, weapon/credit + `-supp` resolver, ResolveTiming, edge kinds, spectate edges) + native glue for t2rDeath widgets, HUD-under-black (`engine/gui2-low.*`), spectate lobby fields (`engine/lobby.*`), sidecars, `TO1_DEATH_STING_PCM`-guarded sting sink, and native producers from `net-replication.cpp` / paired / shiv timing; ext still loaded/ticked first but native is authoritative last writer |
 | `mod/src/net/ui/death-sting.hpp` | **new** — ifdef-guarded native PCM death-sting sink (`TO1_DEATH_STING_PCM` + private `death_sting_data.hpp`), no-op by default |
 | `mod/src/engine/gui2-low.hpp` + `.cpp` | **new** — native GUI2 low-level RVA surface (prologue-checked child/sibling/find/name/alpha/legacy handle) for HUD-under-black walk |
 | `mod/tests/death_ui_core_test.cpp` | **new** — standalone C++17 harness for the death-screen pure core (`DEATH_UI_CORE_TEST_OK`); covers ramp/tables/lifecycle/pause/spectate/soft/BaseWeaponId/ResolveTiming/edge kinds/spectate edges |
-| `mod/src/net/online/clan-state.hpp` + `.cpp` | **new** — native 2013 clan state + post-match decisions (ext `ClanT` / `ClanParse` / `PmReport` / `PmReady` / `EvWanted` / `EvOffer`): exact 0xE0/0xE1 state read, 0xE2 report (with retry) and 0xE4 side choice via `net::daemon::Rpc`, `g_pm.pending` / `g_ev.pending` pre-push latches; pure parse / decision core in the header; `ArmPost()` arms the page latch locally (no 0xE2) while the ext owns the wire report |
-| `mod/src/net/social/clan-page-core.hpp` | **new** — pure core of the in-game CLAN page (ext `tools/ext/clan13.h`): bounded 0xB7 row parse for sections 1..6, cards / thread / week / day / match-stat views and text clip / wrap; header-only for the standalone test |
-| `mod/src/net/social/clan-page-data.hpp` + `.cpp` | **new** — native CLAN page data producer: 0xB6 asker (token / language / section / seen id / day / cap), bounded 64 KB 0xB7 reply, section versions and snapshot getters; `to1/clan13` widget push/render stays ext-owned |
+| `mod/src/net/online/clan-state.hpp` + `.cpp` | **new** — native 2013 clan state + post-match decisions (ext `ClanT` / `ClanParse` / `PmReport` / `PmReady` / `EvWanted` / `EvOffer`): exact 0xE0/0xE1 state read, 0xE2 report (with retry) and 0xE4 side choice via `net::daemon::Rpc`, `g_pm.pending` / `g_ev.pending` pre-push latches; pure parse / decision core in the header; `ArmPost()` arms the page latch locally (no 0xE2) while the ext owns the wire report; `NotePostResult()` latches the native `g_end_won` / `g_end_map` inputs from `BeginMatchOver()` |
+| `mod/src/net/social/clan-page-core.hpp` | **new** — pure core of the in-game CLAN page (ext `tools/ext/clan13.h` and the data-side helpers of `clan13.c`): bounded 0xB7 row parse for sections 1..6, cards / thread / week / day / match-stat views and text clip / wrap, plus frame / geometry constants, per-tab ask order, section-5 verification, backoff rules, awards, seen-sidecar parse / fold, grid / row clipping and the post-match `PostWon()` / `PostMapName()` / `ScoreboardAdvance()` producers; header-only for the standalone test |
+| `mod/src/net/social/clan-page-data.hpp` + `.cpp` | **new** — native CLAN page data producer: 0xB6 asker (token / language / section / seen id / day / cap), bounded 64 KB 0xB7 reply, section versions / snapshot getters, `SetTab()` / per-tab ask order, section-5 day check and retry, sidecar flags, the read / write `t2r-clan13-seen.txt` journal and the `PostAskDay()` latch; `StatsDone()` / `NoteScoreboardClosed()` are the scoreboard's settle and page-exit seams; `to1/clan13` widget push/render stays ext-owned |
+| `mod/src/net/social/clancard-core.hpp`, `mod/src/net/social/clancard.hpp` + `.cpp` | **new** — native corner card (ext `clancard.c`): pure core (`sc=` status tail, spawn gate, perk-pop wording, slide/fade/hold schedule) + owner resolving `perkPop.perkPopRow.*` from the loaded pak with a toast fallback, four-deep queue, ESC `pauseStatus.pst0..3` rows that hide for `chat::PauseOwns()`, opt-in portraits and read-only sidecars; `Show()` returns `1` queued / `0` toast / `2` not-a-spawn |
+| `mod/src/net/social/clanperk-core.hpp`, `mod/src/net/social/clanperk.hpp` + `.cpp` | **new** — native clan-supply perks (ext `clanperk.c`): pure core (`pk=` tail, caps, 90 s gap, struggle reasons, item order, `31`/`32` labels) + spawn grants at `GiveLocalLoadout()` via `purchase::ReserveCap()`, native `TeamGap()` from lobby counts, down/streak tracking, bleed-out multiplier through the downed sink, `NotePerkUse()` reports and `clancard::Show()` pops; voice / stamina / gear-up rows are documented seams |
+| `mod/src/net/social/clanend-core.hpp`, `mod/src/net/social/clanend.hpp` + `.cpp` | **new** — native clan end screens (ext `clanend.c`, side stage 10): pure core (section-7 roll parse, entry gate, phases, roll clock, stat timings / wording, `1`/`2`/`0` tick return) + owner that takes over `choose`'s side stage only for a finished clan with `anim-group.end` present, owns input, fills faces / strike reveals / rank / stats, pushes `to1/clan13` on `T_JR` behind `IS_PAGE_ON_STACK`, and hands START / BACK back to `choose`; private strokes / dust / PCM are inert seams |
+| `mod/src/net/ui/choose.hpp` + `.cpp` | **modified** — end-stage hand-off to `net::clan::end`: `TakeOver()` gate before the old end card, early return on `kEndScreen` so the end owner consumes menu edges once, journal pushes keep the finished phase, and public `StartAfterEnd()` / `CloseEnd()` / `SidePageUp()` for START / BACK / stack checks |
+| `mod/tests/clancard_core_test.cpp`, `mod/tests/clanperk_core_test.cpp`, `mod/tests/clanend_core_test.cpp` | **new** — standalone C++17 harnesses for the three pure cores (status/queue/spawn + report labels + end roll/phases/timings); no game headers, all pass |
 | `mod/src/net/online/steam-status.hpp` + `.cpp` | **new** — ext-equivalent Steam-only gate: 1 s-cached `%TEMP%\t2r-steam-status.txt` (`<1|0> <unix time>`, 70 s freshness), `SteamOnly()` / `Connected()` / `RefuseFindMatch()`, wired into net-gui2's FIND MATCH refusal |
-| `mod/tests/clan_core_test.cpp` | **new** — standalone C++17 harness for the clan state / decision and CLAN page pure cores (`CLAN_CORE_TEST_OK`); no game headers |
+| `mod/tests/clan_core_test.cpp` | **new** — standalone C++17 harness for the clan state / decision and CLAN page pure cores (`CLAN_CORE_TEST_OK`): parse / layout, ask order / tab switching, section-5 retry / day checks, awards, sidecar fold, post-day clamp and grids / row clipping; no game headers |
 | `mod/src/net/match/melee-bridge.hpp` + `.cpp` | **new** — live integration seams: wire / hit / dodge / anim / sound sinks + boot tick / net-event dispatch / session reset fan-out; master gate `kEnabled == true`, local producers wired from the melee hooks |
 | `mod/src/net/match/downed-state.hpp` + `.cpp` | **new** — pure 2013 downed core (ext `feature_downed` / `DownedSet` / `RvProg` / `MSG_DOWNED` / `MSG_REVIVE`): state + epoch, the dying latches (`g_downDying` / `g_uc4DyingUntil`) + 0/1/2 `LocalState()` / `PuppetDownState()`, pool / protection / bleed-out clock, multi-reviver aggregate, peer reorder guard, exact wire layouts, behind `DownedSink` |
 | `mod/src/net/online/jip-report.hpp` + `.cpp` | extend — 0xE5 roster-shadow merge + 0xA7 own-team swap parse + ghost-peer reaper cores (observation-only; engine writes / peer drops / 0x10 gated false) |

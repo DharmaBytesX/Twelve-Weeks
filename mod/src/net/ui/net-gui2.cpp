@@ -32,6 +32,8 @@
 #include "net/ui/notify.hpp"
 #include "net/online/steam-status.hpp"
 #include "net/online/clan-state.hpp"
+#include "net/social/clan-page-core.hpp"
+#include "net/social/clanperk.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/ui/customize.hpp"
 #include "net/ui/lbnr-core.hpp"
@@ -958,6 +960,7 @@ namespace net::gui2 {
         SetLives(kStartLives, kStartLives);
         for (auto& st : TheMatch().stats) st = PlayerStats{};
         gameplay::purchase::OnMatchLive();
+        net::clan::perk::Reset();   // ext cp_match_reset(): fresh spawns / uses / streak
     }
     void         ClearMatch() { TheMatch().matchTimer.Clear(); }
     void         TickMatch(float dt) { TheMatch().TickMatch(dt); }
@@ -1651,6 +1654,15 @@ namespace net::gui2 {
         TheMatch().finalSeconds = TheMatch().matchTimer.Duration() > 0.0f ? TheMatch().matchTimer.Remaining() : kMatchSeconds;
         TheMatch().finalWinner = winnerAbs;
         TheMatch().matchTimer.Stop();
+
+        // Ext g_end_won / g_end_map: the same match-end values the title card
+        // latched, now native. PostWon() uses the winner byte first and only
+        // falls back to our-POV lives; the map name is uppercased by the latch.
+        const int won = net::clan::page::PostWon(winnerAbs,
+            net::matchmaking::MyTeam(), TheMatch().finalBlueLives,
+            TheMatch().finalRedLives);
+        net::clan::NotePostResult(won,
+            net::config::Map(TheMatch().MapIndex()).name);
 
         if (winnerAbs >= 0 && net::session::IsHost() && net::matchmaking::GetMatch())
             net::matchmaking::ReportResult(winnerAbs);

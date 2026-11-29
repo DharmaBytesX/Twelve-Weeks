@@ -52,6 +52,9 @@
 #include "net/social/name-rim.hpp"
 #include "net/social/search-rows.hpp"
 #include "net/social/clan-page-data.hpp"
+#include "net/social/clancard.hpp"
+#include "net/social/clanend.hpp"
+#include "net/social/clanperk.hpp"
 #include "net/online/clan-state.hpp"
 #include "net/ui/postmatch-screens.hpp"
 #include "net/ui/achieve.hpp"
@@ -2289,6 +2292,9 @@ namespace net::replication {
             net::match::downed_bridge::OnEvent(senderSlot, type, data, size);
             if (type == static_cast<uint8_t>(NEVT_DOWNED) && size >= 2 && data[0] == 1) {
                 net::ui::killfeed::NoteDownBegin(senderSlot, data[1]);
+                // ext ev_down -> cp_note_down(): the victim is the sender, data[1]
+                // is the downer. Our own downs clear the struggle / re-arm help.
+                net::clan::perk::NoteDown(data[1], senderSlot);
             }
             else if (type == static_cast<uint8_t>(NEVT_DOWNED) && size >= 2
                      && data[0] == 0 && data[1] == 0xFE) {
@@ -2448,6 +2454,9 @@ namespace net::replication {
             net::match::liveness::Reset();
             net::clan::Reset();
             net::clan::page::Reset();
+            net::clan::card::Reset();
+            net::clan::end::Reset();
+            net::clan::perk::Reset();
             net::ui::postmatch::Reset();
             net::ui::achieve::Reset();
             net::ui::pmunlock::Reset();     // match-start unlock grid / UNLOCKS stage

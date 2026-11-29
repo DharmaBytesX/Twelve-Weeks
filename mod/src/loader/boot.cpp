@@ -89,6 +89,9 @@
 #include "net/social/name-rim.hpp"
 #include "net/social/search-rows.hpp"
 #include "net/social/clan-page-data.hpp"
+#include "net/social/clancard.hpp"
+#include "net/social/clanend.hpp"
+#include "net/social/clanperk.hpp"
 #include "net/online/clan-state.hpp"
 #include "net/ui/postmatch-screens.hpp"
 #include "net/ui/achieve.hpp"
@@ -384,9 +387,12 @@ namespace boot {
 			net::name_rim::Tick(::GetTickCount64());    // lead-dev pink name rim (role 4, 150 ms poll)
 			net::clan::Tick();        // 2013 CLAN state (0xE0/0xE1) + g_pm.pending / g_ev.pending producers
 			net::clan::page::Tick();  // 2013 CLAN page data (0xB6/0xB7 sections 1..6)
+			net::clan::perk::Tick(now);  // clan surplus voice gate (PCM assets absent, inert)
+			net::clan::card::Tick(now);  // spawn-only perk pop + ESC CLAN NEWS rows
 			net::ui::postmatch::Tick();  // post-match screen latches (ext clan13x / clan-postmatch / clan event / GEAR UP nav / g_mmBack)
 			net::ui::achieve::Tick(now);     // 0xA9/0xAA/0xAB client half + clanach/cards (yields to ext)
 			net::ui::choose::Tick(now);      // CHOOSE YOUR SIDE widget owner (camera/mixer seams inert)
+			net::clan::end::Tick(now);       // clan end screens (side_tick stage 10; yields to ext / absent GUI pak)
 			// The stage samples the settled page state first so its freecam can
 			// suppress this frame's CUSTOMIZE / CHALLENGES input (ext czs_tick order).
 			net::ui::customize::stage::Tick(now, net::ui::customize::Active()

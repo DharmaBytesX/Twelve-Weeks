@@ -2,6 +2,9 @@
 
 #include "backpack.hpp"
 
+#include "backpack-core.hpp"
+#include "backpack-track-data.hpp"
+
 #include "log.hpp"          // TO1_LOG must precede engine/script.hpp (it uses it in a template)
 
 #include "engine/anim-prims.hpp"
@@ -29,6 +32,7 @@
 #include <safetyhook.hpp>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -50,39 +54,65 @@ namespace net::match::backpack {
 
         // ---- wire (ext MSG_BACKPACK / BP_VER) --------------------------------------------
         constexpr uint8_t kMsgBackpack = static_cast<uint8_t>(NEVT_BACKPACK); // pinned to the ext's byte
-        constexpr uint8_t kVer         = 1;
+        constexpr uint8_t kVer         = core::BP_VER;
 
-        constexpr int kPhaseIdle = 0, kPhaseOpen = 1, kPhaseClosing = 2, kPhaseAbort = 3;
-        const char* const kPhaseName[4] = { "idle", "open", "closing", "abort" };
-
-        constexpr int kClipNone = 0, kClipIntro = 1, kClipLoop = 2, kClipOutro = 3;
-        const char* const kClipName[4] = { "none", "intro", "loop", "outro" };
-
-#pragma pack(push, 1)
-        struct BpMsgT {
-            uint8_t  ver, phase, bagoff, seq;
-            uint32_t el_ms;
-            uint16_t enter_ms, leave_ms;
-        };
-#pragma pack(pop)
-        static_assert(sizeof(BpMsgT) == 12, "BpMsgT layout");
-
-        // ---- the puppet's craft clip names (the character column of player-inventory2.bin).
-        // The puppet resolves the overlay name itself; the first clip its anim tables know
-        // (get-animation-duration > 0) wins. The body clip is NOT played here -- net/anim
-        // already replays the owner's captured AnimCmdList; this is only the clip clock.
-        const char* const kClips[4][4] = {
-            { nullptr },
-            { "abby-stand^craft-intro", "stand^craft-intro",
-              "abby-lg-stand^craft-intro", "lg-stand^craft-intro" },
-            { "abby-crouch-craft-idle", "crouch-craft-idle", nullptr, nullptr },
-            { "abby-stand^craft-outro", "stand^craft-outro",
-              "abby-lg-stand^craft-outro", "lg-stand^craft-outro" }
+        constexpr int kPhaseIdle = core::kIdle, kPhaseOpen = core::kOpen;
+        constexpr int kPhaseClosing = core::kClosing, kPhaseAbort = core::kAbort;
+        const char* const kPhaseName[4] = {
+            core::PhaseName(core::kIdle), core::PhaseName(core::kOpen),
+            core::PhaseName(core::kClosing), core::PhaseName(core::kAbort)
         };
 
-        // The prop's own clip names: "<character clip>--backpack" in
-        // sp-common's anim-abby-player-backpack.pak, authored for the backpack-abby skeleton.
-        const char* const kPropClips[4][4] = {
+        constexpr int kClipNone = core::kNone, kClipIntro = core::kIntro;
+        constexpr int kClipLoop = core::kLoop, kClipOutro = core::kOutro;
+        const char* const kClipName[4] = {
+            core::ClipName(core::kNone), core::ClipName(core::kIntro),
+            core::ClipName(core::kLoop), core::ClipName(core::kOutro)
+        };
+
+        // ---- the puppet's craft clip names (the character column of player-inventory2.bin),
+        // one set per stance (BP_CLIPS in the ext). The puppet resolves the overlay name
+        // itself; the first clip its anim tables know wins. The body clip is NOT played
+        // here -- net/anim already replays the owner's captured AnimCmdList; this is only
+        // the clip clock. A stance whose intro is unknown falls back to the standing set.
+        const char* const kClips[core::kStanceN][4][4] = {
+            { { nullptr },
+              { "abby-stand^craft-intro", "stand^craft-intro",
+                "abby-lg-stand^craft-intro", "lg-stand^craft-intro" },
+              { "abby-crouch-craft-idle", "crouch-craft-idle", nullptr, nullptr },
+              { "abby-stand^craft-outro", "stand^craft-outro",
+                "abby-lg-stand^craft-outro", "lg-stand^craft-outro" } },
+            { { nullptr },
+              { "abby-crouch-craft-intro", "crouch-craft-intro",
+                "abby-lg-crouch-craft-intro", "lg-crouch-craft-intro" },
+              { "abby-crouch-craft-idle", "crouch-craft-idle", nullptr, nullptr },
+              { "abby-crouch-craft-outro", "crouch-craft-outro",
+                "abby-lg-crouch-craft-outro", "lg-crouch-craft-outro" } },
+            { { nullptr },
+              { "abby-prone-craft-intro", "prone-craft-intro", nullptr, nullptr },
+              { "abby-prone-craft-idle", "prone-craft-idle", nullptr, nullptr },
+              { "abby-prone-craft-outro", "prone-craft-outro", nullptr, nullptr } },
+            { { nullptr },
+              { "abby-supine-craft-intro", "supine-craft-intro",
+                "abby-lg-supine-craft-intro", "lg-supine-craft-intro" },
+              { "abby-supine-craft-idle", "supine-craft-idle", nullptr, nullptr },
+              { "abby-supine-craft-outro", "supine-craft-outro",
+                "abby-lg-supine-craft-outro", "lg-supine-craft-outro" } }
+        };
+
+        // The prop's own clip names: "<body clip>--backpack" (the stance's FS row) in
+        // sp-common's anim-abby-player-backpack.pak, then the older fallback names (FB).
+        const char* const kPropClipsFs[core::kStanceN][4] = {
+            { nullptr, "abby-stand^craft-intro--backpack", "abby-crouch-craft-idle--backpack",
+              "abby-stand^craft-outro--backpack" },
+            { nullptr, "abby-crouch-craft-intro--backpack", "abby-crouch-craft-idle--backpack",
+              "abby-crouch-craft-outro--backpack" },
+            { nullptr, "abby-prone-craft-intro--backpack", "abby-prone-craft-idle--backpack",
+              "abby-prone-craft-outro--backpack" },
+            { nullptr, "abby-supine-craft-intro--backpack", "abby-supine-craft-idle--backpack",
+              "abby-supine-craft-outro--backpack" }
+        };
+        const char* const kPropClipsFb[4][4] = {
             { nullptr },
             { "abby-stand^craft-intro--backpack", "abby-crouch-craft-intro--backpack",
               "backpack-intro", nullptr },
@@ -93,8 +123,6 @@ namespace net::match::backpack {
         };
 
         constexpr float  kPropBlend       = 0.25f;
-        constexpr double kIntroMs         = 1567.0;    // own-sample intro length (the ext fixed it)
-        constexpr double kLoopMs          = 7400.0;    // own-sample loop period
         constexpr double kDefaultEnterMs  = 135.0;     // the ext's enter_pred fallback
         constexpr double kPupStaleMs      = 2500.0;    // no phase message for this long = closed
         constexpr double kDefaultOnewayMs = 60.0f;     // ext PS_DEFAULT_ONEWAY
@@ -111,39 +139,70 @@ namespace net::match::backpack {
         // follows that player's own recorded body-relative path. The root track (0x55) is
         // the prop's full locator relative to the body locator (position + rotation).
 
-        constexpr double  kBptDt    = 25.0;
-        constexpr int     kBptN     = 320;
-        constexpr int     kBptChunk = 24;
-        constexpr int     kBptrChunk = 16;
-        constexpr uint8_t kBptVer   = static_cast<uint8_t>(NetBackpackPayload::kSpinec);
-        constexpr uint8_t kBptrVer  = static_cast<uint8_t>(NetBackpackPayload::kRoot);
-        constexpr uint32_t kBptMagic  = 0x31545042u;   // "BPT1"
-        constexpr uint32_t kBptrMagic = 0x31525042u;   // "BPR1"
+        constexpr double  kBptDt     = core::kBptDt;
+        constexpr int     kBptN      = core::kBptN;
+        constexpr int     kBptNC     = core::kBptNC;
+        constexpr int     kBptChunk  = core::kBptChunkN;
+        constexpr int     kBptrChunk = core::kBptrChunkN;
+        constexpr uint8_t kBptVer    = static_cast<uint8_t>(NetBackpackPayload::kSpinec);
+        constexpr uint8_t kBptrVer   = static_cast<uint8_t>(NetBackpackPayload::kRoot);
+        constexpr uint32_t kBptMagic  = core::kBptMagic1;   // "BPT1": rows 0..3
+        constexpr uint32_t kBptMagic2 = core::kBptMagic2;   // "BPT2": all stance rows
+        constexpr uint32_t kBptrMagic  = core::kBptrMagic1; // "BPR1"
+        constexpr uint32_t kBptrMagic2 = core::kBptrMagic2; // "BPR2"
         constexpr const char* kBptFile  = "t2r-bp-track.bin";
         constexpr const char* kBptrFile = "t2r-bp-root.bin";
 
-        float    g_bpt[4][kBptN][3];
-        uint8_t  g_bptOk[4][kBptN];
-        uint8_t  g_bptDirty[4][kBptN];
-        int      g_bptOpenN[4];
+        float    g_bpt[kBptNC][kBptN][3];
+        uint8_t  g_bptOk[kBptNC][kBptN];
+        uint8_t  g_bptDirty[kBptNC][kBptN];
+        int      g_bptOpenN[kBptNC];
         int      g_bptInit, g_bptLive;
 
-        float    g_bptr[4][kBptN][7];
-        uint8_t  g_bptrOk[4][kBptN];
-        uint8_t  g_bptrDirty[4][kBptN];
-        int      g_bptrOpenN[4];
+        float    g_bptr[kBptNC][kBptN][7];
+        uint8_t  g_bptrOk[kBptNC][kBptN];
+        uint8_t  g_bptrDirty[kBptNC][kBptN];
+        int      g_bptrOpenN[kBptNC];
         int      g_bptrLive;
 
-        float    g_bptp[kMaxNetPlayers][4][kBptN][3];
-        uint8_t  g_bptpOk[kMaxNetPlayers][4][kBptN];
+        float    g_bptp[kMaxNetPlayers][kBptNC][kBptN][3];
+        uint8_t  g_bptpOk[kMaxNetPlayers][kBptNC][kBptN];
         int      g_bptNrx[kMaxNetPlayers];
 
-        float    g_bptrp[kMaxNetPlayers][4][kBptN][7];
-        uint8_t  g_bptrpOk[kMaxNetPlayers][4][kBptN];
+        float    g_bptrp[kMaxNetPlayers][kBptNC][kBptN][7];
+        uint8_t  g_bptrpOk[kMaxNetPlayers][kBptNC][kBptN];
         int      g_bptrNrx[kMaxNetPlayers];
+
+        // The row this open is writing, and its contents before this open's first sample:
+        // BptRecAbort puts them back (ext bpt_snap_take / bpt_rec_abort).
+        int      g_bptSnapRow = -1;
+        double   g_bptSnapT = 0;
+        float    g_bptSnap[kBptN][3];
+        uint8_t  g_bptSnapOk[kBptN];
+        float    g_bptrSnap[kBptN][7];
+        uint8_t  g_bptrSnapOk[kBptN];
 
         bool BptOff()   { return ::engine::flag::Present("t2r-no-bp-track.txt"); }
         bool BptRecOn() { return ::engine::flag::Present("t2r-bp-record.txt"); }
+
+        // ---- own phase (ext g_bpo) -------------------------------------------------------
+        struct OwnState {
+            int      phase = kPhaseIdle;
+            double   tPhase = 0;
+            uint8_t  seq = 0;
+            double   nextSend = 0;
+            int      copies = 0;
+            double   tChange = 0;
+            uint16_t enterMs = 0xffff, leaveMs = 0xffff;
+            uint32_t seenEnter = 0, seenLeave = 0;
+            int      stance = core::kStand;   // latched at the open, followed while open
+            int      stIdle = core::kStand;   // last idle sample
+            int      stCand = core::kStand, stCandN = 0;
+            double   stNext = 0;
+            int      recStop = 0;             // the recorder is paused
+            double   recLoopT0 = 0;           // > 0: loop clock from a mid-open stance switch
+        };
+        OwnState g_bpo;
 
         // gap-tolerant read: between the nearest recorded samples around the clip time, held
         // at the first / last one outside them
@@ -198,32 +257,43 @@ namespace net::match::backpack {
 
         void BptrLoad()
         {
-            int nf = 0;
+            int nf = 0, nh = 0;
+            {   // private generated bp_track.h seeds (guarded, absent in a normal build)
+                for (int k = 0; k < BPTR_H_N; k++)
+                    if (BPTR_H[k].c >= 1 && BPTR_H[k].c < kBptNC && BPTR_H[k].i < kBptN
+                        && core::ValidRootSample(BPTR_H[k].v)) {
+                        std::memcpy(g_bptr[BPTR_H[k].c][BPTR_H[k].i], BPTR_H[k].v, 28);
+                        g_bptrOk[BPTR_H[k].c][BPTR_H[k].i] = 1;
+                        nh++;
+                    }
+                if (!kHaveBuiltInTrackSeeds)
+                    TO1_LOG("bptrack: no built-in root seeds compiled - supply "
+                            "TO1_BP_TRACK_DATA / bp_track_generated.hpp to add them\n");
+            }
             FILE* f = ::engine::exe_side::Open(kBptrFile, "rb");
             if (f) {
                 uint32_t mg = 0;
-                static float tb[4][kBptN][7];
-                static uint8_t okb[4][kBptN];
-                if (fread(&mg, 4, 1, f) == 1 && mg == kBptrMagic
-                    && fread(okb, sizeof okb, 1, f) == 1
-                    && fread(tb, sizeof tb, 1, f) == 1)
-                    for (int c = 1; c <= 3; c++)
-                        for (int i = 0; i < kBptN; i++) {
-                            const float* v = tb[c][i];
-                            const float n = v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6];
-                            if (okb[c][i] && std::isfinite(v[0] + v[1] + v[2] + n)
-                                && std::fabs(v[0]) < 3.0f && std::fabs(v[1]) < 3.0f
-                                && std::fabs(v[2]) < 3.0f && n > 0.8f && n < 1.2f) {
-                                std::memcpy(g_bptr[c][i], v, 28);
+                static float tb[kBptNC][kBptN][7];
+                static uint8_t okb[kBptNC][kBptN];
+                int rows = 0;
+                std::memset(okb, 0, sizeof okb);
+                if (fread(&mg, 4, 1, f) == 1)
+                    rows = mg == kBptrMagic2 ? kBptNC : mg == kBptrMagic ? 4 : 0;
+                if (rows
+                    && fread(okb, static_cast<size_t>(rows) * kBptN, 1, f) == 1
+                    && fread(tb, static_cast<size_t>(rows) * kBptN * 28, 1, f) == 1)
+                    for (int c = 1; c < rows; c++)
+                        for (int i = 0; i < kBptN; i++)
+                            if (okb[c][i] && core::ValidRootSample(tb[c][i])) {
+                                std::memcpy(g_bptr[c][i], tb[c][i], 28);
                                 g_bptrOk[c][i] = 1;
                                 g_bptrDirty[c][i] = 1;
                                 nf++;
                             }
-                        }
                 fclose(f);
             }
-            TO1_LOG("bptrack: %d root samples from %s (own opens of earlier sessions, sent to the peers)\n",
-                nf, kBptrFile);
+            TO1_LOG("bptrack: %d root samples from bp_track.h, %d from %s (own opens of earlier sessions, sent to the peers)\n",
+                nh, nf, kBptrFile);
         }
 
         void BptLoadHeader()
@@ -231,34 +301,43 @@ namespace net::match::backpack {
             if (g_bptInit)
                 return;
             g_bptInit = 1;
-            // (the ext also seeds the track from the generated tools/ext/bp_track.h table --
-            // empty in this tree, BPT_H_N 0, and not shipped with the mod: the sidecar file
-            // and the live learn are the only sources here.)
+            int nh = 0;
+            {   // private generated bp_track.h seeds (guarded, absent in a normal build)
+                for (int k = 0; k < BPT_H_N; k++)
+                    if (BPT_H[k].c >= 1 && BPT_H[k].c < kBptNC && BPT_H[k].i < kBptN) {
+                        std::memcpy(g_bpt[BPT_H[k].c][BPT_H[k].i], BPT_H[k].v, 12);
+                        g_bptOk[BPT_H[k].c][BPT_H[k].i] = 1;
+                        nh++;
+                    }
+                if (!kHaveBuiltInTrackSeeds)
+                    TO1_LOG("bptrack: no built-in seeds compiled (define TO1_BP_TRACK_DATA and "
+                            "supply bp_track_generated.hpp) - live / file tracks only\n");
+            }
             int nf = 0;
             FILE* f = ::engine::exe_side::Open(kBptFile, "rb");
             if (f) {
                 uint32_t mg = 0;
-                static float tb[4][kBptN][3];
-                static uint8_t okb[4][kBptN];
-                if (fread(&mg, 4, 1, f) == 1 && mg == kBptMagic
-                    && fread(okb, sizeof okb, 1, f) == 1
-                    && fread(tb, sizeof tb, 1, f) == 1)
-                    for (int c = 1; c <= 3; c++)
-                        for (int i = 0; i < kBptN; i++) {
-                            const float* v = tb[c][i];
-                            if (okb[c][i] && v[0] == v[0]
-                                && std::fabs(v[0]) < 3.0f && std::fabs(v[1]) < 3.0f
-                                && std::fabs(v[2]) < 3.0f) {
-                                std::memcpy(g_bpt[c][i], v, 12);
+                static float tb[kBptNC][kBptN][3];
+                static uint8_t okb[kBptNC][kBptN];
+                int rows = 0;
+                std::memset(okb, 0, sizeof okb);
+                if (fread(&mg, 4, 1, f) == 1)
+                    rows = mg == kBptMagic2 ? kBptNC : mg == kBptMagic ? 4 : 0;
+                if (rows
+                    && fread(okb, static_cast<size_t>(rows) * kBptN, 1, f) == 1
+                    && fread(tb, static_cast<size_t>(rows) * kBptN * 12, 1, f) == 1)
+                    for (int c = 1; c < rows; c++)
+                        for (int i = 0; i < kBptN; i++)
+                            if (okb[c][i] && core::ValidSample(tb[c][i])) {
+                                std::memcpy(g_bpt[c][i], tb[c][i], 12);
                                 g_bptOk[c][i] = 1;
                                 g_bptDirty[c][i] = 1;
                                 nf++;
                             }
-                        }
                 fclose(f);
             }
-            TO1_LOG("bptrack: %d recorded samples from %s (own opens of earlier sessions, sent to the peers)\n",
-                nf, kBptFile);
+            TO1_LOG("bptrack: %d recorded samples from bp_track.h, %d from %s (own opens of earlier sessions, sent to the peers)\n",
+                nh, nf, kBptFile);
             BptrLoad();
         }
 
@@ -269,7 +348,7 @@ namespace net::match::backpack {
                 TO1_LOG("bptrack: cannot write %s\n", kBptFile);
                 return;
             }
-            uint32_t mg = kBptMagic;
+            uint32_t mg = kBptMagic2;
             fwrite(&mg, 4, 1, f);
             fwrite(g_bptOk, sizeof g_bptOk, 1, f);
             fwrite(g_bpt, sizeof g_bpt, 1, f);
@@ -283,7 +362,7 @@ namespace net::match::backpack {
                 TO1_LOG("bptrack: cannot write %s\n", kBptrFile);
                 return;
             }
-            uint32_t mg = kBptrMagic;
+            uint32_t mg = kBptrMagic2;
             fwrite(&mg, 4, 1, f);
             fwrite(g_bptrOk, sizeof g_bptrOk, 1, f);
             fwrite(g_bptr, sizeof g_bptr, 1, f);
@@ -293,7 +372,7 @@ namespace net::match::backpack {
         int BptGet(int clip, double ms, float* out)
         {
             BptLoadHeader();
-            if (clip < 1 || clip > 3)
+            if (!core::ValidChunkRow(clip))
                 return 0;
             return BptGetT(g_bpt[clip], g_bptOk[clip], ms, out);
         }
@@ -347,9 +426,7 @@ namespace net::match::backpack {
 
         int BptrValid(const float* v)
         {
-            const float n = v[3] * v[3] + v[4] * v[4] + v[5] * v[5] + v[6] * v[6];
-            return std::isfinite(v[0] + v[1] + v[2] + n) && std::fabs(v[0]) < 3.0f
-                && std::fabs(v[1]) < 3.0f && std::fabs(v[2]) < 3.0f && n > 0.8f && n < 1.2f;
+            return core::ValidRootSample(v) ? 1 : 0;
         }
 
         // ---- quaternion helpers (ext Qrotv / BpQmul) -------------------------------------
@@ -377,8 +454,7 @@ namespace net::match::backpack {
         {
             if (!::engine::transform::ProcessWorld(reinterpret_cast<uintptr_t>(pr), l8))
                 return 0;
-            const float n = l8[4] * l8[4] + l8[5] * l8[5] + l8[6] * l8[6] + l8[7] * l8[7];
-            return std::isfinite(l8[0] + l8[1] + l8[2] + n) && n > 0.8f && n < 1.2f;
+            return core::ValidRootSample(l8) ? 1 : 0;
         }
 
         // owner: the prop root relative to the body locator:
@@ -416,15 +492,18 @@ namespace net::match::backpack {
 
         void BptrOpenDone()
         {
-            int n[4] = { 0 };
-            for (int c = 1; c <= 3; c++) {
+            int n[kBptNC] = { 0 };
+            const int b = core::BPT_C(g_bpo.stance, 0);
+            for (int c = 1; c < kBptNC; c++) {
                 BptComplete(g_bptrOk[c], &n[c]);
                 for (int i = 0; i < kBptN; i++)
                     if (g_bptrOk[c][i])
                         g_bptrDirty[c][i] = 1;
             }
-            TO1_LOG("bptrack: own open root samples intro %d / loop %d / outro %d (root track now %d / %d / %d), saved to %s\n",
-                g_bptrOpenN[1], g_bptrOpenN[2], g_bptrOpenN[3], n[1], n[2], n[3], kBptrFile);
+            TO1_LOG("bptrack: own %s open root samples intro %d / loop %d / outro %d (%s root track now %d / %d / %d), saved to %s\n",
+                core::StanceName(g_bpo.stance),
+                g_bptrOpenN[b + 1], g_bptrOpenN[b + 2], g_bptrOpenN[b + 3],
+                core::StanceName(g_bpo.stance), n[b + 1], n[b + 2], n[b + 3], kBptrFile);
             std::memset(g_bptrOpenN, 0, sizeof g_bptrOpenN);
             if (g_bptrLive)
                 BptrSave();
@@ -434,37 +513,131 @@ namespace net::match::backpack {
         void BptOpenDone()
         {
             BptLoadHeader();
-            int n[4] = { 0 };
-            for (int c = 1; c <= 3; c++) {
+            int n[kBptNC] = { 0 };
+            const int b = core::BPT_C(g_bpo.stance, 0);
+            for (int c = 1; c < kBptNC; c++) {
                 BptComplete(g_bptOk[c], &n[c]);
                 for (int i = 0; i < kBptN; i++)
                     if (g_bptOk[c][i])
                         g_bptDirty[c][i] = 1;
             }
-            TO1_LOG("bptrack: own open recorded intro %d / loop %d / outro %d samples (track now %d / %d / %d), saved to %s, resending to the peers\n",
-                g_bptOpenN[1], g_bptOpenN[2], g_bptOpenN[3], n[1], n[2], n[3], kBptFile);
+            TO1_LOG("bptrack: own %s open recorded intro %d / loop %d / outro %d samples (%s track now %d / %d / %d), saved to %s, resending to the peers\n",
+                core::StanceName(g_bpo.stance),
+                g_bptOpenN[b + 1], g_bptOpenN[b + 2], g_bptOpenN[b + 3],
+                core::StanceName(g_bpo.stance), n[b + 1], n[b + 2], n[b + 3], kBptFile);
             std::memset(g_bptOpenN, 0, sizeof g_bptOpenN);
             if (g_bptLive)
                 BptSave();
             BptrOpenDone();
         }
 
-        // ---- own phase (ext g_bpo / BpSend / BpOwnSet) ------------------------------------
-        struct OwnState {
-            int      phase = kPhaseIdle;
-            double   tPhase = 0;
-            uint8_t  seq = 0;
-            double   nextSend = 0;
-            int      copies = 0;
-            double   tChange = 0;
-            uint16_t enterMs = 0xffff, leaveMs = 0xffff;
-            uint32_t seenEnter = 0, seenLeave = 0;
-        };
-        OwnState g_bpo;
+        // ---- own stance / snapshot (ext BpOwnStanceMeasure / bpt_snap_take / bpt_rec_abort)
+        int OwnStanceMeasure(unsigned* raw)
+        {
+            // supine before prone: a supine body may answer player-is-prone? too. The
+            // natives return ~0ULL when missing; only their low byte is the answer.
+            const uint64_t pr = DC::Call<"player-is-prone?">();
+            const uint64_t su = DC::Call<"player-is-supine?">();
+            const uint64_t cr = DC::Call<"player-is-crouched?">();
+            const unsigned r =
+                  (pr != static_cast<uint64_t>(-1) && (pr & 0xff) ? core::kRawProne : 0u)
+                | (su != static_cast<uint64_t>(-1) && (su & 0xff) ? core::kRawSupine : 0u)
+                | (cr != static_cast<uint64_t>(-1) && (cr & 0xff) ? core::kRawCrouch : 0u);
+            if (raw)
+                *raw = r;
+            return core::MeasureStance(r);
+        }
 
+        void BpSend(double now);
+
+        void BptSnapTake(int row, double tPhase)
+        {
+            if (row == g_bptSnapRow && tPhase == g_bptSnapT)
+                return;
+            g_bptSnapRow = row;
+            g_bptSnapT = tPhase;
+            std::memcpy(g_bptSnap, g_bpt[row], sizeof g_bptSnap);
+            std::memcpy(g_bptSnapOk, g_bptOk[row], sizeof g_bptSnapOk);
+            std::memcpy(g_bptrSnap, g_bptr[row], sizeof g_bptrSnap);
+            std::memcpy(g_bptrSnapOk, g_bptrOk[row], sizeof g_bptrSnapOk);
+        }
+
+        void BptRecAbort(const char* why, double now)
+        {
+            if (g_bpo.recStop)
+                return;
+            g_bpo.recStop = 1;
+            const int row = g_bptSnapRow;
+            const int n = row >= 1 && row < kBptNC ? g_bptOpenN[row] : 0;
+            if (n > 0) {
+                std::memcpy(g_bpt[row], g_bptSnap, sizeof g_bptSnap);
+                std::memcpy(g_bptOk[row], g_bptSnapOk, sizeof g_bptSnapOk);
+                std::memcpy(g_bptr[row], g_bptrSnap, sizeof g_bptrSnap);
+                std::memcpy(g_bptrOk[row], g_bptrSnapOk, sizeof g_bptrSnapOk);
+                for (int i = 0; i < kBptN; i++) {
+                    g_bptDirty[row][i] = g_bptOk[row][i];
+                    g_bptrDirty[row][i] = g_bptrOk[row][i];
+                }
+                g_bptOpenN[row] = 0;
+                g_bptrOpenN[row] = 0;
+            }
+            TO1_LOG("bptrack: own recording paused (%s, %s %.0f ms in): %d samples of track row %d dropped (the row is back to before this open)\n",
+                why, kPhaseName[g_bpo.phase & 3], now - g_bpo.tPhase, n, row);
+        }
+
+        void BpOwnStanceTick(double now)
+        {
+            if (now < g_bpo.stNext)
+                return;
+            unsigned raw = 0;
+            const int st = OwnStanceMeasure(&raw);
+            const int prevStance = g_bpo.stance;
+            const core::FollowOutcome outcome = core::FollowStep(
+                g_bpo.phase, now, st, g_bpo.stance, g_bpo.stIdle,
+                g_bpo.stCand, g_bpo.stCandN, g_bpo.stNext);
+            if (outcome == core::FollowOutcome::kIdleSample)
+                return;
+            // A body read off the latched stance pauses the recorder and drops that clip's
+            // samples (A/B: the crouch outro root rose 0.7 m and the puppets replayed it).
+            // The standing loop's own crouch read is not a stance change.
+            if (st != g_bpo.stance && !(g_bpo.stance == core::kStand && st == core::kCrouch)
+                && !g_bpo.recStop && g_bpo.phase != kPhaseIdle) {
+                char w[96];
+                std::snprintf(w, sizeof w, "own stance read %s while %s (latched %s)",
+                    core::StanceName(st), kPhaseName[g_bpo.phase & 3],
+                    core::StanceName(g_bpo.stance & 3));
+                BptRecAbort(w, now);
+            }
+            {
+                static int lastRaw = -1, nl;
+                if (raw != static_cast<unsigned>(lastRaw) && nl < 200) {
+                    nl++;
+                    TO1_LOG("bp: own stance read %s (prone %d supine %d crouched %d) while %s %.0f ms in, latched %s\n",
+                        core::StanceName(st), raw & core::kRawProne ? 1 : 0,
+                        raw & core::kRawSupine ? 1 : 0, raw & core::kRawCrouch ? 1 : 0,
+                        kPhaseName[g_bpo.phase & 3], now - g_bpo.tPhase,
+                        core::StanceName(prevStance & 3));
+                }
+                lastRaw = static_cast<int>(raw);
+            }
+            if (outcome != core::FollowOutcome::kConfirmed)
+                return;
+            TO1_LOG("bp: own stance %s -> %s while open (%.0f ms in) - sent to the puppets now\n",
+                core::StanceName(prevStance), core::StanceName(st), now - g_bpo.tPhase);
+            g_bpo.recLoopT0 = now;
+            g_bpo.recStop = 0;
+            TO1_LOG("bptrack: own recorder switches to the %s loop row (clock from now, as the puppets' loop switch)\n",
+                core::StanceName(st));
+            BpSend(now);
+            g_bpo.tChange = now;
+            g_bpo.copies = 2;
+            g_bpo.nextSend = now + 100.0;
+        }
+
+        // ---- own phase (ext BpSend / BpOwnSet) -------------------------------------------
         void BpSend(double now)
         {
-            BpMsgT m;
+            core::BpMsg m{};
             m.ver = kVer;
             m.phase = static_cast<uint8_t>(g_bpo.phase);
             m.bagoff = static_cast<uint8_t>(::engine::backpack_prop::Hid() != 0);
@@ -473,13 +646,16 @@ namespace net::match::backpack {
             m.el_ms = el > 0 ? static_cast<uint32_t>(el) : 0;
             m.enter_ms = g_bpo.enterMs;
             m.leave_ms = g_bpo.leaveMs;
-            net::session::SendEventRaw(kMsgBackpack, &m, static_cast<uint8_t>(sizeof m));
+            m.stance = static_cast<uint8_t>(g_bpo.stance & 3);
+            uint8_t b[core::BP_MSG_LEN];
+            core::Encode(m, b);
+            net::session::SendEventRaw(kMsgBackpack, b, static_cast<uint8_t>(core::BP_MSG_LEN));
         }
 
         void BptOwnSample(double now)
         {
             if ((g_bpo.phase != kPhaseOpen && g_bpo.phase != kPhaseClosing)
-                || !::engine::backpack_prop::Hid() || BptOff())
+                || !::engine::backpack_prop::Hid() || BptOff() || g_bpo.recStop)
                 return;
             const ::engine::backpack_prop::State bs = ::engine::backpack_prop::Query();
             if (!bs.ctrl || bs.vis != 1
@@ -493,18 +669,10 @@ namespace net::match::backpack {
             if (!ph)
                 return;
             const double el = now - g_bpo.tPhase;
-            int clip;
-            double ms;
-            if (g_bpo.phase == kPhaseClosing) {
-                clip = kClipOutro;
-                ms = el;
-            } else if (el < kIntroMs) {
-                clip = kClipIntro;
-                ms = el;
-            } else {
-                clip = kClipLoop;
-                ms = std::fmod(el - kIntroMs, kLoopMs);
-            }
+            const core::OwnClipChoice choice = core::ChooseOwnClip(
+                g_bpo.phase, el, g_bpo.stance, g_bpo.recLoopT0, now);
+            const int clip = core::BPT_C(g_bpo.stance, choice.clip);
+            const double ms = choice.ms;
             float lb[16];
             const float* loc = ::engine::object::LocalPlayerWorld(lb) ? lb : nullptr;
             float pj[3], pq[4];
@@ -514,12 +682,13 @@ namespace net::match::backpack {
             const float cs = std::cos(yw), sn = std::sin(yw);
             const float dx = pj[0] - loc[0], dz = pj[2] - loc[2];
             const float r[3] = { dx * cs - dz * sn, pj[1] - loc[1], dx * sn + dz * cs };
-            if (std::fabs(r[0]) > 3.0f || std::fabs(r[1]) > 3.0f || std::fabs(r[2]) > 3.0f)
+            if (!core::ValidSample(r))
                 return;
             const int i = static_cast<int>(ms / kBptDt + 0.5);
             if (i < 0 || i >= kBptN)
                 return;
             BptLoadHeader();
+            BptSnapTake(clip, g_bpo.tPhase);
             std::memcpy(g_bpt[clip][i], r, 12);
             g_bptOk[clip][i] = 1;
             g_bptLive++;
@@ -530,20 +699,21 @@ namespace net::match::backpack {
                 static int nl;
                 if (nl < 400) {
                     nl++;
-                    TO1_LOG("bptrack: clip %d idx %d rel %.4f %.4f %.4f\n", clip, i, r[0], r[1], r[2]);
+                    TO1_LOG("bptrack: %s clip %d idx %d rel %.4f %.4f %.4f\n",
+                        core::StanceName(g_bpo.stance & 3), clip, i, r[0], r[1], r[2]);
                 }
             }
         }
 
         int BptrSendOne()
         {
-            for (int c = 1; c <= 3; c++) {
+            for (int c = 1; c < kBptNC; c++) {
                 int i0 = 0;
                 while (i0 < kBptN && !g_bptrDirty[c][i0])
                     i0++;
                 if (i0 >= kBptN)
                     continue;
-                uint8_t b[6 + kBptrChunk * 15];
+                uint8_t b[core::kChunkHeaderLen + kBptrChunk * core::kBptrStride];
                 int n = 0;
                 b[0] = kBptrVer;
                 b[1] = static_cast<uint8_t>(c);
@@ -551,7 +721,7 @@ namespace net::match::backpack {
                 b[3] = static_cast<uint8_t>(i0 >> 8);
                 b[5] = 0;
                 for (int i = i0; i < kBptN && n < kBptrChunk; i++, n++) {
-                    uint8_t* e = b + 6 + n * 15;
+                    uint8_t* e = b + core::kChunkHeaderLen + n * core::kBptrStride;
                     int16_t q[7] = { 0, 0, 0, 0, 0, 0, 0 };
                     e[0] = g_bptrOk[c][i];
                     if (e[0]) {
@@ -564,7 +734,8 @@ namespace net::match::backpack {
                     g_bptrDirty[c][i] = 0;
                 }
                 b[4] = static_cast<uint8_t>(n);
-                net::session::SendEventRaw(kMsgBackpack, b, static_cast<uint8_t>(6 + n * 15));
+                net::session::SendEventRaw(kMsgBackpack, b,
+                    static_cast<uint8_t>(core::kChunkHeaderLen + n * core::kBptrStride));
                 return 1;
             }
             return 0;
@@ -582,13 +753,13 @@ namespace net::match::backpack {
                 next = now + 50.0;
                 return;
             }
-            for (int c = 1; c <= 3; c++) {
+            for (int c = 1; c < kBptNC; c++) {
                 int i0 = 0;
                 while (i0 < kBptN && !g_bptDirty[c][i0])
                     i0++;
                 if (i0 >= kBptN)
                     continue;
-                uint8_t b[6 + kBptChunk * 7];
+                uint8_t b[core::kChunkHeaderLen + kBptChunk * core::kBptStride];
                 int n = 0;
                 b[0] = kBptVer;
                 b[1] = static_cast<uint8_t>(c);
@@ -596,7 +767,7 @@ namespace net::match::backpack {
                 b[3] = static_cast<uint8_t>(i0 >> 8);
                 b[5] = 0;
                 for (int i = i0; i < kBptN && n < kBptChunk; i++, n++) {
-                    uint8_t* e = b + 6 + n * 7;
+                    uint8_t* e = b + core::kChunkHeaderLen + n * core::kBptStride;
                     int16_t q[3] = { 0, 0, 0 };
                     e[0] = g_bptOk[c][i];
                     if (e[0])
@@ -606,7 +777,8 @@ namespace net::match::backpack {
                     g_bptDirty[c][i] = 0;
                 }
                 b[4] = static_cast<uint8_t>(n);
-                net::session::SendEventRaw(kMsgBackpack, b, static_cast<uint8_t>(6 + n * 7));
+                net::session::SendEventRaw(kMsgBackpack, b,
+                    static_cast<uint8_t>(core::kChunkHeaderLen + n * core::kBptStride));
                 next = now + 50.0;
                 return;
             }
@@ -616,38 +788,38 @@ namespace net::match::backpack {
 
         void BptNetRecv(int s, const uint8_t* b, uint64_t len)
         {
-            if (len < 6 || b[1] < 1 || b[1] > 3)
+            const unsigned first = static_cast<unsigned>(b[2]) | (static_cast<unsigned>(b[3]) << 8);
+            const unsigned n = b[4];
+            if (!core::ValidChunk(b[1], first, n, static_cast<std::size_t>(len), core::kBptStride))
                 return;
-            const int c = b[1], i0 = b[2] | (b[3] << 8), n = b[4];
-            if (len < static_cast<uint64_t>(6 + n * 7) || i0 + n > kBptN)
-                return;
-            for (int j = 0; j < n; j++) {
-                const uint8_t* e = b + 6 + j * 7;
+            const int c = b[1], i0 = static_cast<int>(first);
+            for (unsigned j = 0; j < n; j++) {
+                const uint8_t* e = b + core::kChunkHeaderLen + j * core::kBptStride;
                 int16_t q[3];
                 std::memcpy(q, e + 1, 6);
                 if (!e[0])
                     continue;    // a hole in the owner's track: keep what we had there
-                g_bptpOk[s][c][i0 + j] = 1;
+                g_bptpOk[s][c][i0 + static_cast<int>(j)] = 1;
                 for (int k = 0; k < 3; k++)
-                    g_bptp[s][c][i0 + j][k] = q[k] / 1000.0f;
+                    g_bptp[s][c][i0 + static_cast<int>(j)][k] = q[k] / 1000.0f;
             }
             if (!g_bptNrx[s]++ || g_bptNrx[s] % 50 == 0) {
                 int nn;
                 BptComplete(g_bptpOk[s][c], &nn);
-                TO1_LOG("bptrack: slot %d track chunk %d (clip %d idx %d+%d, that clip now %d samples)\n",
+                TO1_LOG("bptrack: slot %d track chunk %d (row %d idx %d+%u, that row now %d samples)\n",
                     s, g_bptNrx[s], c, i0, n, nn);
             }
         }
 
         void BptrNetRecv(int s, const uint8_t* b, uint64_t len)
         {
-            if (len < 6 || b[1] < 1 || b[1] > 3)
+            const unsigned first = static_cast<unsigned>(b[2]) | (static_cast<unsigned>(b[3]) << 8);
+            const unsigned n = b[4];
+            if (!core::ValidChunk(b[1], first, n, static_cast<std::size_t>(len), core::kBptrStride))
                 return;
-            const int c = b[1], i0 = b[2] | (b[3] << 8), n = b[4];
-            if (len < static_cast<uint64_t>(6 + n * 15) || i0 + n > kBptN)
-                return;
-            for (int j = 0; j < n; j++) {
-                const uint8_t* e = b + 6 + j * 15;
+            const int c = b[1], i0 = static_cast<int>(first);
+            for (unsigned j = 0; j < n; j++) {
+                const uint8_t* e = b + core::kChunkHeaderLen + j * core::kBptrStride;
                 int16_t q[7];
                 std::memcpy(q, e + 1, 14);
                 if (!e[0])
@@ -659,13 +831,13 @@ namespace net::match::backpack {
                     v[k] = q[k] / 32767.0f;
                 if (!BptrValid(v))
                     continue;
-                std::memcpy(g_bptrp[s][c][i0 + j], v, 28);
-                g_bptrpOk[s][c][i0 + j] = 1;
+                std::memcpy(g_bptrp[s][c][i0 + static_cast<int>(j)], v, 28);
+                g_bptrpOk[s][c][i0 + static_cast<int>(j)] = 1;
             }
             if (!g_bptrNrx[s]++ || g_bptrNrx[s] % 50 == 0) {
                 int nn;
                 BptComplete(g_bptrpOk[s][c], &nn);
-                TO1_LOG("bptrack: slot %d root chunk %d (clip %d idx %d+%d, that clip now %d samples)\n",
+                TO1_LOG("bptrack: slot %d root chunk %d (row %d idx %d+%u, that row now %d samples)\n",
                     s, g_bptrNrx[s], c, i0, n, nn);
             }
         }
@@ -674,8 +846,28 @@ namespace net::match::backpack {
         {
             if (phase == g_bpo.phase)
                 return;
-            TO1_LOG("bp: own phase %s -> %s at t %.0f ms (%s)\n",
-                kPhaseName[g_bpo.phase & 3], kPhaseName[phase & 3], now, why);
+            if (phase == kPhaseOpen) {
+                // latch the last idle sample: by the menu flag the engine may already be in its intro
+                g_bpo.stance = core::ValidStance(g_bpo.stIdle) ? g_bpo.stIdle : core::kStand;
+                g_bpo.stCandN = 0;
+                g_bpo.stNext = now + 250.0;
+                g_bpo.recLoopT0 = 0;
+                g_bpo.recStop = g_bpo.phase == kPhaseClosing;
+                if (g_bpo.recStop)
+                    TO1_LOG("bptrack: own reopen mid-outro - this open records no track samples\n");
+            }
+            if (phase == kPhaseClosing) {
+                // crouched during a standing open (the standing loop IS crouch-craft-idle):
+                // the engine plays the crouch outro now, so record / send that stance's row
+                const int closeStance = core::ClosingStance(g_bpo.stance, OwnStanceMeasure(nullptr));
+                if (closeStance != g_bpo.stance) {
+                    TO1_LOG("bp: own stance stand -> crouch at the close (crouched during a standing open) - the crouch outro plays\n");
+                    g_bpo.stance = closeStance;
+                }
+            }
+            TO1_LOG("bp: own phase %s -> %s at t %.0f ms (%s), stance %s\n",
+                kPhaseName[g_bpo.phase & 3], kPhaseName[phase & 3], now, why,
+                core::StanceName(g_bpo.stance));
             if (phase == kPhaseIdle
                 && (g_bpo.phase == kPhaseClosing || g_bpo.phase == kPhaseAbort))
                 BptOpenDone();
@@ -727,8 +919,8 @@ namespace net::match::backpack {
             else if (!menu && menuWas && g_bpo.phase == kPhaseOpen)
                 BpOwnSet(kPhaseClosing, now, "menu closed = outro clip starts");
             else if (g_bpo.phase == kPhaseClosing
-                && ((!::engine::backpack_prop::Hid() && now - g_bpo.tPhase > 1500.0)
-                    || now - g_bpo.tPhase > 4000.0))
+                && core::OutroOverdue(g_bpo.stance, now - g_bpo.tPhase,
+                                      ::engine::backpack_prop::Hid() != 0))
                 BpOwnSet(kPhaseIdle, now, "outro over");
             else if (g_bpo.phase == kPhaseAbort && now - g_bpo.tPhase > 1000.0)
                 BpOwnSet(kPhaseIdle, now, "abort sent");
@@ -743,6 +935,8 @@ namespace net::match::backpack {
                     g_bpo.nextSend = now + 100.0;
                 }
             }
+            if (live && !gone)
+                BpOwnStanceTick(now);
             BptOwnSample(now);
             BptSendTick(now);
             if (now >= g_bpo.nextSend) {   // change copies at +100 / +300 ms, then the period
@@ -770,6 +964,10 @@ namespace net::match::backpack {
             int      clip = kClipNone;
             double   t0 = 0;
             float    dur = 0;           // playing clip, its time 0 (NowMs), length (s)
+            int      stance = core::kStand;   // the owner's last stance (BPS_*)
+            int      cst = core::kStand;      // the stance whose clips actually play (fallback = stand)
+            uint64_t stH = 0;               // body the stOk probe belongs to
+            int8_t   stOk[core::kStanceN] = {}; // 1 = that stance's intro known, 0 = not, -1 = unprobed
             const char* name = nullptr;
             uint64_t h = 0;             // puppet handle the clip runs on
             int      warnedNone = 0;
@@ -814,21 +1012,30 @@ namespace net::match::backpack {
         // ---- the prop's clip names (ext BpPropClipName) -----------------------------------
         const char* PropClipName(int s, int clip, uint64_t prop)
         {
-            static char cache[kMaxNetPlayers][4][96];
+            static char cache[kMaxNetPlayers][core::kStanceN][4][96];
             clip &= 3;
             if (!clip)
                 return nullptr;
-            if (cache[s][clip][0])
-                return cache[s][clip];
-            const char* list[6];
+            const int st = g_bpp[s].cst & 3;
+            if (cache[s][st][clip][0])
+                return cache[s][st][clip];
+            const char* list[8];
             int n = 0;
             static char own[96];
-            if (clip == (g_bpp[s].clip & 3) && g_bpp[s].name && std::strlen(g_bpp[s].name) < 80) {
+            // The prop's own clip is "<body clip>--backpack"; the -lg- body clips have no
+            // --backpack twin, so their prop clip is the plain stance one below.
+            if (clip == (g_bpp[s].clip & 3) && g_bpp[s].name
+                && std::strlen(g_bpp[s].name) < 80
+                && std::strstr(g_bpp[s].name, "-lg-") == nullptr) {
                 snprintf(own, sizeof own, "%s--backpack", g_bpp[s].name);
                 list[n++] = own;
             }
-            for (int i = 0; i < 4 && kPropClips[clip][i]; i++)
-                list[n++] = kPropClips[clip][i];
+            const char* fs = kPropClipsFs[st][clip];
+            if (!n || std::strcmp(own, fs) != 0)
+                list[n++] = fs;
+            for (int i = 0; i < 4 && kPropClipsFb[clip][i]; i++)
+                if (std::strcmp(kPropClipsFb[clip][i], fs) != 0)
+                    list[n++] = kPropClipsFb[clip][i];
             const char* pick = nullptr;
             for (int i = 0; i < n; i++) {
                 const float L = ::engine::anim::Len(prop, list[i]);
@@ -843,8 +1050,11 @@ namespace net::match::backpack {
                 pick = list[0];
                 TO1_LOG("bp: slot %d no prop clip candidate has a duration - trying %s anyway\n", s, pick);
             }
-            snprintf(cache[s][clip], sizeof cache[s][clip], "%s", pick);
-            return cache[s][clip];
+            snprintf(cache[s][st][clip], sizeof cache[s][st][clip], "%s", pick);
+            TO1_LOG("bp: slot %d %s prop clip for the %s %s: %s\n",
+                s, core::StanceName(st), core::StanceName(st), kClipName[clip],
+                cache[s][st][clip]);
+            return cache[s][st][clip];
         }
 
         // prop clip in step with the puppet's craft clip `clip` at phase ph
@@ -1291,11 +1501,12 @@ namespace net::match::backpack {
             float c[16];
             std::memcpy(c, loc, sizeof c);
             {   // root track: prop root = body locator * owner's recorded root-relative locator
-                const int cl = g_bpp[s].clip;
+                const int cl = g_bpp[s].clip
+                    ? core::BPT_C(g_bpp[s].cst & 3, g_bpp[s].clip & 3) : 0;
                 double ems = now - g_bpp[s].t0;
-                if (cl == kClipLoop)
-                    ems = std::fmod(ems, kLoopMs);
-                if (cl >= 1 && cl <= 3
+                if (g_bpp[s].clip == kClipLoop && g_bpp[s].dur > 0)
+                    ems = std::fmod(ems, g_bpp[s].dur * 1000.0);
+                if (cl >= 1 && cl < kBptNC
                     && (g_bpp[s].rsrcClip != cl || g_bpp[s].rsrcT0 != g_bpp[s].t0)) {
                     BptLoadHeader();
                     int np = 0, nl = 0;
@@ -1307,17 +1518,17 @@ namespace net::match::backpack {
                     static int nlog;
                     if (nlog < 60) {
                         nlog++;
-                        TO1_LOG("bptrack: slot %d clip %s root source %s (owner's root track %d samples, own %d)\n",
-                            s, kClipName[cl & 3],
+                        TO1_LOG("bptrack: slot %d %s %s root source %s (owner's root track %d samples, own %d)\n",
+                            s, core::StanceName(g_bpp[s].cst), kClipName[g_bpp[s].clip & 3],
                             g_bpp[s].rsrc == 1 ? "OWNER ROOT" : g_bpp[s].rsrc == 2 ? "own root" : "none - spinec track / follow",
                             np, nl);
                     }
                 }
                 float r7[7];
                 int got = 0;
-                if (cl >= 1 && cl <= 3 && g_bpp[s].rsrc == 1)
+                if (cl >= 1 && cl < kBptNC && g_bpp[s].rsrc == 1)
                     got = BptrGetT(g_bptrp[s][cl], g_bptrpOk[s][cl], ems, r7);
-                else if (cl >= 1 && cl <= 3 && g_bpp[s].rsrc == 2)
+                else if (cl >= 1 && cl < kBptNC && g_bpp[s].rsrc == 2)
                     got = BptrGetT(g_bptr[cl], g_bptrOk[cl], ems, r7);
                 if (got) {
                     float pw[3], q[4];
@@ -1339,10 +1550,11 @@ namespace net::match::backpack {
             {   // replay of our own recorded open / close animation (bpt_*)
                 float tr[3];
                 double ems = now - g_bpp[s].t0;
-                if (g_bpp[s].clip == kClipLoop)
-                    ems = std::fmod(ems, kLoopMs);
-                const int cl = g_bpp[s].clip;
-                if (cl >= 1 && cl <= 3
+                if (g_bpp[s].clip == kClipLoop && g_bpp[s].dur > 0)
+                    ems = std::fmod(ems, g_bpp[s].dur * 1000.0);
+                const int cl = g_bpp[s].clip
+                    ? core::BPT_C(g_bpp[s].cst & 3, g_bpp[s].clip & 3) : 0;
+                if (cl >= 1 && cl < kBptNC
                     && (g_bpp[s].tsrcClip != cl || g_bpp[s].tsrcT0 != g_bpp[s].t0)) {
                     BptLoadHeader();
                     int np = 0, nl = 0;
@@ -1354,16 +1566,16 @@ namespace net::match::backpack {
                     static int nlog;
                     if (nlog < 60) {
                         nlog++;
-                        TO1_LOG("bptrack: slot %d clip %s source %s (owner's track %d samples, own %d)\n",
-                            s, kClipName[cl & 3],
+                        TO1_LOG("bptrack: slot %d %s %s source %s (owner's track %d samples, own %d)\n",
+                            s, core::StanceName(g_bpp[s].cst), kClipName[g_bpp[s].clip & 3],
                             g_bpp[s].tsrc == 1 ? "OWNER TRACK" : g_bpp[s].tsrc == 2 ? "own track" : "none - spinec follow",
                             np, nl);
                     }
                 }
                 int got = 0;
-                if (cl >= 1 && cl <= 3 && g_bpp[s].tsrc == 1)
+                if (cl >= 1 && cl < kBptNC && g_bpp[s].tsrc == 1)
                     got = BptGetT(g_bptp[s][cl], g_bptpOk[s][cl], ems, tr);
-                else if (cl >= 1 && cl <= 3 && g_bpp[s].tsrc == 2)
+                else if (cl >= 1 && cl < kBptNC && g_bpp[s].tsrc == 2)
                     got = BptGet(cl, ems, tr);
                 if (got) {
                     const float yw = 2.0f * std::atan2(loc[5], loc[7]);
@@ -1492,6 +1704,39 @@ namespace net::match::backpack {
             g_bpp[s].name = nullptr;
         }
 
+        // first clip of stance st / clip the puppet's tables know (0 = none), length in *dur
+        const char* ClipFind(uint64_t h, int st, int clip, float* dur)
+        {
+            *dur = 0;
+            for (int i = 0; i < 4 && kClips[st & 3][clip & 3][i]; i++)
+                if ((*dur = ::engine::anim::Len(h, kClips[st & 3][clip & 3][i])) > 0)
+                    return kClips[st & 3][clip & 3][i];
+            *dur = 0;
+            return nullptr;
+        }
+
+        // the stance the puppet plays for the owner's stance: that one when this body knows
+        // its intro (probed once per body), else the standing set
+        int PupStance(int s, uint64_t h)
+        {
+            const int st = g_bpp[s].stance & 3;
+            if (st == core::kStand)
+                return st;
+            if (g_bpp[s].stH != h) {
+                g_bpp[s].stH = h;
+                std::memset(g_bpp[s].stOk, -1, sizeof g_bpp[s].stOk);
+            }
+            if (g_bpp[s].stOk[st] < 0) {
+                float d = 0;
+                const char* nm = ClipFind(h, st, kClipIntro, &d);
+                g_bpp[s].stOk[st] = nm != nullptr ? 1 : 0;
+                TO1_LOG("bp: slot %d puppet %llx %s craft set: %s\n",
+                    s, static_cast<unsigned long long>(h), core::StanceName(st),
+                    nm != nullptr ? nm : "NOT KNOWN - the standing set plays");
+            }
+            return g_bpp[s].stOk[st] ? st : core::kStand;
+        }
+
         // start `clip` on the puppet at clip time ct (ms); 0 = nothing playable. The body clip
         // itself is replayed by net/anim; here we only resolve the clip name / length (the clip
         // clock) and drive the prop.
@@ -1499,14 +1744,18 @@ namespace net::match::backpack {
         {
             const char* nm = nullptr;
             float dur = 0;
-            for (int i = 0; i < 4 && kClips[clip][i] && dur <= 0; i++)
-                if ((dur = ::engine::anim::Len(h, kClips[clip][i])) > 0)
-                    nm = kClips[clip][i];
+            int st = PupStance(s, h);
+            nm = ClipFind(h, st, clip, &dur);
+            if (!nm && st != core::kStand) {
+                st = core::kStand;
+                nm = ClipFind(h, st, clip, &dur);
+            }
             if (!nm) {
                 if (!g_bpp[s].warnedNone++)
-                    TO1_LOG("bp: slot %d puppet %llx knows no %s craft clip (%s / %s) - no backpack anim on it\n",
-                        s, static_cast<unsigned long long>(h), kClipName[clip],
-                        kClips[clip][0], kClips[clip][1]);
+                    TO1_LOG("bp: slot %d puppet %llx knows no %s %s craft clip (%s / %s) - no backpack anim on it\n",
+                        s, static_cast<unsigned long long>(h), core::StanceName(st), kClipName[clip],
+                        kClips[st][clip][0] != nullptr ? kClips[st][clip][0] : "?",
+                        kClips[st][clip][1] != nullptr ? kClips[st][clip][1] : "?");
                 return 0;
             }
             if (ct < 0)
@@ -1517,14 +1766,17 @@ namespace net::match::backpack {
             if (ph > 0.98f)
                 ph = 0.98f;
             g_bpp[s].clip = clip;
+            g_bpp[s].cst = st;   // before PropClipName: the prop clip is this stance's
             g_bpp[s].name = nm;
             g_bpp[s].dur = dur;
             g_bpp[s].h = h;
             g_bpp[s].t0 = now - static_cast<double>(ph) * dur * 1000.0;
             if (g_bpp[s].pmode == 1)
                 PropClip(s, clip, ph, blend);
-            TO1_LOG("bp: slot %d puppet %s %s (%.2f s) from %.0f ms (phase %.2f), blend %.2f, at t %.0f ms; worn bag stays on the puppet\n",
-                s, kClipName[clip], nm, dur, static_cast<double>(ph) * dur * 1000.0, ph, blend, now);
+            TO1_LOG("bp: slot %d puppet %s %s %s (%.2f s) from %.0f ms (phase %.2f), blend %.2f, at t %.0f ms; worn bag stays on the puppet (owner stance %s)\n",
+                s, core::StanceName(st), kClipName[clip], nm, dur,
+                static_cast<double>(ph) * dur * 1000.0, ph, blend, now,
+                core::StanceName(g_bpp[s].stance));
             return 1;
         }
 
@@ -1534,15 +1786,22 @@ namespace net::match::backpack {
             const double ct = g_bpp[s].ctRx + (now - g_bpp[s].rxMs);
             const int ph = g_bpp[s].phase;
             if (ph == kPhaseOpen) {
+                // owner changed stance mid-open (crouch <-> prone): an intro plays out, then
+                // the loop of the new stance (same moment the owner's recorder switches rows)
+                if (g_bpp[s].clip == kClipLoop && g_bpp[s].cst != PupStance(s, h)) {
+                    TO1_LOG("bp: slot %d owner stance %s while the %s loop plays - switching loops\n",
+                        s, core::StanceName(g_bpp[s].stance), core::StanceName(g_bpp[s].cst));
+                    PupPlay(s, h, kClipLoop, 0, kPropBlend, now);
+                    return;
+                }
                 if (g_bpp[s].clip == kClipIntro || g_bpp[s].clip == kClipLoop)
                     return;
                 if (g_bpp[s].clip == kClipOutro) {
                     PupPlay(s, h, kClipIntro, 0, kPropBlend, now);
-                    return;
+                    return;   // reopened mid-outro
                 }
-                float di = ::engine::anim::Len(h, kClips[kClipIntro][0]);
-                if (di <= 0)
-                    di = ::engine::anim::Len(h, kClips[kClipIntro][1]);
+                float di = 0;
+                ClipFind(h, PupStance(s, h), kClipIntro, &di);
                 if (di > 0 && ct >= di * 1000.0 - 150.0)
                     PupPlay(s, h, kClipLoop, ct - di * 1000.0, kPropBlend, now);
                 else
@@ -1550,11 +1809,10 @@ namespace net::match::backpack {
             } else if (ph == kPhaseClosing) {
                 if (g_bpp[s].clip == kClipOutro)
                     return;
-                float d = ::engine::anim::Len(h, kClips[kClipOutro][0]);
-                if (d <= 0)
-                    d = ::engine::anim::Len(h, kClips[kClipOutro][1]);
+                float d = 0;
+                ClipFind(h, PupStance(s, h), kClipOutro, &d);
                 if (g_bpp[s].clip == kClipNone && (d <= 0 || ct >= d * 1000.0 - 250.0))
-                    return;
+                    return;   // the outro is already over on the owner
                 PupPlay(s, h, kClipOutro, ct, 0.2f, now);
             } else if (ph == kPhaseAbort) {
                 PupStop(s, 0.2f, "owner aborted (death / down / match end)");
@@ -1800,11 +2058,8 @@ namespace net::match::backpack {
                 BptrNetRecv(senderSlot, data, size);
             return;
         }
-        if (size < sizeof(BpMsgT))
-            return;
-        BpMsgT m;
-        std::memcpy(&m, data, sizeof m);
-        if (m.ver != kVer || m.phase > kPhaseAbort)
+        core::BpMsg m{};
+        if (!core::Decode(data, size, m))
             return;
         if (senderSlot == static_cast<uint8_t>(net::session::MySlot()))
             return;
@@ -1814,11 +2069,19 @@ namespace net::match::backpack {
         const float ow = OnewayMs(s);
         g_bpp[s].rxMs = now;
         g_bpp[s].ctRx = static_cast<double>(m.el_ms) + ow;
+        if (m.stance != static_cast<uint8_t>(g_bpp[s].stance)) {
+            TO1_LOG("bp: slot %d rx owner stance %s -> %s (phase %s, %u ms in)\n",
+                s, core::StanceName(g_bpp[s].stance), core::StanceName(m.stance),
+                kPhaseName[m.phase], m.el_ms);
+            g_bpp[s].stance = m.stance;
+        }
         if (changed)
-            TO1_LOG("bp: slot %d rx phase %s (seq %u, %u ms into it, one-way ~%.0f ms, owner bag %s, swap at enter %d / leave %d ms) at t %.0f ms; puppet %s\n",
-                s, kPhaseName[m.phase & 3], m.seq, m.el_ms, ow, m.bagoff ? "off" : "on",
-                m.enter_ms == 0xffff ? -1 : m.enter_ms, m.leave_ms == 0xffff ? -1 : m.leave_ms,
-                now, kClipName[g_bpp[s].clip & 3]);
+            TO1_LOG("bp: slot %d rx phase %s (seq %u, %u ms into it, one-way ~%.0f ms, owner bag %s, swap at enter %d / leave %d ms, stance %s) at t %.0f ms; puppet %s\n",
+                s, kPhaseName[m.phase], static_cast<unsigned>(m.seq), m.el_ms, ow,
+                m.bagoff ? "off" : "on",
+                m.enter_ms == 0xffff ? -1 : static_cast<int>(m.enter_ms),
+                m.leave_ms == 0xffff ? -1 : static_cast<int>(m.leave_ms),
+                core::StanceName(m.stance), now, kClipName[g_bpp[s].clip & 3]);
         g_bpp[s].phase = m.phase;
         g_bpp[s].seq = m.seq;
         g_bpp[s].wantOff = m.bagoff != 0;
@@ -1830,7 +2093,7 @@ namespace net::match::backpack {
     {
         for (int s = 0; s < kMaxNetPlayers; s++) {
             g_bpp[s] = PupState{};
-            for (int c = 0; c < 4; c++) {
+            for (int c = 0; c < kBptNC; c++) {
                 std::memset(g_bptpOk[s][c], 0, kBptN);
                 std::memset(g_bptrpOk[s][c], 0, kBptN);
             }

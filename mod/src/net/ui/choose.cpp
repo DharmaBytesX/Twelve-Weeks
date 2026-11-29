@@ -27,6 +27,7 @@
 #include "net/base/net-account.hpp"
 #include "net/online/clan-state.hpp"
 #include "net/online/daemon-rpc.hpp"
+#include "net/social/clanend.hpp"
 #include "net/protocol/net-protocol.hpp"
 
 #include <algorithm>
@@ -130,7 +131,10 @@ namespace net::ui::choose {
 
         uint64_t SidePage() { return engine::widget::PageId("clan-side"); }
         uint64_t SideRoot() { return engine::widget::Page("anim-group.side"); }
-        bool SidePageUp() { return engine::widget::TopPage() == SidePage() && SideRoot() != 0; }
+        bool SidePageUpInternal()
+        {
+            return engine::widget::TopPage() == SidePage() && SideRoot() != 0;
+        }
 
         uint64_t W(const char* rel) { return engine::widget::Page(rel); }
 
@@ -737,10 +741,24 @@ namespace net::ui::choose {
             g.page.living = c.ok && c.st == 1;
             const bool art = !ArtDisabled();
             const bool cinematic = art && !IntroDisabled();
-            Enter(g.page, false, cinematic, g.rc, now);
+            // side_tick: a finished clan hands the side page to clanend.c
+            // (stage 10) instead of showing the old end card. The gate is
+            // read-only and fails closed with the private GUI pak absent.
+            const bool endScreens = net::clan::end::TakeOver(c, true, g.page.stage);
+            Enter(g.page, endScreens, cinematic, g.rc, now);
             Show(g.art, art, now);
             SideImages();
 
+            if (endScreens) {
+                // ce_enter() owns the end group and its input from here;
+                // choose's stage machine only resumes on START A NEW CLAN.
+                Vis("anim-group.intro", false);
+                Vis("anim-group.side", false);
+                Alpha("anim-group.bgDark", 0.003f);
+                net::clan::end::Enter(c, now);
+                TO1_LOG("choose: clan end takeover (st=%d)\n", c.st);
+                return;
+            }
             if (g.page.stage == kPick) {
                 // The key art + its intro replace the old card: stage 1 starts
                 // at once, with the intro running in parallel inside it.
@@ -805,13 +823,21 @@ namespace net::ui::choose {
     void Tick(uint64_t now)
     {
         if (boot::ExtLoaded()) return;
-        if (!SidePageUp()) {
+        if (!SidePageUpInternal()) {
+            if (g.page.stage == kEndScreen)
+                return;             // a journal push is temporarily on top; keep the phase
             if (g.entered) Reset();
             return;
         }
         net::clan::State cs{};
         if (net::clan::HaveState()) cs = net::clan::Get();
         if (!g.entered) EnterPage(cs, now);
+
+        if (g.page.stage == kEndScreen) {
+            // clanend owns the menu edges on this stage: returning before the
+            // CommandEdge calls below keeps a press from being consumed twice.
+            return;
+        }
 
         const uint64_t frame = engine::frame::Count();
         bool sel  = engine::menu_input::CommandEdge(SID("menu-select"), g.hSel);
@@ -946,9 +972,39 @@ namespace net::ui::choose {
 
     bool Active() { return !boot::ExtLoaded() && g.entered; }
     int Stage() { return g.page.stage; }
+    bool SidePageUp() { return !boot::ExtLoaded() && SidePageUpInternal(); }
+
+    void StartAfterEnd(uint64_t now)
+    {
+        if (g.page.stage != kEndScreen)
+            return;
+        // side_tick's r == 1 edge: the faction pick crossfades in over the
+        // dark end page, with the intro cinematic replayed (SKIP allowed).
+        Sfx("sfx-select");
+        g.page.stage = kCrossfade;
+        g.page.fadeAt = now;
+        g.page.enterAt = now - static_cast<uint64_t>(kInMs + kStaggerMs + 100);
+        g.page.fadeMs = 800;
+        g.page.pickSide = -1;
+        g.hSel = true;                  // the press that got here does not pick a side
+        Alpha("anim-group.bgDark", 1.0f);
+        Alpha("anim-group.side", 0.0f);
+        Vis("anim-group.side", true);
+        ChShow(now);
+        IntroBegin(now, true);
+        TO1_LOG("choose: end screen handed back to the faction pick\n");
+    }
+
+    void CloseEnd()
+    {
+        if (g.page.stage != kEndScreen)
+            return;
+        ClosePage("clanend back");
+    }
 
     void Reset()
     {
+        net::clan::end::Reset();
         g = Runtime{};
     }
 

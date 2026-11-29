@@ -24,6 +24,11 @@ namespace net::chat {
     // payload (6..255 bytes); slot is the sender's net slot.
     void NotePeer(uint8_t slot, const uint8_t* data, uint8_t size);
 
+    // Ext ch_pause_owns(): the chat panel owns the CLAN NEWS slot on the ESC
+    // menu when chat is enabled and its widgets exist in the loaded GUI pak.
+    // clancard's pause rows yield to it rather than double-owning the slot.
+    bool PauseOwns();
+
     // Session reset: line stores, editor, RPC queue, dedupe and resends.
     void Reset();
 

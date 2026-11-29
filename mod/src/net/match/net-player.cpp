@@ -12,6 +12,7 @@
 #include "net-common.hpp"
 #include "engine/backpack-prop.hpp"
 #include "engine/armor-rig.hpp"
+#include "net/social/clanperk.hpp"
 #include "net/ui/customize-compose.hpp"
 
 #include <algorithm>
@@ -157,6 +158,10 @@ void NetPlayers::GiveLocalLoadout()
             DC::Call<"set-total-ammo">(SID(pw.sid), ammo);
         }
     }
+
+    // ext skills_on_spawn -> cp_on_spawn(): one clan-surplus item when this
+    // player is struggling. Last, after the loadout and ammo are in place.
+    net::clan::perk::OnSpawn();
 }
 
 // PICKUPS AND ITEM SPAWNING

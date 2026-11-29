@@ -76,6 +76,8 @@ namespace gameplay::purchase {
         return *reinterpret_cast<const int32_t*>(static_cast<uintptr_t>(def) + 136);
     }
 
+    int ReserveCap(StringId64 weaponSid) { return MaxAmmoFor(weaponSid); }
+
     bool AmmoFull(Slot s)
     {
         if (!loadout::IsEquipped(s)) return false;

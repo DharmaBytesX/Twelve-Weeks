@@ -132,7 +132,10 @@ PRI = {
 
 OVERLAP = {
     "killfeed": "net/ui/kill-feed.cpp",
-    "backpack": "net/match/backpack.cpp, engine/backpack-prop.cpp, engine/armor-rig.cpp",
+    "backpack": ("net/match/backpack-core.hpp, net/match/backpack-track-data.hpp, "
+                 "net/match/backpack.{hpp,cpp}, net/protocol/net-protocol.hpp, "
+                 "engine/backpack-prop.cpp, engine/armor-rig.cpp, "
+                 "tests/backpack_core_test.cpp"),
     "death_ui": "net/ui/net-gui2.cpp", "rankbadge": "net/ui/net-gui2.cpp",
     "skills": "gameplay/perks/*, net/match/skill-sync-core.hpp, net/match/skill-sync.{hpp,cpp}, net/gift/gift-core.hpp, net/protocol/net-protocol.hpp, loader/boot.cpp, net/game/net-replication.cpp, tests/skill_sync_core_test.cpp",
     "supplybox": "net/match/net-player.cpp",
@@ -143,8 +146,22 @@ OVERLAP = {
     "netdirect": "net/game/net-replication.cpp", "paired": "net/anim/*",
     "pairshift": "net/anim/*", "hwid": "loader/hwid.cpp", "loc": "net/base/net-common.hpp",
     "outage": "net/online/net-connect.cpp", "rpcstate": "loader/ (launcher IPC)",
-    "clan13": "net/online/net-session.cpp", "clancard": "net/online/net-session.cpp",
-    "clanperk": "net/online/net-session.cpp", "clanend": "net/online/net-session.cpp",
+    "clan13": ("net/social/clan-page-core.hpp, net/social/clan-page-data.{hpp,cpp}, "
+               "net/online/clan-state.{hpp,cpp}, net/ui/net-gui2.cpp, "
+               "net/ui/postmatch-screens.{hpp,cpp}, tests/clan_core_test.cpp"),
+    "clancard": ("net/social/clancard-core.hpp, net/social/clancard.{hpp,cpp}, "
+                 "net/online/clan-state.{hpp,cpp}, net/chat/chat.{hpp,cpp}, "
+                 "net/match/match-liveness.hpp, loader/boot.cpp, "
+                 "net/game/net-replication.cpp, tests/clancard_core_test.cpp"),
+    "clanperk": ("net/social/clanperk-core.hpp, net/social/clanperk.{hpp,cpp}, "
+                 "net/social/clancard.hpp, net/online/clan-state.{hpp,cpp}, "
+                 "gameplay/loadout/purchase.{hpp,cpp}, net/match/net-player.cpp, "
+                 "net/match/downed-bridge.cpp, net/ui/net-gui2.cpp, loader/boot.cpp, "
+                 "net/game/net-replication.cpp, tests/clanperk_core_test.cpp"),
+    "clanend": ("net/social/clanend-core.hpp, net/social/clanend.{hpp,cpp}, "
+                "net/ui/choose.{hpp,cpp}, net/social/clan-page-data.{hpp,cpp}, "
+                "net/online/clan-state.hpp, loader/boot.cpp, "
+                "net/game/net-replication.cpp, tests/clanend_core_test.cpp"),
     "friends13": "net/ui/*", "modepick": "net/ui/net-gui2.cpp",
     "immersion": ("net/audio/immersion-core.hpp, net/audio/immersion-feel-core.hpp, "
                   "net/audio/immersion-pcm.hpp, net/audio/immersion.{hpp,cpp}, "
@@ -315,14 +332,30 @@ STATUS = {
     # table (BP_PROP_LOOKS / BpTables / BpLookProp / BpPlayerLook), the weapon reparent /
     # attach hooks (ext BpReparentHook / BpAttachHook; the mod hooks the two engine
     # FUNCTION BODIES where the ext hooked 12 call sites) and the ps57 put-away-refusal
-    # recovery (CurrentWeapon + the refusal-frame registry) are ported
-    # (net/match/backpack, engine/backpack-prop, engine/armor-rig). The armour rig
-    # (engine/armor-rig: tables, look resolver, per-body apply) is ported too, but its
-    # per-frame DRIVER (feature_armor_visual, the helmet/vest mask from the armour points)
-    # is not, so the own-side rig stays unprobed and backpack-prop's rig branch is inert;
-    # g_flSpawnStr (puppet pool row) and the puppet body craft clips (left to net/anim) are
-    # gated/dropped, so it is in progress, not ported.
-    "backpack": "in progress",
+    # recovery are all native owners. Build 199 adds the pure stance core: the 13-byte
+    # phase message (legacy 12-byte senders decode as stand), sampling / follow, outro
+    # thresholds, 12 stance-keyed track rows and puppet clip / loop switching. The
+    # armour rig's per-frame DRIVER, g_flSpawnStr and per-look faction prop art stay
+    # gated/dropped (the puppet body craft clip belongs to net/anim), and bp_track.h seeds
+    # stay behind TO1_BP_TRACK_DATA / a private generated header; see FEATURES.md.
+    "backpack": "completed",
+    # clan13's data and No Return frame / page logic are complete in bridge mode: the pure
+    # core owns the frame / geometry constants, ask order, retry / section-5 rules, awards,
+    # sidecars, grid / row clipping and the PostWon / PostMapName / ScoreboardAdvance
+    # producers; the native asker owns 0xB6 / 0xB7 with SetTab plus the PostAskDay() latch,
+    # and BeginMatchOver() latches won / map. The to1/clan13x scoreboard is sequenced / filled
+    # / driven by the mod (adopting an ext push, never duplicating it), while the five-tab
+    # to1/clan13 widget push / render stays ext-owned (no mod/widgets or psarc here, so the
+    # anim-group.mst2.* writes are inert until a private pak supplies page JSON).
+    "clan13": "completed",
+    # The three sibling 2013 clan modules are native owners with pure cores, standalone
+    # tests and boot / reset wiring, yielding to t2r-ext and to a missing private GUI pak:
+    # clancard's spawn-only perk pop + ESC CLAN NEWS rows (chat owns the slot when its
+    # panel exists), clanperk's spawn help / report counters (PCM voice absent, stamina
+    # and gear-up rows are producer seams), and clanend's side-stage takeover / roll call
+    # / rank + stats pacing (private stroke tables and clanend.pcm absent, journal push
+    # behind IS_PAGE_ON_STACK). None writes an ext sidecar or renumbers a wire opcode.
+    "clancard": "completed", "clanperk": "completed", "clanend": "completed",
     # These five feel / cosmetics modules are now native sole owners with pure cores and
     # wired producers, hooks and pinned wire receives. Private generated data stays behind
     # guarded headers (T2R_DATA_CTX_FX, TO1_DATA_DOWN_CAM_TRACKS, deathreact burn assets),

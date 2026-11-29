@@ -11,6 +11,13 @@
 //
 // Pure core (State parsing, EventWanted, PmReady, the award tally) is inline in
 // this header so mod/tests/clan_core_test.cpp can compile it without Windows.
+// The 0xE1 text also carries the perk ("pk=") and member-status ("sc=") tails;
+// those pure parsers live next to their native owners in net/social and are
+// included by basename so the standalone harness needs only -I net/online and
+// -I net/social.
+
+#include "clanperk-core.hpp"
+#include "clancard-core.hpp"
 
 #include <cstdint>
 #include <cstdio>
@@ -30,6 +37,8 @@ namespace net::clan {
         int lmh = 0, rk = 0, dt = 0;
         int ro = 0;                          // ext build-201 ClanT.ro: our own role (tools/roles.py)
         int rc = 0;                          // ext caps bit0: living clan must choose its side again
+        perk::core::State perks{};           // ext cp_set_from()'s "pk=" tail
+        card::core::Status status{};         // ext cc_status_set_from()'s "sc=" tail
     };
 
     // ext ClanParse's key table. Unknown keys are skipped so a newer daemon
@@ -66,6 +75,11 @@ namespace net::clan {
                     *L[i] = v;
             t += n;
         }
+        // The numeric scan above deliberately stops at the first word token
+        // (e.g. "pkm0=Lila_B"); the two tails are parsed from the whole reply,
+        // exactly like the ext's cp_set_from() / cc_status_set_from().
+        perk::core::ParseTail(text, c.perks);
+        card::core::ParseStatus(text, c.status);
         c.ok = 1;
         out = c;
         return true;
@@ -146,6 +160,17 @@ namespace net::clan {
     bool HaveState();
     const State& Get();
 
+    // ext cp_get() / cc_status_set_from() snapshots from the same 0xE1 reply.
+    const perk::core::State& Perks();
+    const card::core::Status& Status();
+
+    // ext g_cp_used: per-match perk uses, packed into the 0xE2 report by Report().
+    // NotePerkUse ignores categories outside 1..5; Report() clears them after a
+    // successful send (the daemon dedupes a retried report, so the labels survive).
+    void NotePerkUse(int cat);
+    int  PerkUse(int cat);
+    void ClearPerkUses();
+
     // ext clan_get().ro (build 201): our own role from the 0xE1 state, 0 = plain.
     // 0 until a state arrives, so an answerless daemon never tints a chat name.
     // Others' roles come from the shared 0xBF table (net::rank_badge::RoleOf).
@@ -166,6 +191,15 @@ namespace net::clan {
     // path and is intentionally left uncalled while both modules are loaded.
     void ArmPost(uint32_t parts);
 
+    // ext g_end_won / g_end_map: the match-end inputs of cl13_post_open().
+    // `won` is 1 win, 0 loss, -1 draw / unknown; `map` is the native map name
+    // (uppercased here, "MATCH" when absent), never a widget-side guess.
+    // Called once in BeginMatchOver() and reset with the rest of the session.
+    constexpr int kPostMapLen = 32;
+    void NotePostResult(int won, const char* map);
+    int  PostWon();
+    const char* PostMap();
+
     // ext EvOffer: decide whether the event page is due on the MP menu. Returns
     // true when a page push is due (the caller checks the stack first so the
     // ext's earlier push and ours cannot stack two copies of the same page).
@@ -182,6 +216,10 @@ namespace net::clan {
     bool PostPending();
     bool PostShown();
     int  PostDay();
+    // Pure day key of cl13_post_open: the daemon books a match under the day
+    // AFTER the match (see clan-page-core.hpp ClampedPostAskDay for the
+    // journal's 0..83 clamp).
+    inline int PostAskDay() { return PostDay() + 1; }
     int  PostParts();
     int  PostLmh0();                      // ext g_pm.lmh0 (match tag before the report)
     uint64_t PostSentAt();                // ext g_pm.sent_at (push gate + wait watchdog)

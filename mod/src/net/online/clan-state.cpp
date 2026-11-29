@@ -7,6 +7,7 @@
 #include "net-protocol.hpp"
 #include "daemon-rpc.hpp"
 #include "net-account.hpp"
+#include "net/social/clan-page-core.hpp"
 #include "log.hpp"
 
 #include <windows.h>
@@ -38,6 +39,8 @@ namespace net::clan {
 
         struct Runtime {
             State state;
+            int   postWon = -1;               // ext g_end_won: 1 / 0 / -1
+            char  postMap[kPostMapLen] = "MATCH"; // ext g_end_map, uppercased
             bool  have = false;
             uint64_t nextGet = 0;
             uint32_t seq = 0;
@@ -46,6 +49,7 @@ namespace net::clan {
             PmRow rows[kPmRows];
             int   nRows = 0;
             Post  post;
+            int   perkUsed[perk::core::kN]{};  // ext g_cp_used, reported in 0xE2 labels 31 / 32
             EventBook ev;
             int    evPushes = 0;
             uint64_t evPushedAt = 0;
@@ -245,6 +249,22 @@ namespace net::clan {
 
     bool HaveState() { return g.have; }
     const State& Get() { return g.state; }
+    const perk::core::State& Perks() { return g.state.perks; }
+    const card::core::Status& Status() { return g.state.status; }
+
+    void NotePerkUse(int cat)
+    {
+        const int i = cat - 1;
+        if (i >= 0 && i < perk::core::kN && g.perkUsed[i] < 15)
+            ++g.perkUsed[i];
+    }
+    int  PerkUse(int cat)
+    {
+        const int i = cat - 1;
+        return i >= 0 && i < perk::core::kN ? g.perkUsed[i] : 0;
+    }
+    void ClearPerkUses() { std::memset(g.perkUsed, 0, sizeof g.perkUsed); }
+
     int  OwnRole() { return g.have ? g.state.ro : 0; }
 
     void Report(uint32_t parts, uint8_t flags,
@@ -257,12 +277,16 @@ namespace net::clan {
         std::memcpy(g.repPl, &g.seq, 4);
         std::memcpy(g.repPl + 4, &parts, 4);
         g.repPl[8] = flags;
-        g.repPl[9] = static_cast<uint8_t>(n);
         for (int i = 0; i < n; ++i) {
             g.repPl[10 + 3 * i] = labels ? labels[i] : 0;
             const uint16_t c = counts ? counts[i] : 0;
             std::memcpy(g.repPl + 11 + 3 * i, &c, 2);
         }
+        // Ext cp_report_labels(): the perk uses ride after the award tail, and
+        // the counters clear once (the identical payload is retried on outage).
+        n = perk::core::AppendUses(g.repPl, n, g.perkUsed);
+        std::memset(g.perkUsed, 0, sizeof g.perkUsed);
+        g.repPl[9] = static_cast<uint8_t>(n);
         g.repLen = 10 + 3 * n;
         g.repParts = parts;
         g.repBefore = g.state;
@@ -301,6 +325,15 @@ namespace net::clan {
         // ext-owned 0xE2 sender until a real cutover.
         ArmPostLocal(parts);
     }
+
+    void NotePostResult(int won, const char* map)
+    {
+        g.postWon = won > 0 ? 1 : won < 0 ? -1 : 0;
+        page::PostMapName(g.postMap, sizeof g.postMap, map);
+    }
+
+    int  PostWon()    { return g.postWon; }
+    const char* PostMap() { return g.postMap; }
 
     bool Offer(bool menuTop, bool navBusy, bool pageUp, uint64_t now)
     {

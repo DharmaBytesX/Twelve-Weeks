@@ -188,9 +188,11 @@ enum NetEventType : uint8_t {
     // Ported from tools/ext/backpack.c (MSG_BACKPACK): the TAB backpack (crafting / shop) as
     // other players see it. One byte carries three shapes, dispatched on data[0] (see
     // net/match/backpack.cpp):
-    //   [u8 1][u8 phase][u8 bagoff][u8 seq][u32 ms][u16 enter][u16 leave]   the owner's phase
-    //   [u8 0x54][u8 clip][u16 first][u8 n][u8 0][n x {u8 has, i16 x,y,z}]  spinec track chunk
-    //   [u8 0x55][u8 clip][u16 first][u8 n][u8 0][n x {u8 has, i16 x,y,z,w}] root track chunk
+    //   [u8 1][u8 phase][u8 bagoff][u8 seq][u32 ms][u16 enter][u16 leave][u8 stance]  owner
+    //     phase (a 12-byte legacy sender decodes as stand)
+    //   [u8 0x54][u8 row][u16 first][u8 n][u8 0][n x {u8 has, i16 x,y,z}]  spinec track chunk
+    //   [u8 0x55][u8 row][u16 first][u8 n][u8 0][n x {u8 has, i16 x,y,z,w}] root track chunk
+    //     row = stance * 3 + clip (1..12), stride 7 / 15; row 0 is unused.
     // Pinned to the ext's own byte 0x5B so the two transports interoperate during the cutover.
     NEVT_BACKPACK = 0x5B,
 
@@ -338,8 +340,8 @@ enum class NetDaemonChatSub : uint8_t {
 
 enum class NetBackpackPayload : uint8_t {
     kPhase      = 1,    // MSG_BACKPACK phase broadcast (BP_VER 1)
-    kSpinec     = 0x54, // recorded spine-c track chunk ("BPT1")
-    kRoot       = 0x55, // recorded root track chunk ("BPR1")
+    kSpinec     = 0x54, // recorded spine-c track chunk (BPT1 / BPT2 files)
+    kRoot       = 0x55, // recorded root track chunk (BPR1 / BPR2 files)
 };
 
 struct ExecutionEvent {

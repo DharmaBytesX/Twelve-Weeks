@@ -1,6 +1,7 @@
 // Native home for the post-match / menu latches that hold requeue's settle, and
-// the page lifecycle for the two clan screens the mod now owns:
-// to1/clan-postmatch and to1/clan-event. Producers ported from tools/ext/t2r-ext.c
+// the page lifecycle for the three clan screens the mod now owns: to1/clan13x
+// (the post-match scoreboard), to1/clan-postmatch and to1/clan-event. Producers
+// ported from tools/ext/t2r-ext.c
 // (g_pm.pending / g_ev.pending via net/online/clan-state.*, GEAR UP g_loState,
 // g_mmBack's party + Steam gates), clan13.c (Cl13PostActive) and tools/ext/requeue.c's
 // post-match screen gate. The ext is still loaded and ticked before this module;
@@ -10,14 +11,20 @@
 #include "postmatch-screens.hpp"
 
 #include "log.hpp"           // TO1_LOG must precede engine/script.hpp (it uses it in a template)
+#include "engine/flag.hpp"
 #include "engine/frame.hpp"
 #include "engine/locale.hpp"
+#include "engine/menu-input.hpp"
 #include "engine/script.hpp" // MENU2 / MenuStack / DC::Call
 #include "engine/widget.hpp" // PageId / Page / SetText
+#include "engine/window.hpp" // KeyDown (F / Esc)
 #include "fac13-core.hpp"
 #include "net/audio/pmsfx.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/online/clan-state.hpp"
+#include "net/social/clan-page-data.hpp"
+#include "net/social/rank-badge.hpp"
+#include "net/ui/nrui.hpp"
 #include "net/ui/pmunlock.hpp"
 
 #include <windows.h>
@@ -47,6 +54,14 @@ namespace net::ui::postmatch {
         constexpr float kEvRx = 1.7f, kEvRy = 0.78f, kEvEdge = 205.0f;
         constexpr int64_t kEvTGo = 1700, kEvTHit = 3300, kEvTEnd = 4000;
 
+        // to1/clan13x / clan13.c's XP_* and clan13_widgets.py's build_stats_page.
+        constexpr int kXpRows = 12;         // C13_NX row pool
+        constexpr int kXpStatCol[5] = { 0, 1, 2, 3, 5 }; // the five number columns
+        constexpr float kXpX0 = 148.0f, kXpSecY = 560.0f;
+        constexpr int kXpPitchWide = 112, kXpRowWide = 104;
+        constexpr int kXpPitchCompact = 80, kXpRowCompact = 76;
+        constexpr int kXpRowAt = 250, kXpRowGap = 120, kXpTailMs = 800;
+
         struct State {
             // cached page ids (stable for the session; 0 until the first Tick)
             StringId64 cl13x = 0, postmatch = 0, event = 0;
@@ -65,6 +80,12 @@ namespace net::ui::postmatch {
             // starts over on a new match (ext PmReport memsets g_pm).
             uint64_t pmPushAt = 0, pmSeenSentAt = 0;
             int      pmPushes = 0;
+
+            // ext g_pm.sb / sb_at: scoreboard first, then the supply counter.
+            int      sbPhase = 2;
+            uint64_t sbAt = 0, sbSeenSentAt = 0, sbPushAt = 0;
+            int      sbPushes = 0;
+            bool     sbOwn = false, sbWasTop = false, sbWasPost = false;
         } g;
 
         // ---- widget helpers (ext UiText / UiTextDb / UiImage / UiVisible / UiW) ---
@@ -107,6 +128,18 @@ namespace net::ui::postmatch {
         void UiAlpha(const char* path, float a)
         {
             engine::widget::Alpha(engine::widget::Page(path), a);
+        }
+
+        void UiPivot(const char* path, float x, float y)
+        {
+            const uint64_t w = engine::widget::Page(path);
+            if (w) engine::widget::Pivot(w, x, y);
+        }
+
+        void UiScale(const char* path, float sx, float sy)
+        {
+            const uint64_t w = engine::widget::Page(path);
+            if (w) engine::widget::Scale(w, sx, sy);
         }
 
         // ext f13_header(): the 2013 Factions header of the post-match and clan
@@ -994,6 +1027,359 @@ namespace net::ui::postmatch {
             EvScene(c, el);
         }
 
+        // ---- to1/clan13x post-match scoreboard -----------------------------------
+        // clan13.c's cl13_post_open / cl13x_tick / cl13_fill_xp, with the data
+        // supplied by the native 0xB6/0xB7 asker and the won / map latches.
+        // Widget paths come from clan13_widgets.py; absent widgets are no-ops.
+        struct ScoreUi {
+            uint64_t enterFrame = 0, t0 = 0, outAt = 0, outFrame = 0, setAt = 0;
+            uint32_t sig = 0;
+            int n = 0, mine = -1, won = -1, pitch = kXpPitchWide, rh = kXpRowWide;
+            int countMs = 0;
+            int cnt[2]{}, first[2]{}, si[kXpRows]{};
+            int top[6]{}, tot[2][6]{};
+            float ry[kXpRows]{}, secY[2]{};
+            bool fin = false, closed = false;
+            bool hSel = true, hAct = true, hBack = true;
+            bool hF = false, hEsc = false;
+        } g_xp;
+
+        void XpThou(char* dst, size_t cap, int v)
+        {
+            if (v >= 1000) std::snprintf(dst, cap, "%d %03d", v / 1000, v % 1000);
+            else std::snprintf(dst, cap, "%d", v);
+        }
+
+        void XpCell(char* dst, size_t cap, int v, bool left)
+        {
+            if (v <= 0) {
+                std::snprintf(dst, cap, "<font color=\"#8C8C8C\">0</font>");
+                return;
+            }
+            char num[32];
+            XpThou(num, sizeof num, v);
+            if (left) std::snprintf(dst, cap, "<font color=\"#8C8C8C\">%s</font>", num);
+            else std::snprintf(dst, cap, "%s", num);
+        }
+
+        float XpEase(float t)
+        {
+            if (t <= 0.0f) return 0.0f;
+            if (t >= 1.0f) return 1.0f;
+            const float u = 1.0f - t;
+            return 1.0f - u * u * u * u;
+        }
+
+        float XpQuant(float a)
+        {
+            const int q = static_cast<int>(a * 24.0f + 0.5f);
+            return static_cast<float>(q) / 24.0f;
+        }
+
+        uint32_t XpHash(const net::clan::page::Data& d, int n, int mine, int won)
+        {
+            uint32_t h = 2166136261u;
+            const uint8_t* p = reinterpret_cast<const uint8_t*>(d.x);
+            for (size_t i = 0; i < static_cast<size_t>(n) * sizeof(net::clan::page::Player); ++i)
+                h = (h ^ p[i]) * 16777619u;
+            h = (h ^ static_cast<uint32_t>(mine + 3)) * 16777619u;
+            h = (h ^ static_cast<uint32_t>(won + 3)) * 16777619u;
+            h = (h ^ static_cast<uint32_t>(n)) * 16777619u;
+            return h;
+        }
+
+        void ScoreFill(uint64_t now)
+        {
+            namespace cp = net::clan::page;
+            const cp::Data& d = cp::Snapshot();
+            const net::clan::State& c = net::clan::Get();
+            UiVisible("anim-group.mst2", true);
+
+            char b[260], p[128], g[96];
+            const int doneDay = cp::PostDoneDays(net::clan::PostDay());
+            std::snprintf(b, sizeof b, "DAY %d   -   %s", cp::DowOfDoneDays(doneDay),
+                          net::clan::PostMap());
+            UiText("anim-group.mst2.xpSub", b);
+            nrui::Header("anim-group", "POST-MATCH");
+            nrui::Week(doneDay / 7 + 1, doneDay % 7 + 1, c.ok ? c.h : 0);
+            const nrui::Prompt prompt[] = { { "menu:select", nullptr, "CONTINUE", true } };
+            nrui::Prompts(prompt, 1);
+
+            const bool settled = cp::StatsDone();
+            int n = cp::Have(5) ? d.xn : 0;
+            if (n > kXpRows) n = kXpRows;
+            if (n < 0) n = 0;
+            const char* empty = !settled ? "LOADING..."
+                : n ? "" : "NO PLAYER STATS WERE RECORDED FOR THIS MATCH.\n"
+                          "ONLY MATCHES PLAYED AFTER THE LATEST SERVER UPDATE ARE LISTED.";
+            UiText("anim-group.mst2.xpEmpty", empty);
+            UiVisible("anim-group.mst2.xpEmpty", empty[0] != 0);
+            UiVisible("anim-group.mst2.xpHead", n > 0);
+            if (n <= 0) {
+                for (int sec = 0; sec < 2; ++sec) {
+                    std::snprintf(g, sizeof g, "anim-group.mst2.xpSec%d", sec);
+                    UiVisible(g, false);
+                }
+                for (int k = 0; k < kXpRows; ++k) {
+                    std::snprintf(g, sizeof g, "anim-group.mst2.xpRow%d", k);
+                    UiVisible(g, false);
+                }
+                g_xp.sig = 0;
+                g_xp.n = 0;
+                g_xp.t0 = 0;
+                return;
+            }
+
+            int mine = -1;
+            for (int i = 0; i < n; ++i)
+                if (d.x[i].me) mine = d.x[i].team;
+            const int won = net::clan::PostWon();
+            const uint32_t sig = XpHash(d, n, mine, won);
+            g_xp.countMs = kXpRowAt + kXpRowGap * (n - 1) + kXpTailMs;
+            if (sig != g_xp.sig) {
+                cp::Award aw[kXpRows];
+                cp::Awards(d.x, n, aw);
+                std::memset(g_xp.top, 0, sizeof g_xp.top);
+                std::memset(g_xp.tot, 0, sizeof g_xp.tot);
+                for (int i = 0; i < n; ++i)
+                    for (int s = 0; s < 6; ++s) {
+                        const int v = cp::XValue(d.x[i], s);
+                        if (v > g_xp.top[s]) g_xp.top[s] = v;
+                        if (v > 0) g_xp.tot[cp::PlayerSection(d.x[i], mine)][s] += v;
+                    }
+
+                int idx[kXpRows];
+                g_xp.n = n;
+                g_xp.mine = mine;
+                g_xp.won = won;
+                g_xp.pitch = n <= 8 ? kXpPitchWide : kXpPitchCompact;
+                g_xp.rh = n <= 8 ? kXpRowWide : kXpRowCompact;
+                int y = static_cast<int>(kXpSecY), k = 0;
+                for (int sec = 0; sec < 2; ++sec) {
+                    g_xp.cnt[sec] = cp::OrderPlayers(d.x, n, mine, sec, idx, kXpRows);
+                    g_xp.first[sec] = k;
+                    g_xp.secY[sec] = static_cast<float>(y);
+                    if (!g_xp.cnt[sec]) continue;
+                    const int r0 = y + 100;
+                    for (int r = 0; r < g_xp.cnt[sec]; ++r, ++k) {
+                        g_xp.si[k] = idx[r];
+                        g_xp.ry[k] = static_cast<float>(r0 + r * g_xp.pitch
+                                                       - (g_xp.rh < 100 ? 14 : 0));
+                    }
+                    y = r0 + g_xp.cnt[sec] * g_xp.pitch + 40;
+                }
+
+                const bool compact = g_xp.rh < 100;
+                const float sy = compact ? static_cast<float>(g_xp.rh) / kXpRowWide : 1.0f;
+                for (int sec = 0; sec < 2; ++sec) {
+                    std::snprintf(g, sizeof g, "anim-group.mst2.xpSec%d", sec);
+                    UiVisible(g, g_xp.cnt[sec] > 0);
+                    UiPivot(g, 0.0f, g_xp.secY[sec] - kXpSecY);
+                    std::snprintf(p, sizeof p, "%s.xpHd%d", g, sec);
+                    UiText(p, mine < 0 ? (sec ? "TEAM 2" : "TEAM 1")
+                                       : (sec ? "THE ENEMY" : "US"));
+                    std::snprintf(p, sizeof p, "%s.xpTag%d", g, sec);
+                    const bool ourWin = won == 1 ? sec == 0 : sec == 1;
+                    UiText(p, won == 0 || won == 1
+                           ? (ourWin ? "MATCH WON"
+                                     : "<font color=\"#8C8C8C\">MATCH LOST</font>")
+                           : "");
+                    UiPivot(p, kXpX0 + 300.0f, kXpSecY);
+                    for (int c = 0; c < 5; ++c) {
+                        std::snprintf(p, sizeof p, "%s.xpT%d_%d", g, c, sec);
+                        XpThou(b, sizeof b, g_xp.tot[sec][kXpStatCol[c]]);
+                        UiText(p, b);
+                    }
+                    std::snprintf(p, sizeof p, "%s.xpTP%d", g, sec);
+                    XpThou(b, sizeof b, g_xp.tot[sec][4]);
+                    UiText(p, b);
+                }
+
+                for (int q = 0; q < kXpRows; ++q) {
+                    std::snprintf(g, sizeof g, "anim-group.mst2.xpRow%d", q);
+                    UiVisible(g, q < g_xp.n);
+                    if (q >= g_xp.n) continue;
+                    const cp::Player& x = d.x[g_xp.si[q]];
+                    std::snprintf(p, sizeof p, "%s.xpBg%d", g, q);
+                    UiAlpha(p, (x.me ? 215.0f : 175.0f) / 255.0f);
+                    UiScale(p, 1.0f, sy);
+                    std::snprintf(p, sizeof p, "%s.xpMe%d", g, q);
+                    UiVisible(p, x.me != 0);
+                    UiScale(p, 1.0f, sy);
+
+                    char rk[96], rn[96];
+                    std::snprintf(rk, sizeof rk, "%s.xpRk%d", g, q);
+                    std::snprintf(rn, sizeof rn, "%s.xpRn%d", g, q);
+                    net::rank_badge::DrawMe(rk, rn, x.rk, x.wk,
+                                            x.me ? net::clan::OwnRole() : 0);
+
+                    std::snprintf(p, sizeof p, "%s.xpNm%d", g, q);
+                    if (x.left) {
+                        std::snprintf(b, sizeof b, "<font color=\"#8C8C8C\">%s</font>", x.name);
+                        UiText(p, b);
+                    } else UiText(p, x.name);
+                    std::snprintf(p, sizeof p, "%s.xpTg%d", g, q);
+                    if (x.me || x.left) {
+                        float nw = static_cast<float>(std::strlen(x.name)) * 22.0f;
+                        if (nw > 590.0f) nw = 590.0f;
+                        std::snprintf(b, sizeof b, "<font color=\"#%s\">%s</font>",
+                                      x.me ? "D9D86A" : "8C8C8C", x.me ? "YOU" : "LEFT");
+                        UiText(p, b);
+                        UiPivot(p, 171.0f + nw + 36.0f, 52.0f);
+                    } else UiText(p, "");
+                    std::snprintf(p, sizeof p, "%s.xpAw%d", g, q);
+                    const cp::Award& a = aw[g_xp.si[q]];
+                    if (a.stat >= 0 && a.lead && !x.left)
+                        std::snprintf(b, sizeof b, "MOST %s", cp::AwardWord(a.stat));
+                    else b[0] = 0;
+                    UiText(p, b);
+                }
+                g_xp.sig = sig;
+                if (!g_xp.t0) g_xp.t0 = now;
+            }
+
+            const bool anim = !engine::flag::Present("t2r-gu-noanim.txt");
+            const int64_t el = g_xp.t0 ? static_cast<int64_t>(now - g_xp.t0) : 0;
+            const bool fin = !anim || el >= g_xp.countMs;
+            UiAlpha("anim-group.mst2.xpHead",
+                    fin ? 1.0f : XpQuant(XpEase(static_cast<float>(el) / 220.0f)));
+            const int64_t qel = (el / 50) * 50;
+            for (int sec = 0; sec < 2; ++sec) {
+                if (!g_xp.cnt[sec]) continue;
+                std::snprintf(g, sizeof g, "anim-group.mst2.xpSec%d", sec);
+                const int64_t tk = kXpRowAt + kXpRowGap * g_xp.first[sec];
+                UiAlpha(g, fin ? 1.0f
+                    : XpQuant(XpEase(static_cast<float>(el - tk) / 180.0f)));
+                const float f = XpEase(static_cast<float>(qel - tk) / 450.0f);
+                const float fp = XpEase(static_cast<float>(qel - tk) / 700.0f);
+                for (int c = 0; c < 5; ++c) {
+                    std::snprintf(p, sizeof p, "%s.xpT%d_%d", g, c, sec);
+                    const int v = g_xp.tot[sec][kXpStatCol[c]];
+                    XpThou(b, sizeof b, fin ? v : static_cast<int>(static_cast<float>(v) * f + 0.5f));
+                    UiText(p, b);
+                }
+                std::snprintf(p, sizeof p, "%s.xpTP%d", g, sec);
+                const int pv = g_xp.tot[sec][4];
+                XpThou(b, sizeof b, fin ? pv : static_cast<int>(static_cast<float>(pv) * fp + 0.5f));
+                UiText(p, b);
+            }
+            for (int k = 0; k < g_xp.n; ++k) {
+                const int64_t tk = kXpRowAt + kXpRowGap * k;
+                const float e = fin ? 1.0f
+                    : XpEase(static_cast<float>(el - tk) / 180.0f);
+                std::snprintf(p, sizeof p, "anim-group.mst2.xpRow%d", k);
+                UiAlpha(p, XpQuant(e));
+                UiPivot(p, kXpX0 - 24.0f * (1.0f - e), g_xp.ry[k]);
+                const cp::Player& x = d.x[g_xp.si[k]];
+                const float f = XpEase(static_cast<float>(qel - tk) / 450.0f);
+                const float fp = XpEase(static_cast<float>(qel - tk) / 700.0f);
+                std::snprintf(g, sizeof g, "anim-group.mst2.xpRow%d", k);
+                for (int c = 0; c < 5; ++c) {
+                    const int stat = kXpStatCol[c];
+                    const int v = cp::XValue(x, stat);
+                    XpCell(b, sizeof b, fin ? v : static_cast<int>(static_cast<float>(v) * f + 0.5f),
+                           x.left != 0);
+                    std::snprintf(p, sizeof p, "%s.xpV%d_%d", g, c, k);
+                    UiText(p, b);
+                }
+                const int pv = x.parts;
+                XpCell(b, sizeof b, fin ? pv : static_cast<int>(static_cast<float>(pv) * fp + 0.5f),
+                       x.left != 0);
+                std::snprintf(p, sizeof p, "%s.%s%d", g, x.me ? "xpPm" : "xpP", k);
+                UiText(p, b);
+            }
+            net::audio::pmsfx::OnTick(now, true, el, g_xp.countMs);
+            if (fin && !g_xp.fin) {
+                g_xp.fin = true;
+                net::audio::pmsfx::OnFinish(now);
+            }
+        }
+
+        void ScoreClose(const char* why, uint64_t now)
+        {
+            if (g_xp.outAt)
+                return;
+            net::clan::page::NoteScoreboardClosed();  // includes SaveSeen()
+            if (!g_xp.fin) net::audio::pmsfx::OnFinish(now);
+            net::audio::pmsfx::OnPage(now);
+            g.sbPhase = 2;
+            g.sbWasPost = false;
+            // If the ext pushed first, it owns the page's pop; our close only
+            // ends the native ask / fill cycle. Popping an adopted page here
+            // would leave the ext's own handler to pop the page underneath.
+            if (!g.sbOwn) {
+                g_xp.closed = true;   // ext keeps its page; stop driving our copy
+                g_xp.outAt = 0;
+                TO1_LOG("postmatch: scoreboard done (%s, adopted page)\n", why);
+                return;
+            }
+            g_xp.outAt = now;
+            g_xp.outFrame = engine::frame::Count();
+            TO1_LOG("postmatch: scoreboard closed (%s)\n", why);
+        }
+
+        void ScoreTick(bool entered, bool topPage, uint64_t now)
+        {
+            const uint64_t frame = engine::frame::Count();
+            if (entered) {
+                g_xp = ScoreUi{};
+                g_xp.enterFrame = frame;
+                net::audio::pmsfx::OnEnter(now);
+                UiAlpha("anim-group", 1.0f);
+                UiAlpha("anim-group.mst2", 1.0f);
+                TO1_LOG("postmatch: scoreboard up (day %d, %d, %s)\n",
+                        net::clan::PostDay(), net::clan::PostWon(), net::clan::PostMap());
+            }
+            if (g_xp.closed)
+                return;
+            if (g_xp.outAt) {
+                float f = 1.0f - static_cast<float>(now - g_xp.outAt) / 300.0f;
+                if (f < 0.0f) f = 0.0f;
+                UiAlpha("anim-group.mst2", f);
+                UiAlpha("anim-group", f);
+                if (now - g_xp.outAt >= 300 && frame - g_xp.outFrame > 6) {
+                    g_xp.outAt = 0;
+                    g.sbOwn = false;
+                    g.sbWasTop = false;   // our pop; do not re-run the close edge
+                    PopPage();
+                }
+                return;
+            }
+
+            ScoreFill(now);
+            if (!topPage || frame <= g_xp.enterFrame + 10)
+                return;
+
+            if (net::clan::PostPending() && net::clan::page::StatsDone() && g_xp.n == 0) {
+                ScoreClose("no stats on the server", now);
+                return;
+            }
+
+            bool sel = MenuEdge(SID("menu-select"), g_xp.hSel);
+            const bool back = MenuEdge(SID("menu-back"), g_xp.hBack);
+            const bool fNow = engine::window::KeyDown('F');
+            const bool escNow = engine::window::KeyDown(VK_ESCAPE);
+            const bool act = MenuEdge(SID("menu-action"), g_xp.hAct) || (fNow && !g_xp.hF);
+            const bool esc = escNow && !g_xp.hEsc;
+            g_xp.hF = fNow;
+            g_xp.hEsc = escNow;
+
+            const bool click = engine::menu_input::ClickEdge()
+                            && nrui::PromptHover() == 0;
+            if (click) sel = false;             // the prompt click is its own edge
+            const bool busy = g_xp.n > 0 && !g_xp.fin
+                           && !engine::flag::Present("t2r-gu-noanim.txt");
+            if (sel && busy) {                  // first press finishes the count
+                g_xp.t0 = now > static_cast<uint64_t>(g_xp.countMs)
+                        ? now - static_cast<uint64_t>(g_xp.countMs) : 0;
+                sel = false;
+                net::audio::pmsfx::OnSkip(now);
+            }
+            if (sel || act || back || esc || click)
+                ScoreClose(sel ? "confirm" : act ? "F / action" : esc ? "Esc"
+                               : back ? "menu-back" : "CONTINUE clicked", now);
+        }
+
         void Init()
         {
             if (g.cl13x)
@@ -1033,6 +1419,29 @@ namespace net::ui::postmatch {
                 MENU2::PUSH_PAGE(MenuStack::hudMenuStack, page);
         }
 
+        // ext cl13_post_open(): push the shared to1/clan13x scoreboard first.
+        // The ext ticks before this module, so an existing page is adopted: it
+        // is never pushed twice and its pop stays with whoever pushed it.
+        void PushScoreboard(uint64_t now)
+        {
+            const bool extUp = OnStack(g.cl13x);
+            if (!extUp && g.sbPushes < 3 && now - g.sbPushAt > 1000) {
+                MENU2::PUSH_PAGE(MenuStack::hudMenuStack, "to1/clan13x");
+                g.sbPushAt = now;
+                ++g.sbPushes;
+                g.sbOwn = true;
+            }
+            g.cl13 = OnStack(g.cl13x);
+            if (g.cl13) {
+                g.sbWasPost = true;
+                g.sbPhase = 1;
+                if (!g.sbAt) g.sbAt = now;
+            }
+            TO1_LOG("postmatch: to1/clan13x %s (day %d, %d, %s)\n",
+                    extUp ? "adopted" : "pushed", net::clan::PostDay(),
+                    net::clan::PostWon(), net::clan::PostMap());
+        }
+
     } // namespace
 
     void Tick()
@@ -1055,11 +1464,47 @@ namespace net::ui::postmatch {
         g.eventUp = OnStack(g.event);
 
         // A new report (wire Report() or the non-wire ArmPost()) re-stamps
-        // sentAt; start its 3-push budget over just like ext PmReport's memset.
-        if (net::clan::PostSentAt() != g.pmSeenSentAt) {
+        // sentAt; start both push budgets over just like ext PmReport's memset.
+        const bool newReport = net::clan::PostSentAt() != g.pmSeenSentAt;
+        const bool replacingReport = newReport && g.pmSeenSentAt != 0;
+        if (newReport) {
             g.pmSeenSentAt = net::clan::PostSentAt();
             g.pmPushAt = 0;
             g.pmPushes = 0;
+            g.sbSeenSentAt = g.pmSeenSentAt;
+            g.sbPhase = g.sbSeenSentAt ? 0 : 2;
+            g.sbAt = 0;
+            g.sbPushAt = 0;
+            g.sbPushes = 0;
+            g.sbOwn = false;
+            g.sbWasTop = false;
+            g.sbWasPost = false;
+            g_xp = ScoreUi{};
+            // Release the previous match's section-5 latch so page::Tick can
+            // bind the new report's day (closed scoreboards keep it latched).
+            // The first report needs no reset: no earlier latch exists.
+            if (replacingReport) net::clan::page::NoteStatsDay(-1);
+        }
+
+        const bool sbTop = top == g.cl13x;
+        const bool sbEntered = sbTop && !g.sbWasTop;
+        // A page handler (ours or the ext's) popped the scoreboard. Settle the
+        // ask / fill cycle without pushing or popping a second copy; the fade
+        // path in ScoreTick has its own outAt latch.
+        if (!sbTop && g.sbWasTop) {
+            if (!g_xp.outAt && g.sbPhase == 1 && g.sbWasPost) {
+                net::clan::page::NoteScoreboardClosed();
+                if (!g_xp.fin) net::audio::pmsfx::OnFinish(now);
+                net::audio::pmsfx::OnPage(now);
+            }
+            g.sbPhase = 2;
+            g.sbOwn = false;
+            g.sbWasPost = false;
+            g.sbWasTop = false;
+            g_xp.closed = true;
+            g_xp.outAt = 0;
+        } else if (sbTop) {
+            g.sbWasTop = true;
         }
 
         // ext EvOffer: on the MP menu, with no GEAR UP navigation and no post-match
@@ -1067,16 +1512,30 @@ namespace net::ui::postmatch {
         // push request; the stack guard below adopts an ext push that landed first.
         const bool evDue = net::clan::Offer(menuTop, gear, g.eventUp, now);
 
+        // ext FeatureClan's g_pm.sb: the scoreboard comes before the supply
+        // counter. An event is held by EvOffer's own g_pm.pending gate, not by
+        // this phase. The pure helper owns the transitions; PushScoreboard()
+        // adopts an ext push instead of stacking.
+        if (net::clan::PostPending() && g.sbPhase < 2) {
+            const uint64_t stamp = g.sbAt ? g.sbAt : g.sbSeenSentAt;
+            const net::clan::page::ScoreboardDecision sb =
+                net::clan::page::ScoreboardAdvance(g.sbPhase, g.cl13,
+                    gear || g.eventUp || g.post, net::clan::page::Flags().pageOff,
+                    now, stamp);
+            if (sb.push) PushScoreboard(now);
+            else if (sb.close) ScoreClose("watchdog", now);
+            else g.sbPhase = sb.phase;
+        }
+        const bool sbGate = g.sbPhase < 2;
+
         // ext FeatureClan's post-match push, now issued by the mod. The ext ticks
         // first, so if its own latch pushed the page already, OnStack() above is
         // true and PushPage() is a no-op. The 3-push / 1 s cadence and the
         // top==main-menu / no-GEAR-UP gate match ext :82030-82068 exactly.
-        // Honest gate: the ext's `g_pm.sb` / Cl13PostOpen() scoreboard-first
-        // ordering (to1/clan13x) stays ext-owned; the mod only refuses to stack
-        // on a scoreboard that is already up (`!g.cl13`) and does not sequence
-        // one itself.
-        if (!g.post && net::clan::PostPending() && menuTop && !gear && !g.cl13
-            && !g.eventUp && g.pmPushes < 3 && now - g.pmPushAt > 1000) {
+        // The scoreboard is mod-owned now: sbGate holds the supply counter
+        // while it is due or up, exactly the ext's `if (g_pm.sb < 2) return`.
+        if (!sbGate && !g.post && net::clan::PostPending() && menuTop && !gear
+            && !g.cl13 && !g.eventUp && g.pmPushes < 3 && now - g.pmPushAt > 1000) {
             PushPage("to1/clan-postmatch");
             g.pmPushAt = now;
             ++g.pmPushes;
@@ -1084,6 +1543,10 @@ namespace net::ui::postmatch {
             TO1_LOG("postmatch: to1/clan-postmatch pushed (day %d, %d parts)\n",
                     net::clan::PostDay(), net::clan::PostParts());
         }
+        // Ext EvOffer already holds an event while g_pm.pending (and owns its
+        // own 3-push / 1.5 s cadence in Offer()). Do not add a second g_pm.sb
+        // gate here: when Offer() says due, the ext would push this frame, so
+        // the mod pushes it too (or adopts the ext's page behind the guard).
         if (evDue && !g.eventUp) {
             PushPage("to1/clan-event");
             g.eventUp = true;
@@ -1109,6 +1572,7 @@ namespace net::ui::postmatch {
         g.wasEventTop = evTop;
 
         const net::clan::State& c = net::clan::Get();
+        if (sbTop) ScoreTick(sbEntered, sbTop, now);
         if (pmTop) PmTick(pmEntered, c, now);
         if (evTop) EvTick(evEntered, c, now);
 
@@ -1149,6 +1613,15 @@ namespace net::ui::postmatch {
         g.pmPushAt = 0;
         g.pmSeenSentAt = 0;
         g.pmPushes = 0;
+        g.sbPhase = 2;
+        g.sbAt = 0;
+        g.sbSeenSentAt = 0;
+        g.sbPushAt = 0;
+        g.sbPushes = 0;
+        g.sbOwn = false;
+        g.sbWasTop = false;
+        g.sbWasPost = false;
+        g_xp = ScoreUi{};
         g_pm = PmUi{};
         g_ev = EvUi{};
         std::memset(g_pmLast, 0, sizeof g_pmLast);

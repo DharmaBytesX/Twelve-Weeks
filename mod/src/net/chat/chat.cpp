@@ -942,8 +942,6 @@ namespace net::chat {
             if (w) engine::widget::Pivot(w, x, y);
         }
 
-        bool PauseOwns() { return engine::flag::Absent("t2r-no-chat.txt"); }
-
         void PauseBind()
         {
             char p[80], pb[88];
@@ -1225,6 +1223,14 @@ namespace net::chat {
             line.text, Now());
         TO1_LOG("chat: %s line from slot %u (%s)\n", kTabEn[line.channel],
             static_cast<unsigned>(slot), name);
+    }
+
+    bool PauseOwns()
+    {
+        // Ext ch_pause_owns(): chat_on() && ui_w("anim-group.pzChat"). A missing
+        // panel (older GUI pak) means the CLAN NEWS rows keep their slot.
+        return engine::flag::Absent("t2r-no-chat.txt")
+            && engine::widget::Page("anim-group.pzChat") != 0;
     }
 
     void Reset()
