@@ -32,6 +32,9 @@ pub const RESYNC_S: f64 = 30.0;
 /// py: dedicated.py:31 lock_on (T2R_REGION_LOCK=0: every preference is ignored)
 pub static REGION_LOCK_ON: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_REGION_LOCK", "1") != "0");
 
+/// T2R_DEDICATED_ONLY=0: a match no region can host is player-hosted as before. Default: while dedicated servers are enabled, such a match is not formed.
+pub static DED_ONLY: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_DEDICATED_ONLY", "1") != "0");
+
 /// py: dedicated.py:45 region_area: area (EU / NA / APAC / None) of a T2R_REGIONS name: fra / eu / ams / lon = EU, nyc / sfo / tor / na / us = NA,
 /// sgp / sin / apac / tyo / syd = APAC (the Singapore box)
 pub fn region_area(name: &str) -> Option<&'static str> {
@@ -469,6 +472,22 @@ impl Dedicated {
         let now = self.now();
         let g = self.st.lock();
         tokens.iter().all(|t| g.caps.get(t).is_some_and(|c| c.0 & CAP_DEDICATED != 0 && now - c.2 < CAPS_FRESH_S))
+    }
+
+    /// dedicated servers are enabled and no player-hosted match is formed (T2R_DEDICATED_ONLY)
+    pub fn only(&self) -> bool {
+        self.enabled() && *DED_ONLY
+    }
+
+    /// the `tokens` a dedicated match cannot take in mode 1 (no fresh capability report), each with its party mates among `tokens`
+    pub fn caps_missing(&self, tokens: &[String], units_fn: Option<&dyn Fn(&str) -> Vec<String>>) -> Vec<String> {
+        let mut out: HashSet<String> = tokens.iter().filter(|t| !self.caps_ok(std::slice::from_ref(*t))).cloned().collect();
+        if let Some(uf) = units_fn {
+            for t in out.clone() {
+                out.extend(uf(&t).into_iter().filter(|m| tokens.contains(m)));
+            }
+        }
+        tokens.iter().filter(|t| out.contains(*t)).cloned().collect()
     }
 
     // py: dedicated.py:290 lobby_cap: seats of a lobby holding `tokens`: MAX_PLAYERS while a dedicated match can form from all of them, else `normal`

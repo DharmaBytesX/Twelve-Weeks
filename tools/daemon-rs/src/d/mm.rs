@@ -69,6 +69,7 @@ pub struct MMState {
     pub qhold_logged: f64,
     pub pwait_logged: f64,
     pub pwait_out_logged: f64,
+    pub dedonly_logged: f64,
     pub pgate_logged: f64,
     pub book_short_logged: f64,
     pub pneed_noted: f64,
@@ -247,6 +248,7 @@ impl MMState {
             qhold_logged: 0.0,
             pwait_logged: 0.0,
             pwait_out_logged: 0.0,
+            dedonly_logged: 0.0,
             pgate_logged: 0.0,
             book_short_logged: 0.0,
             pneed_noted: 0.0,
@@ -920,6 +922,28 @@ impl MMState {
         let mut dplan: Option<(std::sync::Arc<Region>, Vec<String>, Vec<String>)> = None;
         if DED.enabled() && !ready.is_empty() {
             let dlim = dedicated_limit_ms();
+            if DED.only() {
+                let out = DED.caps_missing(&ready, Some(&|t: &str| PARTIES.members(t)));
+                if !out.is_empty() {
+                    if throttle(&mut self.dedonly_logged, now, 20.0) {
+                        dlog!("DEDICATED-ONLY", "no fresh dedicated capability report - left in the queue:", tags(&out));
+                    }
+                    if lb.is_some() {
+                        for t in &out {
+                            self.book.remove(t, "no dedicated capability report from its game", Some(now), lobbybook::BACKOUT_BLOCK_S);
+                        }
+                    }
+                    ready.retain(|t| !out.contains(t));
+                    if !lob.is_empty() {
+                        lob.retain(|t| ready.contains(t));
+                        if (lob.len() as i64) < *MIN_PLAYERS {
+                            lob = Vec::new();
+                            lob_keep = 0;
+                            want = want0;
+                        }
+                    }
+                }
+            }
             dplan = DED.plan(&ready, dlim, Some(&|t: &str| PARTIES.members(t)));
             if dplan.as_ref().is_some_and(|p| (p.1.len() as i64) < *MIN_PLAYERS || (lb.is_some() && p.1.len() as i64 > *MAX_PLAYERS)) {
                 dplan = None; // (a whole lobby of 8 formed before the region came up goes player-hosted)
@@ -944,6 +968,12 @@ impl MMState {
                         }
                     }
                 }
+            }
+            if dplan.is_none() && DED.only() {
+                if !ready.is_empty() && throttle(&mut self.dedonly_logged, now, 20.0) {
+                    dlog!("DEDICATED-ONLY", "no region can host a match of", tags(&ready), "- they stay in the queue");
+                }
+                return None;
             }
         }
         if dplan.is_none() && *MM_PING_GATE && *PING_KICK_MS > 0 && ready.len() >= 2 {
