@@ -171,7 +171,11 @@ static int cfxe_check(void) {
     static const uint8_t ctor[24] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89, 0x7c, 0x24, 0x20,
                                      0x41, 0x54, 0x41, 0x56};                                    // 141c2ec30 EffectAnimInfo ctor
     static const uint8_t fire[17] = {0x40, 0x53, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xec, 0xb8, 0x04, 0x00};   // 14038a260
+    #ifdef T2R_EXE_L
+    static const uint8_t dflt[16] = {0x33, 0xd2, 0x48, 0x8d, 0x4d, 0x50, 0x41, 0xb8, 0xb0, 0x03, 0x00, 0x00, 0xe8, 0x6b, 0x13, 0xd8};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t dflt[16] = {0x33, 0xd2, 0x48, 0x8d, 0x4d, 0x50, 0x41, 0xb8, 0xb0, 0x03, 0x00, 0x00, 0xe8, 0x6b, 0xcc, 0xd6};       // 141b04824
+    #endif
     uint64_t slot = *(uint64_t *)(exe + 0x2b274d8);
     g_cfxe_ok = !memcmp(exe + 0x1c2ec30, ctor, 24) && !memcmp(exe + 0x38a260, fire, 17) && !memcmp(exe + 0x1b04824, dflt, 16) &&
                 (slot == (uint64_t)(exe + 0x38a260) || slot == (uint64_t)clipfx_fe_hook);
@@ -387,6 +391,9 @@ static void sfxd_push(int kind, uint32_t code, float v, float l, const char *n) 
 static void sfx_cull_log(void *mgr, uint32_t code, const char *params, uint64_t flags, float value, float limit) {
     (void)mgr; (void)flags;
     sfxd_push(0, code, value, limit, params);
+#ifndef T2R_RELEASE
+    vsp_cull_tap(code, (const uint8_t *)params, value, limit);   // voipspike.c: cull reason of the spike's burst / control
+#endif
 }
 // AudioManager::PlaySfx 0x141a83e20 as the SfxProcess update calls it (0x141dd8368): the voice id, 0 = not started (*res = why)
 typedef uint32_t (*fn_playsfx)(void *, int32_t *, const char *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
@@ -402,9 +409,17 @@ static void install_sfx_joint_fallback(void) {
     static const uint8_t loc[12] = {0x48, 0x8d, 0x8f, 0x00, 0x01, 0x00, 0x00, 0x48, 0x8d, 0x54, 0x24, 0x30};  // lea rcx,[rdi+0x100]; lea rdx,[rsp+0x30]
     static const uint8_t own[10] = {0x48, 0x8b, 0x83, 0x98, 0x01, 0x00, 0x00, 0x48, 0x85, 0xc0};             // 0x141ddc32f mov rax,[rbx+0x198]
     static const uint8_t mode[6] = {0x8b, 0x93, 0xc0, 0x01, 0x00, 0x00};                                     // 0x141ddc539 mov edx,[rbx+0x1c0]
+    #ifdef T2R_EXE_L
+    static const uint8_t mode2[8] = {0x85, 0xd2, 0x0f, 0x84, 0x58, 0x02, 0x00, 0x00};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t mode2[8] = {0x85, 0xd2, 0x0f, 0x84, 0x50, 0x02, 0x00, 0x00};                         // 0x141ddc557 test edx,edx; je
+    #endif
     static const uint8_t cull[12] = {0x85, 0xd2, 0x74, 0x68, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8b, 0x05}; // 0x141a92110
+    #ifdef T2R_EXE_L
+    static const uint8_t play[5] = {0xe8, 0x03, 0x45, 0xca, 0xff};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t play[5] = {0xe8, 0xb3, 0xba, 0xca, 0xff};                                            // 0x141dd8368 call 0x141a83e20
+    #endif
     sfxw_init();
     int fb = GetFileAttributesA("t2r-sfx-joint-fallback-off.txt") == INVALID_FILE_ATTRIBUTES;
     int dg = GetFileAttributesA("t2r-sfx-diag-off.txt") == INVALID_FILE_ATTRIBUTES;

@@ -57,6 +57,8 @@ Increased Part Earnings => Większe zarobki w częściach
 Earn 10% more parts from everything you do. Used up when the match starts. => Zarabiasz o 10% więcej części za wszystko, co robisz. Zużywa się na początku meczu.
 Increases the number of parts you earn by 10%. => Zwiększa zdobywane części o 10%.
 NO BOOSTERS - %d MORE SURVIVORS FOR THE NEXT ONE => BRAK DOPALACZY - JESZCZE {1} OCALAŁYCH DO NASTĘPNEGO
+LATE JOIN - %s WILL NOT BE USED UP => DOŁĄCZENIE W TRAKCIE - {1} NIE ZOSTANIE ZUŻYTY
+LATE JOIN - BOOSTERS ARE NOT USED UP THIS MATCH => DOŁĄCZENIE W TRAKCIE - DOPALACZE NIE ZOSTANĄ ZUŻYTE W TYM MECZU
 ## Tips - the one list (loading screen + death screen, tools/ext/tips.h)
 WEAPONS => BROŃ
 The Molotov flushes enemies out of cover. Arc-throw it from low cover to stay hidden while you throw. => Mołotow wykurza wrogów zza osłony. Rzucaj go po łuku zza niskiej osłony, aby nie wystawiać się na ostrzał.
@@ -191,6 +193,10 @@ Steam is not connected: open Steam, then start the game with Play.bat => Steam n
 You are banned from the server. => Masz zakaz wstępu na serwer.
 Your game did not report its version. Start it with the current Play.bat from your host. => Twoja gra nie zgłosiła swojej wersji. Uruchom ją aktualnym plikiem Play.bat od hosta.
 Version mismatch: your game is build %s but this server runs %s. Get the current download from your host and start it with Play.bat. => Niezgodność wersji: twoja gra to kompilacja {1}, a serwer działa na {2}. Pobierz aktualną wersję od hosta i uruchom ją przez Play.bat.
+# daemon-rs drstext-1127: the same three server texts pointing to the launcher (the old ones above stay for the live server until it is redeployed)
+Steam is not connected: open Steam, then start the game from the Twelve Weeks launcher (press PLAY). => Steam nie jest połączony: uruchom Steam, a potem grę z launchera Twelve Weeks (naciśnij GRAJ).
+Your game did not report its version. Start it from the Twelve Weeks launcher (press PLAY). => Twoja gra nie zgłosiła swojej wersji. Uruchom ją z launchera Twelve Weeks (naciśnij GRAJ).
+Version mismatch: your game is build %s but this server runs %s. Open the Twelve Weeks launcher and press PLAY to update. => Niezgodność wersji: twoja gra to kompilacja {1}, a serwer działa na {2}. Otwórz launcher Twelve Weeks i naciśnij GRAJ, żeby zaktualizować.
 Malformed version request. => Nieprawidłowe żądanie wersji.
 
 ## Main menu list (static widget labels, set again by path)

@@ -232,14 +232,28 @@ def server_address():
     return s, ip, int(port)
 
 
+SRV_MAGIC = b"T2R-SRV-ADDR-v1\x00"     # source winmm: the address block after this magic (launcher lib/game/dll.js)
+
+
+def addr_sites(path):
+    """(ip offsets, port offsets): the source winmm's block when its magic is in the first 64 MB exactly once, else the binary winmm's sites"""
+    with open(path, "rb") as f:
+        head = f.read(64 << 20)
+    i = head.find(SRV_MAGIC)
+    if i >= 0 and head.find(SRV_MAGIC, i + 1) < 0:
+        return (i + 16,), (i + 20,)
+    return IP_OFFSETS, PORT_OFFSETS
+
+
 def patch_dll(path, ip, port):
-    # in place, four sites only: the DLL is ~850 MB (the old read-all / rewrite-all needed ~2.5 GB of RAM and a cut-short write broke the DLL)
+    # in place, the address sites only: the DLL is ~850 MB (the old read-all / rewrite-all needed ~2.5 GB of RAM and a cut-short write broke the DLL)
     v = struct.unpack("<I", socket.inet_aton(ip))[0] ^ XOR_KEY
+    ips, ports = addr_sites(path)
     with open(path, "r+b") as f:
-        for o in IP_OFFSETS:
+        for o in ips:
             f.seek(o)
             f.write(struct.pack("<I", v))
-        for o in PORT_OFFSETS:
+        for o in ports:
             f.seek(o)
             f.write(struct.pack("<H", port))
 

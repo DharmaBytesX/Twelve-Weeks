@@ -281,12 +281,13 @@ static void dcam_engage(const float *me) {
 // c1657: the downed lens guard's main-thread half (render half: dlg_filter in t2r-ext.c). Body joints + the wall ray from our upper body toward the
 // pre-guard lens, every frame while downed (also after finisher / takedown downs, which skip downcam). Opt-out: t2r-no-down-lens-guard.txt.
 static void dlg_tick(void) {
-    static uint64_t cfg_at; static int off = -1; static uint64_t nl;
+    static uint64_t cfg_at; static int off = -1; static uint64_t nl; static int oold;
     uint64_t now = GetTickCount64();
     if (off < 0 || now - cfg_at >= 2000) {
         cfg_at = now; int o = xcam_side_flag("t2r-no-down-lens-guard.txt");
         if (o != off) xlog("downlens: %s", o ? "OFF (t2r-no-down-lens-guard.txt)" : "ON - while downed the lens stays out of walls (shot-mask ray, 0.25 m off) and out of our own body (t2r-no-down-lens-guard.txt = off)");
         off = o;
+        oold = xcam_side_flag("t2r-down-lens-others-old.txt");
     }
     if (off || !g_downed || match_substate() != 6 || g_down_dying || g_uc4_dying_until) {   // (a paired move: an authored camera fully on is skipped by dlg_filter itself)
         if (g_dlg.ray) { ray_t(g_dlg.ray); g_dlg.ray = 0; }
@@ -313,14 +314,35 @@ static void dlg_tick(void) {
             if (g_dlg.ray) { g_dlg.rs = 1; g_dlg.rlen = l + 0.30f; }
         } else g_dlg.wall_d = -1.0f;
     }
+    {   // mvid1126 (dlg_filter's note): other players' bodies within 3 m of our upper body - the lens steps out of them too
+        int n = 0;
+        for (uint32_t s = 0; s < T2R_MAX_PEERS && n < 4 && !oold; s++) {
+            uint64_t h = puppet_handle(s); float pb[16], p1[3], c1[3], h1[3]; const float *pl = h ? puppet_locator(h, pb) : NULL;
+            if (!pl || !xv_fin3(pl)) continue;
+            float dx = pl[0] - me[0], dy = pl[1] - me[1], dz = pl[2] - me[2];
+            if (dx * dx + dz * dz < 0.05f * 0.05f && __builtin_fabsf(dy) < 0.05f) continue;            // our own body
+            float sx = pl[0] - S[0], sy = pl[1] - S[1], sz = pl[2] - S[2];
+            if (sx * sx + sy * sy + sz * sz > 3.0f * 3.0f) continue;
+            xv_body(h, pl, p1, c1, h1);
+            if (!xv_fin3(p1) || !xv_fin3(c1) || !xv_fin3(h1)) continue;
+            float hx2 = h1[0] - pl[0], hy2 = h1[1] - pl[1], hz2 = h1[2] - pl[2];
+            if (hx2 * hx2 + hy2 * hy2 + hz2 * hz2 > 2.5f * 2.5f) continue;                            // joints not read (as for our body above)
+            g_dlg.ob[n][0][0] = pl[0]; g_dlg.ob[n][0][1] = pl[1] + 0.15f; g_dlg.ob[n][0][2] = pl[2];
+            memcpy(g_dlg.ob[n][1], p1, 12); memcpy(g_dlg.ob[n][2], c1, 12); memcpy(g_dlg.ob[n][3], h1, 12);
+            n++;
+        }
+        MemoryBarrier();
+        g_dlg.on = n;
+    }
     memcpy(g_dlg.S, S, 12); memcpy(g_dlg.me, me, 12); memcpy(g_dlg.vp, vp, 12); memcpy(g_dlg.vc, vc, 12); memcpy(g_dlg.vh, vh, 12);
     MemoryBarrier();
     g_dlg.t = gsh_now(); g_dlg.ok = 1;
-    if ((g_dlg.n_wall || g_dlg.n_body || g_dlg.n_floor) && g_t60 - nl > 60) {
+    if ((g_dlg.n_wall || g_dlg.n_body || g_dlg.n_floor || g_dlg.n_other) && g_t60 - nl > 60) {
         nl = g_t60;
         xlog("downlens: last ~1 s - lens pulled in front of a wall %u frame(s) (max %.2f m, wall %.2f m from the upper body), out of our body %u (max %.2f m), over the floor %u",
              g_dlg.n_wall, (double)g_dlg.pull_max, (double)g_dlg.wall_d, g_dlg.n_body, (double)g_dlg.push_max, g_dlg.n_floor);
-        g_dlg.n_wall = g_dlg.n_body = g_dlg.n_floor = 0; g_dlg.push_max = g_dlg.pull_max = 0.0f;
+        if (g_dlg.n_other) xlog("downlens: last ~1 s - lens stepped out of another player's body %u frame(s) (max %.2f m; t2r-down-lens-others-old.txt = the old guard)", g_dlg.n_other, (double)g_dlg.other_max);
+        g_dlg.n_wall = g_dlg.n_body = g_dlg.n_floor = g_dlg.n_other = 0; g_dlg.push_max = g_dlg.pull_max = g_dlg.other_max = 0.0f;
     }
 }
 static void gdn_tick(void) {

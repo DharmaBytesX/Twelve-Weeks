@@ -104,7 +104,11 @@ static int mfnr_is_me(const char *nm) {
     if (!ln[0] || !nm || !nm[0]) return 0;
     size_t a = strlen(nm), b = strlen(ln);
     if (a == b) return !_stricmp(nm, ln);
-    return a > b + 1 && (nm[a - b - 1] == ' ' || nm[a - b - 1] == ']') && !_stricmp(nm + a - b, ln);     // "[TAG] name"
+    if (a <= b + 1 || _stricmp(nm + a - b, ln)) return 0;
+    // "[TAG] name" / "[TAG]name" only: a text that just ENDS in our name after a space (a chat line "someone: THE <name>") is not our name
+    // (namerim.c took such a chat line as row 0's text and drew it in pink over our lobby row)
+    if (nm[a - b - 1] == ']') return nm[0] == '[';
+    return nm[a - b - 1] == ' ' && a > b + 2 && nm[a - b - 2] == ']' && nm[0] == '[';
 }
 
 static void mfnr_roster(const mf_t *m, int have, int grid) {

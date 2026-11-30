@@ -692,6 +692,7 @@ static void psync_pup_take(int s, uint64_t h, const char *why) {
     if (g_ps_pup[s].on && g_ps_pup[s].h == h) return;
     g_ps_pup[s].h = h; g_ps_pup[s].rep = g_ps_pup[s].root = g_ps_pup[s].gate = g_ps_pup[s].loc = g_ps_pup[s].drv = 0; g_ps_pup[s].early = 0;
     g_ps_hb[s].h = 0;                                            // a hand-back still running from the previous move: the half owns it now
+    g_ps_pup_take_ms[s] = GetTickCount64();                      // (melee_dodge.c mdg_pp_pos: a dodge path armed before this take does not come back at the release)
     dtl_loc_reset(s);                                            // (duel timeline: its displayed-locator filter restarts from the body when the puppet is handed back)
     g_ps_pup[s].since = psync_ms();
     psync_pup_cache(s);
@@ -1244,6 +1245,17 @@ static void psync_drive(int k, double now) {
                 }
                 float tgt[8]; memcpy(tgt, g_ps.att_last, sizeof tgt);
                 if (g_ps_ho.on && g_ps_ho.uid == g_ps.uid) psync_ho_read(tgt);
+                // (report logs..164 'YAW SNAP ... teleport-player (paired.att_end_handoff)' lines, median 177 deg, 154 of them over 90 deg, 697
+                // hand-offs in all): this teleport is about the POSITION (the player state left behind on the clip's root, the rubber-band). Its stored end
+                // rotation was 140-177 deg off the body as drawn the frame before, and the body flipped round in one frame at the end of the move. The body keeps
+                // the facing it shows; only the position is handed over. t2r-handoff-yaw-old.txt = the stored rotation as before.
+                {   static int off = -1; static uint64_t chk;
+                    if (!ov_off("t2r-handoff-yaw-old.txt", &off, &chk) && l0 && ps_loc_ok(l0)) {
+                        float dy = (dm_yaw_of(l0) - dm_yaw_of(tgt)) * 57.29578f; while (dy > 180.0f) dy -= 360.0f; while (dy < -180.0f) dy += 360.0f;
+                        static int nl; if ((dy > 10.0f || dy < -10.0f) && LOGCAP(nl, 60)) xlog("psync: u%08x hand-off keeps the shown facing - the stored end rotation was %+.0f deg off it (position only; t2r-handoff-yaw-old.txt = old)", g_ps.uid, (double)dy);
+                        memcpy(tgt + 4, l0 + 4, 4 * sizeof(float));
+                    }
+                }
                 mo_teleport(tgt, tgt + 4, MO_SRC("paired.att_end_handoff"), 0);
                 xlog("psync: u%08x our attacker body handed to the engine at its placed end spot %.2f %.2f %.2f (teleport-player; the engine's body read %.2f m off it just before) - the end-of-move snap back",
                      g_ps.uid, tgt[0], tgt[1], tgt[2], dd);
@@ -1968,6 +1980,8 @@ static void psync_fill(psync_wire *wp, int op, int resend) {
     w.weapon = g_ps.weapon; w.move = g_ps.move;
     *wp = w;
 }
+static void psync_att_out(double t);
+#define PS_END_ATT_OUT 0x41     // finrel-1123: END resend marker - the attacker's half was released on its input (see the END receive)
 static void psync_send(int op, int resend, uint8_t to) {
     if (!g_send_tramp) return;
     psync_wire w;
@@ -1977,6 +1991,10 @@ static void psync_send(int op, int resend, uint8_t to) {
     size_t n = sizeof w;
     if (op == PS_OP_START && g_ps.wsh_ok && g_ps.uid == w.uid) n += pws_trailer(buf + sizeof w);     // the shift profile after the 84 bytes (older builds ignore the extra bytes)
     g_send_tramp(MSG_PSYNC, buf, n, to);
+}
+static void psync_send_att_out(void) {     // finrel-1123: two copies at once (a lost pair only leaves the old hold to the hand-off on that screen)
+    if (g_ps.role != 1) return;
+    psync_send(PS_OP_END, PS_END_ATT_OUT, 0xff); psync_send(PS_OP_END, PS_END_ATT_OUT, 0xff);
 }
 // the NOACK ABORT went out ONCE; on a lossy link (measured 12-22 %) a lost ABORT left the victim playing a move the attacker had
 // cut. It now goes out 3 times (0 / 60 / 150 ms, like the hit copies): the first at once, two more from this queue after the g_ps state is gone.
@@ -2996,6 +3014,16 @@ static int psync_recv(uint32_t from, const uint8_t *buf, uint64_t len) {
         if (g_ps.role == 1 && g_ps.uid == w.uid && from == (uint32_t)g_ps.vic && !g_ps.acked) {
             g_ps.acked = 1; g_ps_ack_cap[from] = 1;
             xlog("psync: u%08x ACK from slot %u after %.0f ms (copy %d)", w.uid, from, psync_ms() - g_ps.start_ms, g_ps.resend);
+        }
+        return 1;
+    }
+    // finrel-1123: END with resend PS_END_ATT_OUT = the attacker took control back after a finisher's final blow (its input, ctxdown.c cd_att_input): its half
+    // fades out here too (psync_att_out: net replay back under the fading clip), so its puppet does not stand in the clip while its body runs off. Older builds
+    // only log an END; a lost copy leaves the old hold to the hand-off.
+    if (w.op == PS_OP_END && w.resend == PS_END_ATT_OUT) {
+        if (g_ps.role && g_ps.uid == w.uid && from == (uint32_t)g_ps.att && g_ps.ent_att != SID_PLAYER && !g_ps.out_done[0]) {
+            xlog("psync: u%08x attacker slot %u took control back after the final blow (its input, move time %u ms) - its half fades out here too", w.uid, from, w.sent_ms);
+            psync_att_out(psync_ms() - g_ps.t0);
         }
         return 1;
     }

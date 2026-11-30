@@ -6,7 +6,8 @@
 //
 // The page: category tabs (Q / E, the bumpers, a click), a 3 x 4 grid of the category's items for the faction + sex being edited
 // (arrows / stick / d-pad, the wheel, hover), SELECT / a click = EQUIP (saved at once to t2r-customize.txt), F / menu-action / a click
-// on the other model = SWITCH FACTION (the front model in the spotlight is the outfit being edited). BACK / Esc closes.
+// on the other model = SWITCH FACTION (the front model in the spotlight is the outfit being edited), U / pad L3 / a click on the
+// tab bar's toggle = UNLOCKED ONLY (every category lists its unlocked items only; saved). BACK / Esc closes.
 // Items whose parts are not in the MP data yet (customize_items tier 2 / 3) can be looked at but not equipped.
 // First slice: the page, the lists and the saved choice. Not yet: the two live 3D models, wearing the outfit in a match,
 // MSG_CUSTOM_LOOK (customize_core.h has the format; the send stays off until receivers can compose the look) - see the doc.
@@ -61,6 +62,7 @@ static struct {
     int h_sel, h_u, h_d, h_l, h_r, h_back, h_esc, h_pv, h_nx, h_act, h_q, h_e, h_f, h_c, h_x;
     int hv_ch, hv_tip;                           // the CHALLENGES prompt / the tip's CONTINUE under the cursor
     int h_z, h_r3, hv_zm;                        // ZOOM: Z / pad R3 held, its prompt under the cursor
+    int h_uk, h_l3, hv_uo;                       // UNLOCKED ONLY: U / pad L3 held, its toggle under the cursor
     uint64_t t_u, t_d, t_l, t_r;
     uint64_t key;                                // last filled state
     char msg[128]; uint64_t msg_until;
@@ -106,31 +108,62 @@ static void cz_story_mask_fallback(cz_profile_t *s, const char *why) {
 #include "cz_seal.h"            // optional module, not in the public tree
 #else
 static void cz_seal_hex(const char *msg, size_t n, const char *tok, char hex[65]) { (void)msg; (void)n; (void)tok; memset(hex, '0', 64); hex[64] = 0; }
-static int cz_seal_check(char *buf, const char **why) { (void)buf; *why = "no seal in this build"; return 1; }
+static int cz_seal_check(char *buf, const char **why, const char *fname) { (void)buf; (void)fname; *why = "no seal in this build"; return 1; }
+static const char *cz_seal_acct(char *b) { (void)b; return NULL; }
+static const char *cz_seal_key_now(const char *tok, int have_tok, char *acct) { (void)tok; (void)have_tok; (void)acct; return NULL; }
 #endif
+static void cz_save(void);
+static void cz_upload_mark(const char *buf, int n);
+// The profile file is per Steam account: t2r-customize-<steam id 64>.txt ("switch customization to be saved via playerid
+// not player name"). Two Steam accounts on one PC keep separate files. The first start of this build copies the old shared
+// t2r-customize.txt (accepted on its old seal and re-sealed to the account). The old file stays as it was, as a backup. Unknown
+// Steam account (registry not readable): the old shared name.
+static char g_cz_fname[64];
+static const char *cz_fname(void) {
+    if (!g_cz_fname[0]) {
+        char acct[32];
+        const char *a = cz_seal_acct(acct);
+        if (a) snprintf(g_cz_fname, sizeof g_cz_fname, "t2r-customize-%s.txt", a + 2);
+        else snprintf(g_cz_fname, sizeof g_cz_fname, "t2r-customize.txt");
+    }
+    return g_cz_fname;
+}
+static void cz_keep_dropped(const char *buf) {       // a file whose seal failed: its text is kept aside before the progress lines go
+    char p[MAX_PATH + 64];
+    GetModuleFileNameA(NULL, p, MAX_PATH);
+    char *sl = strrchr(p, 92);
+    if (!sl) return;
+    snprintf(sl + 1, 64, "t2r-customize-dropped-%llu.txt", (unsigned long long)time(NULL));
+    FILE *f = fopen(p, "wb");
+    if (f) { fwrite(buf, 1, strlen(buf), f); fclose(f); xlog("customize: the dropped file was kept as %s", sl + 1); }
+}
 static void cz_load(void) {
     if (g_cz_loaded) return;
     g_cz_loaded = 1;
     char buf[16384] = {0};
-    FILE *f = exe_side_open("t2r-customize.txt", "r");
+    const char *fn = cz_fname();
+    int migrated = 0;
+    FILE *f = exe_side_open(fn, "r");
+    if (!f && strcmp(fn, "t2r-customize.txt") && (f = exe_side_open("t2r-customize.txt", "r")) != NULL) migrated = 1;
     if (f) { size_t n = fread(buf, 1, sizeof buf - 1, f); buf[n] = 0; fclose(f); }
     if (f) {
         const char *why = "";
-        int trust = cz_seal_check(buf, &why);
+        int trust = cz_seal_check(buf, &why, migrated ? "t2r-customize.txt" : fn);
 #ifdef T2R_RELEASE
         if (!trust && cz_is_kellie()) { trust = 1; why = "owner account"; }
-        if (!trust) cz_drop_progress(buf);
+        if (!trust) { cz_keep_dropped(buf); cz_drop_progress(buf); }
 #else
         if (!trust) why = "(dev build: kept)";
         trust = 1;
 #endif
-        xlog("customize: unlock progress %s (%s)", trust ? "kept" : "DROPPED", why);
+        xlog("customize: unlock progress %s (%s)%s", trust ? "kept" : "DROPPED", why, migrated ? " - copied from t2r-customize.txt to the account's own file" : "");
     }
     int ok = cz_parse(&g_cz, f ? buf : NULL);
     if (!ok) {                                   // first visit: each faction starts with the player's current sex choice (t2r-female.txt "always" = female)
         cz_defaults(&g_cz);
     }
     cz_story_mask_fallback(&g_cz, "saved look");
+    if (ok && (g_cz_reseal || migrated)) { g_cz_reseal = 0; cz_save(); }   // an older seal / the old shared file: write the account's own sealed file now    // an old whole-token seal: write the install-id seal before a rename can break it
     xlog("customize: profile %s (table %04x, %d / %d / %d / %d items)", ok ? "loaded" : "defaults", cz_table_id(), cz_count(0, 0, CZ_TORSO), cz_count(0, 1, CZ_TORSO),
          cz_count(1, 0, CZ_TORSO), cz_count(1, 1, CZ_TORSO));
 }
@@ -139,21 +172,24 @@ static void cz_save(void) {
     int n = cz_format(&g_cz, buf, 16384);
     if (n < 0 || n >= 16384) return;
     char tok[65] = "", hex[65];
-    cz_seal_hex(buf, (size_t)n, clan_token(tok) ? tok : NULL, hex);
+    char acct[32];
+    int have_tok = clan_token(tok);
+    cz_seal_hex(buf, (size_t)n, cz_seal_key_now(tok, have_tok, acct), hex);
     n += snprintf(buf + n, 80, "seal %s\n", hex);
     // whole file to a temp first, then swapped in: a save cut off half way must not leave a file whose seal no longer matches
     char p[MAX_PATH + 40], t[MAX_PATH + 40];
     GetModuleFileNameA(NULL, p, MAX_PATH);
     char *sl = strrchr(p, 92);
     if (!sl) return;
-    strcpy(sl + 1, "t2r-customize.txt");
+    strcpy(sl + 1, cz_fname());
     snprintf(t, sizeof t, "%s.tmp", p);
     FILE *f = fopen(t, "wb");
-    if (!f) { xlog("customize: cannot write t2r-customize.txt"); return; }
+    if (!f) { xlog("customize: cannot write %s", cz_fname()); return; }
     int okw = fwrite(buf, 1, (size_t)n, f) == (size_t)n;
     okw &= fflush(f) == 0;
     fclose(f);
     if (!okw || !MoveFileExA(t, p, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) { xlog("customize: save failed (%lu)", GetLastError()); DeleteFileA(t); }
+    else cz_upload_mark(buf, n);                 // the server keeps a copy per player
 }
 static int cz_cur_side(void) { int s = clan_side_now(); return s == 1 ? 0 : s == 2 ? 1 : -1; }     // the faction the player plays as (-1: none yet)
 static int cz_sex(void) { return g_cz.sex[CZ.fac] < CZ_NSEX ? g_cz.sex[CZ.fac] : 0; }
@@ -177,22 +213,38 @@ static int cz_plain_kind(int kind) { return kind == CZK_OG || kind == CZK_KELLIE
 // the rows of a list the page shows: hidden rows (hid: only their owner's page lists them; the story gas masks: nobody's, see cz_story_mask)
 // are left out. The page works in ROW positions (CZ.foc / CZ.off / the cards); cz_r2k / cz_k2r convert to and from the table index that the
 // profile, the compose and the network carry.
-static int cz_unlisted(const cz_item_t *it) { return !it || (it->hid && !cz_is_kellie()) || cz_story_mask_off(it); }
+// an item that cannot be worn in a match (tier > 1:
+// RAGGED TROUSERS ships only on the crowd rig, FACE 02 of the Seraphite men) is not listed at all (every account). t2r-cz-show-tier.txt = listed.
+static int cz_tier_hidden(const cz_item_t *it) {
+    static int show = -1;
+    if (show < 0) show = GetFileAttributesA("t2r-cz-show-tier.txt") != INVALID_FILE_ATTRIBUTES;
+    return it->tier > 1 && !show;
+}
+static int cz_unlisted(const cz_item_t *it) { return !it || (it->hid && !cz_is_kellie()) || cz_story_mask_off(it) || cz_tier_hidden(it); }
+// UNLOCKED ONLY (U / pad L3 / a click on the tab bar's toggle; saved as profile flag uonly): every category's grid leaves out the
+// locked rows. The worn item always stays listed (the grid never loses its check), SEX is never filtered.
+static int cz_locked(int fac, int sex, int cat, int k);
+static int cz_row_out(int fac, int sex, int cat, int k) {
+    if (cz_unlisted(cz_item(fac, sex, cat, k))) return 1;
+    if (!(g_cz.flags & CZF_UONLY) || cat == CZ_SEX) return 0;
+    if (k == g_cz.it[fac][sex < CZ_NSEX ? sex : 0][cat]) return 0;
+    return cz_locked(fac, sex, cat, k);
+}
 static int cz_listed(int fac, int sex, int cat) {
     int n = 0, c = cz_count(fac, sex, cat);
-    for (int k = 0; k < c; k++) n += !cz_unlisted(cz_item(fac, sex, cat, k));
+    for (int k = 0; k < c; k++) n += !cz_row_out(fac, sex, cat, k);
     return n;
 }
 static int cz_r2k(int fac, int sex, int cat, int r) {          // row position -> table index (-1: past the listed rows)
     int c = cz_count(fac, sex, cat);
     if (r < 0) return -1;
-    for (int k = 0; k < c; k++) if (!cz_unlisted(cz_item(fac, sex, cat, k)) && r-- == 0) return k;
+    for (int k = 0; k < c; k++) if (!cz_row_out(fac, sex, cat, k) && r-- == 0) return k;
     return -1;
 }
 static int cz_k2r(int fac, int sex, int cat, int k) {          // table index -> row position (an unlisted index: row 0)
     int r = 0, c = cz_count(fac, sex, cat);
-    for (int i = 0; i < c && i < k; i++) r += !cz_unlisted(cz_item(fac, sex, cat, i));
-    return k >= 0 && k < c && !cz_unlisted(cz_item(fac, sex, cat, k)) ? r : 0;
+    for (int i = 0; i < c && i < k; i++) r += !cz_row_out(fac, sex, cat, i);
+    return k >= 0 && k < c && !cz_row_out(fac, sex, cat, k) ? r : 0;
 }
 static int cz_rows(void) { return cz_listed(CZ.fac, cz_sex(), CZ.cat); }
 static int cz_equipped(int cat) { return cat == CZ_SEX ? cz_sex() : g_cz.it[CZ.fac][cz_sex()][cat]; }      // table index
@@ -220,6 +272,37 @@ static int cz_locked(int fac, int sex, int cat, int k) {
 // The item's challenge in parts: the title (translated), the requirement line (the English template filled, then translated: the
 // table's keys are the %d / %s templates; a lone safe reads singular), the progress (capped at the target) and the target. 0 = the
 // item has no challenge.
+#include "customize_ach.h"
+// (an achievement item showed only "EARN THE ACHIEVEMENT X", no bar, so
+// 250 bow downs looked like no challenge at all.) Every achievement item shows the achievement's own
+// title, task line and progress from the achievements table (a one-off goal: 0 / 1), on this card and on the CHALLENGES page.
+static const char *cz_ach_of(const cz_item_t *it) {                       // the achievement that unlocks item it (NULL = none)
+    for (int i = 0; it && i < CZ_ACH_NUNLOCKS; i++) if (!strcmp(CZ_ACH_UNLOCKS[i].label, it->label)) return CZ_ACH_UNLOCKS[i].ach;
+    return NULL;
+}
+static int cz_ach_bar(const cz_item_t *it, unsigned *pr, unsigned *n) {   // 1 = progress known (pr / n set), 0 = no bar
+#ifdef T2R_ACH_PROGRESS
+    const char *id = cz_ach_of(it);
+    int p = 0, g = 0;
+    if (!id || !ach_progress(id, &p, &g) || g < 1) return 0;
+    if (p < 0) p = 0;
+    if (p > g) p = g;
+    *pr = (unsigned)p; *n = (unsigned)g;
+    return 1;
+#else
+    (void)it; (void)pr; (void)n;
+    return 0;
+#endif
+}
+static int cz_ach_words(const cz_item_t *it, char *ti, size_t tn, char *ds, size_t dn) {   // 1 = the achievement's title + task line
+#ifdef T2R_ACH_PROGRESS
+    const char *id = cz_ach_of(it);
+    return id && ach_text(id, ti, tn, ds, dn);
+#else
+    (void)it; (void)ti; (void)tn; (void)ds; (void)dn;
+    return 0;
+#endif
+}
 static int cz_lock_parts(int fac, int sex, int cat, int k, const char **ti, char *line, int cap, unsigned *pr, unsigned *n) {
     const cz_item_t *it = cz_it(fac, sex, cat, k);
     line[0] = 0;
@@ -238,6 +321,12 @@ static int cz_lock_parts(int fac, int sex, int cat, int k, const char **ti, char
     *ti = loc_tr(c->title);
     uint32_t p = cz_progress(&g_cz, it);
     *pr = (unsigned)(p < *n ? p : *n);
+    if (c->kind == CZK_ACH) {                            // the achievement's own name, task and count (else the plain line, 0 / 1)
+        static char ati[48];                              // (UI thread: *ti stays valid until the next call)
+        char ads[112];
+        cz_ach_bar(it, pr, n);
+        if (cz_ach_words(it, ati, sizeof ati, ads, sizeof ads)) { *ti = ati; snprintf(line, (size_t)cap, "%s", ads); }
+    }
     return 1;
 }
 static void cz_lock_text(int fac, int sex, int cat, int k, char *out, int cap) {
@@ -287,7 +376,9 @@ static void cz_req_fill(int fac, int sex, int cat, int k, int show) {
     const int open = cz_unlocked(&g_cz, it);
     ui_visible("anim-group.req", 1);
     ui_visible("anim-group.req.reqOk", open); ui_visible("anim-group.req.reqLk", !open);
-    if (cz_plain_kind(CZ_CHAL[it->uk].kind)) {          // not a challenge: title + the line, locked or not; no bar, no count
+    unsigned apr = 0, an = 0;
+    const int achbar = CZ_CHAL[it->uk].kind == CZK_ACH && !open && cz_ach_bar(it, &apr, &an);
+    if (cz_plain_kind(CZ_CHAL[it->uk].kind) && !achbar) {   // not a challenge: title + the line, locked or not; no bar, no count
         ui_text("anim-group.req.reqTi", ti);
         ui_visible("anim-group.req.reqDs", 1); ui_text("anim-group.req.reqDs", t);
         ui_visible("anim-group.req.reqBT", 0); ui_visible("anim-group.req.reqBF", 0); ui_visible("anim-group.req.reqN", 0);
@@ -368,12 +459,100 @@ static void cz_ach_tick(void) {
     if (ch) { g_cz_gen++; cz_save(); }
 #endif
 }
+#include "cz_restore.h"         // unlock progress restore from the server (re/restore-1126/SPEC.md)
+// The worker thread (clan_worker) copies the reply here; cz_restore_tick applies it on the thread that owns g_cz.
+static char g_czr_txt[8192];
+static volatile LONG g_czr_ready, g_czr_done, g_czr_tries, g_czr_dead;
+static void cz_restore_ingest(const char *t) {      // worker thread: reply op CZR_REPLY
+    if (g_czr_done || g_czr_ready) return;
+    size_t n = strlen(t);
+    if (n >= sizeof g_czr_txt) n = sizeof g_czr_txt - 1;
+    memcpy(g_czr_txt, t, n);
+    g_czr_txt[n] = 0;
+    InterlockedExchange(&g_czr_ready, 1);
+}
+static void cz_restore_noreply(void) {               // worker thread: no reply while the daemon answers other ops = an older daemon
+    if (srv_alive_within(60000)) InterlockedIncrement(&g_czr_dead);
+}
+// ---- the server keeps a copy of every player's customization. After a save the whole
+// sealed file goes to the daemon in parts of CZU_PART bytes (op CZU_OP), at most once per CZU_GAP_MS; the daemon keeps it per Steam
+// account (re/restore-1126/SPEC.md). A part that gets no answer restarts the upload from part 0 after a minute.
+#define CZU_OP 0xAE                 // [u8 ver = 1][u32 LE upload id][u8 part][u8 parts][u8 len][len bytes]; reply CZU_REPLY "ok"
+#define CZU_REPLY 0xAF
+#define CZU_PART 200
+#define CZU_GAP_MS 300000ULL
+static char g_czu_buf[16384 + 80];
+static int g_czu_len, g_czu_part, g_czu_pending;
+static uint32_t g_czu_id;
+static uint64_t g_czu_due, g_czu_last;
+static volatile LONG g_czu_acks, g_czu_sent, g_czu_fail, g_czu_dead;
+static void cz_upload_mark(const char *buf, int n) {
+    if (n <= 0 || n > (int)sizeof g_czu_buf) return;
+    memcpy(g_czu_buf, buf, (size_t)n);
+    g_czu_len = n;
+    g_czu_part = 0;
+    g_czu_pending = 1;
+    g_czu_id = (uint32_t)GetTickCount() ^ (uint32_t)fnv64(buf);
+    uint64_t now = GetTickCount64();
+    g_czu_due = g_czu_last && now - g_czu_last < CZU_GAP_MS ? g_czu_last + CZU_GAP_MS : now + 3000;
+    InterlockedExchange(&g_czu_fail, 0);
+    InterlockedExchange(&g_czu_acks, g_czu_sent);     // (a part of an earlier upload that never got its answer)
+}
+static void cz_upload_ack(void) { InterlockedIncrement(&g_czu_acks); }          // worker thread: reply CZU_REPLY
+static void cz_upload_noreply(void) {                                            // worker thread: a part got no answer
+    InterlockedExchange(&g_czu_fail, 1);
+    if (srv_alive_within(60000)) InterlockedIncrement(&g_czu_dead);
+}
+static void cz_upload_tick(uint64_t now) {          // from cz_stats_tick
+    if (!g_czu_pending || g_czu_dead >= 2 || now < g_czu_due) return;
+    if (g_czu_fail) { InterlockedExchange(&g_czu_fail, 0); InterlockedExchange(&g_czu_acks, g_czu_sent); g_czu_part = 0; g_czu_due = now + 60000; return; }
+    if (g_czu_part > 0 && g_czu_acks < g_czu_sent) return;                       // the last part is not answered yet
+    int parts = (g_czu_len + CZU_PART - 1) / CZU_PART;
+    if (parts > 255) { g_czu_pending = 0; return; }
+    if (g_czu_part >= parts) {
+        g_czu_pending = 0;
+        g_czu_last = now;
+        xlog("customize: copy sent to the server (%d bytes, %d parts)", g_czu_len, parts);
+        return;
+    }
+    uint8_t pl[8 + CZU_PART];
+    int off = g_czu_part * CZU_PART, len = g_czu_len - off > CZU_PART ? CZU_PART : g_czu_len - off;
+    pl[0] = 1;
+    memcpy(pl + 1, &g_czu_id, 4);
+    pl[5] = (uint8_t)g_czu_part;
+    pl[6] = (uint8_t)parts;
+    pl[7] = (uint8_t)len;
+    memcpy(pl + 8, g_czu_buf + off, (size_t)len);
+    if (clan_send(CZU_OP, pl, 8 + len)) { InterlockedIncrement(&g_czu_sent); g_czu_part++; }
+}
+static void cz_restore_tick(uint64_t now) {         // from cz_stats_tick (every 2 s in the MP menu), after cz_load
+    static uint64_t next;
+    if (g_czr_done) return;
+    if (g_czr_ready) {
+        int fac = cz_cur_side();
+        if (fac < 0) return;                         // the side is not known yet: keep the reply until it is
+        cz_srv_t s;
+        char log[400];
+        int ok = cz_srv_parse(&s, g_czr_txt);
+        int n = ok ? cz_srv_merge(&g_cz, fac, &s, log, sizeof log) : 0;
+        InterlockedExchange(&g_czr_done, 1);
+        if (!ok) { xlog("customize: restore reply not understood (%.60s)", g_czr_txt); return; }
+        if (n) { g_cz_gen++; cz_save(); }
+        xlog("customize: restore from the server for %s: %d line(s), %d counter(s) raised%s", CZ_FAC_NAME[fac], s.lines, n, n ? log : "");
+        return;
+    }
+    if (g_czr_dead >= 2 || g_czr_tries >= 3 || now < next) return;
+    static const uint8_t ver = 1;
+    if (clan_send(CZR_OP, &ver, 1)) { InterlockedIncrement(&g_czr_tries); next = now + 10000; }
+}
 static void cz_stats_tick(void) {
     static uint64_t t;
     uint64_t now = GetTickCount64();
     if (now - t < 2000) return;
     t = now;
     cz_load();
+    cz_restore_tick(now);
+    cz_upload_tick(now);
     cz_og_tick();
     cz_ach_tick();
     {   // the KELLIE kind follows the account, both ways (a copied profile file opens nothing)
@@ -447,6 +626,7 @@ static void cz_open_check(void) {
     if ((sel && mk_focused("anim-group.menuList.Customize") && mk_sel_for("anim-group.menuList.Customize")) || clk) pad = 1;
     if (!pad || g_lo_state != LO_NONE) return;
     if (g_mf_code_now >= 100 || g_mh_load || g_mh_st || g_ls_own || !ms_on_menu() || g_pm.pending) return;
+    if (*(volatile int *)VMA(0x180167968) == 4) return;   // matched: the countdown runs (cz_match_found_close would close the page at once)
     static uint64_t last;
     uint64_t now = GetTickCount64();
     if (now - last < 1500) return;
@@ -479,6 +659,7 @@ static void cz_scan(void) {
     CZ.hv_b = ui_mouse_over("anim-group.czHitB", 1);
     CZ.hv_ch = ui_mouse_over("anim-group.pChHit", 1);
     CZ.hv_zm = ui_mouse_over("anim-group.pZmHit", 1);            // (a page built before the prompt existed: no widget, 0)
+    { const int o = CZ.hv_uo; CZ.hv_uo = ui_mouse_over("anim-group.tabs.tabUoHit", 1); if (o != CZ.hv_uo) CZ.key = 0; }   // (its brightness: a refill)
     CZ.hv_tip = ui_mouse_over("anim-group.czTip.tipHit", 1);
 }
 static int g_czc_tip;                             // (customize_challenges.c) 1 = the first-visit tip is up
@@ -500,7 +681,7 @@ static int cz_click_hit(void) {
     if (!CZ.up || CZ.quiet) return 0;
     cz_scan();
     if (g_czc_tip) return CZ.hv_tip;
-    return CZ.hv_card >= 0 || CZ.hv_tab >= 0 || CZ.hv_back || CZ.hv_sel || CZ.hv_sw || CZ.hv_b || CZ.hv_q || CZ.hv_e || CZ.hv_ch || CZ.hv_zm;
+    return CZ.hv_card >= 0 || CZ.hv_tab >= 0 || CZ.hv_back || CZ.hv_sel || CZ.hv_sw || CZ.hv_b || CZ.hv_q || CZ.hv_e || CZ.hv_ch || CZ.hv_zm || CZ.hv_uo;
 }
 
 // ------------------------------------------------------------------ text width / rules / card names
@@ -524,6 +705,27 @@ static void cz_card_label(const char *s, char *out, int cap) {
     if (n + 1 < cap) { memmove(out + best + 2, out + best + 1, (size_t)(n - best)); out[best + 1] = '\n'; }      // a hyphen stays, the line ends after it
 }
 
+// ------------------------------------------------------------------ prompts: dim by context + hover box ("apply the same hover
+// logic" as the native pages - re/keybind-log-1124/NOTES.md "Legend"). A hint whose action does nothing right now is drawn like the native
+// legend's dimmed one (t2-white-medium-alpha text, the glyph at 40 %) and takes no hover box; an available one under the mouse gets the
+// native hover-bg box (<nm>Hv, customize_widgets.py hover_box - absent in data built before). The click still runs the action:
+// a locked EQUIP blinks the card, as before.
+static int g_cz_en_sel = 1, g_cz_en_zm = 1;
+static void cz_prompt_text(const char *base, const char *txt, int on) {
+    char p[64], t[160];
+    snprintf(p, sizeof p, "anim-group.%sTx", base);
+    snprintf(t, sizeof t, on ? "%s" : "<font color=\"t2-white-medium-alpha\">%s</font>", txt);
+    ui_text(p, t);
+}
+static void cz_prompt_fx(void) {
+    const int live = CZ.up && !CZ.quiet && !g_czc_tip && top_page() != czc_page_id() && !g_pad_mode;
+    ui_visible("anim-group.pBackHv", live && CZ.hv_back);
+    ui_visible("anim-group.pSelHv", live && CZ.hv_sel && g_cz_en_sel);
+    ui_visible("anim-group.pSwHv", live && CZ.hv_sw);
+    ui_visible("anim-group.pChHv", live && CZ.hv_ch);
+    ui_visible("anim-group.pZmHv", live && CZ.hv_zm && g_cz_en_zm);
+}
+
 // ------------------------------------------------------------------ fill (only on a change of what is shown)
 static void cz_fill(void) {
     const int fac = CZ.fac, sex = cz_sex(), cat = CZ.cat, n = cz_rows(), foc = CZ.foc[cat], off = CZ.off[cat], eq = cz_equipped(cat), cur = cz_cur_side();
@@ -532,6 +734,9 @@ static void cz_fill(void) {
     int msg = now < CZ.msg_until;
     uint64_t key = (uint64_t)fac | (uint64_t)sex << 2 | (uint64_t)cat << 4 | (uint64_t)(foc & 0xff) << 8 | (uint64_t)(off & 0xff) << 16 | (uint64_t)(eq & 0xff) << 24 |
                    (uint64_t)(cur + 1) << 32 | (uint64_t)(hv + 1 & 0x1f) << 34 | (uint64_t)msg << 40 | (uint64_t)(g_pad_mode & 1) << 41 | (uint64_t)(g_cz_gen & 0xff) << 42 | (uint64_t)(g_cz_zoom & 1) << 50 | 1ULL << 63;
+#ifdef T2R_ACH_PROGRESS
+    key ^= (uint64_t)(uint32_t)g_ach_ver * 0x9E3779B97F4A7C15ULL;   // a new achievements table: the achievement bars redraw
+#endif
     if (key == CZ.key) return;
     CZ.key = key;
     char p[96], b[256];          // (b: an image path; a 128 byte one cut a long card name short and the tile kept another tile's picture)
@@ -601,9 +806,27 @@ static void cz_fill(void) {
         ui_visible("anim-group.logoF", !zm); ui_visible("anim-group.logoB", !zm); ui_visible("anim-group.mdlName", !zm);
         ui_visible("anim-group.chkF", cur == fac && !zm); ui_visible("anim-group.chkB", cur == !fac && !zm);
     }
+    if (ui_w("anim-group.tabs.tabUoTx")) {      // UNLOCKED ONLY: the label names what a press does; on = white, hovered brighter
+        const int uo = (g_cz.flags & CZF_UONLY) != 0;
+        ui_text("anim-group.tabs.tabUoKt", g_pad_mode ? "L3" : "U");
+        ui_text("anim-group.tabs.tabUoTx", loc_tr(uo ? "SHOW ALL" : "UNLOCKED ONLY"));
+        w_alpha(ui_w("anim-group.tabs.tabUoTx"), uo || CZ.hv_uo ? 1.0f : 0.8f);
+    }
     ui_text("anim-group.mdlName", CZ_FAC_NAME[fac]);
-    if (ui_w("anim-group.pZmTx")) { ui_text("anim-group.pZmKt", g_pad_mode ? "R3" : "Z"); ui_text("anim-group.pZmTx", loc_tr(g_cz_zoom ? "ZOOM OUT" : "ZOOM IN")); }
-    ui_text("anim-group.pSelTx", loc_tr("EQUIP"));
+    {   // EQUIP applies to the focused row only when cz_equip would put it on: listed, not worn already, unlocked, in multiplayer, no clash
+        const int sk = cz_r2k(fac, sex, cat, foc);
+        const cz_item_t *si = sk >= 0 ? cz_item(fac, sex, cat, sk) : NULL;
+        g_cz_en_sel = si && sk != eq && !cz_locked(fac, sex, cat, sk) && si->tier <= 1 &&
+                      !(cat != CZ_SEX && cz_conflict_cat(fac, sex, g_cz.it[fac][sex], cat, sk) >= 0);
+        g_cz_en_zm = cat != CZ_SEX;                                 // (the stage frames nothing for the body type row: cz_fill's zm)
+    }
+    if (ui_w("anim-group.pZmTx")) {
+        ui_text("anim-group.pZmKt", g_pad_mode ? "R3" : "Z");
+        cz_prompt_text("pZm", loc_tr(g_cz_zoom ? "ZOOM OUT" : "ZOOM IN"), g_cz_en_zm);
+        w_alpha(ui_w("anim-group.pZmKb"), g_cz_en_zm ? 1.0f : 0.4f); w_alpha(ui_w("anim-group.pZmKt"), g_cz_en_zm ? 1.0f : 0.4f);
+    }
+    cz_prompt_text("pSel", loc_tr("EQUIP"), g_cz_en_sel);
+    w_alpha(ui_w("anim-group.pSelIc"), g_cz_en_sel ? 1.0f : 0.4f);
     ui_text("anim-group.pSwTx", loc_tr("SWITCH FACTION"));
     ui_text("anim-group.pChKt", g_pad_mode ? "Y" : "C");
     ui_text("anim-group.pChTx", loc_tr("CHALLENGES"));
@@ -659,6 +882,25 @@ static void cz_set_fac(int f, const char *why) {
     ui_sfx("sfx-select");
     xlog("customize: editing %s (%s)", CZ_FAC_NAME[f], why);
 }
+// UNLOCKED ONLY on / off: the rows of every category change, so each focus moves to where its item now stands (a hidden one:
+// the worn item); the scroll starts over and follows the focus
+static void cz_set_uonly(int on, const char *why) {
+    on = on != 0;
+    if (on == ((g_cz.flags & CZF_UONLY) != 0)) return;
+    const int fac = CZ.fac, sex = cz_sex();
+    int fk[CZ_NCAT];
+    for (int c = 0; c < CZ_NCAT; c++) fk[c] = cz_r2k(fac, sex, c, CZ.foc[c]);
+    if (on) g_cz.flags |= CZF_UONLY; else g_cz.flags &= ~CZF_UONLY;
+    for (int c = 0; c < CZ_NCAT; c++) {
+        CZ.foc[c] = fk[c] >= 0 && !cz_row_out(fac, sex, c, fk[c]) ? cz_k2r(fac, sex, c, fk[c]) : cz_eq_row(c);
+        CZ.off[c] = 0;
+    }
+    cz_keep_visible();
+    cz_save();
+    CZ.key = 0;
+    ui_sfx("sfx-cycle");
+    xlog("customize: unlocked only %s (%s; %s: %d of %d rows)", on ? "on" : "off", why, CZ_CAT_LABEL[CZ.cat], cz_rows(), cz_count(fac, sex, CZ.cat));
+}
 static void cz_net_changed(void);                 // customize_compose.c: the outfit changed (next MSG_CUSTOM_LOOK carries a new counter)
 static void cz_equip(int r, const char *why) {                // r: the ROW position on the page
     const int fac = CZ.fac, sex = cz_sex(), cat = CZ.cat, k = cz_r2k(fac, sex, cat, r);
@@ -707,6 +949,7 @@ static void cz_enter(void) {
     cz_load();
     CZ.up = 1; CZ.enter_ms = GetTickCount64();
     CZ.h_sel = CZ.h_u = CZ.h_d = CZ.h_l = CZ.h_r = CZ.h_back = CZ.h_esc = CZ.h_pv = CZ.h_nx = CZ.h_act = CZ.h_q = CZ.h_e = CZ.h_f = CZ.h_c = CZ.h_x = 1;   // held on arrival = not a press
+    CZ.h_uk = CZ.h_l3 = 1;
     CZ.t_u = CZ.t_d = CZ.t_l = CZ.t_r = ~0ULL;
     int cur = cz_cur_side();
     CZ.fac = cur >= 0 ? cur : 0;                 // the faction the player plays as stands in front first
@@ -735,6 +978,7 @@ static void cz_close(const char *how) {
 //   chal             open CHALLENGES                         tip         dismiss the first-visit tip
 //   unlock <0|1>     CUSTOMIZE: every row unlocked for this run (nothing saved as unlocked)
 //   zoom <0|1>       CUSTOMIZE: ZOOM IN ON ITEM off / on
+//   uonly <0|1>      CUSTOMIZE: UNLOCKED ONLY off / on (saved, as the toggle)
 //   yaw <deg>        CUSTOMIZE: turn the front model         fov <deg> / cpitch <deg x 10> / cyaw <deg x 10>   page camera zoom + aim (close shots)
 //   cfac <0|1>       CHALLENGES: faction tab                 crow <d>    CHALLENGES: move d rows      ccol <c>   CHALLENGES: column c
 //   cequip           CHALLENGES: equip the focused tile
@@ -766,6 +1010,7 @@ static void cz_test_tick(uint64_t top) {
     else if (on_cz && !g_czc_tip && !strcmp(cmd, "chal")) czc_open("test file");
     else if (on_cz && !strcmp(cmd, "unlock")) { g_cz_test_open = v != 0; CZ.key = 0; }
     else if (on_cz && !strcmp(cmd, "zoom")) g_cz_zoom = v != 0;                         // ZOOM IN ON ITEM on / off
+    else if (on_cz && !g_czc_tip && !strcmp(cmd, "uonly")) cz_set_uonly(v, "test file");   // UNLOCKED ONLY on / off
     else if (on_cz && !strcmp(cmd, "yaw")) CZS.user_yaw = (float)v;                    // the front model's turn (degrees)
     else if (on_cz && !strcmp(cmd, "fov")) g_czs_t_fov = (float)v;                     // page camera fov (0 = the stage's)
     else if (on_cz && !strcmp(cmd, "cpitch")) g_czs_t_pitch = (float)v / 10.0f;        // page camera pitch / yaw offsets, tenths of a degree
@@ -793,11 +1038,27 @@ static void cz_test_tick(uint64_t top) {
 //   same top, g_ui_gen == at the request        -> the pop never ran -> pop again;
 //   same top, g_ui_gen == request + 1           -> it ran, the stack has not shown the new top yet -> wait (2 s, then pop again with a log line);
 //   a new top / g_ui_gen past that              -> the next page (CHALLENGES -> CUSTOMIZE under it) -> pop it.
+// the search goes on under
+// CUSTOMIZE, and the close also runs when winmm's session reaches state 4 on the menu (matched = the daemon's START-MATCH: its countdown starts).
+// Log 09:46:45: lobby phase 2 never came while CUSTOMIZE was on top (the search page under it is what moves on), so the page stayed up.
+static void cz_back_gate(uint64_t top) {        // gearup13.c g_kt_escb: no Esc / Backspace repeat reaches the search page under these pages
+    static uint64_t until, closed_at; static int inst;
+    uint64_t now = GetTickCount64();
+    int ours = top && (top == cz_page_id() || top == czc_page_id());
+    int held = ((GetAsyncKeyState(VK_ESCAPE) | GetAsyncKeyState(VK_BACK)) & 0x8000) != 0;
+    if (ours) { if (!inst) { inst = 1; kt_raw_install(); } until = now + 300; closed_at = 0; }
+    else if (until) { if (!closed_at) closed_at = now; if (held && now - closed_at < 5000) until = now + 300; }   // closed: until both keys are up (5 s at most)
+    int on = until && now < until;
+    if (on) g_kt_escb_seen = now;
+    if (on != (int)g_kt_escb) InterlockedExchange(&g_kt_escb, on);
+    if (!on) until = closed_at = 0;
+}
 static void cz_match_found_close(uint64_t top) {
     static uint64_t popped_top, ran_f; static unsigned req_gen; static int n_closed;
     int ours = top && (top == cz_page_id() || top == czc_page_id());
     uint8_t *o = ours ? lobby_obj() : NULL;
-    if (!ours || !o || IsBadReadPtr(o + 0x1b4, 4) || *(int *)(o + 0x1b4) != 2) {
+    int counting = ours && *(volatile int *)VMA(0x180167968) == 4 && ms_on_menu();
+    if (!ours || (!counting && (!o || IsBadReadPtr(o + 0x1b4, 4) || *(int *)(o + 0x1b4) != 2))) {
         if (popped_top && n_closed) xlog("customize: match found - %d page(s) closed before the map load", n_closed);
         popped_top = 0; ran_f = 0; n_closed = 0;
         return;
@@ -816,11 +1077,12 @@ static void cz_match_found_close(uint64_t top) {
     popped_top = top; req_gen = g_ui_gen;
     pop_page();
     n_closed++;
-    xlog("customize: match found - closing %s before the map load", page_name(top));
+    xlog("customize: match found - closing %s before the map load (%s)", page_name(top), counting ? "session matched: the countdown starts" : "lobby phase 2");
 }
 static void feature_customize(void) {
     uint64_t top = top_page();
     cz_test_tick(top);
+    cz_back_gate(top);
     cz_match_found_close(top);
     czs_tick(top && (top == cz_page_id() || top == czc_page_id()) && !CZ.closing && !CZ.quiet, CZ.fac);
     if (top && top == czc_page_id()) {               // the CHALLENGES page (pushed over CUSTOMIZE)
@@ -830,6 +1092,7 @@ static void feature_customize(void) {
     if (CZC.up) {                                    // back from CHALLENGES: what is held now (the BACK that closed it) is not a press here
         CZC.up = 0; CZ.key = 0;
         CZ.h_sel = CZ.h_u = CZ.h_d = CZ.h_l = CZ.h_r = CZ.h_back = CZ.h_esc = CZ.h_pv = CZ.h_nx = CZ.h_act = CZ.h_q = CZ.h_e = CZ.h_f = CZ.h_c = CZ.h_x = 1;
+        CZ.h_uk = CZ.h_l3 = 1;
         CZ.t_u = CZ.t_d = CZ.t_l = CZ.t_r = ~0ULL;
         xlog("customize: challenges page left (top now %s)", page_name(top));
     }
@@ -849,8 +1112,8 @@ static void feature_customize(void) {
     int f_now = game_focused() && (GetAsyncKeyState('F') & 0x8000) != 0, sw = (f_now && !CZ.h_f) || menu_edge_pad("menu-action", &CZ.h_act);
     CZ.h_f = f_now;
     int kq = game_focused() && (GetAsyncKeyState('Q') & 0x8000) != 0, ke = game_focused() && (GetAsyncKeyState('E') & 0x8000) != 0;
-    int tab_l = (kq && !CZ.h_q) || MENU_PREV_TAB(&CZ.h_pv), tab_r = (ke && !CZ.h_e) || MENU_NEXT_TAB(&CZ.h_nx);
-    CZ.h_q = kq; CZ.h_e = ke;
+    static int own_pv, own_nx;                       // R-EJ53: the Q / E key and the engine tab command are one press (tab_edge_kc)
+    int tab_l = tab_edge_kc(kq, &CZ.h_q, "menu-prev-tab", &CZ.h_pv, &own_pv), tab_r = tab_edge_kc(ke, &CZ.h_e, "menu-next-tab", &CZ.h_nx, &own_nx);
     int wn = wheel_notches();
     cz_scan();
     int click = g_click_edge;
@@ -865,13 +1128,18 @@ static void feature_customize(void) {
     { WORD pb = 0; BYTE l, r; SHORT lx, ly; r3_now = pad_state(&pb, &l, &r, &lx, &ly) && (pb & 0x0080) && !(pb & 0x0040); }
     int zoom = (z_now && !CZ.h_z) || (r3_now && !CZ.h_r3);
     CZ.h_z = z_now; CZ.h_r3 = r3_now;
+    // UNLOCKED ONLY: U on the keyboard, L3 on the pad (alone: L3 + R3 is the dev freecam, as ZOOM's R3), a click on the toggle
+    int uk_now = game_focused() && (GetAsyncKeyState('U') & 0x8000) != 0, l3_now = 0;
+    { WORD pb = 0; BYTE l, r; SHORT lx, ly; l3_now = pad_state(&pb, &l, &r, &lx, &ly) && (pb & 0x0040) && !(pb & 0x0080); }
+    int uonly = (uk_now && !CZ.h_uk) || (l3_now && !CZ.h_l3);
+    CZ.h_uk = uk_now; CZ.h_l3 = l3_now;
     if (g_czs_fc) {                                  // the stage freecam flies (customize_stage.c): no page input at all
         CZ.h_esc = 1;                                // (the Esc that ends the flight must not close the page on its release frame)
         goto fade;
     }
     if (g_czc_tip) {                                 // the first-visit tip is up: CONTINUE (select / a click) or BACK closes it, nothing else
         if (now - CZ.enter_ms > 400 && (sel || back || esc || (click && CZ.hv_tip))) czc_tip_done(back || esc ? "back" : click ? "CONTINUE clicked" : "select");
-        if (!back && !esc) { sel = 0; click = 0; chal = 0; wn = 0; up = down = left = right = tab_l = tab_r = sw = 0; }
+        if (!back && !esc) { sel = 0; click = 0; chal = 0; wn = 0; up = down = left = right = tab_l = tab_r = sw = uonly = 0; }
         if (!back && !esc) goto fade;
     }
     if (chal || (click && CZ.hv_ch)) { czc_open(chal ? (x_now ? "pad Y / Triangle" : "C") : "CHALLENGES clicked"); return; }
@@ -919,6 +1187,10 @@ static void feature_customize(void) {
         if (top_page() == cz_page_id() && !CZ.closing) { pop_page(); CZ.closing = 1; xlog("customize: closed"); return; }
     }
     if (CZ.quiet) return;
+    if (uonly || (click && CZ.hv_uo)) {
+        cz_set_uonly(!(g_cz.flags & CZF_UONLY), uonly ? (l3_now ? "pad L3" : "U") : "toggle clicked");
+        click = 0;
+    }
     const int n = cz_rows();
     int *foc = &CZ.foc[CZ.cat];
     if (up && *foc - CZ_COLS >= 0) { *foc -= CZ_COLS; ui_sfx("sfx-cycle"); }
@@ -952,6 +1224,7 @@ static void feature_customize(void) {
     // (no second switch until the exchange on the stage is over, so there are no accidental double switches)
     if (sw && now - CZ.enter_ms > 300 && !(CZS.on && (CZS.swap_t0 || CZS.front != CZ.fac))) cz_set_fac(!CZ.fac, CZ.hv_b ? "back model clicked" : "switch");
     cz_fill();
+    cz_prompt_fx();
     cz_deny_tick();
 fade:
     {   // page fade-in: with the black lifting (an open through cz_open_start), else over 220 ms from the entry

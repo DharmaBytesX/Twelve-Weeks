@@ -21,6 +21,71 @@
 typedef uint64_t (*fn_newset)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 static fn_newset g_newset_tramp;
 static volatile LONG g_sguard_redirects;
+// ---- settings pool fail-soft (Sam..GetAJob R-8FG5 / R-WUXS / R-KYR8 / R-U699 / R-63B5, R-SKUF int3 at exe+1552b4d on EVERY start,
+// during the menu world load; slot index always 0x2cc = 716, one priority bucket full). AllocSetting (exe+15529f0) asserts when the bucket's
+// bitmap has no slot under m_maxNumSettings (obj+0x9990). Its only caller, NewSetting (call at exe+15538ee), handles a null return (je exe+1553ad2:
+// unlock, return 0), and all 23 NewSetting callers test rax before they touch the setting. So the first instruction of the assert block
+// (exe+1552a6c, xor edx,edx; mov [rsp+50h],rbx) becomes a jmp to a stub: count, keep the slot index (rdi) and the bucket (r15), xor eax,eax,
+// jmp to the function's own epilogue (exe+1552b94). The setting is then not applied (the value keeps its default / lower-priority value)
+// instead of the crash. The NewSetting hook below notes the caller of every setting that came back empty, for the log.
+// Opt-out: t2r-no-settings-failsoft.txt next to the exe.
+#define SPF_SITE 0x1552a6c
+#define SPF_EPI  0x1552b94
+static volatile LONG *g_spf_cnt;
+static volatile uint64_t *g_spf_last;          // [0] slot index, [1] bucket
+static volatile uint64_t g_spf_ra, g_spf_val, g_spf_prio;
+static volatile LONG g_spf_nulls;
+static void settings_failsoft_install(void) {
+    FILE *nf = exe_side_open("t2r-no-settings-failsoft.txt", "r");
+    if (nf) { fclose(nf); xlog("settings fail-soft: off (t2r-no-settings-failsoft.txt)"); return; }
+    uint8_t *base = (uint8_t *)GetModuleHandleW(NULL), *c = base + SPF_SITE;
+    static const uint8_t want_pre[] = {0x48, 0x3b, 0xf8, 0x0f, 0x82, 0xf5, 0x00, 0x00, 0x00};   // cmp rdi, rax ; jb exe+1552b61 (slot under the limit: fine)
+    static const uint8_t want[] = {0x33, 0xd2, 0x48, 0x89, 0x5c, 0x24, 0x50};                    // xor edx, edx ; mov [rsp+50h], rbx
+    static const uint8_t want_epi[] = {0x48, 0x83, 0xc4, 0x30, 0x41, 0x5f, 0x5f, 0x5e, 0xc3};   // add rsp, 30h ; pop r15 ; pop rdi ; pop rsi ; ret
+    if (memcmp(c - 9, want_pre, 9) || memcmp(c, want, 7) || memcmp(base + SPF_EPI, want_epi, 9)) { hook_miss(c, 7, "settings fail-soft: exe code differs, not installed"); return; }
+    uint8_t *stub = alloc_near(c, 128);
+    if (!stub) { hook_fail("settings fail-soft: no stub memory"); return; }
+    uint8_t *data = stub + 64;
+    g_spf_cnt = (volatile LONG *)data;
+    g_spf_last = (volatile uint64_t *)(data + 8);
+    int n = 0;
+    stub[n++] = 0xf0; stub[n++] = 0xff; stub[n++] = 0x05;                              // lock inc dword [rip+cnt]
+    *(int32_t *)(stub + n) = (int32_t)(data - (stub + n + 4)); n += 4;
+    stub[n++] = 0x48; stub[n++] = 0x89; stub[n++] = 0x3d;                              // mov [rip+last], rdi (slot index)
+    *(int32_t *)(stub + n) = (int32_t)((data + 8) - (stub + n + 4)); n += 4;
+    stub[n++] = 0x4c; stub[n++] = 0x89; stub[n++] = 0x3d;                              // mov [rip+last+8], r15 (bucket)
+    *(int32_t *)(stub + n) = (int32_t)((data + 16) - (stub + n + 4)); n += 4;
+    stub[n++] = 0x31; stub[n++] = 0xc0;                                                // xor eax, eax (no setting)
+    stub[n++] = 0xe9;                                                                  // jmp exe+SPF_EPI
+    *(int32_t *)(stub + n) = (int32_t)((base + SPF_EPI) - (stub + n + 4)); n += 4;
+    FlushInstructionCache(GetCurrentProcess(), stub, n);
+    DWORD old;
+    if (!VirtualProtect(c, 5, PAGE_EXECUTE_READWRITE, &old)) { hook_fail("settings fail-soft: site not writable"); return; }
+    uint8_t j[5] = {0xe9};
+    *(int32_t *)(j + 1) = (int32_t)(stub - (c + 5));
+    memcpy(c, j, 5);
+    VirtualProtect(c, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), c, 5);
+    xlog("settings fail-soft: installed at exe+%x (stub %p) - a full settings bucket drops the new setting instead of the int3 at exe+1552b4d", SPF_SITE, (void *)stub);
+}
+static void settings_failsoft_tick(void) {
+    static LONG seen; static ULONGLONG last;
+    if (!g_spf_cnt || *g_spf_cnt == seen) return;
+    LONG now = *g_spf_cnt;
+    ULONGLONG t = GetTickCount64();
+    if (seen >= 3 && t - last < 5000) return;          // the first 3 at once, then one line per 5 s
+    last = t;
+    uint8_t *exe = (uint8_t *)GetModuleHandleA(NULL), *obj = exe + 0x8d60110;
+    uint64_t bucket = g_spf_last[1];
+    uint32_t mx = *(volatile uint32_t *)(obj + 0x9990), prio = bucket < 0x4b ? *(volatile uint32_t *)(obj + 0x9860 + bucket * 4) : 0;
+    uint64_t ra = g_spf_ra, val = g_spf_val;
+    xlog("settings fail-soft: %ld setting(s) not applied, the settings pool was full (total %ld; bucket %llu priority %u, slot index %llu, max %u; "
+         "last empty NewSetting: caller exe+%llx, value at exe+%llx, priority %llu, %ld empty so far) - was the exe+1552b4d crash",
+         (long)(now - seen), (long)now, (unsigned long long)bucket, prio, (unsigned long long)g_spf_last[0], mx,
+         ra ? (unsigned long long)(ra - (uint64_t)exe) : 0ULL, val ? (unsigned long long)(val - (uint64_t)exe) : 0ULL,
+         (unsigned long long)g_spf_prio, (long)g_spf_nulls);
+    seen = now;
+}
 static uint64_t newset_hook(uint64_t obj, uint64_t a2, uint64_t val, uint64_t a4, uint64_t a5, uint64_t a6, uint64_t a7, uint64_t a8,
                             uint64_t prio, uint64_t a10, uint64_t a11, uint64_t a12) {
     uint8_t *o = (uint8_t *)obj, *exe = (uint8_t *)GetModuleHandleA(NULL);
@@ -55,7 +120,12 @@ static uint64_t newset_hook(uint64_t obj, uint64_t a2, uint64_t val, uint64_t a4
             }
         }
     }
-    return g_newset_tramp(obj, a2, val, a4, a5, a6, a7, a8, prio, a10, a11, a12);
+    uint64_t r = g_newset_tramp(obj, a2, val, a4, a5, a6, a7, a8, prio, a10, a11, a12);
+    if (!r) {                     // no setting (the fail-soft above, or the engine's own null path): note who asked, for settings_failsoft_tick
+        g_spf_ra = (uint64_t)(uintptr_t)__builtin_return_address(0); g_spf_val = val; g_spf_prio = (uint32_t)prio;
+        InterlockedIncrement(&g_spf_nulls);
+    }
+    return r;
 }
 static void settings_guard_install(void) {
     static int done;
@@ -69,7 +139,10 @@ static void settings_guard_install(void) {
 }
 static void settings_probe_tick(void) {
     static uint64_t at; static int on = -1; static uint64_t chk; static uint16_t last[80]; static int have;
+    static int spf_done;
+    if (!spf_done) { spf_done = 1; settings_failsoft_install(); }
     settings_guard_install();
+    settings_failsoft_tick();
     uint64_t now = GetTickCount64();
     if (now - at < 5000) return;
     at = now;

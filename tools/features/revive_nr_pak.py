@@ -195,7 +195,32 @@ def load_set(d, name):
         r = m["role"]
         z = np.load(os.path.join(d, name, r + ".rows.npz"))
         out.append((m, open(os.path.join(d, name, r + ".clip"), "rb").read(), z["align"], z["apReference"]))
+    check_rows(d, name, out)
     return out
+
+
+def check_rows(d, name, halves):
+    """refuse a half with a half-written joint row. A real clip writes a joint's scale, rotation and translation together; a part
+    left out reads as zero in game. build #22: every half wrote a rotation row for 379 joints with no scale / translation
+    (face, prop attachments, holster / backpack / collider mover offsets) - coats blew up into black spikes during the revive and the
+    reviver stayed in a bind pose after it. Decoded with the bake's own decoder (re/revive-1118/bake/t2rot.py next to the halves);
+    T2R_REVIVE_NR_ROWCHECK=0 skips the check."""
+    if os.environ.get("T2R_REVIVE_NR_ROWCHECK", "1") == "0":
+        print(f"revive nr: {name}: joint row check off (T2R_REVIVE_NR_ROWCHECK=0)")
+        return
+    bake = os.path.dirname(os.path.abspath(d))
+    if bake not in sys.path:
+        sys.path.insert(0, bake)
+    try:
+        import t2rot
+    except Exception as e:  # noqa: BLE001 - any import failure means the halves cannot be checked
+        raise SystemExit(f"revive nr: {name}: cannot load the clip decoder from {bake} ({e}); set T2R_REVIVE_NR_ROWCHECK=0 to build without the check")
+    rig = t2rot.Rig("base-female")
+    for m, clip, _al, _ap in halves:
+        bad = t2rot.half_rows(rig, clip)
+        if bad:
+            raise SystemExit(f"revive nr: {name}/{m['role']}: {len(bad)} half-written joint rows ({', '.join(bad[:6])} ...) - re-encode the halves (t2rot.encode)")
+    print(f"revive nr: {name}: {len(halves)} halves, no half-written joint row")
 
 
 def used_carriers(game_host, staged_host):

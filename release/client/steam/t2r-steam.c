@@ -275,6 +275,27 @@ static int peer_send(uint64_t id, const void *data, int len) {
     return SendToUser(g_msgs, ident, data, (uint32_t)len, SEND_FLAGS, CHANNEL);   // EResult, 1 = OK
 }
 
+// lobby voice (2D, menus / search): the server sends the player's voice room (party, else the last match's group, at most 8):
+//   server -> helper 0xF7 [u32 room][u8 n][n x (u64 steamid, u8 name len, name)]   (n = 0: no room)
+//   helper -> ext    [09][u8 n][n x (u8 index, u8 name len, name)]                 (own entry left out; sent on every change and after EVERY ext hello,
+//                                                                                    n = 0 too, so the ext knows this helper speaks lobby voice)
+//   ext -> helper    [08][voice packet]          -> Steam [08][u32 room][voice packet] to every other member (unreliable, channel 0)
+//   Steam [08][room][voice] from a member         -> ext [08][u8 index][voice]; dropped unless the sender is in the room and the room matches
+// The server never sees the audio. Old servers send no 0xF7 (the ext then never sends [08]); old helpers ignore 0xF7 and [08].
+static struct { uint32_t rid; int n; uint64_t id[8]; char name[8][25]; } L;
+static uint64_t g_own_id;
+static uint64_t g_lob_out, g_lob_in, g_lob_bad;
+static void lobby_to_ext(SOCKET s) {
+    if (!g_have_ext) return;
+    uint8_t o[2 + 8 * 27]; int k = 2;
+    o[0] = 0x09; o[1] = 0;
+    for (int i = 0; i < L.n; i++) if (L.id[i] != g_own_id) {
+        int nl = (int)strlen(L.name[i]);
+        o[k++] = (uint8_t)i; o[k++] = (uint8_t)nl; memcpy(o + k, L.name[i], (size_t)nl); k += nl; o[1]++;
+    }
+    sendto(s, (const char *)o, k, 0, (struct sockaddr *)&g_ext, sizeof g_ext);
+}
+
 static void from_peer(uint64_t id, const uint8_t *data, int len, SOCKET game_sock) {
     for (int i = 0; i < 16; i++) if (M.peer[i] == id && !M.seen[i]) {
         M.seen[i] = 1;
@@ -291,6 +312,18 @@ static void from_peer(uint64_t id, const uint8_t *data, int len, SOCKET game_soc
         o[0] = 0x05; o[1] = src; memcpy(o + 2, data + 6, (size_t)(len - 6));
         sendto(game_sock, (const char *)o, len - 4, 0, (struct sockaddr *)&g_ext, sizeof g_ext);
         g_dir_in++;
+        return;
+    }
+    if (data[0] == 0x08) {                  // lobby voice (see above)
+        uint32_t rid; int idx = -1;
+        if (len < 6 || len > 1600 || !g_have_ext || !L.rid) { g_lob_bad++; return; }
+        memcpy(&rid, data + 1, 4);
+        for (int i = 0; i < L.n; i++) if (L.id[i] == id && id != g_own_id) idx = i;
+        if (rid != L.rid || idx < 0) { g_lob_bad++; return; }
+        uint8_t o[1600];
+        o[0] = 0x08; o[1] = (uint8_t)idx; memcpy(o + 2, data + 5, (size_t)(len - 5));
+        sendto(game_sock, (const char *)o, len - 3, 0, (struct sockaddr *)&g_ext, sizeof g_ext);
+        g_lob_in++;
         return;
     }
     if (data[0] == 0x02) {
@@ -313,7 +346,10 @@ static void poll_peers(SOCKET game_sock) {
         for (;;) {
             int n = recvfrom(g_fake_sock, (char *)buf, sizeof buf, 0, (struct sockaddr *)&from, &fl);
             if (n <= 0) break;
-            from_peer(ntohs(from.sin_port), buf, n, game_sock);
+            uint64_t id = ntohs(from.sin_port);            // fake ids are ports; a test may use real-range ids (the server checks the range):
+            for (int i = 0; i < 16; i++) if (M.peer[i] && (u_short)M.peer[i] == (u_short)id) id = M.peer[i];   // map the port back
+            for (int i = 0; i < L.n; i++) if ((u_short)L.id[i] == (u_short)id) id = L.id[i];
+            from_peer(id, buf, n, game_sock);
             fl = sizeof from;
         }
         return;
@@ -361,6 +397,7 @@ static int g_srvskip;      // bytes of an oversized server frame still to discar
 
 static void srv_send(uint8_t op, const uint8_t *pl, int len);
 static uint32_t g_prev_sid;                // sid of the match before this F2 (0 = none)
+static SOCKET g_lob_sock = INVALID_SOCKET; // the game-side loopback socket (for [09] from the server link)
 static void srv_frame(uint8_t op, const uint8_t *pl, int len) {
     if (!g_srv_ok) { g_srv_ok = 1; write_status(1); }   // any complete frame = a real server round trip
     if (op == 0xF2 && len >= 6) {
@@ -386,6 +423,28 @@ static void srv_frame(uint8_t op, const uint8_t *pl, int len) {
             }
         }
         g_prev_sid = M.sid;
+    }
+    if (op == 0xF7 && len >= 5) {
+        int n = pl[4], k = 5, ok = 1;
+        uint32_t rid; memcpy(&rid, pl, 4);
+        memset(&L, 0, sizeof L);
+        for (int i = 0; i < n && i < 8; i++) {
+            if (k + 9 > len) { ok = 0; break; }
+            uint64_t id; memcpy(&id, pl + k, 8);
+            int nl = pl[k + 8];
+            if (k + 9 + nl > len) { ok = 0; break; }
+            L.id[i] = id;
+            memcpy(L.name[i], pl + k + 9, (size_t)(nl > 24 ? 24 : nl));
+            k += 9 + nl; L.n = i + 1;
+        }
+        if (!ok || !L.n) memset(&L, 0, sizeof L);
+        else L.rid = rid;
+        xlog("lobby voice room %08x: %d members", L.rid, L.n);
+        for (int i = 0; i < L.n; i++) if (L.id[i] != g_own_id) {
+            uint8_t b = PUNCH; peer_send(L.id[i], &b, 1);                             // opens the session (and accepts the peer's)
+            if (!g_fake && AcceptSession) { uint8_t id[136] = {0}; IdentSet(id, L.id[i]); AcceptSession(g_msgs, id); }
+        }
+        if (g_lob_sock != INVALID_SOCKET) lobby_to_ext(g_lob_sock);
     }
     if (op == 0xF5 && len > 8 && len < 1100 && g_utils && ParseLoc && EstPing) {
         uint8_t loc[512], out[12];
@@ -729,6 +788,7 @@ int main(int argc, char **argv) {
     la.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (bind(gs, (struct sockaddr *)&la, sizeof la)) { xlog("bind %d failed", port); p2p = 0; }
     u_long nb = 1; ioctlsocket(gs, FIONBIO, &nb);
+    g_lob_sock = gs;
     QueryPerformanceFrequency(&g_qpf);
     pump_priority();
     {   // the game sends ~450 packets/s in bursts: room for seconds of them, not 64 KB
@@ -762,6 +822,7 @@ int main(int argc, char **argv) {
             if (RunCallbacks) RunCallbacks();
             // the connect runs in a worker thread (never blocks the P2P pump), so it also retries while a match is running
             if (g_srv == INVALID_SOCKET && g_cs_new != INVALID_SOCKET && (token[0] || read_token(token_file, token)))
+                g_own_id = steamid;
                 srv_adopt(server, token, steamid, name, port);
             if (g_srv == INVALID_SOCKET && !g_cs_busy && now - last_conn >= 5000) {
                 last_conn = now;
@@ -788,6 +849,7 @@ int main(int argc, char **argv) {
                 last_stats = now;
                 if (g_stats_out || g_stats_in)
                     xlog("gameplay packets out %llu in %llu", g_stats_out, g_stats_in);
+                if (g_lob_out || g_lob_in || g_lob_bad) xlog("lobby voice packets out %llu in %llu refused %llu", g_lob_out, g_lob_in, g_lob_bad);
                 if (g_dir_out || g_dir_in || g_dir_bad) xlog("direct ext packets out %llu in %llu refused %llu", g_dir_out, g_dir_in, g_dir_bad);
                 xlog("pump: %.0f loops, longest gap between loops %.1f ms, most datagrams waiting at once: loopback %.0f / Steam %.0f, "
                      "most bytes pending in the loopback buffer %lu",
@@ -813,7 +875,8 @@ int main(int argc, char **argv) {
         int n, drained = 0;
         { u_long pend = 0; if (!ioctlsocket(gs, FIONREAD, &pend) && pend > g_max_pending) g_max_pending = pend; }
         while ((n = recvfrom(gs, (char *)buf, sizeof buf, 0, (struct sockaddr *)&from, &fl)) > 0) {
-            fl = sizeof from; drained++; g_last_pkt = GetTickCount(); g_pkt_seen = 1;
+            fl = sizeof from; drained++;
+            if (buf[0] != 0x06 && buf[0] != 0x08) { g_last_pkt = GetTickCount(); g_pkt_seen = 1; }   // (the ext's menu hello / lobby voice do not wake the 2 ms pump)
             if (buf[0] == 0x00 && n >= 6) {                       // hello
                 if (!g_have_game || memcmp(&g_game, &from, sizeof from)) {
                     xlog("game hello sid %08x slot %d", *(uint32_t *)(buf + 1), buf[5]);
@@ -828,6 +891,11 @@ int main(int argc, char **argv) {
                 g_ext = from; g_have_ext = 1;
                 uint8_t ack = 0x07;
                 sendto(gs, (const char *)&ack, 1, 0, (struct sockaddr *)&from, sizeof from);
+                lobby_to_ext(gs);                                 // always (n = 0 too): tells a new ext that this helper has lobby voice
+            } else if (buf[0] == 0x08 && n >= 2 && n - 1 <= 1500 && L.rid) {   // ext lobby voice -> every other room member
+                uint8_t o[1600];
+                o[0] = 0x08; memcpy(o + 1, &L.rid, 4); memcpy(o + 5, buf + 1, (size_t)(n - 1));
+                for (int i = 0; i < L.n; i++) if (L.id[i] != g_own_id) { peer_send(L.id[i], o, n + 4); g_lob_out++; }
             } else if (buf[0] == 0x05 && n >= 3 && M.active) {   // ext message -> dst slot, straight over Steam
                 uint8_t dst = buf[1];
                 if (dst < 16 && M.peer[dst] && n - 2 <= 1500) {

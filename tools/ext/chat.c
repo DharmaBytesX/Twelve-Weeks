@@ -17,6 +17,9 @@
 // KEYS: Enter opens the typing line (the HUD in a match, or the ESC menu); the keyboard catcher then eats every key (the game sees none: the character stands still,
 //   Esc does not open the menu). Enter sends, Esc closes, Tab switches tabs, Backspace / Delete / arrows / Home / End edit, Ctrl+V pastes. Enter itself is eaten while
 //   the chat can open (it never reaches the game or the ESC menu's buttons; SPACE still selects there). Pads: no typing in the HUD (the FRIENDS page has quick replies).
+// MUTED (admin site mutes, social.py mutes.txt): every server chat reply carries "mute" (0 / -1 = for good / seconds left) and S_MUTE (20) asks only
+//   that, once a minute in a match or on the MP menu. While muted Enter does not open the typing line: the picked tab gets YOU ARE MUTED (+ time left and the
+//   reason), and a line typed before the mute came is not sent. The server refuses a muted player's party / lobby lines on its own.
 // OFF: OPTIONS > MULTIPLAYER > DISABLE CHAT (a child row of DISABLE MP UI: g_mp_hide[3]) or t2r-no-chat.txt next to the exe: no box, no ESC block, Enter is the game's,
 //   nothing is received or shown.
 #include "chat.h"
@@ -34,9 +37,12 @@ static int fr13_unread_total(void);                                  // friends1
 #define CH_NALL 4
 static const char *const CH_TAB[CH_NALL] = {"MATCH", "TEAM", "PARTY", "LOBBY"};
 static const char *const CH_TABPL[CH_NALL] = {"MECZ", "DRUŻYNA", "GRUPA", "LOBBY"};
+// admin lines typed from the admin site into this match: ADMIN PURPLE, forced (no role lookup). Taken colours: OG #f2c14e, admin role #2ecc71,
+// dev #206694, lead dev #ff537d, team #48A8D8, enemy #E04848, own / party #D9D86A, lobby #8FB0C8, default #E6E6E6 - nothing else uses purple.
+#define CH_ADMIN_COL "#B070E0"
 static const char *const CH_COL[CH_NALL] = {"#D7D7D7", "#48A8D8", "#D9D86A", "#8FB0C8"};
 static const char *ch_tab(int c) { return nt_pl() ? CH_TABPL[c] : CH_TAB[c]; }
-typedef struct { char who[48], t[CH_BUF]; const char *col; uint64_t ms; } ch_line_t;
+typedef struct { char who[48], t[CH_BUF]; const char *col; uint64_t ms; int team; } ch_line_t;   // team: the tab a line shown on MATCH too came from (CH_TEAM "NAME (TEAM CHAT):", CH_PARTY "NAME (PARTY):"), 0 = its own
 static struct {
     ch_line_t l[CH_NALL][CH_KEEP]; int n[CH_NALL];
     int tab, dot[CH_NALL];                           // the picked tab; a tab got a line while another one was picked
@@ -57,7 +63,7 @@ static const char *ch_name_col(const char *who, int own, const char *col) {
     const char *hx = rank13_role_hex(ro);
     return hx ? hx : col;
 }
-static void ch_add(int tab, const char *who, const char *col, const char *text) {
+static void ch_add_x(int tab, const char *who, const char *col, const char *text, int team) {
     if (tab < 0 || tab >= CH_NALL || !text || !text[0]) return;
     if (CHS.n[tab] >= CH_KEEP) { memmove(&CHS.l[tab][0], &CHS.l[tab][1], sizeof CHS.l[tab][0] * (CH_KEEP - 1)); CHS.n[tab] = CH_KEEP - 1; }
     ch_line_t *l = &CHS.l[tab][CHS.n[tab]++];
@@ -66,11 +72,35 @@ static void ch_add(int tab, const char *who, const char *col, const char *text) 
     ch_censor(l->who); ch_censor(l->t);              // (chat.h: every shown line, ours and received)
     l->col = col ? col : "#E6E6E6";
     l->ms = CHS.last_ms[tab] = GetTickCount64();
-    if (tab != CHS.tab) CHS.dot[tab] = 1;
+    l->team = team;
+    if (tab != CHS.tab && !(team && CHS.tab == team)) CHS.dot[tab] = 1;        // (the MATCH copy of a TEAM / PARTY line: no dot while its own tab is the picked one)
     CHS.gen++;
 }
+static void ch_add(int tab, const char *who, const char *col, const char *text) { ch_add_x(tab, who, col, text, 0); }
+// Four "NOT SENT - THE LOBBY IS OVER" rows in a row were noise: a system note (no name) that repeats the newest row of its tab
+// refreshes that row instead of stacking a copy: every refused line of a burst said the same thing.
+static void ch_note(int tab, const char *text) {
+    if (tab >= 0 && tab < CH_NALL && CHS.n[tab] > 0) {
+        ch_line_t *l = &CHS.l[tab][CHS.n[tab] - 1];
+        if (!l->who[0] && !strcmp(l->t, text)) { l->ms = CHS.last_ms[tab] = GetTickCount64(); CHS.gen++; return; }
+    }
+    ch_add(tab, "", NULL, text);
+}
+// a TEAM line - ours or a teammate's - goes to TEAM and to MATCH; on MATCH the name carries (TEAM CHAT) in the TEAM tab's colour. The enemy never gets it.
+static void ch_add_team(const char *who, const char *col, const char *text) {
+    ch_add(CH_TEAM, who, col, text);
+    ch_add_x(CH_MATCH, who, col, text, CH_TEAM);
+}
+static void ch_add_party(const char *who, const char *col, const char *text) {
+    ch_add(CH_PARTY, who, col, text);
+    if (who && who[0]) ch_add_x(CH_MATCH, who, col, text, CH_PARTY);              // (the server's notes - no name - stay on PARTY)
+}
+static const char *ch_team_tag(int src) { return src == CH_PARTY ? (nt_pl() ? "(GRUPA)" : "(PARTY)") : nt_pl() ? "(CZAT DRUŻYNY)" : "(TEAM CHAT)"; }
+static int g_ch_alast, g_ch_aoff;                    // last admin line id seen; the server is too old for admin lines (no more polls this match)
+static uint64_t g_ch_anext;                          // next admin poll
 static void ch_clear_match(void) {                   // a new match: MATCH / TEAM start empty (PARTY keeps its history)
     CHS.n[CH_MATCH] = CHS.n[CH_TEAM] = 0; CHS.dot[CH_MATCH] = CHS.dot[CH_TEAM] = 0; CHS.last_ms[CH_MATCH] = CHS.last_ms[CH_TEAM] = 0; CHS.gen++;
+    g_ch_alast = 0; g_ch_aoff = 0; g_ch_anext = 0;   // the admin lines are per match: a new match asks from the start
 }
 // ---- keeping the text inside the box (long lines ran past the box's right edge). Widths are nrui.c's estimate (nr_cwf x pt x 1.06), read with a
 // margin: CH_FIT of the text widget's width.
@@ -85,8 +115,8 @@ static float ch_tw(const char *s, int n, float pt) {
 #define CH_LROWS 8
 typedef char ch_row_t[CH_BUF + 96];
 static int ch_line_rows(const ch_line_t *l, float maxw, float pt, ch_row_t *out) {
-    char pre[64] = "";
-    if (l->who[0]) snprintf(pre, sizeof pre, "%s: ", l->who);
+    char pre[96] = "";
+    if (l->who[0]) snprintf(pre, sizeof pre, l->team ? "%s %s: " : "%s: ", l->who, ch_team_tag(l->team));
     const char *t = l->t;
     int n = (int)strlen(t), at = 0, nr = 0;
     while (at < n && nr < CH_LROWS) {
@@ -102,24 +132,41 @@ static int ch_line_rows(const ch_line_t *l, float maxw, float pt, ch_row_t *out)
             if (brk > at) end = brk;
             else if (end == at) { end++; while (end < n && ((unsigned char)t[end] & 0xC0) == 0x80) end++; }
         }
-        if (!nr && l->who[0]) snprintf(out[nr], sizeof out[nr], "<font color=%c%s%c>%s:</font> %.*s", 34, l->col, 34, l->who, end - at, t + at);
+        if (!nr && l->who[0] && l->team) snprintf(out[nr], sizeof out[nr], "<font color=%c%s%c>%s</font> <font color=%c%s%c>%s:</font> %.*s", 34, l->col, 34, l->who,
+                                                  34, CH_COL[l->team], 34, ch_team_tag(l->team), end - at, t + at);
+        else if (!nr && l->who[0]) snprintf(out[nr], sizeof out[nr], "<font color=%c%s%c>%s:</font> %.*s", 34, l->col, 34, l->who, end - at, t + at);
         else snprintf(out[nr], sizeof out[nr], "%.*s", end - at, t + at);
         nr++;
         at = end; while (at < n && t[at] == ' ') at++;
     }
-    if (!nr) { if (l->who[0]) snprintf(out[0], sizeof out[0], "<font color=%c%s%c>%s:</font>", 34, l->col, 34, l->who); else out[0][0] = 0; nr = 1; }
+    if (!nr) {
+        if (l->who[0] && l->team) snprintf(out[0], sizeof out[0], "<font color=%c%s%c>%s</font> <font color=%c%s%c>%s:</font>", 34, l->col, 34, l->who, 34, CH_COL[l->team], 34, ch_team_tag(l->team));
+        else if (l->who[0]) snprintf(out[0], sizeof out[0], "<font color=%c%s%c>%s:</font>", 34, l->col, 34, l->who);
+        else out[0][0] = 0;
+        nr = 1;
+    }
     return nr;
 }
 // The tab's newest rows, bottom aligned: rows[nrows - 1] = the newest line's last row; rows above the oldest shown one are "".
-static void ch_tab_rows(int tab, float maxw, float pt, ch_row_t *rows, int nrows) {
+// off: rows scrolled back from the newest; returns it clamped
+// to what the tab holds (the oldest row reaches the top, never past it)
+static int ch_tab_rows_off(int tab, float maxw, float pt, ch_row_t *rows, int nrows, int off) {
     static ch_row_t lr[CH_LROWS];
     for (int k = 0; k < nrows; k++) rows[k][0] = 0;
-    int k = nrows;
+    if (off > 0) {
+        int total = 0;
+        for (int idx = 0; idx < CHS.n[tab]; idx++) total += ch_line_rows(&CHS.l[tab][idx], maxw, pt, lr);
+        if (off > total - nrows) off = total - nrows;
+    }
+    if (off < 0) off = 0;
+    int k = nrows, skip = off;
     for (int idx = CHS.n[tab] - 1; idx >= 0 && k > 0; idx--) {
         int m = ch_line_rows(&CHS.l[tab][idx], maxw, pt, lr);
-        for (int r = m - 1; r >= 0 && k > 0; r--) memcpy(rows[--k], lr[r], sizeof lr[r]);
+        for (int r = m - 1; r >= 0 && k > 0; r--) { if (skip > 0) { skip--; continue; } memcpy(rows[--k], lr[r], sizeof lr[r]); }
     }
+    return off;
 }
+static void ch_tab_rows(int tab, float maxw, float pt, ch_row_t *rows, int nrows) { ch_tab_rows_off(tab, maxw, pt, rows, nrows, 0); }
 // ------------------------------------------------------------------ MATCH / TEAM: peer messages
 static uint16_t g_ch_seq;
 static struct { uint8_t b[6 + CH_BUF]; int len, k; uint64_t t0; } g_ch_rs[4];   // resends of our newest lines (copy 2 at +150 ms, copy 3 at +450 ms)
@@ -131,7 +178,8 @@ static void ch_send_peer(int chan, const char *text) {
     int len = ch_pkt_build(b, sizeof b, chan, ++g_ch_seq, text);
     if (!len) return;
     char me[40]; ch_own_name(me, sizeof me);
-    ch_add(chan, me, ch_name_col(me, 1, "#D9D86A"), text);               // our own line: shown at once (the broadcast never comes back to us)
+    if (chan == CH_TEAM) ch_add_team(me, ch_name_col(me, 1, "#D9D86A"), text);     // our own line: shown at once (the broadcast never comes back to us)
+    else ch_add(chan, me, ch_name_col(me, 1, "#D9D86A"), text);
     if (!g_send_tramp || match_substate() != 6) { xlog("chat: %s line kept local (no match session)", CH_TAB[chan]); return; }
     g_send_tramp(MSG_CHAT, b, (uint64_t)len, 0xff);
     for (int i = 0; i < 4; i++) if (!g_ch_rs[i].len) { memcpy(g_ch_rs[i].b, b, (size_t)len); g_ch_rs[i].len = len; g_ch_rs[i].k = 1; g_ch_rs[i].t0 = GetTickCount64(); break; }
@@ -159,7 +207,8 @@ static void ch_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
     char nm[40], who[48];
     imm_roster_name(slot, nm, sizeof nm);
     ch_clean(nm, strlen(nm), who, sizeof who, 24);
-    ch_add(chan, who, ch_name_col(nm, 0, mate ? "#48A8D8" : "#E04848"), t);
+    if (chan == CH_TEAM) ch_add_team(who, ch_name_col(nm, 0, "#48A8D8"), t);      // (a teammate's: TEAM + MATCH)
+    else ch_add(chan, who, ch_name_col(nm, 0, mate ? "#48A8D8" : "#E04848"), t);
     static int nl; if (LOGCAP(nl, 60)) xlog("chat: %s line from slot %u (%s)", CH_TAB[chan], slot, who);
 }
 // ------------------------------------------------------------------ PARTY + the report log copy: the server (op 0xD8, own short connection, one request at a time)
@@ -213,6 +262,43 @@ static int ch_rpc(int sub, const char *arg) {        // 1 = a request went out
 #define CH_S_MLOG 17
 #define CH_S_LSAY 18                                 // the LOBBY channel (social.py S_LSAY / S_LCHAT)
 #define CH_S_LCHAT 19
+#define CH_S_MUTE 20                                 // "am I muted" (social.py S_MUTE)
+#define CH_S_ACHAT 22                                // the admin lines of our match (social.py S_ACHAT; arg = the last id seen)
+#define CH_S_VSPAM 21                                // a mic spam strike (social.py S_VSPAM): "self" = our own mic spam check fired
+#define CH_MUTE_POLL_MS 60000
+static void vc_vban_set(int left, const char *why, char (*names)[24], int n);   // voice.c (voice bans: our own + the banned talkers of our match)
+static int g_ch_mute;                                // 0 = not muted, -1 = for good, else seconds left at g_ch_mute_ms
+static uint64_t g_ch_mute_ms, g_ch_mpoll_at;
+static char g_ch_mwhy[256];
+static int g_ch_mshown;                              // this mute's YOU ARE MUTED line is already in the chat
+static void ch_mute_note(int tab);
+// A new mute puts YOU ARE MUTED - <time left>: <reason> into the chat by itself, once, as soon as the S_MUTE answer (which carries the reason)
+// is in; a mute first seen on another reply (a refused line) asks S_MUTE at once instead of at the next minute's poll.
+static void ch_mute_set(int m, const char *why) {
+    int was = g_ch_mute;
+    if (m != 0 && (g_ch_mute == 0)) xlog("chat: muted by the server (%d s)%s%s", m, why && why[0] ? ": " : "", why ? why : "");
+    else if (m == 0 && g_ch_mute != 0) xlog("chat: mute over");
+    g_ch_mute = m; g_ch_mute_ms = GetTickCount64();
+    if (!m) { g_ch_mwhy[0] = 0; g_ch_mshown = 0; return; }
+    if (why) snprintf(g_ch_mwhy, sizeof g_ch_mwhy, "%s", why);
+    if (!why && was == 0) g_ch_mpoll_at = 0;
+    if (why && !g_ch_mshown) { g_ch_mshown = 1; ch_mute_note(CHS.tab); }
+}
+static int ch_mute_left(void) {                      // 0 = may chat, -1 = muted for good, else seconds left
+    if (g_ch_mute <= 0) return g_ch_mute;
+    int64_t left = (int64_t)g_ch_mute - (int64_t)((GetTickCount64() - g_ch_mute_ms) / 1000);
+    return left > 0 ? (int)left : 0;
+}
+static void ch_mute_note(int tab) {                  // the line Enter shows instead of the typing line
+    int left = ch_mute_left();
+    char t[360], tl[48];
+    if (left < 0) snprintf(tl, sizeof tl, "%s", nt_pl() ? "NA ZAWSZE" : "FOR GOOD");
+    else if (left >= 3600) snprintf(tl, sizeof tl, nt_pl() ? "JESZCZE %dH %02dMIN" : "%dH %02dM LEFT", left / 3600, left % 3600 / 60);
+    else snprintf(tl, sizeof tl, nt_pl() ? "JESZCZE %d MIN" : "%d MIN LEFT", left / 60 + 1);
+    snprintf(t, sizeof t, "%s - %s%s%s", nt_pl() ? "JESTEŚ WYCISZONY" : "YOU ARE MUTED", tl, g_ch_mwhy[0] ? ": " : "", g_ch_mwhy);
+    ch_add(tab, "", "#E04848", t);
+    ui_sfx("sfx-menu-error");
+}
 static int g_ch_lobby_last = -1, g_ch_lobby_lk;
 static uint64_t g_ch_lpoll_at;
 // The LOBBY channel is everyone on our search list (the daemon keys it by the queue). It used to need requeue.c's lobby counts, which only the
@@ -220,10 +306,14 @@ static uint64_t g_ch_lpoll_at;
 static int ch_in_lobby(void) {
     static uint64_t P_FM;
     if (!P_FM) P_FM = page_id("find-match-menu");
-    return g_rq_back + g_rq_post > 0 || (top_page() == P_FM && *(volatile int *)VMA(0x180167968) == 3);    // (session state 3 = searching)
+    // (session state 3 = searching, 4 = matched: the STARTING MATCH IN countdown. typing in the lobby
+    // chat stays allowed - the lobby stays the same until the level loads; the server keys a launched lobby's match to the lobby's chat, lobbybook mid_lid)
+    int st = *(volatile int *)VMA(0x180167968);
+    return g_rq_back + g_rq_post > 0 || (top_page() == P_FM && (st == 3 || st == 4));
 }
 static void ch_lobby_lines(const ch_pchat_t *d) {
     if (d->lk && d->lk != g_ch_lobby_lk) { g_ch_lobby_lk = d->lk; g_ch_lobby_last = -1; CHS.n[CH_LOBBY] = 0; CHS.gen++; }   // another lobby: its own lines only
+    if (d->last >= 0 && d->last < g_ch_lobby_last) g_ch_lobby_last = 0;      // ids went back: the server restarted (see ch_party_lines)
     for (int i = 0; i < d->n; i++) {
         if (d->l[i].id <= g_ch_lobby_last) continue;
         char me[40];
@@ -243,13 +333,34 @@ static void ch_mlog(int chan, const char *text) { char a[CH_BUF + 4]; snprintf(a
 static int ch_in_party(void);
 static int g_ch_menu_up;                             // the MP menu / FIND MATCH CHAT panel is on screen (the party lines are polled there too)
 static void ch_party_lines(const ch_pchat_t *d) {
+    // (R-GEWM): an old server restarts its line ids at 1, so every line after a restart sat at or below our highest id and stayed hidden
+    // (our own lines too). The server's newest id going below ours = it restarted: count from there.
+    if (d->last >= 0 && d->last < g_ch_party_last) { xlog("chat: party line ids went back (%d < %d) - server restarted, counting again", d->last, g_ch_party_last); g_ch_party_last = 0; }
     for (int i = 0; i < d->n; i++) {
         if (d->l[i].id <= g_ch_party_last) continue;
         char me[40];
         if (d->l[i].me) ch_own_name(me, sizeof me);
-        ch_add(CH_PARTY, d->l[i].me ? me : d->l[i].name, ch_name_col(d->l[i].name, d->l[i].me, d->l[i].me ? "#D9D86A" : "#E6E6E6"), d->l[i].t);
+        ch_add_party(d->l[i].me ? me : d->l[i].name, ch_name_col(d->l[i].name, d->l[i].me, d->l[i].me ? "#D9D86A" : "#E6E6E6"), d->l[i].t);
     }
     if (d->last > g_ch_party_last) g_ch_party_last = d->last;
+}
+// lines an admin typed into our match: MATCH only, name in ADMIN PURPLE (forced - the name is "Server" or an admin's, a role lookup could recolour it).
+// The first poll of a match skips lines older than 30 s (typed before we joined).
+static void ch_admin_lines(const ch_pchat_t *d) {
+    if (!d->ha) {                                    // an answer without "achat" = an older server (off for this match); a failed request just tries again
+        if (d->ok) { g_ch_aoff = 1; xlog("chat: admin lines off for this match (the server has no achat)"); }
+        return;
+    }
+    int first = g_ch_alast == 0, top = g_ch_alast;
+    for (int i = 0; i < d->an; i++) {
+        if (d->al[i].id > top) top = d->al[i].id;
+        if (d->al[i].id <= g_ch_alast) continue;
+        if (first && d->al[i].age > 30) continue;
+        ch_add(CH_MATCH, d->al[i].name, CH_ADMIN_COL, d->al[i].t);
+        xlog("chat: admin line %d from %s", d->al[i].id, d->al[i].name);
+    }
+    if (d->alast > top) top = d->alast;
+    if (top > g_ch_alast) g_ch_alast = top;
 }
 static void ch_net_tick(uint64_t now, int in_match) {
     LONG have = InterlockedExchange(&g_ch_have, 0);
@@ -257,12 +368,27 @@ static void ch_net_tick(uint64_t now, int in_match) {
         static ch_pchat_t d;
         if (ch_pchat_parse(&d, g_ch_rep, (size_t)g_ch_replen)) {
             int lob = g_ch_job.sub == CH_S_LSAY || g_ch_job.sub == CH_S_LCHAT;
-            if (lob && !d.ok && d.err[0]) ch_add(CH_LOBBY, "", NULL, !strcmp(d.err, "rate") ? (nt_pl() ? "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ" : "TOO MANY MESSAGES - WAIT A MOMENT")
-                                                     : (nt_pl() ? "NIE WYSŁANO - LOBBY SIĘ SKOŃCZYŁO" : "NOT SENT - THE LOBBY IS OVER"));
-            if (lob) { if (d.has) ch_lobby_lines(&d); }
+            if (d.hm) ch_mute_set(d.mute, g_ch_job.sub == CH_S_MUTE ? d.why : NULL);
+            if (d.hv && g_ch_job.sub == CH_S_MUTE) vc_vban_set(d.vban, d.vwhy, d.vbn, d.nvb);
+            if (!d.ok && !strcmp(d.err, "muted")) {        // (a line typed just before the mute reached us)
+                if (!d.hm) ch_mute_set(-1, NULL);
+                if (g_ch_job.sub != CH_S_MLOG) ch_mute_note(lob ? CH_LOBBY : CH_PARTY);
+                d.err[0] = 0;
+            }
+            // the LOBBY tab shows while we search, but the server has a lobby only after a match (the requeue lobby): a line typed
+            // during a fresh search is refused "nolobby" too. Before any lobby: "no lobby yet"; after the one we had closed: "is over".
+            if (lob && !d.ok && d.err[0]) {
+                int had = g_ch_lobby_lk != 0;
+                if (!strcmp(d.err, "nolobby")) g_ch_lobby_lk = 0;
+                ch_note(CH_LOBBY, !strcmp(d.err, "rate") ? (nt_pl() ? "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ" : "TOO MANY MESSAGES - WAIT A MOMENT")
+                                  : had ? (nt_pl() ? "NIE WYSŁANO - LOBBY SIĘ SKOŃCZYŁO" : "NOT SENT - THE LOBBY IS OVER")
+                                  : (nt_pl() ? "NIE WYSŁANO - LOBBY POWSTAJE PO ZNALEZIENIU MECZU" : "NOT SENT - THE LOBBY OPENS ONCE A MATCH IS FOUND"));
+            }
+            if (g_ch_job.sub == CH_S_ACHAT) { ch_admin_lines(&d); }
+            else if (lob) { if (d.has) ch_lobby_lines(&d); }
             else if (!d.ok && d.err[0]) {
                 static int n; if (LOGCAP(n, 20)) xlog("chat: server refused sub %d: %s", g_ch_job.sub, d.err);
-                if (g_ch_job.sub == CH_S_PSAY) ch_add(CH_PARTY, "", NULL, !strcmp(d.err, "rate") ? (nt_pl() ? "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ" : "TOO MANY MESSAGES - WAIT A MOMENT")
+                if (g_ch_job.sub == CH_S_PSAY) ch_note(CH_PARTY, !strcmp(d.err, "rate") ? (nt_pl() ? "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ" : "TOO MANY MESSAGES - WAIT A MOMENT")
                                                                    : !strcmp(d.err, "noparty") ? (nt_pl() ? "NIE MASZ GRUPY" : "YOU ARE NOT IN A PARTY") : (nt_pl() ? "NIE WYSŁANO" : "NOT SENT"));
             }
             if (d.has && !lob) ch_party_lines(&d);
@@ -273,10 +399,19 @@ static void ch_net_tick(uint64_t now, int in_match) {
         if (ch_rpc(g_ch_q[0].sub, g_ch_q[0].arg)) { memmove(&g_ch_q[0], &g_ch_q[1], sizeof g_ch_q[0] * (size_t)(g_ch_qn - 1)); g_ch_qn--; }
         return;
     }
+    if ((in_match || g_ch_menu_up) && now >= g_ch_mpoll_at) {               // am I muted: once a minute (at once on a new match)
+        g_ch_mpoll_at = now + CH_MUTE_POLL_MS;
+        if (ch_rpc(CH_S_MUTE, "")) return;
+    }
     if (g_ch_menu_up && !in_match && ch_in_lobby() && now >= g_ch_lpoll_at) {          // the LOBBY lines, every 2 s on the MP menu / FIND MATCH
         g_ch_lpoll_at = now + CH_PARTY_POLL_MS;
         char a[16]; snprintf(a, sizeof a, "%d", g_ch_lobby_last < 0 ? 0 : g_ch_lobby_last);
         if (ch_rpc(CH_S_LCHAT, a)) return;
+    }
+    if (in_match && !g_ch_aoff && now >= g_ch_anext) {                      // the admin lines of this match, every 2 s (before the party poll)
+        g_ch_anext = now + CH_PARTY_POLL_MS;
+        char a[16]; snprintf(a, sizeof a, "%d", g_ch_alast);
+        if (ch_rpc(CH_S_ACHAT, a)) return;
     }
     if ((in_match || g_ch_menu_up) && ch_in_party() && now >= g_ch_poll_at) {
         g_ch_poll_at = now + CH_PARTY_POLL_MS;
@@ -287,6 +422,7 @@ static void ch_net_tick(uint64_t now, int in_match) {
 static void ch_send(int tab, const char *text) {
     char t[CH_BUF];
     if (ch_clean(text, strlen(text), t, sizeof t, CH_MAXC) <= 0) return;
+    if (ch_mute_left()) { ch_mute_note(tab); xlog("chat: line not sent (muted)"); return; }
     if (tab == CH_LOBBY) {
         ch_q(CH_S_LSAY, t);
         g_ch_lpoll_at = GetTickCount64() + CH_PARTY_POLL_MS;   // (the LSAY reply carries the lobby's lines, ours included)
@@ -304,7 +440,7 @@ static void ch_send(int tab, const char *text) {
 }
 // ------------------------------------------------------------------ the line editor (keys through gearup13.c's catcher: kt_keepalive / kt_next)
 typedef struct { int on; char b[CH_BUF]; int len, caret, nch, sc; uint64_t t0, edit; } ced_t;     // sc: the first byte the field shows (ced_view)
-enum { CED_NONE, CED_SEND, CED_CANCEL, CED_TAB };
+enum { CED_NONE, CED_SEND, CED_CANCEL, CED_TAB, CED_UP, CED_DOWN, CED_PGUP, CED_PGDN };
 static int ced_prev(const ced_t *e, int i) { if (i > 0) i--; while (i > 0 && ((unsigned char)e->b[i] & 0xC0) == 0x80) i--; return i; }
 static int ced_next(const ced_t *e, int i) { if (i < e->len) i++; while (i < e->len && ((unsigned char)e->b[i] & 0xC0) == 0x80) i++; return i; }
 static int ced_count(const char *s, int n) { int c = 0; for (int i = 0; i < n; i++) if (((unsigned char)s[i] & 0xC0) != 0x80) c++; return c; }
@@ -350,6 +486,10 @@ static int ced_tick(ced_t *e) {
         case VK_RETURN: r = CED_SEND; break;
         case VK_ESCAPE: r = CED_CANCEL; break;
         case VK_TAB: r = CED_TAB; break;
+        case VK_UP: r = CED_UP; break;
+        case VK_DOWN: r = CED_DOWN; break;
+        case VK_PRIOR: r = CED_PGUP; break;
+        case VK_NEXT: r = CED_PGDN; break;
         case VK_BACK:
             if (ctl) { int to = e->caret; while (to > 0 && e->b[to - 1] == ' ') to--; while (to > 0 && e->b[to - 1] != ' ') to--; ced_cut(e, to, e->caret); }
             else ced_cut(e, ced_prev(e, e->caret), e->caret);
@@ -389,6 +529,9 @@ static void ced_view(ced_t *e, char *o, size_t n, uint64_t now, float maxw, floa
 }
 // ------------------------------------------------------------------ Enter: eaten while the chat can open (the catcher's Enter-only mode, gearup13.c g_kt_enter)
 static ced_t g_ch_ed;                                // the one typing line (HUD or ESC menu)
+// rows the open box is scrolled back (0 = the newest at the bottom); only while typing, every box starts at the newest
+static int g_ch_scroll;
+static WORD g_ch_padb;                               // the pad buttons of the last frame (d-pad edges)
 static int g_ch_where;                               // 1 = typing in the HUD, 2 = in the ESC menu, 3 = on the MP menu / FIND MATCH (PARTY only)
 static int ch_enter_pressed(int armed) {
     InterlockedExchange(&g_kt_enter, armed ? 1 : 0);
@@ -402,11 +545,25 @@ static int ch_enter_pressed(int armed) {
 static void ch_open(int where) {
     ced_start(&g_ch_ed);
     g_ch_where = where;
+    g_ch_scroll = 0;
+    (void)wheel_notches();                           // (notches from before the box opened: dropped)
+    { WORD b = 0; BYTE l, r; SHORT x, y; g_ch_padb = pad_state(&b, &l, &r, &x, &y) ? b : 0; }   // (a d-pad held when it opens does not scroll)
+    if (where == 1) g_wheel_eat = GetTickCount64() + 300;   // the match box: the wheel scrolls the chat, not the guns
     CHS.dot[CHS.tab] = 0; CHS.gen++;
     xlog("chat: typing (%s, tab %s)", where == 1 ? "HUD" : where == 2 ? "ESC menu" : "MP menu", CH_TAB[CHS.tab]);
 }
-static void ch_close(const char *why) { if (!g_ch_ed.on) return; ced_stop(&g_ch_ed); g_ch_where = 0; CHS.gen++; xlog("chat: typing closed (%s)", why); }
-static void ch_switch_tab(int dir) { CHS.tab = (CHS.tab + CH_NCH + dir) % CH_NCH; CHS.dot[CHS.tab] = 0; CHS.gen++; ui_sfx("sfx-cycle"); }
+static void ch_scroll_by(int d) {
+    int was = g_ch_scroll;
+    g_ch_scroll += d;
+    if (g_ch_scroll < 0) g_ch_scroll = 0;            // (the top is clamped by the row builder, ch_tab_rows_off)
+    if (g_ch_scroll != was) CHS.gen++;
+}
+static void ch_close(const char *why) {
+    if (!g_ch_ed.on) return;
+    ced_stop(&g_ch_ed); g_ch_where = 0; g_ch_scroll = 0; g_wheel_eat = 0; CHS.gen++;
+    xlog("chat: typing closed (%s)", why);
+}
+static void ch_switch_tab(int dir) { CHS.tab = (CHS.tab + CH_NCH + dir) % CH_NCH; CHS.dot[CHS.tab] = 0; g_ch_scroll = 0; CHS.gen++; ui_sfx("sfx-cycle"); }
 static int ch_edit_tick(void) {                      // 1 = the editor consumed the frame
     int r = ced_tick(&g_ch_ed);
     if (r == CED_SEND) {
@@ -415,6 +572,29 @@ static int ch_edit_tick(void) {                      // 1 = the editor consumed 
         return 1;
     }
     if (r == CED_CANCEL) { ch_close("Esc"); return 1; }
+    // scrolling back: Up / Down a row, Page Up / Down a box, the wheel a row per notch, the d-pad up / down a row
+    if (r == CED_UP) ch_scroll_by(1);
+    else if (r == CED_DOWN) ch_scroll_by(-1);
+    else if (r == CED_PGUP) ch_scroll_by(4);
+    else if (r == CED_PGDN) ch_scroll_by(-4);
+    { int n = wheel_notches(); if (n) ch_scroll_by(n); }
+    {
+        WORD b = 0; BYTE l, rt; SHORT x, y;
+        if (!pad_state(&b, &l, &rt, &x, &y)) b = 0;
+        WORD dn = (WORD)(b & ~g_ch_padb);
+        g_ch_padb = b;
+        if (dn & 0x0001) ch_scroll_by(1);            // XINPUT_GAMEPAD_DPAD_UP
+        if (dn & 0x0002) ch_scroll_by(-1);           // XINPUT_GAMEPAD_DPAD_DOWN
+    }
+    if (g_ch_ed.on && g_ch_where == 1) {
+        g_wheel_eat = GetTickCount64() + 300;
+        // With the d-pad locked the d-pad scrolls the chat, so the weapon cross must not move either: its commands are off for this frame
+        // (joypad-disable-commands is frame-scoped, as the bow / revive locks use it; the names are the cross's own, dpadlog.c DPL_CMD)
+        static const char *const XC[] = {"weapon-cross-up", "weapon-cross-down", "weapon-cross-left", "weapon-cross-right", "weapon-cross-up-alt",
+                                         "weapon-cross-down-alt", "weapon-cross-nav-pos", "weapon-cross-nav-neg", "weapon-cross-select",
+                                         "weapon-cross-open", "weapon-cross-open-press", "swap-weapon-cycle"};
+        for (int i = 0; i < (int)(sizeof XC / sizeof *XC); i++) { uint64_t c = fnv64_rt(XC[i]); dc_call(fnv64("joypad-disable-commands"), 1, &c); }
+    }
     if (r == CED_TAB && g_ch_where != 3) ch_switch_tab((GetAsyncKeyState(VK_SHIFT) & 0x8000) ? -1 : 1);
     if (r == CED_TAB && g_ch_where == 3 && ch_in_party() && ch_in_lobby()) {      // the MP menu panel: PARTY <-> LOBBY (only both when both exist)
         CHS.tab = CHS.tab == CH_LOBBY ? CH_PARTY : CH_LOBBY; CHS.dot[CHS.tab] = 0; CHS.gen++; ui_sfx("sfx-cycle");
@@ -610,7 +790,10 @@ static void ch_hud_tick(uint64_t now, int show) {
     int nl = typing ? 5 : 3;
     char b[CH_BUF + 96];
     static ch_row_t rows[5];
-    ch_tab_rows(tab, CHB_LINE_W * CH_FIT, CHB_LINE_PT, rows + 5 - nl, nl);     // the newest rows at the bottom (L4 = newest); a long line takes several rows
+    {   // the newest rows at the bottom (L4 = newest); a long line takes several rows; typing: scrolled back g_ch_scroll rows
+        int off = ch_tab_rows_off(tab, CHB_LINE_W * CH_FIT, CHB_LINE_PT, rows + 5 - nl, nl, typing ? g_ch_scroll : 0);
+        if (typing) g_ch_scroll = off;
+    }
     for (int k = 2; k < 5; k++) {                                        // the rows the preview uses: lower while previewing (CHB_IDLE_DY)
         float y = CHB_ROW_Y(k) + (typing ? 0.0f : CHB_IDLE_DY);
         if (CHW.tw[CW_L0 + k].a) w_pivot(CHW.tw[CW_L0 + k].a, 32.0f, y);
@@ -637,8 +820,8 @@ static void ch_hud_tick(uint64_t now, int show) {
         chw_text(CW_FCH, b);
         // the keys in white, what they do in grey, one even gap between the pairs
 #define CHK(k) "<font color=\"#E8E8E8\">" k "</font>"
-        chw_text(CW_HINT, nt_pl() ? CHK("ENTER") " WYŚLIJ      " CHK("TAB") " ZMIEŃ KANAŁ      " CHK("ESC") " ZAMKNIJ"
-                                  : CHK("ENTER") " SEND      " CHK("TAB") " SWITCH TAB      " CHK("ESC") " CLOSE");
+        chw_text(CW_HINT, nt_pl() ? CHK("ENTER") " WYŚLIJ      " CHK("TAB") " ZMIEŃ KANAŁ      " CHK("ESC") " ZAMKNIJ      " CHK("KÓŁKO") " PRZEWIŃ"
+                                  : CHK("ENTER") " SEND      " CHK("TAB") " SWITCH TAB      " CHK("ESC") " CLOSE      " CHK("WHEEL") " SCROLL");
 #undef CHK
     } else {
         snprintf(b, sizeof b, "<font color=%c%s%c>%s</font>", 34, CH_COL[tab], 34, ch_tab(tab));
@@ -703,7 +886,7 @@ static void ch_pause_tick(uint64_t now, int on_pause) {
         snprintf(p, sizeof p, "anim-group.pzChat.pcFu%d", c); ui_visible(p, c == tab);
     }
     static ch_row_t rows[4];
-    ch_tab_rows(tab, PC_LINE_W * CH_FIT, PC_LINE_PT, rows, 4);
+    { int off = ch_tab_rows_off(tab, PC_LINE_W * CH_FIT, PC_LINE_PT, rows, 4, typing ? g_ch_scroll : 0); if (typing) g_ch_scroll = off; }
     for (int k = 0; k < 4; k++) chtw_text(&g_ch_ptw[k], rows[k]);
     if (typing) { ced_view(&g_ch_ed, b, sizeof b, now, ch_fld_w(PC_FLD_X, PC_FCH_R, PC_FCH_PT, tab), PC_FLD_PT); chtw_text(&g_ch_ptw[4], b); }
     else chtw_text(&g_ch_ptw[4], nt_pl() ? "<font color=\"#6E7074\">ENTER - PISZ,  TAB - ZMIEŃ</font>" : "<font color=\"#6E7074\">ENTER to type,  TAB switch</font>");
@@ -801,7 +984,7 @@ static void ch_menu_tick(uint64_t now, int on) {
     lgen = CHS.gen; lparty = party; at = now;
     char b[CH_BUF + 96];
     static ch_row_t rows[4];
-    ch_tab_rows(mt, MC_LINE_W * CH_FIT, MC_LINE_PT, rows, 4);
+    { int off = ch_tab_rows_off(mt, MC_LINE_W * CH_FIT, MC_LINE_PT, rows, 4, typing ? g_ch_scroll : 0); if (typing) g_ch_scroll = off; }
     for (int k = 0; k < 4; k++) chtw_text(&g_ch_mtw[k], rows[k]);
     ui_visible("anim-group.mnChat.mcFu", typing);
     if (typing) { ced_view(&g_ch_ed, b, sizeof b, now, ch_fld_w(MC_FLD_X, MC_FCH_R, MC_FCH_PT, mt), MC_LINE_PT); chtw_text(&g_ch_mtw[4], b); }
@@ -826,7 +1009,8 @@ static void ch_menu_drive(uint64_t now, int in_match) {
         else ch_edit_tick();
     } else if (ch_enter_pressed(on && (party || lobby) && foc && !g_ch_ed.on)) {
         CHS.tab = g_ch_mtab == CH_LOBBY && lobby ? CH_LOBBY : party ? CH_PARTY : CH_LOBBY;
-        ch_open(3);
+        if (ch_mute_left()) ch_mute_note(CHS.tab);       // muted: the line says so, the typing line never opens
+        else ch_open(3);
     }
     ch_menu_tick(now, on);
 }
@@ -836,7 +1020,7 @@ static void feature_chat(void) {
     uint64_t now = GetTickCount64();
     int in_match = match_substate() == 6;
     static int was_in;
-    if (in_match != was_in) { was_in = in_match; if (in_match) { ch_clear_match(); memset(g_ch_seen, 0, sizeof g_ch_seen); } else ch_close("match over"); }
+    if (in_match != was_in) { was_in = in_match; if (in_match) { ch_clear_match(); memset(g_ch_seen, 0, sizeof g_ch_seen); g_ch_mpoll_at = 0; } else ch_close("match over"); }
     ch_resend_tick(now);
     ch_net_tick(now, in_match);
     int en = chat_on() && in_match;
@@ -859,10 +1043,11 @@ static void feature_chat(void) {
         if (!foc) ch_close("game lost focus");
         else if ((g_ch_where == 1 && !hud) || (g_ch_where == 2 && !on_pause)) ch_close("page changed");
         else ch_edit_tick();
-    } else if (ch_enter_pressed(foc && (hud || on_pause))) {
-        ch_open(hud ? 1 : 2);
+    } else if (ch_enter_pressed(foc && (hud || on_pause) && !g_rp_up)) {      // (not under REPORT PLAYER, report.c: its keys are the box's)
+        if (ch_mute_left()) ch_mute_note(CHS.tab);       // muted: YOU ARE MUTED in the box, the typing line never opens
+        else ch_open(hud ? 1 : 2);
     }
-    if (on_pause && !g_ch_ed.on && foc) {            // P on the ESC menu: the FRIENDS page over the match
+    if (on_pause && !g_ch_ed.on && foc && !g_rp_up) {     // P on the ESC menu: the FRIENDS page over the match
         static int hp, hn;
         int pad = MENU_NEXT_TAB(&hn);
         if (GetAsyncKeyState('E') & 0x8000) pad = 0;     // (menu-next-tab is E on the keyboard: only P opens the page from the keyboard, as on the MP menu)

@@ -1161,11 +1161,24 @@ static volatile LONG g_kt_state;
 static volatile ULONGLONG g_kt_seen;
 static struct { volatile LONG w, r; struct { uint16_t vk, ch; } q[64]; } g_kt;
 static volatile uint8_t g_kt_down[256];
-static void kt_push(int vk, uint16_t ch) {     // (two producers: the hook thread and the game thread's raw input; a key reaches only one of them)
+#include "ktdedupe.h"
+static int kt_dedupe_old(void) {               // t2r-kt-dedupe-old.txt next to the exe: the old behaviour (no cross-producer dedupe; doubled letters under Wine, R-LFYG)
+    static int on = -1; static uint64_t chk;
+    uint64_t n = GetTickCount64();
+    if (on < 0 || n - chk > 2000) {
+        chk = n; FILE *f = exe_side_open("t2r-kt-dedupe-old.txt", "r"); int o = f != NULL; if (f) fclose(f);
+        if (o != on) xlog("gearup13: typed-key dedupe %s", o ? "OFF (t2r-kt-dedupe-old.txt)" : "on");
+        on = o;
+    }
+    return on;
+}
+static void kt_push(int src, int vk, uint16_t ch) {     // (two producers: src 0 = the hook thread, 1 = the game thread's raw input; Windows: a key reaches only one of them, Wine: both, ktdedupe.h)
     static volatile LONG lock;
+    int old = kt_dedupe_old();
     while (InterlockedCompareExchange(&lock, 1, 0)) YieldProcessor();
     LONG w = g_kt.w;
-    if (w - g_kt.r < 64) { g_kt.q[w & 63].vk = (uint16_t)vk; g_kt.q[w & 63].ch = ch; InterlockedExchange(&g_kt.w, w + 1); }
+    if (!old && ktd_drop(src, vk, GetTickCount64())) {}
+    else if (w - g_kt.r < 64) { g_kt.q[w & 63].vk = (uint16_t)vk; g_kt.q[w & 63].ch = ch; InterlockedExchange(&g_kt.w, w + 1); }
     InterlockedExchange(&lock, 0);
 }
 static int kt_fg(void) { DWORD pid = 0; GetWindowThreadProcessId(GetForegroundWindow(), &pid); return pid == GetCurrentProcessId(); }
@@ -1189,7 +1202,7 @@ static LRESULT CALLBACK kt_ll_proc(int code, WPARAM wp, LPARAM lp) {
             WCHAR wb[4] = {0};
             HKL hkl = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), NULL));
             int r = ToUnicodeEx((UINT)vk, k->scanCode, ks, wb, 4, 4 /* do not change the keyboard state (dead keys) */, hkl);
-            kt_push(vk, r == 1 ? (uint16_t)wb[0] : 0);
+            kt_push(0, vk, r == 1 ? (uint16_t)wb[0] : 0);
             g_kt_down[vk] = 1;
             return 1;
         }
@@ -1215,14 +1228,37 @@ static DWORD WINAPI kt_thread(void *arg) {
 // installed but never ate a key (W / S walked the letters as menu-up / down, Esc popped as menu-back). So the game's own read is gated too:
 // its GetRawInputData import is pointed here, and while a name is typed every keyboard down (and the up of an eaten down) becomes text for the
 // box and reaches the game as "no key" (VKey 0xFF, overrun make code). Modifiers, Alt+key, the Windows key and the ups of keys the game saw
-// down pass. Mouse and pad input are untouched. A key the hook ate never comes here (no double letters). Log 'gearup13: raw input gate ...'.
+// down pass. Mouse and pad input are untouched. A key the hook ate never comes here on Windows (no double letters); under Wine both see it, ktdedupe.h drops the second (R-LFYG). Log 'gearup13: raw input gate ...'.
 static volatile uint8_t g_kt_rdown[256];
+// keybind.c (OPTIONS > MULTIPLAYER rebind as the native PC remap page): while a PUSH TO TALK / MARK key is taken, and after it until
+// every key is up, keybind.c keeps this ahead of now; the game then gets no keyboard make at all (ups of keys it saw down pass) and no mouse
+// button / wheel, so the held key never moves the menu focus, selects a row or backs out of the page. keybind.c reads keys itself
+// (GetAsyncKeyState, which this does not touch).
+static volatile ULONGLONG g_kb_gate_until;
+static volatile uint8_t g_kb_mdown;              // mouse buttons whose down the gate ate (their up is eaten too)
+// (a log: the match formed with CUSTOMIZE over FIND MATCH, the Esc that closed
+// CUSTOMIZE 1 s later reached the search page and winmm sent the leave - daemon "LEAVE during countdown: match cancelled"): while CUSTOMIZE /
+// CHALLENGES is on top, and after it closes until Esc and Backspace are both up, the game gets no Esc at all and no key repeat of Backspace.
+// (The pages read Esc themselves with GetAsyncKeyState, which this does not touch; Backspace's first press still reaches the engine as its
+// menu-back.) customize.c cz_back_gate keeps g_kt_escb fresh; a gate not polled for 500 ms lets everything through.
+static volatile LONG g_kt_escb;
+static volatile ULONGLONG g_kt_escb_seen;
+static volatile uint8_t g_kt_bs_down;            // Backspace's make reached the game and its break did not yet
 typedef UINT (WINAPI *fn_grid)(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
 static fn_grid g_grid_real;
 static int kt_raw_eat(RAWKEYBOARD *kb) {
     int vk = kb->VKey & 0xFF, up = (kb->Flags & RI_KEY_BREAK) != 0;
     if (!vk || vk == 0xFF) return 0;
-    if (up) { if (g_kt_rdown[vk]) { g_kt_rdown[vk] = 0; return 1; } return 0; }
+    if (up) { if (vk == VK_BACK) g_kt_bs_down = 0; if (g_kt_rdown[vk]) { g_kt_rdown[vk] = 0; return 1; } return 0; }
+    if (GetTickCount64() < g_kb_gate_until) { g_kt_rdown[vk] = 1; return 1; }      // (keybind.c is taking a key)
+    if ((vk == VK_ESCAPE || vk == VK_BACK) && g_kt_escb && !g_kt_on && GetTickCount64() - g_kt_escb_seen < 500) {
+        if (vk == VK_ESCAPE || g_kt_bs_down) {   // every Esc make; a Backspace make while it is already down = a key repeat
+            g_kt_rdown[vk] = 1;
+            static int n; if (LOGCAP(n, 6)) xlog("customize: %s kept from the game (CUSTOMIZE up or just closed: it would reach the search page)", vk == VK_ESCAPE ? "Esc" : "a Backspace repeat");
+            return 1;
+        }
+    }
+    if (vk == VK_BACK && !g_kt_on) g_kt_bs_down = 1;     // (a make the text editor below takes never reaches the game: not counted)
     if (!(g_kt_on || (g_kt_enter && vk == VK_RETURN)) || GetTickCount64() - g_kt_seen >= 500) return 0;
     int mod = vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_MENU ||
               vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN || vk == VK_CAPITAL || vk == VK_NUMLOCK;
@@ -1239,7 +1275,7 @@ static int kt_raw_eat(RAWKEYBOARD *kb) {
     WCHAR wb[4] = {0};
     UINT sc = kb->MakeCode | ((kb->Flags & RI_KEY_E0) ? 0xE000 : 0);
     int r = ToUnicodeEx((UINT)vk, sc, ks, wb, 4, 4, GetKeyboardLayout(0));
-    kt_push(vk, r == 1 ? (uint16_t)wb[0] : 0);
+    kt_push(1, vk, r == 1 ? (uint16_t)wb[0] : 0);
     g_kt_rdown[vk] = 1;
     static int n; if (LOGCAP(n, 3)) xlog("gearup13: raw input gate - key %02x taken for the name (the hook did not see it)", vk);
     return 1;
@@ -1248,6 +1284,23 @@ static UINT WINAPI kt_grid_hook(HRAWINPUT h, UINT cmd, LPVOID data, PUINT sz, UI
     UINT r = g_grid_real(h, cmd, data, sz, hs);
     if (cmd != RID_INPUT || !data || r == (UINT)-1 || r < sizeof(RAWINPUTHEADER) + sizeof(RAWKEYBOARD)) return r;
     RAWINPUT *ri = (RAWINPUT *)data;
+    if (ri->header.dwType == RIM_TYPEMOUSE && (GetTickCount64() < g_kb_gate_until || g_kb_mdown)) {     // keybind.c is taking a key
+        USHORT f = ri->data.mouse.usButtonFlags, keep = f;
+        int gate = GetTickCount64() < g_kb_gate_until;
+        for (int b = 0; b < 5; b++) {            // RI_MOUSE_BUTTON_n_DOWN = 1 << 2n, _UP = 2 << 2n
+            USHORT dn = (USHORT)(1u << (2 * b)), upf = (USHORT)(2u << (2 * b));
+            if (gate && (f & dn)) { keep = (USHORT)(keep & ~dn); g_kb_mdown = (uint8_t)(g_kb_mdown | (1u << b)); }
+            if ((f & upf) && (g_kb_mdown & (1u << b))) { keep = (USHORT)(keep & ~upf); g_kb_mdown = (uint8_t)(g_kb_mdown & ~(1u << b)); }
+        }
+        if (gate && (keep & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL))) { keep = (USHORT)(keep & ~(RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL)); ri->data.mouse.usButtonData = 0; }
+        ri->data.mouse.usButtonFlags = keep;
+        return r;
+    }
+    if (ri->header.dwType == RIM_TYPEMOUSE && GetTickCount64() < g_wheel_eat && (ri->data.mouse.usButtonFlags & (RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL))) {
+        ri->data.mouse.usButtonFlags &= (USHORT)~(RI_MOUSE_WHEEL | RI_MOUSE_HWHEEL);      // (the chat types: the wheel scrolls it, no weapon change)
+        ri->data.mouse.usButtonData = 0;
+        return r;
+    }
     if (ri->header.dwType == RIM_TYPEKEYBOARD && kt_raw_eat(&ri->data.keyboard)) {
         ri->data.keyboard.VKey = 0xFF; ri->data.keyboard.MakeCode = KEYBOARD_OVERRUN_MAKE_CODE; ri->data.keyboard.Message = 0;
     }

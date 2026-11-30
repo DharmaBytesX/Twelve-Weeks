@@ -53,6 +53,7 @@ static int g_int_qn;
 static uint16_t g_int_seq;
 static uint64_t g_int_victim_at;                  // frame we were interrogated (our death is not a kill report)
 static uint64_t g_int_live_frame;                 // first in-game frame of this match
+static uint32_t g_int_gen, g_int_ask_gen;          // match generation (bumped when a match is left) / generation of the request in flight
 static int g_int_tries, g_int_ended_sent, g_int_rev_seen[2];
 static uint64_t g_int_hold_frames, g_lb_hold_frames;     // hold progress in 1/60 s ticks of REAL time (hold_add), not rendered frames
 static uint64_t g_int_hold_last, g_lb_hold_last;
@@ -96,6 +97,7 @@ static int int_ask(uint8_t sub, uint16_t seq, uint8_t arg) {     // 1 = request 
     static char tok[65];
     if (!tok[0] && !clan_token(tok)) { tok[0] = 0; return 0; }
     if (g_int_have || InterlockedCompareExchange(&g_int_busy, 1, 0)) return 0;
+    g_int_ask_gen = g_int_gen;
     memcpy(g_int_req, tok, 64);
     g_int_req[64] = sub;
     g_int_req[65] = (uint8_t)seq; g_int_req[66] = (uint8_t)(seq >> 8);
@@ -665,6 +667,13 @@ static void feature_interrogation(void) {
     lb_pose_watch(me_dead || g_downed || (g_lbp.on && local_hp() <= 0.0f));
     if (g_int_have) {                                 // a reply (or a failure) came back
         LONG h = g_int_have;
+        // (R-DWLB): a poll sent in the last second of an Interrogation match came back 1.2 s AFTER the leave reset below (win=1 ended=1) and
+        // refilled g_int; the next match (Supply Raid) read that win on its first frame: "team 1 stole the lockbox - match end", instant DEFEAT.
+        // A reply to a request of an earlier match (generation bumped by the reset) is dropped.
+        if (g_int_ask_gen != g_int_gen) {
+            if (h == 1) xlog("interrogation: dropped a late reply from the previous match (%.60s)", g_int_rep);
+            h = 0;
+        }
         if (h == 1) {
             int_t m;
             int_parse(g_int_rep, &m);
@@ -676,7 +685,7 @@ static void feature_interrogation(void) {
             if (g_int.ok && g_int.on && !m.on) xlog("interrogation: ignored on=0 (match is Interrogation)");
             else g_int = m;
             g_int_tries = 0; g_int_fail = 0;
-        } else {
+        } else if (h == 2) {
             g_int_fail++;
             // 'no reply' = old server only while the daemon answers something else (outage.h): a blip at the match start must not turn THIS client's
             // match into Supply Raid for good while everybody else plays Interrogation. Not answered: g_int stays !ok and the mode code idles.
@@ -689,6 +698,7 @@ static void feature_interrogation(void) {
     }
     if (match_substate() != 6) {
         if (g_int_live_frame) {
+            g_int_gen++;                              // a reply still in flight belongs to the match we just left
             g_int_live_frame = 0; memset(&g_int, 0, sizeof g_int); g_int_qn = 0; g_int_tries = 0;
             g_int_ended_sent = 0; g_int_rev_seen[0] = g_int_rev_seen[1] = 0; g_int_target = -1;
             g_int_hold_frames = g_lb_hold_frames = 0; me_dead = 0; memset(&g_int_run, 0, sizeof g_int_run);
@@ -699,7 +709,13 @@ static void feature_interrogation(void) {
         return;
     }
     if (g_no_int) return;
-    if (!g_int_live_frame) { g_int_live_frame = g_t60; next_poll = g_frame; }
+    if (!g_int_live_frame) {
+        g_int_live_frame = g_t60; next_poll = g_frame;
+        if (g_int.ok || g_int_ended_sent) {           // never start a match with another match's verdict
+            xlog("interrogation: stale state at the match start (on=%d win=%d ended=%d) - cleared", g_int.on, g_int.win, g_int.ended);
+            memset(&g_int, 0, sizeof g_int); memset(&g_inn, 0, sizeof g_inn); g_int_ended_sent = 0; g_int_qn = 0; g_int_tries = 0;
+        }
+    }
     // Live: the host's first poll came before the daemon had the Interrogation record (match formed 07:34:27,
         // record 07:35:13) -> 'on=0 mode=supply-raid', and this return stopped every later poll: the HOST played Supply Raid (no lives top-up = the
         // whole lobby ran out of reinforcements; E = a gun Special Execution instead of the interrogation). A Supply Raid answer now keeps a slow

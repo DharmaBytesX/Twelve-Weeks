@@ -440,7 +440,11 @@ static void spp_bag_gate_tick(void) {
     if (f) { fclose(f); xlog("sp parity: bag foley gate NOT patched (t2r-sp-bag-gate-off.txt): own bp-effect plays only while the TAB prop is out"); return; }
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     volatile uint64_t *w = (volatile uint64_t *)(exe + 0x38b3e0);      // 8-aligned: 84 f6 | 0f 84 57 2b 00 00 (test sil, sil ; je exit)
+    #ifdef T2R_EXE_L
+    static const uint8_t want[9] = {0x40, 0x84, 0xf6, 0x0f, 0x84, 0x58, 0x2b, 0x00, 0x00};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t want[9] = {0x40, 0x84, 0xf6, 0x0f, 0x84, 0x57, 0x2b, 0x00, 0x00};
+    #endif
     static const uint8_t nop6[6] = {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00};
     if (((uintptr_t)w & 7) || memcmp(exe + 0x38b3df, want, 9)) {
         xlog("sp parity: bag foley gate %s", !memcmp(exe + 0x38b3e2, nop6, 6) ? "already patched"

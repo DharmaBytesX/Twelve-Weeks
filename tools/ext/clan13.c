@@ -803,7 +803,9 @@ static void cl13_ladder(int pick, int id, int cnt, int reached, const char *un, 
 static void cl13_fill_ms_run(void) {
     char b[240], p[170], u[100], un[40];
     clan_t c = clan_get(); meta_t m = meta_get();
-    int id = m.mi, cnt = m.mp + g_mis_cnt[id], rep = m.mr[id], top = mis_goal_m(&m, id, 2), reached = 0;
+    // R-3UQE (clan tab 16/15, main menu 8/9): the match's own count (g_mis_cnt) is added only while that match runs. After it the server's mp
+    // already holds it and g_mis_cnt keeps the old match until the next one starts (memset), so adding it on the menu counted the match twice (8 + 8).
+    int id = m.mi, cnt = m.mp + (match_substate() == 6 ? g_mis_cnt[id] : 0), rep = m.mr[id], top = mis_goal_m(&m, id, 2), reached = 0;
     for (int k = 0; k < 3; k++) if (cnt >= mis_goal_m(&m, id, k)) reached = k + 1;
     int match = 3 - m.ml + 1;                                          // the match we are in (the day calc of the old view)
     if (match < 1) match = 1; else if (match > 3) match = 3;
@@ -1016,7 +1018,7 @@ static int cl13_have(const cl13_t *V, int tab) {
 }
 static int cl13_pick_due(void) {                                     // a mission is to be chosen now (feature_missions' offer rule): the clan is alive, none runs, an event is in its three matches
     clan_t c = clan_get(); meta_t m = meta_get();
-    return c.ok && c.st == 1 && c.fac && m.ok && !m.mi && ev_win_start(c.day) >= 0;
+    return c.ok && c.st == 1 && c.fac && m.ok && !m.mi && ev_win_start(c.day) >= 0 && !ms_pick_unconfirmed(c.day);   // (R-5S9F: not while our pick waits for its answer)
 }
 // (a clan wiped on an attack it never trained for: CHOOSE MISSION was closed with Esc, FIND MATCH still worked, no mission = tier 0 = the
 // whole clan lost): while a pick is due the page cannot be left - BACK / Esc / the pad's B refuse with a notice and the MISSIONS tab comes back. Only with

@@ -154,6 +154,9 @@ static void gift_tick(void) {
     if (match_substate() != 6) { gift_clear("not in a match"); g_gift_ack = 0; return; }
     int lv = skl(SK_CRAFTER);
     if (lv < 2 && g_sk_craft_n) { xlog("gift: no Crafter II / III in this class - progress toward a gift (%d) lost", g_sk_craft_n); g_sk_craft_n = 0; }
+    // R-Y49E: a teammate drops a
+    // gift from a class without Crafter II (gift_recv), so a gift kept after the class change could never be given and was re-granted every life
+    if (lv < 2 && g_gift_kind >= 0 && !g_in_spawn) gift_clear("no Crafter II / III in this class - a teammate cannot take it");
     if (gift_off()) { if (g_gift_kind >= 0) gift_clear("t2r-no-crafter-gift.txt"); return; }
     {   // our room mask to everyone: on a change, else every 2.5 s
         static uint8_t last = 0xff; static uint64_t sent;
@@ -230,12 +233,21 @@ static void gift_tick(void) {
     uint8_t *nbp = sk_peer_ptr(nbr);
     uint64_t nh = nbp ? *(uint64_t *)(nbp + 0x60) : 0;
     if (!nh) return;
-    int room = gift_peer_has_room(nbr, g_gift_kind);
+    // R-Y49E: a Molotov gift and a team full of Molotovs (the commonest craft) = 8 refusals in a row, the gift never left. The box's content is
+    // picked at random when crafted and the player never sees it before giving, so when this teammate is full of it the box holds the next kind
+    // they can take (their room mask, MSG_SK_GIFTSTOCK). t2r-gift-fixed-kind.txt = the old fixed kind.
+    static int fixed_kind = -1; if (fixed_kind < 0) { FILE *f = exe_side_open("t2r-gift-fixed-kind.txt", "r"); fixed_kind = f != NULL; if (f) fclose(f); }
+    int give_k = gift_peer_has_room(nbr, g_gift_kind) ? g_gift_kind : -1;
+    for (int j = 1; give_k < 0 && !fixed_kind && j < GIFT_NK; j++) { int k2 = (g_gift_kind + j) % GIFT_NK; if (gift_peer_has_room(nbr, k2)) give_k = k2; }
+    int room = give_k >= 0;
     interact_down();
     if (room) {
         g_gift_block_heal = 1;                               // E gives the gift; no First-Aid hold under it
         world_prompt(nh, "Give gift", 0.0f);
-        if (interact_pressed()) gift_give(nbr, nh);
+        if (interact_pressed()) {
+            if (give_k != g_gift_kind) { xlog("gift: slot %u is full of %ss - the gift holds a %s instead", nbr, GIFT_K[g_gift_kind].name, GIFT_K[give_k].name); g_gift_kind = give_k; }
+            gift_give(nbr, nh);
+        }
     } else {
         world_prompt_grey(nh, "Can't carry more", 0);
         if (interact_pressed()) {

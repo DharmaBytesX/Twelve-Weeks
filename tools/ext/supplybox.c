@@ -54,6 +54,7 @@ static const struct { const char *gun; uint8_t pistol, big, small, ideal[3]; con
     {"shotgun-tactical",           0, 4, 2, {6, 4, 2}, "tactical shotgun (box ammo like the hunting shotgun)"},
     {"rifle-frontier",             0, 4, 2, {10, 6, 4}, "rifle-short (Frontier; reserve cap 15; pickup sizes not in the data: between the hunting rifle and the M14)"},
     {"rifle-vintage",              0, 3, 2, {7, 4, 3}, "Vintage Rifle (no 2013 gun: the hunting rifle's row, same ammo)"},
+    {VZ58_ID,                      0, 4, 2, {8, 6, 4}, "Combat Rifle (was missing = no kill drops; the Semi-Auto's sizes; no supply box ammo, see the box loop)"},
     // not assessed in 2013 (power weapons / purchasables): El Diablo, pump + tactical shotgun
 };
 // Recipe gaps: holding none of the crafted item and none of an ingredient -> the box spawns one
@@ -110,7 +111,7 @@ static uint32_t b13_ing_size(uint64_t ing) { (void)ing; return B13_ING_UNITS; }
 static const char *b13_name(uint64_t item) {
     static const char *const N[] = {"alcohol", "rag", "canister", "explosive", "binding", "blade", "health-kit",
         "pipe-bomb", "molotov", "smoke-bomb", "shiv", "crowbar", "machete", "tomahawk", "hatchet", "two-by-four", "baseball-bat",
-        "lead-pipe", "pipe-wrench", "hammer-modern", "hammer-scar", "club-1h-police", "club-1h-scar", "health-small", "ammo-pistol", "ammo-revolver", "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-arrow",
+        "lead-pipe", "pipe-wrench", "hammer-modern", "hammer-scar", "club-1h-police", "club-1h-scar", "health-small", "ammo-pistol", "ammo-revolver", "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-rifle-tommy", "ammo-arrow",
         "ammo-crossbow", "ammo-shotgun", "ammo-shotgun-baserri", "parts"};
     for (size_t i = 0; i < sizeof N / sizeof *N; i++) if (fnv64(N[i]) == item) return N[i];
     return "?";
@@ -400,8 +401,8 @@ static void b13_ammo(float kdr) {
             if (fnv64(B13_AMMO[i].gun) == g || fnv64(B13_AMMO[i].gun) == gb) r = (int)i;
         if (r < 0 || a == done[0] || a == done[1] || a == done[2]) { xlog("supply box 2013: %s - no box ammo (2013 power weapon / unknown)", gun); continue; }
         // supply boxes give no ammunition for the assault rifle and El Diablo - boxes only; kill / execution drops keep their rows
-        if ((g == fnv64(ASSAULT_ID) || gb == fnv64(ASSAULT_ID) || g == fnv64("pistol-el-diablo") || gb == fnv64("pistol-el-diablo")) &&
-            GetFileAttributesA("t2r-box-power-ammo.txt") == INVALID_FILE_ATTRIBUTES) { xlog("supply box 2013: %s - no box ammo (Assault Rifle / El Diablo)", gun); continue; }
+        if ((g == fnv64(ASSAULT_ID) || gb == fnv64(ASSAULT_ID) || g == fnv64("pistol-el-diablo") || gb == fnv64("pistol-el-diablo") || g == fnv64(VZ58_ID)) &&
+            GetFileAttributesA("t2r-box-power-ammo.txt") == INVALID_FILE_ATTRIBUTES) { xlog("supply box 2013: %s - no box ammo (Assault Rifle / El Diablo / Combat Rifle /)", gun); continue; }
         done[slot] = a;
         int have = (int)inv_qty(a), tier = kdr <= 0.75f ? 0 : kdr <= 2.5f ? 1 : 2;
         int ideal = B13_AMMO[r].ideal[tier], big = B13_AMMO[r].big, small = B13_AMMO[r].small;
@@ -438,8 +439,13 @@ static int b13_drop_pick(int mode, uint64_t *item, uint64_t *count) {
     loadout_t l;
     memset(&l, 0xff, sizeof l.w);
     lo_read_obj(&l);
-    int pr = -1, lr = -1;
-    uint64_t pa = 0, la = 0;
+    int pr = -1, lr = -1, lr_held = -1;
+    uint64_t pa = 0, la = 0, la_held = 0;
+    // the long gun in hand, else the last gun held, decides between the primary and
+    // the purchasable; the primary stays the default when neither is one of them
+    uint32_t me_s = *(uint32_t *)VMA(0x180138090);
+    uint64_t hand = current_weapon(), last = me_s < T2R_MAX_PEERS ? g_last_gun[me_s] : 0;
+    uint64_t pref_long = hand && hand != ~0ULL && base_weapon_is_gun(hand) ? base_weapon(hand) : last ? base_weapon(last) : 0;
     static const int ORDER[3] = {1, 0, 2};      // the pistol slot first; long guns: primary, then the purchasable
     for (int k = 0; k < 3; k++) {
         const char *gun = b13_loadout_gun(&l, ORDER[k]);
@@ -451,7 +457,10 @@ static int b13_drop_pick(int mode, uint64_t *item, uint64_t *count) {
             if (fnv64(B13_AMMO[i].gun) == g || fnv64(B13_AMMO[i].gun) == gb) r = (int)i;
         if (r < 0) continue;
         if (B13_AMMO[r].pistol) { if (pr < 0) { pr = r; pa = fnv64(ammo); } }
-        else if (lr < 0) { lr = r; la = fnv64(ammo); }
+        else {
+            if (lr < 0) { lr = r; la = fnv64(ammo); }
+            if (pref_long && (g == pref_long || gb == pref_long) && lr_held < 0) { lr_held = r; la_held = fnv64(ammo); }
+        }
     }
     int held_pistol = 0;
     if (pr >= 0) {
@@ -463,6 +472,7 @@ static int b13_drop_pick(int mode, uint64_t *item, uint64_t *count) {
     (void)mode;
     use_pistol = pr >= 0 && (held_pistol || lr < 0);
     if (use_pistol) { *item = pa; *count = B13_AMMO[pr].small; }
+    else if (lr_held >= 0) { *item = la_held; *count = B13_AMMO[lr_held].small; lr = lr_held; }
     else if (lr >= 0) { *item = la; *count = B13_AMMO[lr].small; }
     else return 0;
     xlog("drops: 2013 %s ammo spawn: %s x%llu (pistol %d long %d, pistol in hand %d)", mode ? "executer" : "downer", b13_name(*item),
@@ -575,10 +585,22 @@ static int b13_take(uint64_t *item, uint64_t *count, int *kind) {
 // patch winmm's slot count before its fill: every slot gets a spawn call (rand%4+3 -> all slots);
 // stock when a box has more slots than its item list can index (2 x 8 entries)
 static void b13_slot_count(uint64_t box) {
-    uint8_t *disp = (uint8_t *)VMA(0x18004CE9DULL);    // lea ecx, [rdi + rax + 3] (8d 4c 07 03)
-    if (disp[-3] != 0x8D || disp[-2] != 0x4C || disp[-1] != 0x07) return;
     int64_t nslots = (*(int64_t *)(box + 0x20) - *(int64_t *)(box + 0x18)) >> 3;
     uint8_t want = g_b13_stock || nslots > 16 ? 3 : 0x7F;
+    if (t2r_abi_source()) {                // source winmm: the add term is a variable (abi IMM row at the operand byte), rand() % 4 + base
+        volatile int8_t *base = (volatile int8_t *)VMA(0x18004CE9DULL);
+#ifdef T2R_WINMM_ABI
+        if ((uint8_t *)base == t2r_abi_trap) return;      // a source winmm older than the row (winmm-source b44220a): stock count, no write
+#endif
+        if ((uint8_t)*base != want) {
+            static int said;
+            if (!said) { said = 1; xlog("supply box 2013: slot count base %u -> %u (source winmm variable, %s)", (unsigned)(uint8_t)*base, want, want == 3 ? "stock 3..6" : "every spawn point"); }
+            *base = (int8_t)want;
+        }
+        return;
+    }
+    uint8_t *disp = (uint8_t *)VMA(0x18004CE9DULL);    // lea ecx, [rdi + rax + 3] (8d 4c 07 03)
+    if (disp[-3] != 0x8D || disp[-2] != 0x4C || disp[-1] != 0x07) return;
     if (*disp == want) return;
     DWORD old;
     VirtualProtect(disp, 1, PAGE_EXECUTE_READWRITE, &old);
@@ -773,7 +795,7 @@ static void bod_open(void) {
     if (!box || IsBadReadPtr(box, 0x20) || match_substate() != 6) { if (g_bog.on) bog_cancel_own("box gone"); return; }
     if (g_downed || !actor_can_act()) { xlog("boxreach: open dropped - we are downed / not able to act"); return; }
     int was = *((uint8_t *)box + 0x14);
-    if (!was) ((void (*)(uint64_t *))VMA(0x18004EE40))(box);
+    if (!was) { g_box_open_tid = GetCurrentThreadId(); ((void (*)(uint64_t *))VMA(0x18004EE40))(box); g_box_open_tid = 0; }   // (t2r-ext.c g_box_open_tid: the fill is a player's open)
     if (!was && *((uint8_t *)box + 0x14)) {
         xlog("boxreach: box opened %.2f s after E%s", (now - g_bod.t_press) / 1000.0, g_bog.on ? " (hand contact)" : " (no reach)");
         b13_after_open(box, was);

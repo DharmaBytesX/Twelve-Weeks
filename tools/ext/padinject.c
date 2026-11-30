@@ -338,6 +338,23 @@ static void padinj_nofocus(int on) {
 }
 static unsigned padinj_applied(void) { return g_padi.btn_applied; }
 static int padinj_nofocus_on(void) { return g_padi.nofocus_set; }   // ps47: the unfocused-input test mode (bots) is on
+#ifndef T2R_RELEASE
+// dev only (melee_dodge.c mdg_stick_dir): the left stick a dev bot holds (padinj_stick), in the unfocused test mode only. t2r-bot-stick-read-off.txt = none.
+static int padinj_bot_stick(float *x, float *y) {
+    static int v = -1; static uint64_t at; uint64_t n = GetTickCount64();
+    if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-bot-stick-read-off.txt") != INVALID_FILE_ATTRIBUTES; }
+    if (v || !g_padi.ok || !g_padi.nofocus_set || n >= g_padi.st_until) return 0;
+    *x = g_padi.st_swap ? g_padi.st[2] : g_padi.st[0]; *y = g_padi.st_swap ? g_padi.st[3] : g_padi.st[1];
+    return 1;
+}
+#endif
+// ctxdown.c finrel probe (log only): is our melee block (padinj_block) armed on melee-attack, and is a dev bot's melee press being injected now
+static void padinj_fin_diag(int *blk, int *bot_mel) {
+    uint64_t now = GetTickCount64(); struct padinj_w *w = g_padi.mel_w; uint64_t m = w ? w->mask : 0;
+    *blk = m && g_padi.blk_until && now < g_padi.blk_until && (g_padi.blk_mask & m) != 0;
+    *bot_mel = 0;
+    for (int i = 0; i < PADINJ_NS && m; i++) if ((g_pads[i].mask & m) && g_pads[i].blockable) *bot_mel = 1;
+}
 // hide a command's input bit from the engine until `until` (0 = stop). The engine's own C++ (combo follow-ups) reads the pad masks, not the
 // scripted joypad command, so player-disable-melee alone let a buffered combo press chain the next punch inside the pace lock (seen live:
 // swings 600 ms apart under an 850 ms lock, "he goes through everything"). 1 = armed (bit known); padinj_blocked_raw() = the real button.

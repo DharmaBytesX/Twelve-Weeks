@@ -72,6 +72,19 @@ static int kn_set(const char *t) {
     xlog("kick notice: \"%.120s\" -> due (substate %d)", t, (int)match_substate());
     return 1;
 }
+// A notice to start through the launcher: the same box for a plain notice (title + English text the loc layer translates).
+// One box at a time: a kick box already due / up keeps its place (1 = the box has it or will show it, 0 = no page in this build).
+static int kn_note(const char *title, const char *msg) {
+    if (!g_kn_page) g_kn_page = page_id("kick-notice");
+    if (!g_kn_page) return 0;
+    if (kn_busy()) return 1;
+    snprintf(g_kn.text, sizeof g_kn.text, "%s", title);
+    snprintf(g_kn.msg, sizeof g_kn.msg, "%s", msg);
+    g_kn.title = title;
+    g_kn.set_at = GetTickCount64(); g_kn.pushes = 0; g_kn.st = 1;
+    xlog("kick notice: note \"%s\" -> due (substate %d)", title, (int)match_substate());
+    return 1;
+}
 static void kn_page(int entered) {
     static uint64_t t0, out_at; static int h_sel, h_back, gone, hov_last, refill;
     static float a_grp, a_dim, a_btn;

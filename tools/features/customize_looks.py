@@ -1,7 +1,7 @@
 """Composable look records for CUSTOMIZE (re/customize-1117.md "Wearing it in a match").
 
-One look2 record per (faction, sex, body): "t2r-cz-<f><s>-<b>" (f = w / s, s = m / f, b = 0..8: the 8 peer
-slots + our own body). Each record is a copy of that (faction, sex)'s default pool look's armoured twin
+One look2 record per (faction, sex, body): "t2r-cz-<f><s>-<b>" (f = w / s, s = m / f, b = 0..N: the N peer
+slots + our own body, N = T2R_SLOTS). Each record is a copy of that (faction, sex)'s default pool look's armoured twin
 ("<look>-t2r-arm"), with a mesh array and a prop array that hold the SUPERSET of parts:
 
   - every part of every armoured twin of that (faction, sex)'s pool looks (helmet, vest, pushed copies,
@@ -25,7 +25,7 @@ import customize_items as ci
 import dc_data_patches as dp
 
 ON = os.environ.get("T2R_CUSTOMIZE_LOOKS", "1") != "0"
-BODIES = 9                     # = t2r-ext T2R_MAX_PEERS + 1 (T2R_US = 8)
+BODIES = int(os.environ.get("T2R_SLOTS", "8") or "8") + 1   # = t2r-ext T2R_MAX_PEERS + 1 (T2R_US = T2R_MAX_PEERS: 8 on the 8-slot winmm, 9 on the 9-slot one)
 FAC_KEY = {"wlf": "w", "scar": "s"}
 POOL = {("wlf", "m"): "wlf", ("scar", "m"): "seraphite"}
 

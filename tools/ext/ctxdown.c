@@ -485,6 +485,7 @@ static struct {
     int eng_calls, eng_hits;
     // victim side
     int vic_on; uint64_t vic_t0; const char *vic_name;
+    int vic_pair; uint64_t vic_skip;  // the victim half's CD_PAIRS row (-1 none) and the ticks its START skipped (late arrival): its clip time = now - vic_t0 + vic_skip
     int cam_fin;                      // the animated-camera window (fin_cam_start) is ours
     int cam_xc;                       // the takedown's authored camera (ctxcam_tracks.h, xcam) is ours
     uint64_t cam_frame, cam_check, cam_other; float cam_end; int cam_role;   // when it opened / the fallback's inputs (xcam)
@@ -546,9 +547,21 @@ static int cd_engine_ok(void) {         // the exe build is the one the addresse
     if (ok >= 0) return ok;
     uint8_t *b = (uint8_t *)GetModuleHandleW(NULL);
     static const uint8_t e_wall[16] = {0x48, 0x8b, 0xc4, 0x55, 0x53, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48};
+    #ifdef T2R_EXE_L
+    static const uint8_t e_sect[16] = {0x48, 0x8b, 0xc4, 0x53, 0x48, 0x81, 0xec, 0xa0, 0x00, 0x00, 0x00, 0xc5, 0xf8, 0x29, 0x70, 0xe8};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t e_sect[16] = {0x4c, 0x8b, 0xdc, 0x53, 0x48, 0x81, 0xec, 0x90, 0x00, 0x00, 0x00, 0xc4, 0xc1, 0x78, 0x29, 0x73};
+    #endif
+    #ifdef T2R_EXE_L
+    static const uint8_t e_npc[7] = {0x33, 0xc0, 0x4c, 0x8b, 0xc9, 0x48, 0x85};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t e_npc[7] = {0x33, 0xc0, 0x48, 0x85, 0xc9, 0x74, 0x25};
+    #endif
+    #ifdef T2R_EXE_L
+    static const uint8_t e_bf[10] = {0x48, 0x89, 0x5c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x60};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t e_bf[10] = {0x48, 0x89, 0x5c, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x50};
+    #endif
     ok = !memcmp(b + 0xe91720, e_wall, 16) && !memcmp(b + 0xe8d580, e_sect, 16) && !memcmp(b + 0xda5c20, e_npc, 7) && !memcmp(b + 0x133db30, e_bf, 10);
     if (!ok) hook_fail("ctxdown: exe build differs at the melee probe functions (0x140e91720 / 0x140e8d580 / 0x140da5c20) - engine probe off, rays only");
     return ok;
@@ -2941,7 +2954,7 @@ static int cd_victim_begin(uint32_t slot, float end_s, uint64_t skipf) {
     g_fin_vic_w = g_ps.weapon && g_ps.weapon != ~0ULL && melee_blade_kills(g_ps.weapon) ? g_ps.weapon : 0; g_fin_vic_t60 = g_t60;   // A blade START's weapon, kept for the kill decision at the hand-off
     g_cd_vic_down = 1;
     { int mfp = cd_pair_of_move(g_ps.move); g_sk_mf_vic = mfp >= 0 && cd_mf_row(mfp); }     // Heavy Hands II: an SP finisher pair (mf- row) ends in this down
-    g_cd.vic_on = 1; g_cd.vic_t0 = g_t60;
+    g_cd.vic_on = 1; g_cd.vic_t0 = g_t60; g_cd.vic_pair = cd_pair_of_move(g_ps.move); g_cd.vic_skip = skipf;
     // the execution's victim side (gx_victim_begin): our UC4 own-movement loops off for the move, finpos (collision off + log), faces
     uc4_ov_off_exec();
     if (g_uc4_me.cur) uc4_stop(&g_uc4_me);
@@ -2998,8 +3011,99 @@ _Static_assert(CE_GRAB == EPC_GRAB && CE_GRUNT == EPC_GRUNT && CE_HIT == EPC_HIT
 static struct { uint32_t uid; int pair; size_t i, n; struct { uint16_t ms; uint8_t act; } ev[16];
                 size_t ni, nn; struct { uint16_t ms; uint8_t role; uint64_t name, joint; } nat[24]; size_t fi, fn; struct { uint16_t ms; uint8_t role, done, tries; int row; } fx[64];
                 int native; float att_free_ms; int att_freed;
+                float att_input_ms;     // finrel-1123: a finisher that plays its attacker clip to the end gives control back on input from this move time (the old early release time)
                 int att_rel;            // the attacker half really went back to locomotion (psync_att_out, not t2r-cd-att-hold.txt): our move is over for the stuck guard
                 uint64_t t60_0; int fx_ours, fx_engine, fx_fail; } g_cd_sfx;
+static int mdg_stick_dir(float *sx, float *sy);   // melee_dodge.c
+static int cd_fin_input_rel_off(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-fin-input-release-off.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+// finrel-1123: the player's input that takes control back after a finisher's final blow (the dodge release reads the same: stick >= 0.3, aim, melee); NULL = none
+static const char *cd_att_input(void) {
+    float sx, sy; mdg_stick_dir(&sx, &sy);
+    if (sx * sx + sy * sy >= 0.3f * 0.3f) return "move input after the final blow";
+    if (pad_cmd_on("aim") || pad_cmd_on("fire") || pad_cmd_on("fire-press")) return "aim / fire input after the final blow";
+    if (pad_melee_cmd() || pad_cmd_on("evade") || pad_cmd_on("dodge")) return "melee / dodge input after the final blow";
+    if (game_focused() && ((GetAsyncKeyState(VK_RBUTTON) & 0x8000) || (GetAsyncKeyState(VK_LBUTTON) & 0x8000))) return "mouse input after the final blow";
+    return NULL;
+}
+// finisher release rule: from the release point on, a NEW press of any input gives control back - a rising
+// edge after the point; what is already held when the window opens was pressed before it and does not count until it is let go and pressed again. Melee
+// is read raw (the pad's melee bit + its press counter, keyboard F), as the dodge counter does: our melee lock (player-disable-melee, mdu_press_latch_tick)
+// hides the engine command and stays on. t2r-fin-press-old.txt = the old held-input test (cd_att_input).
+static int cd_fin_press_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-fin-press-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+static unsigned padinj_mel_presses(void);   // padinject.c
+static int padinj_dodge_held(void);         // padinject.c
+static int padinj_mel_held(void);           // padinject.c
+static void padinj_fin_diag(int *blk, int *bot_mel);   // padinject.c
+static int padinj_nofocus_on(void);         // padinject.c
+static const char *cd_att_press(uint32_t uid) {
+    static const char *const CMD[] = {"aim", "fire", "fire-press", "melee-attack", "melee-attack-shiv", "evade", "evade-start", "dodge", "jump", "crouch", "sprint", "reload"};
+    static const char *const RAW[] = {"move stick", "mouse left button", "mouse right button", "keyboard F", "the pad's melee button", "the dodge input", "dev bot melee",
+                                      "pad left trigger", "pad right trigger"};
+    // any other key / pad button (raw: commands the paired move disables - an unholster-locked aim, reload, the d-pad - still count as a press)
+    static const int KEYS[] = {'W', 'A', 'S', 'D', VK_SPACE, VK_CONTROL, VK_SHIFT, VK_MENU, VK_TAB, 'C', 'E', 'G', 'Q', 'R', 'V', 'X', 'Z', '1', '2', '3', '4', VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    static WORD pbt; static uint32_t pkb;
+    enum { NC = sizeof CMD / sizeof CMD[0], NR = sizeof RAW / sizeof RAW[0] };
+    static uint32_t u; static uint8_t prev[NC + NR]; static unsigned mseq;
+    uint8_t now[NC + NR]; float sx, sy; mdg_stick_dir(&sx, &sy);
+    int foc = game_focused();
+    for (int i = 0; i < NC; i++) now[i] = (uint8_t)(pad_cmd_on(CMD[i]) ? 1 : 0);
+    now[NC] = sx * sx + sy * sy >= 0.3f * 0.3f;
+    now[NC + 1] = foc && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) ? 1 : 0;
+    now[NC + 2] = foc && (GetAsyncKeyState(VK_RBUTTON) & 0x8000) ? 1 : 0;
+    now[NC + 3] = foc && (GetAsyncKeyState(0x46) & 0x8000) ? 1 : 0;
+    now[NC + 4] = (uint8_t)(padinj_mel_held() ? 1 : 0);
+    now[NC + 5] = (uint8_t)(padinj_dodge_held() ? 1 : 0);
+    now[NC + 6] = 0;
+    WORD bt = 0; BYTE lt = 0, rt = 0; SHORT plx, ply;
+    if (!pad_state(&bt, &lt, &rt, &plx, &ply)) bt = 0;
+    now[NC + 7] = lt >= 80; now[NC + 8] = rt >= 80;
+    uint32_t kb = 0;
+    if (foc) for (int i = 0; i < (int)(sizeof KEYS / sizeof KEYS[0]); i++) if (GetAsyncKeyState(KEYS[i]) & 0x8000) kb |= 1u << i;
+#ifndef T2R_RELEASE
+    // dev A/B only: a dev bot's melee press is injected after the pad's raw read and our lock hides the command, so it is counted from the injector (compiled out of release)
+    { int b_ = 0, bm_ = 0; padinj_fin_diag(&b_, &bm_); now[NC + 6] = (uint8_t)(bm_ && padinj_nofocus_on() ? 1 : 0); }
+#endif
+    unsigned ms = padinj_mel_presses();
+    if (u != uid) {     // the window's first frame: what is held now was pressed before the release point
+        u = uid; memcpy(prev, now, sizeof prev); mseq = ms; pbt = bt; pkb = kb;
+        static int nh; int held = 0; for (int i = 0; i < NC + NR; i++) held += now[i];
+        if (held && LOGCAP(nh, 40)) { char b[200]; int w = 0; b[0] = 0; for (int i = 0; i < NC + NR; i++) if (now[i]) w += snprintf(b + w, SNLEFT(b, w), "%s%s", w ? ", " : "", i < NC ? CMD[i] : RAW[i - NC]);
+                                      xlog("ctxdown: finrel window opens with %s already held - pressed before the release point, not counted until pressed again", b); }
+        return NULL;
+    }
+    const char *hit = ms != mseq ? "melee button (raw press counter)" : NULL;
+    for (int i = 0; i < NC + NR && !hit; i++) if (now[i] && !prev[i]) hit = i < NC ? CMD[i] : RAW[i - NC];
+    static char kn[48];
+    if (!hit && (bt & ~pbt)) { snprintf(kn, sizeof kn, "pad button 0x%04x", (unsigned)(bt & ~pbt)); hit = kn; }
+    if (!hit && (kb & ~pkb)) { int i = __builtin_ctz(kb & ~pkb); snprintf(kn, sizeof kn, "key 0x%02x", KEYS[i]); hit = kn; }
+    memcpy(prev, now, sizeof prev); mseq = ms; pbt = bt; pkb = kb;
+    if (!hit) return NULL;
+    static char b[120]; snprintf(b, sizeof b, "a new %s press after the arms started back to idle", hit); return b;
+}
+// finrel 2b A/B (kneefin-fin A 24146: a bot melee press at 1.96 s, inside the input window of mf-fist-throat-punch-kill, released nothing): what each input
+// source showed during the window, in frames - the engine's joypad commands (melee-attack / aim / fire), the pad's own melee bit (before any block), keyboard F,
+// the move stick, our melee block (padinj_block) and a dev bot's injected melee press. It shows whether a command is gated during the paired move. Log only.
+static void padinj_fin_diag(int *blk, int *bot_mel);   // padinject.c
+static int padinj_mel_held(void);                       // padinject.c
+static void cd_fin_probe(int inwin, uint32_t uid, double t, const char *rel) {
+    static struct { uint32_t uid; int n, cmd, raw, fk, aim, fire, stick, blk, bot, botcmd, done; double t0, t1; } p;
+    if (inwin && !(p.uid == uid && p.done)) {
+        if (p.uid != uid) { memset(&p, 0, sizeof p); p.uid = uid; p.t0 = t; }
+        float sx, sy; mdg_stick_dir(&sx, &sy);
+        int b = 0, bm = 0; padinj_fin_diag(&b, &bm);
+        int c = pad_melee_cmd();
+        p.n++; p.cmd += c; p.raw += padinj_mel_held(); p.fk += game_focused() && (GetAsyncKeyState(0x46) & 0x8000) ? 1 : 0;
+        p.aim += pad_cmd_on("aim"); p.fire += pad_cmd_on("fire") || pad_cmd_on("fire-press"); p.stick += sx * sx + sy * sy >= 0.3f * 0.3f;
+        p.blk += b; p.bot += bm; p.botcmd += bm && c; p.t1 = t;
+        if (!rel) return;
+    }
+    if (!p.uid || !p.n || p.done) return;
+    p.done = 1;
+    static int nl; if (!LOGCAP(nl, 40)) return;
+    xlog("ctxdown: finrel input probe u%08x - window %.2f..%.2f s, %d frames: melee-attack command on %d, the pad's melee bit %d, keyboard F %d, aim %d, fire %d, move stick %d;"
+         " our melee block armed %d, a dev bot's melee press injected %d (the command on in %d of them) - %s", p.uid, p.t0, p.t1, p.n, p.cmd, p.raw, p.fk, p.aim, p.fire, p.stick,
+         p.blk, p.bot, p.botcmd, rel ? rel : "no release input");
+}
 // The takedowns use the references' exact stab / slash and foley sounds: the clips' own TLOU2 sound events (tools/ctxsfx_gen.py:
 // event type 0xe46e6156, name + joint; their sounds are in wpn-melee-switchblade / wpn-melee-unarmed / gbl-fight, all in the MP level adds)
 // fire through play-sound-at-joint on the half's body at their clip frame on the chain clock; our hand-mixed hit / heavy / whoosh / impact
@@ -3014,6 +3118,12 @@ static const struct { const char *pair; int seg, role, ms; uint64_t name, joint;
 // t2r-wpn-hit-old.txt = the old fractions and pipe waves.
 #include "ctx_hit_events.h"
 static const struct { const char *pair; int seg, role, ms, kind, tier, zone; } CTX_HIT[] = { CTX_HIT_DATA {NULL, 0, 0, 0, 0, 0, 0} };
+// finisher release point: the finisher clips carry no exit / interrupt event, so where each attacker clip's arms start back to idle is measured from its decoded pose
+// (tools/fin_idle_gen.py: the start of the arms' final steady return to the clip's end pose). cd_sfx_arm puts the input release point there, never
+// before the final blow. t2r-fin-idle-old.txt = the old point (final blow + 0.45 s / SP's knife release).
+#include "ctx_idle_events.h"
+static const struct { const char *clip; int ms, mm, len; } CTX_IDLE[] = { CTX_IDLE_DATA {NULL, 0, 0, 0} };
+static int cd_idle_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-fin-idle-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
 static struct { int on, blunt, zh, zf; } g_cdw;
 static int cdw_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-wpn-hit-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
 // (the knife takedowns' blood stream was "some weird blood particle I've never seen"; then "blood must match TLOU2 SP exactly"):
@@ -3366,6 +3476,43 @@ static float cd_dis_blow_ms(int pair, const float *st, int ns) {
 }
 static float dc_hit_ms_now(void);    // dcounter.c: the running counter's contact (clip ms), -1 = none of ours
 static float mdp_att_free_ms(int pair);   // melee_duel_parry.c
+// The first blade blow of a takedown row, ms on the move clock: a weapon row's first CTX_HIT blow, else the finisher's first CD_HITS contact (from the start
+// of its last segment, as cd_sfx_arm). -1 = no measured blow (no guess: the old rule stays for that row).
+static float cd_first_blade_ms(int pair) {
+    if (pair < 0) return -1.0f;
+    int ns = CD_PAIRS[pair].nseg;
+    float st[CD_MAXSEG + 1]; st[0] = 0.0f;
+    for (int i = 0; i < ns; i++) st[i + 1] = st[i] + (i + 1 < ns ? cd_seg_len(pair, i) : cd_fin_len(pair));
+    float best = -1.0f;
+    if (!strncmp(CD_PAIRS[pair].name, "wpn-", 4)) {
+        for (size_t k = 0; CTX_HIT[k].pair; k++) {
+            if (strcmp(CTX_HIT[k].pair, CD_PAIRS[pair].name) || CTX_HIT[k].kind != 1) continue;
+            int sg = cd_tab_seg(pair, CTX_HIT[k].seg, CTX_HIT[k].role);
+            if (sg >= ns) continue;
+            float m = st[sg] * 1000.0f + (float)CTX_HIT[k].ms;
+            if (best < 0.0f || m < best) best = m;
+        }
+        return best;
+    }
+    for (size_t k = 0; CD_HITS[k].name; k++)
+        if (cd_is_move(CD_HITS[k].name, pair) && CD_HITS[k].hit[0]) best = st[ns - 1] * 1000.0f + (float)CD_HITS[k].hit[0];
+    return best;
+}
+// our victim half of a BLADE takedown is cut by a third player's hit after its first blade
+// blow -> the pending down is not dropped (cd_victim_cancel, R-B4VD) but taken now (the down, not the blade kill: g_shint_t60). 1 = done, 0 = the old cancel.
+static int cd_shint_down(const char *why) {
+    if (!g_cd.vic_on || g_downed) return 0;
+    int blade = g_fin_vic_w && g_t60 - g_fin_vic_t60 < 1800, pair = g_cd.vic_pair;
+    if (!blade) return 0;
+    float ms = (float)(g_t60 - g_cd.vic_t0 + g_cd.vic_skip) * (1000.0f / 60.0f), b = cd_first_blade_ms(pair);
+    int old = shint_old(), down = !old && b >= 0.0f && ms >= b;
+    xlog("shiv interrupt: blade takedown %s on us by slot %u cut (%s) %.0f ms into the move, first blade blow %.0f ms -> %s", pair >= 0 ? CD_PAIRS[pair].name : "?", g_down_slot, why, ms, b,
+         old ? "free (t2r-shiv-interrupt-old.txt)" : b < 0.0f ? "free (no measured blow for this row)" : !down ? "free (cut before the first blade blow)" : "DOWNED now");
+    if (!down) return 0;
+    cd_victim_cancel(why);
+    g_down_at = g_t60 + 1; g_shint_t60 = g_t60;
+    return 1;
+}
 static void cd_sfx_arm(int pair) {
     memset(&g_cd_sfx, 0, sizeof g_cd_sfx);
     g_cd_sfx.uid = g_ps.uid; g_cd_sfx.pair = pair;
@@ -3486,6 +3633,7 @@ static void cd_sfx_arm(int pair) {
     }
     memcpy(g_cd_sfx.ev, t, sizeof t); g_cd_sfx.n = (size_t)n;
     g_cd_sfx.att_free_ms = frel ? sf + frel : h2 + 450.0f; g_cd_sfx.att_freed = 0; g_cd_sfx.att_rel = 0;
+    g_cd_sfx.att_input_ms = g_cd_sfx.att_free_ms;   // finrel-1123 (kept when the rules below hold the attacker to the clip's end)
     // v5-finend (the disarm ended a bit too early): the 0.45 s release after the final blow (a takedown's attacker escapes gunfire) cut a
     // duel finisher's attacker clip ~0.7 s before SP's end (iron-rhino: released 2.07 s, its clip runs on). A finisher ends the life - its attacker plays SP's
     // clip to the end (psync's own blend-out). t2r-fin-early-release.txt = the old release.
@@ -3511,6 +3659,21 @@ static void cd_sfx_arm(int pair) {
         g_cd_sfx.att_free_ms = 0.0f;
     }
     { float pf = mdp_att_free_ms(pair); if (pf > 0.0f) g_cd_sfx.att_free_ms = pf; }
+    if (g_cd_sfx.att_free_ms > 0.0f || (CD_PAIRS[pair].kind == 8 && (!strncmp(CD_PAIRS[pair].name, "pu-drag", 7) || !strncmp(CD_PAIRS[pair].name, "pu-grap", 7)))) g_cd_sfx.att_input_ms = 0.0f;
+    if (g_cd_sfx.att_input_ms > 0.0f) {     // finrel rule: the input release point = where the last segment's attacker clip starts back to idle (CTX_IDLE above)
+        const char *ac = CD_PAIRS[pair].seg[ns - 1].att; int ri = -1; float was = g_cd_sfx.att_input_ms;
+        for (int k = 0; CTX_IDLE[k].clip; k++) if (!strcmp(CTX_IDLE[k].clip, ac)) { ri = k; break; }
+        static int nli;
+        if (ri >= 0 && !cd_idle_old()) {
+            float r = sf + (float)CTX_IDLE[ri].ms, r0 = r;
+            if (r < h2) r = h2;
+            g_cd_sfx.att_input_ms = r;
+            if (LOGCAP(nli, 60)) xlog("ctxdown: finrel release point %s: %s's arms start back to idle at %d ms of its %d ms (%d mm from its end pose) = %.0f ms on the move clock%s;"
+                                      " final blow %.0f ms, the old point %.0f ms", CD_PAIRS[pair].name, ac, CTX_IDLE[ri].ms, CTX_IDLE[ri].len, CTX_IDLE[ri].mm, (double)r,
+                                      r0 < h2 ? " (held to the final blow: the arms' return starts before it)" : "", (double)h2, (double)was);
+        } else if (LOGCAP(nli, 60)) xlog("ctxdown: finrel release point %s: %s - the old point %.0f ms (final blow %.0f ms + 0.45 s)", CD_PAIRS[pair].name,
+                                         ri < 0 ? "no measured idle point for its attacker clip" : "t2r-fin-idle-old.txt", (double)was, (double)h2);
+    }   // (a pull-out drag / grapple chains into the next pair: no input release)
     {
         static int pcm_only = -1; static uint64_t chk;
         if (pcm_only < 0 || GetTickCount64() - chk > 2000) { chk = GetTickCount64(); pcm_only = GetFileAttributesA("t2r-cd-pcm-cues.txt") != INVALID_FILE_ATTRIBUTES; }
@@ -4003,7 +4166,16 @@ static void cd_tick(void) {
         // The attacker must not stay locked until the victim is downed (it needs time to escape if shot): the
         // attacker half blends back to locomotion 0.45 s after the final blow on every screen (psync_att_out), and our takedown camera ends;
         // the victim half plays on to the hand-off. t2r-cd-att-hold.txt = the old hold to the hand-off.
-        if (!g_cd_sfx.att_freed && g_cd_sfx.att_free_ms > 0.0f && t * 1000.0 >= g_cd_sfx.att_free_ms && t < g_ps.kill_s - 0.2 && g_ps.cur_seg >= g_ps.nseg - 1) {   // (last segment only: a segment switch re-animates both halves)
+        // finisher release (66 pin / wall finishers in the 11-2x report logs held the attacker 1.87 s median, p90 2.67 s, past the final blow): the finisher rows that play
+        // their attacker clip to the end (mf- rows, v5-finend; pin / wall / cover finishers,) keep that end when the player does nothing, but any
+        // move stick / aim / fire / melee / dodge input from the old release time (final blow + 0.45 s) on gives control back the same way (psync_att_out, camera end),
+        // as SP lets input cut a kill's recovery. t2r-fin-input-release-off.txt = held to the end as before.
+        const char *inrel = NULL;
+        int inwin = !g_cd_sfx.att_freed && g_cd_sfx.att_free_ms <= 0.0f && g_cd_sfx.att_input_ms > 0.0f && g_ps.role == 1 && t * 1000.0 >= g_cd_sfx.att_input_ms
+            && t < g_ps.kill_s - 0.2 && g_ps.cur_seg >= g_ps.nseg - 1 && !mpn_hold_att() && !cd_fin_input_rel_off();
+        if (inwin) inrel = cd_fin_press_old() ? cd_att_input() : cd_att_press(g_ps.uid);
+        cd_fin_probe(inwin, g_ps.uid, t, inrel);
+        if (!g_cd_sfx.att_freed && ((g_cd_sfx.att_free_ms > 0.0f && t * 1000.0 >= g_cd_sfx.att_free_ms) || inrel) && t < g_ps.kill_s - 0.2 && g_ps.cur_seg >= g_ps.nseg - 1) {   // (last segment only: a segment switch re-animates both halves)
             static int hold = -1; static uint64_t hchk;
             if (hold < 0 || GetTickCount64() - hchk > 2000) { hchk = GetTickCount64(); hold = GetFileAttributesA("t2r-cd-att-hold.txt") != INVALID_FILE_ATTRIBUTES; }
             g_cd_sfx.att_freed = 1;
@@ -4029,8 +4201,9 @@ static void cd_tick(void) {
                     }
                 }
                 if (g_ps.role == 1) cd_cam_end("attacker free after the final blow");
+                if (inrel) psync_send_att_out();   // finrel-1123: the other screens fade our half now too (paired.c END receive)
                 xlog("ctxdown: attacker released at %.2f s (%s), the victim half plays on to %.2f s", t,
-                     CD_PAIRS[g_cd_sfx.pair].style == 3 ? "TLOU2 SP's knife release: last blade event + 0.45 s" : "final blow + 0.45 s", (double)g_ps.kill_s);
+                     inrel ? inrel : CD_PAIRS[g_cd_sfx.pair].style == 3 ? "TLOU2 SP's knife release: last blade event + 0.45 s" : "final blow + 0.45 s", (double)g_ps.kill_s);
             }
         }
         cd_dis_tick(t);                                           // (v5 disarm finishers: the weapon changes hands at the hand-off, before the abort below)

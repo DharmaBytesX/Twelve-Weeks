@@ -378,7 +378,8 @@ static void dc_launch(int slot, const dc_cand *c, int dir) {
     g_cd.ended = 0; g_cd.plan_ok = 0;
     g_dcm.on_att = 1; g_dcm.down_ext = 0; g_dcm.on_vic = 0; g_dcm.uid = g_ps.uid; g_dcm.row = row; g_dcm.slot = slot; g_dcm.hit_s = dc_hit_row(row); g_dcm.end_s = end_s; g_dcm.hit_sent = 0;
     g_dcm.t0_ms = GetTickCount64(); g_dcm.w = w; g_dcm.break_req = 0;
-    g_dcm.cool_until = g_dcm.t0_ms + (uint64_t)(skl(SK_RIPOSTE) >= 2 ? sk_counter_cool_ms() : DC_COOLDOWN_MS);   // Counter Fighter II: 2.2 -> 1.5 s g_dcm.arm_until = 0; g_dcm.n_started++; g_dcm.rr++;
+    g_dcm.cool_until = g_dcm.t0_ms + (uint64_t)(skl(SK_RIPOSTE) >= 2 ? sk_counter_cool_ms() : DC_COOLDOWN_MS);   // Counter Fighter II: 2.2 -> 1.5 s
+    g_dcm.arm_until = 0; g_dcm.n_started++; g_dcm.rr++;     // rr = next counter row (variety), n_started = bot dodge_counter check
     cd_hands_begin(row);
     mdu_note_dc(1);
     g_vis_vic_anim = CD_VIC0(row); g_vis_vic_puppet = h; g_vis_vic_frame = g_t60;

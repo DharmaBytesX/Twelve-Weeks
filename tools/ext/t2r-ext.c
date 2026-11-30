@@ -29,6 +29,7 @@
 #define MV3_STUB_MOVES         // mv3_stubs.c: an empty move table until the generated header is in the tree
 #endif
 #include "int_phase_spawn.h"   // Interrogation lockbox-phase respawn selection (pure, tested)
+#include "spawn_fallback.h"    // respawn pick when no spawner passes the hard rules: safety alone (pure, tested)
 #include "skills.h"            // 2013 survival skills (skills.c, included before t2r_tick)
 #include "paired.h"            // psync: paired moves in sync on every client (paired.c, re/paired-sync.md)
 #include "crashfilter.h"       // when the crash report runs: last chance (top-level filter chained to the game's) instead of every first-chance exception
@@ -44,6 +45,7 @@
 #endif
 
 #define VMA(x) ((uintptr_t)g_winmm + ((x) - 0x180000000ULL))
+#include "winmm_abi.h"         // winmm built from source: VMA() through its t2r_abi address table (legacy build: t2r_abi_hook = 0)
 
 // IsBadWritePtr is NOT a probe: kernel32 implements it as `mov al,[p]; mov [p],al` on the first byte of the range and on the first byte of every
 // following page (disassembled from kernel32 IsBadWritePtr, Win11 26200). On engine memory that is a non-atomic write the engine's other threads
@@ -401,6 +403,10 @@ static int feature_int_hud(void);                                        // inte
 static const char *mf_mode_label(void);                                 // modepick.c: the mode of this match, upper case (loading / vote / title card)
 static int r13_int_mode(void);                                          // interrogation.c: an Interrogation match is running
 static void nt_tick(void);                                              // notice.c: server notices (update available / planned restart / free text)
+static int ded_skip_state(uint8_t *peer, const void *data, uint32_t seq);   // dedicated.c: a matchd carrier State (marker / repeated sequence)
+static void ded_note_seq(uint32_t slot, uint32_t seq);
+static void ded_latch(void);
+static void ded_tick(void);
 static void gl_tick(void);                                              // gunlimit.c: per-team gun limits (server arbitrated)
 static void gl_spawn_fix(void);
 static int gl_row_blocked(int row, const char **name);
@@ -435,11 +441,15 @@ static int g_pm_tally_n;           // (clan post-match page: the 2013 parts brea
 #define MIS_N 64                 // mission ids 1..20 (awards, downs by weapon class, gifts, heals) and 40..52 (executions with one specific gun, clan.py EXEC_POOL)
 #define MIS_X_FIRST 40
 static int g_mis_cnt[MIS_N];
+static int g_lms_chal_counted;   // lms.c: the LAST ONE STANDING challenge count (id 60) was taken when the popup showed; the +parts award at 10 s must not count it again
 // achievements (achieve.c, included before feature_clan): the match's own counters + op 0xA9 / 0xAA
 static void ach_note(int lab, int n); static void ach_award_label(const char *lab); static void ach_exec_begin(int role); static void ach_headshot_down(uint32_t victim);
 static void ach_long_down(int mis, uint64_t b, uint32_t victim, float d); static void ach_own_down(uint32_t downer, uint32_t me, uint64_t w); static void ach_dodge(void);
+static void cz_restore_ingest(const char *t); static void cz_restore_noreply(void);   // customize.c: unlock progress restore (op 0xAC / reply 0xAD)
+static void cz_upload_ack(void); static void cz_upload_noreply(void);                  // customize.c: the customization copy sent to the server (op 0xAE / reply 0xAF)
 static void ach_pin_escape(void); static void ach_parse(const char *t); static void ach_live_ack(void); static void ach_match_reset(void); static void ach_match_over(void); static void ach_tick(uint64_t now);
 static int cz_end_win = -1, cz_end_map = -1;     // the match being played: winmm's winner team once it ended, the lobby map index (customize.c unlocks)
+static int cz_end_team = -1;                      // our team, read while the match runs (after it the lobby roster can already list the next lobby)
 // Headshots mission (reports: it does not track): the mission counts the "Headshot" award label, and that +30 is only paid by winmm's kill
 // handler - a gun headshot on a STANDING player is a down here (2013 downs, MSG_DOWNED -> award_down: "Downed Enemy" only), so almost no headshot ever
 // reached the counter. g_head_hit_t60[slot] = g_t60 of our last gun hit on that player that was a headshot; award_down counts it when that hit downs them.
@@ -727,7 +737,7 @@ static float stun_radius(uint32_t thrower);
 static void dcam_on_up(void);
 static float sk_fort_mul(void);
 static int sk_fort_hp(int base);
-static void revived_recv(uint32_t from);
+static void revived_recv(uint32_t from, int low);    // low: the reviver was crouched / prone (MSG_REVIVE byte 1 bit 0) - we get up into a crouch
 // the 2013 revive as a psync pair (revive2013.c, included after paired.c)
 static int rv_off(void);                                    // t2r-old-revive.txt next to the exe = the old gesture hand-out
 static int rv_ps_start(uint32_t vic);                       // reviver: start the ENTER -> LOOP -> FINISH move (1 = it plays)
@@ -833,6 +843,7 @@ static uint8_t *g_s8_peers, *g_s8_pa;           // the relocated peer table / PA
 static uint8_t *g_s8_stats;                     // the relocated stats rows (kills, deaths, parts: 12 bytes each), descriptor v2 with N > 8 (NULL: ctx+0x2b98, in place)
 static int g_s8_dll_n;                          // the slot count N the DLL's descriptor states (v1 = 8); g_engine_peers is that, capped by T2R_MAX_PEERS
 static uint8_t *g_s8_ss;                        // the relocated slotState table (dead, respawnGrace, grantCooldown) x 12 bytes (NULL: ctx+0x2bc8, slots 0..3 only)
+static uint32_t g_s8_feat;                      // descriptor +60 when +56 = 'T2RF' (source winmm): bit 0 = every peer of this protocol has winmm's pose ring (netsmooth.c send cap default)
 static void s8_init(void) {                     // find the .t2r8 section (tools/features/slots8.py) and read its table descriptor
     const uint8_t *b = (const uint8_t *)g_winmm;
     uint32_t nt = *(const uint32_t *)(b + 0x3c);
@@ -849,6 +860,7 @@ static void s8_init(void) {                     // find the .t2r8 section (tools
         { uint64_t ssv = *(const uint64_t *)(d + 32); g_s8_ss = ssv >= 0x180000000ULL ? (uint8_t *)((uintptr_t)g_winmm + (ssv - 0x180000000ULL)) : NULL; }   // descriptor: magic, version, peers, pa, players, slotstate (0 = an older winmm patch without the table: no garbage pointer)
         g_s8_dll_n = dver >= 2 ? (int)*(const uint32_t *)(d + 40) : 8;
         if (dver >= 2) { uint64_t stv = *(const uint64_t *)(d + 48); g_s8_stats = stv >= 0x180000000ULL ? (uint8_t *)((uintptr_t)g_winmm + (stv - 0x180000000ULL)) : NULL; }
+        if (dver >= 2 && *(const uint32_t *)(sh + 8) >= 0x40000u + 64u && *(const uint32_t *)(d + 56) == 0x46523254u) g_s8_feat = *(const uint32_t *)(d + 60);   // (inside the section only: a patched v1.08 DLL may end at +56)
         g_engine_peers = g_s8_dll_n < T2R_MAX_PEERS ? g_s8_dll_n : T2R_MAX_PEERS;      // an ext built for fewer slots than the DLL holds treats the extra ones as "no peer"
         return;
     }
@@ -1515,7 +1527,7 @@ static const struct { const char *weapon, *l1[3], *l2[3], *d1, *d2, *i1, *i2; } 
     // DEAD ROW: the shop offers upgrades for slots 0 / 1 only and a purchasable is not upgradeable (2013), so this text never shows;
     // no UPGRADE_COSTS / WEAPON_STATS row either.  Kept so the row indices stay; no behaviour.
     {"pistol-xcaliber", {"grip"}, {"scope", "armor-penetration"}, "Grip.", "Scope and a high caliber barrel.", BADGE("stability"), BADGE("scope")},
-    // Vintage Rifle: no visual parts (the NPC model has none), stats only: magazine 2 / 3 / 4, bolt 0.95 / 0.85 / 0.75 s (WEAPON_STATS, vintage_bolt.CYCLE).
+    // Vintage Rifle: no visual parts (the NPC model has none), stats only: magazine 2 / 3 / 4, bolt 1.15 / 1.05 / 0.95 s (WEAPON_STATS, vintage_bolt.CYCLE; slower, was 0.95 / 0.85 / 0.75).
     // Appended last so the rows above keep their indices.
     {"rifle-vintage", {NULL}, {NULL}, UP_M1, UP_M2, BADGE("mag-capacity"), BADGE("rate-of-fire")},
 };
@@ -1535,8 +1547,11 @@ static int upgrade_cost(uint64_t wid, int level) {       // level 0 -> price of 
 }
 // 2013 Assault Rifle (GEAR UP purchasable row 8, dc_data_patches.ASSAULT): the game's OWN No Return gun, Marlene's rifle - the weapon-gameplay /
 // weapon-art / weapon-damages def `rifle-assault-firefly-ellie-player` (M4 model = actor rifle-assault-firefly, hold = the MPX5's overlay set,
-// M4 sounds = bank wpn-rifle-m4, ammo pool ammo-rifle-mpx5) with the 2013 numbers patched into its firearm def; no clone, no upgrade rows.
+// M4 sounds = bank wpn-rifle-m4) with the 2013 numbers patched into its firearm def; no clone, no upgrade rows.
 #define ASSAULT_ID "rifle-assault-firefly-ellie-player"
+// its OWN ammo pool (was the Full-Auto Rifle's ammo-rifle-mpx5 = shared reserve + the 5.56 bullet as pickup picture): the game's unused
+// ammo-rifle-tommy (SP Tommy rifle only), dc_data_patches.ASSAULT_AMMO - 2013 had its own type 018e9b2e, max carried 30
+#define ASSAULT_AMMO "ammo-rifle-tommy"
 // 2013 Launcher (GEAR UP purchasable row 9, dc_data_patches.EXPBOW, expbow2013.c) as TLOU2's EXPLOSIVE BOW: a clone of Ellie's bow (weapon id below, the bow's model /
 // anims / sounds / draw) that fires only ammo-arrow-explosive (the game's own explosive arrow: model, trail, tracer loop, SP explosion) with the 2013 Launcher's ammo /
 // price numbers; the blast is ex13 kind EX13_LAUNCH with the Launcher's rings. bow_arc_tick draws its aim arc too from its own bullet settings.
@@ -1557,6 +1572,7 @@ static uint64_t g_eb_burst_frame;         // frame of the last Explosive Bow bur
 // (rifle-bolt-scar); a large primary row after the Burst Rifle, 2 body shots to down (the Frontier's damage), magazine 2 / 3 / 4 and a faster bolt
 // per level (VT_CYC); Part I hunting rifle gunshot (vintage.c, side file with the Part I pack), Seraphite NPC bolt rifle bolt / reload foley
 #define VINTAGE_ID "rifle-vintage"
+#define VZ58_ID "rifle-vz58"                  // dc_data_patches.VZ58: purchasable semi-auto rifle, the Vepr's clone on the vz58 model
 // 2013 Launcher (dc_data_patches.LAUNCHER, launcher-weapon-1117): a clone of TLOU2's flamethrower (its hold / Abby overlay set / clips / audio set)
 // on the t2r-launcher model (launcher-model-1117: the Part I flamethrower kitbash), its own firearm def firing the game's explosive arrow
 // (ammo-arrow-explosive, net10 grenade-launcher: 0.3 s, magazine 1) - the blast, its 2013 rings and the sharing are the Explosive Bow's
@@ -1598,7 +1614,7 @@ static int base_weapon_is_gun(uint64_t wid) {
     static const char *G[] = {"rifle-vepr", "rifle-remington-bolt", "rifle-mpx5", "rifle-m14-semi", "rifle-burst", "shotgun-remington-pump",
                               "shotgun-baserri-over-under", "shotgun-tactical", "bow-ellie", "crossbow", "pistol-beretta",
                               "pistol-glock", "pistol-revolver-taurus", "pistol-cz75-enforcer", "rifle-galil", "pistol-xcaliber",
-                              "pistol-el-diablo", "shotgun-shorty", "rifle-frontier", "rifle-milsniper", "pistol-snubby", ASSAULT_ID, EXPBOW_ID, FLAME_ID, VINTAGE_ID, LAUNCHER_ID};
+                              "pistol-el-diablo", "shotgun-shorty", "rifle-frontier", "rifle-milsniper", "pistol-snubby", ASSAULT_ID, EXPBOW_ID, FLAME_ID, VINTAGE_ID, LAUNCHER_ID, VZ58_ID};
     uint64_t b = base_weapon(wid);
     for (size_t i = 0; i < sizeof G / sizeof *G; i++) if (fnv64(G[i]) == b) return 1;
     return 0;
@@ -1683,7 +1699,7 @@ static const struct { const char *weapon, *bundle; } FREE_BUNDLES[] = {
 // def 0: looked up by name in the loaded file's *weapon-gameplay-defs* (defs we append move per build).
 #define WS_MAX 24          // weapon_stats_apply's per-row state (applied[]): at least the row count below
 static const struct { const char *weapon; uint32_t def; int burst; int mag[3]; float iv[3], rl[3], kp0[3], kp1[3], ky[3]; int rcap; } WEAPON_STATS[] = {
-    {"rifle-mpx5", 0x14408, 0, {12, 15, 18}, {0.24f, 0.23f, 0.225f}, {1, 1.25f, 1.5f}, {40, 35, 30}, {55, 45, 35}, {18, 15, 12}, 30},    // Full-Auto Rifle
+    {"rifle-mpx5", 0x14408, 0, {12, 15, 18}, {0.214f, 0.205f, 0.201f}, {1, 1.25f, 1.5f}, {40, 35, 30}, {55, 45, 35}, {18, 15, 12}, 30},    // Full-Auto Rifle
     {"rifle-m14-semi", 0, 0, {8, 11, 14}, {0.4f, 0.35f, 0.325f}, {1, 1.25f, 1.5f}, {100, 80, 70}, {100, 80, 70}, {20, 17, 15}, 30},       // Semi-Auto Rifle
     // Burst Rifle (net10 rifle-improvised-assault d78936b6, tools/re/t1_upgrades.py): .11 s inside the burst (.1 / .09 upgraded), the gap after a
     // burst is the build's burst-fire-settings (0.5 s, dc_data_patches.BURST_GAP); clip 9 / 12 / 15, kick 20-30 / 17-25 / 15-20, yaw 15 / 13 / 10
@@ -1700,7 +1716,9 @@ static const struct { const char *weapon; uint32_t def; int burst; int mag[3]; f
     {"pistol-cz75-enforcer", 0, 0, {7, 9, 11}, {0.3f, 0.26f, 0.24f}, {1, 1.2f, 1.8f}, {120, 107, 85}, {120, 107, 85}, {15, 12, 10.5f}, 14},
     // Snubby (re/weapons-1117.md 3.6; a revolver clone on Part I's .357 with snub sights): fast and light, 5 rounds, 0.25 s a shot
     // (TTK 4 body = 0.75 s inside SNUBBY_FALL's full-damage range), low kick (the revolver's 150 -> 70, the 9mm's 105), reserve cap 15 (3 cylinders)
-    {"pistol-snubby", 0, 0, {5, 6, 7}, {0.25f, 0.23f, 0.21f}, {1, 1.2f, 1.5f}, {70, 62, 55}, {70, 62, 55}, {10, 9, 8}, 15},
+    // 0.25 / 0.23 / 0.21 -> 0.28 / 0.26 / 0.24 s, just under the Enforcer's 0.30 / 0.26 / 0.24 (same 4 body
+    // shots up close; the Snubby keeps the edge only inside 8 m): TTK 4 body 0.84 / 0.78 / 0.72 s (was 0.75 / 0.69 / 0.63)
+    {"pistol-snubby", 0, 0, {5, 6, 7}, {0.28f, 0.26f, 0.24f}, {1, 1.2f, 1.5f}, {70, 62, 55}, {70, 62, 55}, {10, 9, 8}, 15},
     // Tactical Shotgun: 2013 .85 / .8 / .8.  Previously the interval stayed .85 on every level because the rack held the real rate:
     // the rack clip (shotgun-remington-pump-aim-rechamber, 21 frames = 0.67 s) played at the MP def's +0x2c 0.75 x the reload level
     // (0.89 / 0.74 / 0.74 s).  +0x2c is now the 2013 reload x ABSOLUTE (RELOAD_2013 below): the rack takes 0.67 / 0.56 / 0.56 s, inside
@@ -1737,7 +1755,11 @@ static const struct { const char *weapon; uint32_t def; int burst; int mag[3]; f
     // 0.65 / 0.55 played the bolt clip at x3 .. x4.5, far too fast; 1.97 / 1.64 / 1.40 (x1 .. x1.45) was too slow, just
     // a worse frontier rifle; now under the Frontier's FR_CYC 1.10 / 0.95 / 0.80 at every level with RE-TIMED copies: the bolt's own motion at
     // x1.6 .. x2.1, the holds between cut, tools/part1/vintage_bolt.CYCLE; the interval = the cycle in weapon_stats_apply), reload x1 / 1.1 / 1.2 and kick 115 / 100 / 80 yaw 10 like the Frontier, reserve cap 12
-    {VINTAGE_ID, 0, 0, {2, 3, 4}, {0.95f, 0.85f, 0.75f}, {1, 1.1f, 1.2f}, {115, 100, 80}, {115, 100, 80}, {10, 10, 10}, 12},
+    // Both fire rates slower, the Frontier even slower: 1.15 / 1.05 / 0.95 s, still 0.14 / 0.11 / 0.08 s under the Frontier's 1.29 / 1.16 / 1.03
+    {VINTAGE_ID, 0, 0, {2, 3, 4}, {1.15f, 1.05f, 0.95f}, {1, 1.1f, 1.2f}, {115, 100, 80}, {115, 100, 80}, {10, 10, 10}, 12},    // Combat Rifle (vz58, a GEAR UP purchasable: never upgraded, so one flat level). Between the Semi-Auto Rifle's upgrade I and
+    // II and as precise as its upgrade II: shot 0.33 s (u1 0.35 / u2 0.325), magazine 13 (11 / 14), reload x1.35 (x1.25 / x1.5), kick 70 / 70
+    // yaw 15 (= u2; aim deviation = the Semi-Auto's row, dc_data_patches.AIM_2013), reserve cap 20 (was reserve_cap_of's VZ58 case)
+    {VZ58_ID, 0, 0, {13, 13, 13}, {0.33f, 0.33f, 0.33f}, {1.35f, 1.35f, 1.35f}, {70, 70, 70}, {70, 70, 70}, {15, 15, 15}, 20},
 };
 // the Double Barrel is a 2013 purchasable (no upgrades), the Crossbow / Hunting Pistol have no 2013 row: no stats here
 // ---- RELOAD_2013: reload speed, 2013 EXACT (re/factions2013/upgrades-2013-table.md "Reload audit").  The engine's reload playback rate
@@ -1757,7 +1779,7 @@ static const struct { const char *weapon; float clip, round; int rechamber; } RE
     {"pistol-beretta", 1.467f, 0, 0}, {"pistol-glock", 1.467f, 0, 0}, {"pistol-cz75-enforcer", 1.467f, 0, 0},    // ellie-pistol-reload-stand-aim-tac
     {"pistol-revolver-taurus", 2.40f, 0.40f, 0},          // ellie-revolver-taurus-reload-stand-aim start 1.30 + end 1.10, mid inserts 12 frames apart
     {"pistol-snubby", 1.733f, 0.40f, 0},                  // Part I .357 round by round (p1_wire Snubby): start 26 + end 26 frames at 30, inserts 12 frames apart
-    {"rifle-mpx5", 2.10f, 0, 0}, {"rifle-vepr", 1.933f, 0, 0}, {"rifle-m14-semi", 1.933f, 0, 0}, {"rifle-burst", 1.933f, 0, 0}, {ASSAULT_ID, 2.10f, 0, 0},
+    {"rifle-mpx5", 2.10f, 0, 0}, {"rifle-vepr", 1.933f, 0, 0}, {"rifle-m14-semi", 1.933f, 0, 0}, {"rifle-burst", 1.933f, 0, 0}, {VZ58_ID, 1.933f, 0, 0}, {ASSAULT_ID, 2.10f, 0, 0},
     {"shotgun-tactical", 2.133f, 0.65f, 0},               // shotgun-remington-pump-reload-aim start 1.03 + end 1.10, shells ~0.65 s apart
     {"shotgun-remington-pump", 2.133f, 0.65f, 0},   // Pump one-shots (100 hp at pct 200 x 0.5) out to 4.0 m, then the old falloff
     {"rifle-remington-bolt", 3.20f, 0.80f, 1}, {"rifle-milsniper", 3.20f, 0.80f, 1}, {"rifle-frontier", 3.20f, 0.80f, 1},   // ellie-sniper-bolt-reload-aim 1.43 + 1.77
@@ -2123,6 +2145,14 @@ static void weapon_stats_apply(void) {
         // The Burst Pistol is meant for close range - extra kick on top of the
         // 2013 row at levels 0 / 1 (x2.25 / x1.5, like the Burst Rifle's tier-0 change); level 2 keeps today's feel exactly
         if (!strcmp(ws->weapon, "pistol-glock") && lv < 2) { static const float GB[2] = {2.25f, 1.5f}; rmin *= GB[lv]; rmax *= GB[lv]; ryaw *= GB[lv]; }
+        // The Snubby needed more recoil (kick was the def's 70 / yaw 10, below the 9mm's 105 / 12 and the Enforcer's 120 / 15): x1.3 at every level on top
+        // of its row (70 -> 91, level 2 55 -> 71.5 - still lighter than the 9mm). No 2013 source (the Snubby is our clone): the factor is a judgement, kept under the 9mm's 105.
+        // t2r-no-snubby-kick.txt next to the exe = the old kick.
+        if (!strcmp(ws->weapon, "pistol-snubby")) {
+            static int koff = -1; static uint64_t kchk; uint64_t kn = GetTickCount64();
+            if (koff < 0 || kn - kchk > 3000) { kchk = kn; FILE *kf = exe_side_open("t2r-no-snubby-kick.txt", "r"); koff = kf != NULL; if (kf) fclose(kf); }
+            if (!koff) { rmin *= 1.3f; rmax *= 1.3f; ryaw *= 1.3f; }
+        }
         if (spring && base_kick[k][1] > 0) {
             float cm = crouched ? CROUCH_KICK : 1.0f;
             *(float *)(spring + 4) = base_kick[k][0] * rmin * cm;
@@ -2168,7 +2198,9 @@ static void weapon_stats_apply(void) {
                     // rate row for it; now every level speeds the lever (the shot is ready when the lever closes): 1.10 / 0.95 / 0.80 s
                     // The lever now plays on the RECHAMBER layers (frontier_anims.split_wedge): the first 0.183 s of the cycle stay on the fire
                     // clips (fixed), the remaining 0.917 s are paced by def +0x2c. Rate = 0.917 / (cycle - 0.183) for the 2013 cycles 1.10 / 0.95 / 0.80 s.
-                    if (!strcmp(ws->weapon, "rifle-frontier")) { static const float FR_CYC[3] = {1.10f, 0.95f, 0.80f}; const float fire_s = 4.0f / (24.0f / 1.10f), rech_s = 1.10f - fire_s;
+                    // 1.29 / 1.16 / 1.03 s (12% faster than 1.45 / 1.30 / 1.15; was 1.10 / 0.95 / 0.80 before).
+                    // Level 0 now has its own slowed lever clip too (frontier_anims.split_wedge: level_clip(.., 0), rate x0.828).
+                    if (!strcmp(ws->weapon, "rifle-frontier")) { static const float FR_CYC[3] = {1.29f, 1.16f, 1.03f}; const float fire_s = 4.0f / (24.0f / 1.10f), rech_s = 1.10f - fire_s;
                         // Def +0x2c never moved the lever (A/B shot to shot 62 frames at level 0, 68 at level 2 on both guns with +0x2c 1.486 written): the level's
                         // speed is carried by the lever CLIPS now (frontier_anims.level_clip: level 1 / 2 carriers, fps scaled), picked per body by frl_answer; +0x2c stays neutral
                         g_frl_level = lv; g_rl_bolt[b].chamber = 1.0f;
@@ -2183,7 +2215,7 @@ static void weapon_stats_apply(void) {
                 // copies' own speed. The interval (+0x14) = the cycle. t2r-vintage-cycle.txt "c0 c1 c2" (seconds) overrides the INTERVAL only (A/B tuning;
                 // the copies are baked for vintage_bolt.CYCLE).
                 if (!strcmp(ws->weapon, VINTAGE_ID) && b < 8) {
-                    float cyc[3] = {0.95f, 0.85f, 0.75f};          // = vintage_bolt.CYCLE (re-timed copies: bolt motion x1.6 / x1.8 / x2.1 aimed)
+                    float cyc[3] = {1.15f, 1.05f, 0.95f};          // = vintage_bolt.CYCLE (was 0.95 / 0.85 / 0.75)
                     FILE *vf = exe_side_open("t2r-vintage-cycle.txt", "r");
                     if (vf) { float c[3]; if (fscanf(vf, "%f %f %f", &c[0], &c[1], &c[2]) == 3 && c[0] > 0.2f && c[1] > 0.2f && c[2] > 0.2f) memcpy(cyc, c, sizeof cyc); fclose(vf); }
                     g_vbl_level = lv; g_rl_bolt[b].chamber = 1.0f;
@@ -2306,6 +2338,7 @@ static int reserve_cap_of(uint64_t gun) {
     if (gun == fnv64(EXPBOW_ID) || gun == fnv64(LAUNCHER_ID)) return 11;      // 2013 Launcher: net10 ammo record ammo-grenade-launcher {type 4, cap 11} (net10.bin 0xc9bc)
     for (size_t k = 0; k < sizeof WEAPON_STATS / sizeof *WEAPON_STATS; k++)
         if (fnv64(WEAPON_STATS[k].weapon) == gun) return WEAPON_STATS[k].rcap;
+    if (gun == fnv64(ASSAULT_ID)) return 30;            // 2013 Assault Rifle: net10 018e9b2e max carried 30 (own pool ASSAULT_AMMO, inventory cap 30 + 20 loaded)
     if (gun == fnv64("pistol-el-diablo")) return 6;     // 2013 El Diablo: net10 ammo-pistol-uber max carried 6 (own pool ammo-revolver-joel, inventory cap 6 + 6 loaded)
     if (gun == fnv64(FLAME_ID)) return 100;             // 2013 Flamethrower (net10 ammo item max 100); no WEAPON_STATS row (that table's apply loop holds 16)
     return 0;
@@ -2567,6 +2600,19 @@ static void machete_give(void);
 #define MACHETE_PARTS 550                    // 550 parts (was 800: one of the strongest weapons now; 2013: 400)
 #define MACHETE_COST (boost_price(MACHETE_PARTS, 4))   // 2013 wiki: Machete [400] parts (2 LP), booster 4 = cheaper purchased weapons
 
+// R-Z46J (mockup of the Frontier Rifle shop page): the ammo row showed the gun and the upgrade row the workbench badge (a bullet),
+// so they read as swapped. Now the ammo row shows the HUD ammo icon of its gun (gu_ammo_icon, the weapon cross textures) and the upgrade row
+// shows the gun it upgrades. t2r-shop-icons-old.txt next to the exe = the old icons (re-read every 2 s).
+static const char *gu_ammo_icon(const char *id);   // gearup13.c
+static int shop_icons_old(void) {
+    static int old = -1; static uint64_t at; uint64_t n = GetTickCount64();
+    if (old < 0 || n - at > 2000) {
+        at = n; int o = GetFileAttributesA("t2r-shop-icons-old.txt") != INVALID_FILE_ATTRIBUTES;
+        if (o != old) { xlog("shop: row icons %s", o ? "OLD (t2r-shop-icons-old.txt): ammo = the gun, upgrade = the workbench badge" : "ammo = its ammo icon, upgrade = the gun (R-Z46J)"); }
+        old = o;
+    }
+    return old;
+}
 static void shop_refresh(void) {
     static int logged;
     typedef uint8_t (*fn_b8)(uint32_t);
@@ -2623,6 +2669,7 @@ static void shop_refresh(void) {
         }
         it->slot = slot; it->weapon = weapon;
         it->icon = w.icon; it->full = weapon ? w.wcost : w.acost;
+        if (!weapon && !shop_icons_old()) it->icon = gu_ammo_icon(w.id);   // R-Z46J: an ammo row shows its ammo, not the gun (shop_icons_old)
         it->gcost = it->full;
         if (!weapon && slot == 2 && w.id) {                      // purchasable ammo: +AMMO_BUY_STEP per earlier buy of it this match
             int nb = ammo_buys_of(fnv64(w.id)); if (nb > AMMO_BUY_MAXSTEPS) nb = AMMO_BUY_MAXSTEPS;
@@ -2644,7 +2691,7 @@ static void shop_refresh(void) {
                 typeof(g_shop[0]) *u = &g_shop[g_nshop++];
                 memset(u, 0, sizeof *u);
                 u->slot = slot; u->upg = lv + 1; u->wid = wid;
-                u->icon = lv ? UPGRADES[row].i2 : UPGRADES[row].i1; u->cost = upgrade_cost(wid, lv);
+                u->icon = shop_icons_old() ? (lv ? UPGRADES[row].i2 : UPGRADES[row].i1) : w.icon; u->cost = upgrade_cost(wid, lv);   // R-Z46J: the gun it upgrades
                 u->desc = lv ? UPGRADES[row].d2 : UPGRADES[row].d1;
                 snprintf(u->name, sizeof u->name, "%s UPGRADE %s", w.name ? w.name : "?", lv ? "II" : "I");
             }
@@ -3017,6 +3064,7 @@ static char radar_marked(int slot) {
     return slot >= 0 && slot < T2R_MAX_PEERS && GetTickCount64() < g_shot_until[slot];
 }
 static void install_shot_radar(void) {
+    if (t2r_abi_hook(0x1800615FD, (void *)radar_marked, NULL)) { xlog("shot radar: enemies firing unsuppressed guns show on the radar (source winmm hook slot)"); return; }
     uint8_t *call = (uint8_t *)VMA(0x1800615FD);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x18001D030)) {
         hook_fail("shot radar: call site differs, not installed"); return;
@@ -3033,10 +3081,65 @@ static void install_shot_radar(void) {
     FlushInstructionCache(GetCurrentProcess(), call, 5);
     xlog("shot radar: enemies firing unsuppressed guns show on the radar (%d ms)", SHOT_RADAR_MS);
 }
+// ---------------------------------------------------------------- sprinting shows on the radar only inside its range
+// Sprinting shows on the radar only inside its radius (weapon shots keep showing outside of it). winmm's radar (FUN_180060e60) shows an enemy that is aim-marked / fired (radar_marked above) or, failing
+// that, sprinting: `mov rcx, r15; call FUN_18004c480` at 0x18006175d, which is just `peer+0x87 != 0`. Every shown enemy past the
+// radar's range (squared distance > DAT_1800a79b4 = 900, 30 m) is pinned at the disc's edge (radar_edge_inside), so a sprinter
+// anywhere on the map lit an edge blip. That one call now also needs the sprinter within the range, measured as the radar
+// measures it: our position FUN_18000b010(out, player sid 0x4580fab03b7eb9c0), the enemy's FUN_18000b010(out, FUN_18004c400(peer)),
+// x / z plane. Marked and shooting enemies are untouched (still pinned at the edge from any distance).
+// 2013 (re/factions2013/ps4/logic/listen.md section 3): its radar showed an unsuppressed shot only within 35 m (*net-radar* +8),
+// so the edge blips for far shots are this mod's own; kept on purpose. t2r-sprint-radar-any.txt = old (any range).
+// Source winmm: the call is a site slot (kill-feed.cpp RadarShowsSprinter), the three helpers are abi rows; the sprint test goes
+// through NetPlayer::IsSprinting (FUN_18004c480) instead of reading peer+0x87, so it does not depend on the NetPlayer layout.
+static int g_sprint_radar_any = -1;
+static char radar_sprint(uint8_t *peer) {
+    typedef char (*fn_sprint)(uint8_t *);
+    if (!peer || !((fn_sprint)VMA(0x18004C480))(peer)) return 0;
+    if (g_sprint_radar_any) return 1;
+    typedef void (*fn_pos)(float *, uint64_t);
+    typedef uint64_t (*fn_h)(uint8_t *);
+    float me[8] = {0}, en[8] = {0};
+    ((fn_pos)VMA(0x18000B010))(me, 0x4580fab03b7eb9c0ULL);
+    ((fn_pos)VMA(0x18000B010))(en, ((fn_h)VMA(0x18004C400))(peer));
+    float dx = en[0] - me[0], dz = en[2] - me[2], d2 = dx * dx + dz * dz, r2 = *(float *)VMA(0x1800A79B4);
+    if (d2 <= r2) return 1;
+    static uint64_t logged_at;
+    if (GetTickCount64() >= logged_at) {
+        logged_at = GetTickCount64() + 10000;
+        xlog("sprint radar: a sprinting enemy %.0f m away is past the radar's %.0f m - not shown", sqrtf(d2), sqrtf(r2));
+    }
+    return 0;
+}
+static void install_sprint_radar(void) {
+    g_sprint_radar_any = GetFileAttributesA("t2r-sprint-radar-any.txt") != INVALID_FILE_ATTRIBUTES;
+    if (t2r_abi_hook(0x18006175D, (void *)radar_sprint, NULL)) {
+        xlog("sprint radar: %s (radar range %.0f m, source winmm hook slot)", g_sprint_radar_any ? "sprinting enemies show at any range (t2r-sprint-radar-any.txt)"
+             : "sprinting enemies show only inside the radar's range", sqrtf(*(float *)VMA(0x1800A79B4)));
+        return;
+    }
+    uint8_t *call = (uint8_t *)VMA(0x18006175D);
+    if (call[-3] != 0x4C || call[-2] != 0x89 || call[-1] != 0xF9 || call[0] != 0xE8
+        || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x18004C480) || *(float *)VMA(0x1800A79B4) <= 0.0f) {
+        hook_fail("sprint radar: call site differs, not installed"); return;
+    }
+    uint8_t *stub = alloc_near((uint8_t *)g_winmm, 0x1000);
+    if (!stub) return;
+    stub[0] = 0x48; stub[1] = 0xB8; *(uint64_t *)(stub + 2) = (uint64_t)radar_sprint;   // mov rax, imm64
+    stub[10] = 0xFF; stub[11] = 0xE0;                                                   // jmp rax
+    DWORD old;
+    VirtualProtect(stub, 0x1000, PAGE_EXECUTE_READ, &old);
+    VirtualProtect(call, 5, PAGE_EXECUTE_READWRITE, &old);
+    *(int32_t *)(call + 1) = (int32_t)(stub - (call + 5));
+    VirtualProtect(call, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), call, 5);
+    xlog("sprint radar: %s (radar range %.0f m)", g_sprint_radar_any ? "sprinting enemies show at any range (t2r-sprint-radar-any.txt)"
+         : "sprinting enemies show only inside the radar's range", sqrtf(*(float *)VMA(0x1800A79B4)));
+}
 static void feature_shot_radar(void) {
     typedef uint8_t *(*fn_peer)(uint32_t);
     static int installed;
-    if (!installed) { installed = 1; install_shot_radar(); }
+    if (!installed) { installed = 1; install_shot_radar(); install_sprint_radar(); }
     if (match_substate() != 6) return;
     static uint8_t was_firing[T2R_MAX_PEERS]; static uint64_t held_n[T2R_MAX_PEERS];
     for (int slot = 0; slot < T2R_MAX_PEERS; slot++) {
@@ -3110,6 +3213,18 @@ static int g_ps_kind(void);                          // paired.c: kind of the ru
 static void psync_abort(const char *why, int notify);   // paired.c
 static void cd_victim_cancel(const char *why);   // ctxdown.c
 static void gx_abort(const char *why, int notify);   // (below)
+// A shiv cut after the blade went in
+// (the move's first stab / the takedown's first blade blow, from the clip tables) downs its victim at once instead of freeing it standing. The down goes
+// through g_down_at with this mark set, so the blade finisher's kill there is skipped (a down, not a death); credit = the shiv's attacker (g_down_slot).
+// t2r-shiv-interrupt-old.txt = the old rule (the victim lives).
+static uint64_t g_shint_t60;                         // frame the interrupted-shiv down was armed (0 = none)
+static int shint_old(void) {
+    static int v = -1; static uint64_t at; uint64_t n = GetTickCount64();
+    if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-shiv-interrupt-old.txt") != INVALID_FILE_ATTRIBUTES; }
+    return v;
+}
+static int shivkit_first_blade_ms(const char *move);   // shivkit.c
+static int cd_shint_down(const char *why);            // ctxdown.c: our blade takedown's victim half cut past its first blade blow -> down now (1), else 0
 static int gx_running_att(void);                     // our execution machinery runs as the attacker (a kill frame ahead)
 static int psync_exec_att_own(void);                 // paired.c: OUR body is the EXECUTIONER half of a running execution (fully hittable)
 static int psync_exec_att_slot(uint32_t slot);       // paired.c: that peer is the EXECUTIONER of a running gun / melee execution (hittable)
@@ -3182,6 +3297,7 @@ static void *ccg_filter(uint8_t *dst, const float *loc, void *r);   // melee_cam
 static void ccg_xcam_blend_in(float *bin_f, const char *name);
 static float ccg_xcam_blend_out(float *bout_f, const char *name);   // melee_camcont.c (v5-cam7): inside a duel an exec / takedown camera releases over >= 0.6 s       // melee_camcont.c: inside a duel an exec / takedown camera never cuts in (xcam_start)
 static void *s41b_filter(uint8_t *dst, const float *loc, void *r);      // melee_spcam.c (ps41 H): the behind-the-body hold, the chain's last stage
+static int s41b_held(void);      // melee_spcam.c (ps41 H): the behind-the-body hold is on (R-56FT: xcam_start's back-to-back base)
 static void *s43_filter(uint8_t *dst, const float *loc, void *r);       // melee_spcam.c: the attacker's pair-frame two-shot (finisher / takedown / execution), after it
 static void *s44h_filter(uint8_t *dst, const float *loc, void *r);      // melee_spcam.c (ps44 R7): the duel lens's floor from our live head, after the lens guard
 static void *clg_filter(uint8_t *dst, const float *loc, void *r);       // melee_camcont.c (cam-lens): the last camera stage of a fight
@@ -3211,6 +3327,7 @@ static void mhfx_note(uint32_t slot, uint64_t w, float dmg);
 static void mhfx_counter(uint32_t slot, uint64_t w);   // melee_hitfx.c: the dodge-counter blow on us = the heavy concussion
 static volatile uint64_t g_mhfx_dc_until;
 static uint64_t g_mdg_pup_anim_ms[T2R_MAX_PEERS];   // melee_dodge.c: GetTickCount64 of a dodge clip we started on that puppet (its graph is live, not stale)                // GetTickCount64 end of that concussion: it plays on through the counter pair (psync)
+static uint64_t g_ps_pup_take_ms[T2R_MAX_PEERS];   // paired.c psync_pup_take: GetTickCount64 of psync's last take of that puppet (mvid1126: a dodge path armed before it is void)
 static void mhfx_tick(int live, int stunned);
 static float mhfx_pain_level(void);
 static void mfk_victim_hit(uint32_t slot, uint64_t w, float dmg, float hp_before, float hp_after);   // gameplay camera shake (render filter table)
@@ -3294,6 +3411,7 @@ static void puppet_guard_off(uint64_t h) {
     uint64_t inv[3] = {h, 0, 0};
     dc_call(fnv64("character-set-invincibility"), 3, inv);
 }
+static int g_no_fling_fix;    // (defined with feature_no_fling: t2r-no-fling-fix.txt)
 static void bleed_rd_tick(void) {
     // a teammate who bled out stayed frozen in the downed pose on the other screen, then vanished. The puppet's lying /
     // crawl clip (script animate_ on layer 2) was never stopped when the down ended in a death (the overlay left it "until the
@@ -3314,6 +3432,17 @@ static void bleed_rd_tick(void) {
             if (g_t60 < g_bo_rd[sl].hold_t60) continue;
             g_bo_rd[sl].hold_t60 = 0; g_bo_rd[sl].at = g_frame ? g_frame : 1; el = 0;
             xlog("deathreact: slot %u puppet %llx clip over - hand-over to the ragdoll (ragdoll bit %d)", sl, (unsigned long long)h, bit);
+        }
+        if (proc && el <= 8 && !g_no_fling_fix) {
+            // crash pass (exe+1a569cb "HAVOK IS OUT OF MEMORY", R-5QFT / 8M8L / X792 / W3ED / K99S): the OOM came on the frame a puppet killed
+            // while down ragdolled from the lying pose and flew 171 m in 2 frames (re/crashes-1127/group_B.md section 2). feature_no_fling caps the
+            // ragdoll speed only from g_puppet_dead_here, ~4 frames after our npc-die. The same cap (9 m/s, 20 rad/s) from the hand-over frame on (npc-die, or the end of a deathreact clip).
+            float lin = 9.0f, ang = 20.0f;   // = FLING_MAX_LIN / FLING_MAX_ANG
+            uint64_t a[4] = {h, 0, 0, 0};
+            memcpy(&a[1], &lin, 4);
+            memcpy(&a[2], &ang, 4);
+            uint64_t r = dc_call(fnv64("set-ragdoll-body-max-velocity"), 4, a);
+            if (el <= 1) xlog("bleed-out: slot %u puppet %llx ragdoll max velocity %.0f m/s, %.0f rad/s from the hand-over (-> %llx)", sl, (unsigned long long)h, lin, ang, (unsigned long long)r);
         }
         if (el >= 2 && !g_bo_rd[sl].stopped) {
             g_bo_rd[sl].stopped = 1;
@@ -3651,6 +3780,12 @@ static const char *const ARMOR_RIG_MESH[2] = {"slaver-male-helmet-02", "slaver-v
 // helmet + plate carrier in their base-female-skel authoring (tools/models/armour_female.py), other part names (ARMOR_RIG_MESH_F).
 // Their twins are optional (a build without T2R_FEMALE / with T2R_NO_FEMALE_ARMOUR has none: those looks keep the rigid attach).
 static const char *const ARMOR_RIG_MESH_F[2] = {"slaver-fhelm1-rattler-helmet-02", "slaver-fvest1-01-torso"};   // = dc_data_patches.ARMOUR_RIG_F_HELMET / _TORSO
+// Broken face shield: the visor-draw hide (visdiag.c vz_tick, index count 0) is off since
+// (3 render crashes one frame after its write). Instead every twin carries a second helmet part, the same helmet with its visor submeshes
+// collapsed (tools/models/armour_visor.py), hidden at spawn; while the shield is broken (g_visor_broken) armor_rig_apply shows it in place of the
+// whole helmet with set-mesh-visible, the engine's own path (the one every armour piece already takes). A build without the part: the probe finds
+// no instance and the whole helmet stays (no change). = dc_data_patches.ARMOUR_RIG_NV_HELMET / ARMOUR_RIG_F_NV_HELMET
+static const char *const ARMOR_RIG_NV[2] = {"slaver-male-helmnv-02", "slaver-fhnv01-rattler-helmet-02"};
 #define ARMOR_RIG_N_MALE 12
 #define ARMOR_RIG_N 16
 static const char *const ARMOR_RIG_BASES[ARMOR_RIG_N] = {     // = dc_data_patches.ARMOUR_LOOK_BASES (= FACTION_LOOKS 6 + 6, then FEMALE_LOOKS 2 + 2)
@@ -3820,7 +3955,7 @@ static int armor_rig_mesh_present(uint64_t chr, const char *mesh, int restore) {
     if (restore) { a[2] = 1; dc_call(fnv64("set-mesh-visible"), 3, a); }
     return present;
 }
-static struct { uint64_t key; int shown, fail, clash_saved, probed, body_ok[ARMOR_RIG_BODY_N]; uint64_t refresh; } g_rig[T2R_MAX_PEERS + 1];
+static struct { uint64_t key; int shown, fail, clash_saved, probed, nv_ok, body_ok[ARMOR_RIG_BODY_N]; uint64_t refresh; } g_rig[T2R_MAX_PEERS + 1];
 static volatile uint8_t g_bp_pup_off[T2R_MAX_PEERS];   // backpack.c: that puppet's worn bag is off (it holds the bag prop): armor_rig_body keeps its bag pair hidden
 static volatile int g_bp_worn_hidden;     // TAB prop out: every worn bag part of our player stays hidden (feature_backpack_prop)
 // mpsnow.c mpsnow_hood_tick: this body wears the winter hood UP ([T2R_US] = ours). armor_rig_body then keeps the hood-DOWN pair (scar-*-hooddown and its
@@ -3965,6 +4100,10 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
             return;
         }
         AR_LOG("armor rig: %s%d helmet + vest mesh instances present", idx == T2R_US ? "own" : "slot ", idx == T2R_US ? 0 : idx);
+        // the no-visor helmet (broken face shield): probe hides it (hidden at spawn anyway)
+        SUBP("armor_rig: no-visor helmet probe", r->nv_ok = armor_rig_mesh_present(chr, ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE], 0));
+        AR_LOG("armor rig: %s%d no-visor helmet %s %s", idx == T2R_US ? "own" : "slot ", idx == T2R_US ? 0 : idx, ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE],
+               r->nv_ok ? "present (broken shield swaps to it)" : "MISSING (a broken shield keeps the whole helmet)");
         if (look_i >= 0) {
             char miss[256] = "";
             SUBT0(bc);
@@ -3982,8 +4121,13 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
                    *miss ? " MISSING (original kept):" : " all present", miss);
         }
     }
+    // broken face shield: the no-visor copy instead of the whole helmet (ARMOR_RIG_NV)
+    int brk = r->nv_ok && idx >= 0 && idx <= T2R_MAX_PEERS && g_visor_broken[idx];
     SUBP("armor_rig: body copies + helmet/vest parts", if (look_i >= 0) armor_rig_body(idx, chr, look_i, want, r->body_ok);
-         for (int k = 0; k < 2; k++) gvis_set(idx, chr, mesh[k], (want >> k) & 1, k ? "armour rig (vest)" : "armour rig (helmet)"));
+         gvis_set(idx, chr, mesh[0], (want & 1) && !brk, brk && (want & 1) ? "armour rig (helmet, face shield broken: whole helmet off)" : "armour rig (helmet)");
+         gvis_set(idx, chr, mesh[1], (want >> 1) & 1, "armour rig (vest)");
+         if (r->nv_ok) gvis_set(idx, chr, ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE], (want & 1) && brk,
+                                brk && (want & 1) ? "armour rig (face shield broken: no-visor helmet on)" : "armour rig (no-visor helmet off)"));
     const char *clash = look_i >= 0 ? cz_body_clash(idx, look_i) : NULL;
     int helm = want & 1, was_helm = r->shown > 0 && (r->shown & 1);
     if (clash) {         // the hood / hat the helmet clashes with: hidden while the HELMET shows
@@ -4022,7 +4166,9 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
         }
     }
     if (helm) {          // the helmet must report visible now (it is present, see the probe), else (3 tries) -> rigid attach
-        uint64_t q[2] = {chr, fnv64(mesh[0])};
+        // (live 202, R-TYVA: a broken face shield hides the whole helmet ON PURPOSE and shows the no-visor copy; checking the whole
+        // helmet then failed 3 times and put the rigid grey set on top of the skinned vest. Check the part that is meant to show.)
+        uint64_t q[2] = {chr, fnv64(brk ? ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE] : mesh[0])};
         uint64_t v = dc_call(fnv64("is-mesh-visible?"), 2, q);
         if (!(v & 0xff)) {
             if (++r->fail >= 3) {
@@ -4393,6 +4539,7 @@ static void install_faction_hud_names(void) {
     static const uint32_t SITES[3] = {0x62489, 0x62F7A, 0x630F3};
     int n = 0;
     for (int i = 0; i < 3; i++) {
+        if (t2r_abi_hook(0x180000000ULL + SITES[i], (void *)(uintptr_t)(i == 1 ? fl_sb_team : fl_hud_team), NULL)) { n++; continue; }   // source winmm hook slot
         uint8_t *c = (uint8_t *)VMA(0x180000000ULL + SITES[i]);
         if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x1800589E0)) {
             hook_fail("faction hud names: call site %d differs (other winmm build), not hooked", i); continue;
@@ -4522,6 +4669,21 @@ static const char *fl_winmm_default(uint32_t slot) {
 }
 typedef uint64_t (*fn_spawn4)(uint64_t, uint64_t, uint64_t, uint64_t);
 static fn_spawn4 g_puppet_spawn_tramp, g_own_respawn_tramp;
+// Who called the spawn routine. v1.08: the hooks compare their return address with the three call sites. Source winmm: those
+// three calls go through site slots of their own, and the site hooks below set the tag around the call (install_faction_looks).
+enum { SC_OTHER, SC_INTRO, SC_GRANT, SC_PUPRESP };
+static int g_spawn_caller_src;                 // 1 = the tags below are the caller (source winmm site slots)
+static volatile int g_spawn_caller;
+static fn_spawn4 g_sc_intro_orig, g_sc_grant_orig, g_sc_pupresp_orig;
+static uint64_t sc_call(fn_spawn4 f, int tag, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
+    int o = g_spawn_caller; g_spawn_caller = tag;
+    uint64_t r = f(a1, a2, a3, a4);
+    g_spawn_caller = o;
+    return r;
+}
+static uint64_t sc_intro_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_intro_orig, SC_INTRO, a1, a2, a3, a4); }
+static uint64_t sc_grant_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_grant_orig, SC_GRANT, a1, a2, a3, a4); }
+static uint64_t sc_pupresp_site(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) { return sc_call(g_sc_pupresp_orig, SC_PUPRESP, a1, a2, a3, a4); }
 // sidearm points (pist_map, below): the look of a body being spawned is known here, before the body exists - the engine's spawn gives the weapons
 // (and holsters them through the attach-point resolver) INSIDE the spawn call, up to 10 frames before the armour pass registers the body
 // (all secondaries must spawn in their appropriate holsters). While a spawn call runs, pist_map answers a table that is not
@@ -4564,7 +4726,8 @@ static void pw_check(const char *where);
 // puppet recovery = a new life), the per-peer tick and FUN_180050a00 (first sight / re-creation)
 static uint64_t puppet_spawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
     uint8_t *peer = (uint8_t *)a1;
-    int kind = (uintptr_t)__builtin_return_address(0) == VMA(0x180050851) && !g_fl_healing ? FL_PUP_RESPAWN : FL_PUP_CREATE;
+    int resp = g_spawn_caller_src ? g_spawn_caller == SC_PUPRESP : (uintptr_t)__builtin_return_address(0) == VMA(0x180050851);
+    int kind = resp && !g_fl_healing ? FL_PUP_RESPAWN : FL_PUP_CREATE;
     if (peer && !faction_looks_off()) {
         fl_init();
         fl_track_state();
@@ -4625,13 +4788,115 @@ static uint64_t puppet_spawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_
     pw_check("the pistol point registration");
     return r;
 }
+// ---- Strategist III "respawn on an ally".
+// The host's pick (spn_eval) only gave the spawner nearest the safest ally a bonus. Spawners sit 20-60 m apart and the enemy-distance rules
+// usually win, so the player landed nowhere near the ally. Now the respawning player itself moves its own respawn: the respawn grant
+// (FUN_1800374f0, msg 0xc from the host) calls FUN_180050870(pos, rot) for our own new body, and own_respawn_hook hands it a spot next to
+// the ally instead of the spawner's. The spot is a point the ally itself stood on 0.75-8 s ago (a real floor, no wall: the ally's body
+// was there), 2-7 m from where the ally is now, on the ally's level. Only a safe ally counts: alive, not downed, no living enemy within
+// 20 m; the spot itself keeps 18 m from every living enemy. No such ally / spot = the host's spawner as before.
+// Peers get the same grant and place our puppet on the spawner; our next position update moves it (the respawn fade covers it).
+// t2r-no-strat-ally.txt next to the exe = off (A/B).
+#define ST_TRAIL 32                                  // 8 s at one sample per 250 ms
+#define ST_ALLY_SAFE_M 20.0f
+#define ST_SPOT_SAFE_M 18.0f
+static struct { float p[ST_TRAIL][3]; uint64_t t[ST_TRAIL]; uint8_t n, k; } g_st_trail[T2R_MAX_PEERS];
+static int spn_slot(uint32_t s, float *w);          // spawn picker below: 1 = alive (w = locator: pos + quat), 0 = dead, -1 = not here
+static float st_dh(const float *a, const float *b) { float dx = a[0] - b[0], dz = a[2] - b[2]; return __builtin_sqrtf(dx * dx + dz * dz); }
+static float st_d3(const float *a, const float *b) { float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2]; return __builtin_sqrtf(dx * dx + dy * dy + dz * dz); }
+static void strat_trail_tick(void) {
+    static uint64_t next;
+    if (match_substate() != 6) { if (next) { memset(g_st_trail, 0, sizeof g_st_trail); next = 0; } return; }
+    uint64_t now = GetTickCount64();
+    if (now < next) return;
+    next = now + 250;
+    uint32_t me = *(uint32_t *)VMA(0x180138090);
+    for (uint32_t s = 0; s < T2R_MAX_PEERS; s++) {
+        float w[8];
+        if (s == me || spn_slot(s, w) != 1 || g_peer_downed[s]) { g_st_trail[s].n = 0; continue; }   // dead / downed / gone: the trail starts again
+        int last = (g_st_trail[s].k + ST_TRAIL - 1) % ST_TRAIL;
+        if (g_st_trail[s].n && st_d3(g_st_trail[s].p[last], w) > 6.0f) g_st_trail[s].n = 0;            // > 6 m in 250 ms = a respawn / teleport
+        int k = g_st_trail[s].k;
+        memcpy(g_st_trail[s].p[k], w, 12); g_st_trail[s].t[k] = now;
+        g_st_trail[s].k = (uint8_t)((k + 1) % ST_TRAIL);
+        if (g_st_trail[s].n < ST_TRAIL) g_st_trail[s].n++;
+    }
+}
+// nearest living enemy of team myteam to p (1e9 = none)
+static float st_enemy_d(const float *p, int myteam, uint32_t me) {
+    float de = 1e9f;
+    for (uint32_t s = 0; s < T2R_MAX_PEERS; s++) {
+        float w[8];
+        if (s == me || spn_slot(s, w) != 1 || team_of_slot(s) == myteam) continue;
+        float d = st_d3(p, w); if (d < de) de = d;
+    }
+    return de;
+}
+// 1 = pos / rot hold the spot next to the safest ally
+static int strat_ally_spot(float pos[3], float rot[4]) {
+    uint32_t me = *(uint32_t *)VMA(0x180138090);
+    if (me >= T2R_MAX_PEERS) return 0;
+    int myteam = team_of_slot(me), best = -1;
+    float bde = -1.0f, cur[8] = {0}, w[8];
+    for (uint32_t s = 0; s < T2R_MAX_PEERS; s++) {
+        if (s == me || spn_slot(s, w) != 1 || g_peer_downed[s] || team_of_slot(s) != myteam || g_st_trail[s].n < 4) continue;
+        float de = st_enemy_d(w, myteam, me);
+        if (de < ST_ALLY_SAFE_M) { xlog("skills: Strategist 3: ally slot %d not safe (enemy %.1f m)", (int)s, de); continue; }
+        if (de > bde) { bde = de; best = (int)s; memcpy(cur, w, 32); }
+    }
+    if (best < 0) { xlog("skills: Strategist 3: no safe living ally - the host's spawner"); return 0; }
+    uint64_t now = GetTickCount64();
+    int bi = -1; float bscore = 1e9f;
+    for (int i = 0; i < g_st_trail[best].n; i++) {
+        int k = (g_st_trail[best].k + ST_TRAIL - 1 - i) % ST_TRAIL;           // newest first
+        uint64_t age = now - g_st_trail[best].t[k];
+        if (age < 750 || age > 8000) continue;
+        const float *p = g_st_trail[best].p[k];
+        // on the ground: no big height change against the samples next to it (a jump / fall / ladder sample is skipped)
+        int kp = (k + ST_TRAIL - 1) % ST_TRAIL, kn = (k + 1) % ST_TRAIL, ok = 1;
+        if (i + 1 < g_st_trail[best].n && __builtin_fabsf(g_st_trail[best].p[kp][1] - p[1]) > 0.25f) ok = 0;
+        if (i > 0 && __builtin_fabsf(g_st_trail[best].p[kn][1] - p[1]) > 0.25f) ok = 0;
+        float dh = st_dh(p, cur);
+        if (!ok || dh < 2.0f || dh > 7.0f || __builtin_fabsf(p[1] - cur[1]) > 2.5f) continue;
+        if (st_enemy_d(p, myteam, me) < ST_SPOT_SAFE_M) continue;
+        float sc = __builtin_fabsf(dh - 3.5f);                                  // about 3.5 m from the ally
+        if (sc < bscore) { bscore = sc; bi = k; }
+    }
+    if (bi < 0) { xlog("skills: Strategist 3: ally slot %d has no usable spot near it (trail %d) - the host's spawner", best, g_st_trail[best].n); return 0; }
+    memcpy(pos, g_st_trail[best].p[bi], 12);
+    // facing the ally's own way (its locator's +z), upright
+    float fx = 2.0f * (cur[4] * cur[6] + cur[7] * cur[5]), fz = 1.0f - 2.0f * (cur[4] * cur[4] + cur[5] * cur[5]);
+    float fl = __builtin_sqrtf(fx * fx + fz * fz); if (!(fl > 1e-3f)) { fx = 0; fz = 1; fl = 1; }
+    float yaw = __builtin_atan2f(fx / fl, fz / fl);
+    rot[0] = 0; rot[1] = __builtin_sinf(yaw * 0.5f); rot[2] = 0; rot[3] = __builtin_cosf(yaw * 0.5f);
+    xlog("skills: Strategist 3: respawn next to ally slot %d - %.1f m from it at %.1f %.1f %.1f, nearest enemy to the ally %.0f m",
+         best, st_dh(pos, cur), pos[0], pos[1], pos[2], bde < 1e8f ? bde : -1.0f);
+    return 1;
+}
 // FUN_180050870 (own spawn-player): the caller tells what it is - the intro teleport in
 // FUN_1800336f0 (return 0x1800338dc) belongs to the match start, the respawn grant FUN_1800374f0
 // (0x180037695) is a new life
 static uint64_t own_respawn_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
     uintptr_t ra = (uintptr_t)__builtin_return_address(0);
-    if (ra == VMA(0x1800338DC)) faction_own_spawn(FL_SPAWN_START, "intro spawn");
-    else faction_own_spawn(FL_SPAWN_RESPAWN, ra == VMA(0x180037695) ? "respawn" : "own spawn, other caller");
+    int sc = g_spawn_caller_src ? g_spawn_caller : ra == VMA(0x180037695) ? SC_GRANT : ra == VMA(0x1800338DC) ? SC_INTRO : SC_OTHER;
+    if (sc == SC_GRANT && skl(SK_STRAT) >= 3 && a1 && a2 && !IsBadReadPtr((void *)a1, 16) && !IsBadReadPtr((void *)a2, 16)) {
+        static int off = -1;
+        if (off < 0) {
+            char pth[MAX_PATH]; GetModuleFileNameA(NULL, pth, MAX_PATH);
+            char *sl = strrchr(pth, 92); if (sl) strcpy(sl + 1, "t2r-no-strat-ally.txt");
+            off = sl && GetFileAttributesA(pth) != INVALID_FILE_ATTRIBUTES;
+            if (off) xlog("skills: Strategist 3 ally respawn off (t2r-no-strat-ally.txt)");
+        }
+        static __attribute__((aligned(16))) float sp[4], sr[4];                // (static: the spawn may keep the pointers)
+        float p[3], r[4];
+        if (!off && strat_ally_spot(p, r)) {
+            memcpy(sp, (void *)a1, 16); memcpy(sp, p, 12);                     // keep winmm's 4th float
+            memcpy(sr, r, 16);
+            a1 = (uint64_t)sp; a2 = (uint64_t)sr;
+        }
+    }
+    if (sc == SC_INTRO) faction_own_spawn(FL_SPAWN_START, "intro spawn");
+    else faction_own_spawn(FL_SPAWN_RESPAWN, sc == SC_GRANT ? "respawn" : "own spawn, other caller");
     if (g_intro_look_on) {              // the look winmm's fallback path (no own peer record: the intro) spawns with: ours, else winmm's team default
         static char twin[0x28];
         const char *want = faction_looks_off() ? "-" : fl_name(g_fl.team, g_fl.seq ? g_fl.cur : g_fl.next);
@@ -4678,7 +4943,10 @@ static uint64_t own_first_spawn_hook(void) {
     if (orow >= 0) pist_spawned(T2R_US, ((uint8_t *(*)(void))VMA(0x180050390))(), orow, "own spawn (match start)");
     return r;
 }
+// source winmm: the look of an own spawn with no own record (the intro) is a filter call; ours (filled by own_respawn_hook)
+static const char *fl_intro_look_src(const char *def) { return g_intro_look_on && g_intro_look[0] ? g_intro_look : def; }
 static int faction_hook_at(uint64_t va, const uint8_t *expect, int n, void *hook, fn_spawn4 *tramp, const char *what) {
+    if (t2r_abi_hook(va, hook, (void **)tramp)) { xlog("faction look: %s hooked (source winmm hook slot)", what); return 1; }
     uint8_t *f = (uint8_t *)VMA(va);
     if (memcmp(f, expect, n)) { hook_miss(f, n, "faction look: %s prologue mismatch, not hooked", what); return 0; }
     if (tramp) {
@@ -4711,6 +4979,26 @@ static void install_faction_looks(void) {
     // puppet_spawn_hook: call FUN_18004f2d0 at 0x18005084c (in FUN_1800507a0, the puppet re-spawn)
     static const uint8_t CALL_INTRO[5] = {0xE8, 0x94, 0xCF, 0x01, 0x00}, CALL_RESP[5] = {0xE8, 0xDB, 0x91, 0x01, 0x00};
     static const uint8_t CALL_PUPRESP[5] = {0xE8, 0x7F, 0xEA, 0xFF, 0xFF};
+    if (t2r_abi_has_slot(0x180050870)) {           // source winmm: the callers are site slots, the intro look a filter call
+        if (!t2r_abi_has_slot(0x1800338D7) || !t2r_abi_has_slot(0x180037690) || !t2r_abi_has_slot(0x18005084C) || !t2r_abi_has_slot(0x1800508AC)) {
+            hook_fail("faction look: a spawn caller slot is missing (other winmm build), not hooked - feature off");
+            g_faction_looks_off = 1;
+            return;
+        }
+        int t = t2r_abi_hook(0x1800338D7, (void *)sc_intro_site, (void **)&g_sc_intro_orig) &&
+                t2r_abi_hook(0x180037690, (void *)sc_grant_site, (void **)&g_sc_grant_orig) &&
+                t2r_abi_hook(0x18005084C, (void *)sc_pupresp_site, (void **)&g_sc_pupresp_orig);
+        g_spawn_caller_src = t;
+        int a = faction_hook_at(0x18004F2D0, P_PUPPET, 15, (void *)puppet_spawn_hook, &g_puppet_spawn_tramp, "puppet spawn");
+        int b = faction_hook_at(0x180050870, P_OWN, 16, (void *)own_respawn_hook, &g_own_respawn_tramp, "own respawn");
+        int c = faction_hook_at(0x1800235F0, P_FIRST, 14, (void *)own_first_spawn_hook, NULL, "match-start spawn");
+        xlog("faction look: hooks puppet spawn %d, own spawn %d, match-start spawn %d, caller tags %d (source winmm hook slots)", a, b, c, t);
+        if (b && !faction_looks_off() && t2r_abi_hook(0x1800508AC, (void *)fl_intro_look_src, NULL)) {
+            g_intro_look_on = 1;
+            xlog("faction look: intro-spawn fallback look answered from our buffer (source winmm hook slot)");
+        }
+        return;
+    }
     if (memcmp((void *)VMA(0x1800338D7), CALL_INTRO, 5) || memcmp((void *)VMA(0x180037690), CALL_RESP, 5) ||
         memcmp((void *)VMA(0x18005084C), CALL_PUPRESP, 5)) {
         hook_fail("faction look: winmm call sites differ (other winmm build), not hooked - feature off");
@@ -4833,7 +5121,21 @@ static void install_respawn_defer(void) {
 // guards shared by heal / art refresh: a live, standing, free puppet with a sane position
 static int psync_busy_slot(uint32_t slot);
 static int pul_puppet_busy(uint32_t s);
-static int fl_respawn_puppet(uint32_t s, uint8_t *peer, const char *look, const char *why) {
+// R-JKD9 (molotov) / R-2NDP (5-10 s after spawn): c0000005 in the frame / 6 frames after 'faction look: art refresh puppet slot N: re-spawned' -
+// JKD9 had three job threads fault in the same frame (exe+1ce5c9d, 1b01f0d, 7dd136, a puppet's anim jobs), 2NDP a call into a freed object's vtable
+// (rip in the heap, return exe+662ced). winmm's puppet re-spawn (FUN_1800507A0) spawns the new body and removes the old one: it ran from t2r_tick,
+// which is one of the frame's process updates, so the jobs of that puppet run beside it. Same hazard as the own respawn grant and the corpse kill,
+// same cure: the call waits for ProcessMgr::CompactProcessMemory (cm_hook), where no process update runs. A call that no compaction pass took within
+// RGQ_TICK_FRAMES runs from the tick as before. t2r-no-fl-defer.txt = off (the call runs at once, as before).
+static struct { volatile LONG on; uint8_t *peer; uint64_t handle, asked; float pos[3], rot[4]; char look[0x28]; char why[16]; } g_flrq[T2R_MAX_PEERS];
+static volatile LONG g_flrq_n, g_flrq_dropped;
+static int flrq_off(void) {
+    static int off = -1;
+    if (off < 0) { FILE *f_ = exe_side_open("t2r-no-fl-defer.txt", "r"); off = f_ != NULL; if (f_) fclose(f_); if (off) xlog("faction look: puppet re-spawn at once (t2r-no-fl-defer.txt)"); }
+    return off;
+}
+// the guards of a puppet re-spawn (heal / art refresh), checked when asked and again when it runs
+static int fl_respawn_ok(uint32_t s, uint8_t *peer) {
     if (!peer[4] || peer[5] || !peer[0x4c] || peer[0x4d] || !*(uint64_t *)(peer + 0x60) || g_peer_downed[s] || g_puppet_dead_here[s]) return 0;
     // A crash (art refresh 39 frames after the heap last slid this body: a worker's anim node called through a child pointer whose block the
     // new body's allocation had taken): the engine's spawn allocates, and removes the old body, under a puppet the defragmenter is still moving - the
@@ -4842,12 +5144,10 @@ static int fl_respawn_puppet(uint32_t s, uint8_t *peer, const char *look, const 
     // An art refresh 14 s after the look landed re-spawned the prone victim mid pull-out drag - the pair lost its puppet and aborted.
     // No re-spawn while the puppet is in a paired move or one of our pull-outs (either side); heal / refresh retry after.
     if (psync_busy_slot(s) || pul_puppet_busy(s)) return 0;
-    float pos[3], rot[4];
-    memcpy(pos, peer + 0x68, sizeof pos); memcpy(rot, peer + 0x74, sizeof rot);
-    float q = rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2] + rot[3] * rot[3];
-    for (int i = 0; i < 3; i++) if (!(pos[i] > -1e5f && pos[i] < 1e5f)) return 0;
-    if (!(q > 0.5f && q < 1.5f)) return 0;
-    FL_LOG("faction look: %s puppet slot %u as %s: re-spawned", why, s, look);
+    return 1;
+}
+static void fl_respawn_run(uint32_t s, uint8_t *peer, float *pos, float *rot, const char *look, const char *why, const char *how) {
+    FL_LOG("faction look: %s puppet slot %u as %s: re-spawned%s", why, s, look, how);
     faction_set_str((char *)(peer + 0x1e), look, why, s);
     g_fl_healing = 1;
     ((void (*)(uint8_t *, float *, float *))VMA(0x1800507A0))(peer, pos, rot);
@@ -4855,12 +5155,52 @@ static int fl_respawn_puppet(uint32_t s, uint8_t *peer, const char *look, const 
     // The re-spawn gives the puppet a new handle; the grace detector read it as a respawn and shielded a player mid-fight
     // ("shot hit protected slot 6" while it was reviving). Same as the phantom repair: not a respawn.
     { uint64_t nh = *(uint64_t *)(peer + 0x60); if (nh) { g_grace_handle[s] = nh; g_grace_dead[s] = 0; } }
+}
+// cm_hook (overdue = 0) before the compaction pass, and t2r_tick (overdue = 1) for a call no pass took
+static void flrq_drain(int overdue) {
+    for (uint32_t s = 0; s < T2R_MAX_PEERS; s++) {
+        if (!g_flrq[s].on || (overdue && g_frame - g_flrq[s].asked < RGQ_TICK_FRAMES)) continue;
+        if (!InterlockedCompareExchange(&g_flrq[s].on, 0, 1)) continue;
+        uint8_t *peer = g_flrq[s].peer;
+        // the puppet must still be the one asked about (a respawn grant in between gave it a new handle: the look comes with that spawn)
+        if (!peer || *(uint64_t *)(peer + 0x60) != g_flrq[s].handle || !fl_respawn_ok(s, peer)) {
+            LONG n = InterlockedIncrement(&g_flrq_dropped);
+            if (n <= 8) xlog("faction look: queued %s of puppet slot %u dropped - the puppet changed or is busy again (frame %llu, asked frame %llu)", g_flrq[s].why, s,
+                             (unsigned long long)g_frame, (unsigned long long)g_flrq[s].asked);
+            continue;
+        }
+        InterlockedIncrement(&g_flrq_n);
+        fl_respawn_run(s, peer, g_flrq[s].pos, g_flrq[s].rot, g_flrq[s].look, g_flrq[s].why,
+                       overdue ? " (tick, no compaction pass came)" : (g_flrq_n <= 6 ? " (at the compaction point)" : ""));
+        g_cm_skip_until = g_frame + 2;      // as after any removal of ours: this pass and the next 2 are held back
+    }
+}
+static int fl_respawn_puppet(uint32_t s, uint8_t *peer, const char *look, const char *why) {
+    if (!fl_respawn_ok(s, peer)) return 0;
+    float pos[3], rot[4];
+    memcpy(pos, peer + 0x68, sizeof pos); memcpy(rot, peer + 0x74, sizeof rot);
+    float q = rot[0] * rot[0] + rot[1] * rot[1] + rot[2] * rot[2] + rot[3] * rot[3];
+    for (int i = 0; i < 3; i++) if (!(pos[i] > -1e5f && pos[i] < 1e5f)) return 0;
+    if (!(q > 0.5f && q < 1.5f)) return 0;
+    if (s < T2R_MAX_PEERS && !flrq_off() && g_cm_hook_frame && g_frame - g_cm_hook_frame <= 2) {       // the compaction hook is running: wait for its next pass
+        if (g_flrq[s].on) return 1;                                                                    // one already waits for this slot
+        g_flrq[s].peer = peer; g_flrq[s].handle = *(uint64_t *)(peer + 0x60); g_flrq[s].asked = g_frame;
+        memcpy(g_flrq[s].pos, pos, sizeof pos); memcpy(g_flrq[s].rot, rot, sizeof rot);
+        snprintf(g_flrq[s].look, sizeof g_flrq[s].look, "%s", look); snprintf(g_flrq[s].why, sizeof g_flrq[s].why, "%s", why);
+        MemoryBarrier();
+        g_flrq[s].on = 1;
+        return 1;
+    }
+    fl_respawn_run(s, peer, pos, rot, look, why, "");
     return 1;
 }
 // First spawn of a look on this client: its parts streamed in during the spawn and came up
 // missing (no head / pants only, in game). 3.5 s later the puppet is spawned once more with
 // the same look through winmm's re-spawn, now with every part. t2r-no-look-heal.txt = off.
 static int cam_pos_dir(float *cp, float *cd);
+static const char *vc_dyn_text(uint64_t sid);        // voice.c: OPTIONS voice row item labels (device names, percent steps)
+static uint64_t vc_dyn_sid(int kind, int index);
+static int vc_mic_count(void);
 static void fl_art_refresh(uint32_t s, uint8_t *peer) {
     if (!g_fl_refresh_at[s] || GetTickCount64() < g_fl_refresh_at[s] || !g_fl_spawn_str[s][0]) return;
     // Characters popped in from the A pose: the re-spawn is a new body that shows a frame or two of bind pose where the old one stood.
@@ -6400,7 +6740,11 @@ static void spawn_stow_tick(void) {
         static const uint8_t p_put[5] = {0x48, 0x85, 0xd2, 0x0f, 0x84};                                       // 0x140bdd9d0 test rdx,rdx; je
         static const uint8_t p_ty[11] = {0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x89, 0x40, 0x08, 0x00, 0x00};  // 0x1411641a0
         static const uint8_t p_ap[6] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57};                                 // 0x141cd4870
+        #ifdef T2R_EXE_L
+        static const uint8_t p_isw[5] = {0x33, 0xc0, 0x4c, 0x8b, 0xc9};   // tlou-ii-l.exe bytes (exe-l review)
+        #else
         static const uint8_t p_isw[5] = {0x33, 0xc0, 0x48, 0x85, 0xc9};                                      // 0x141160970
+        #endif
         FILE *f = exe_side_open("t2r-no-spawn-stow.txt", "r");
         if (f) fclose(f);
         int code = htr_exe_eq(0xbdd9d0, p_put, 5) && !memcmp(exe + 0x11641a0, p_ty, 11) && !memcmp(exe + 0x1cd4870, p_ap, 6) &&
@@ -6858,7 +7202,11 @@ static int pst_on(void) {
     static const uint8_t p_del[5] = {0x48, 0x85, 0xc9, 0x0f, 0x85};                                                       // 0x141341470 destroy process
     static const uint8_t p_find[9] = {0x40, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 0xd9};                              // 0x141e23700 / 0x141163aa0
     static const uint8_t p_ty[11] = {0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 0x89, 0x40, 0x08, 0x00, 0x00};                   // 0x1411641a0 gun type
+    #ifdef T2R_EXE_L
+    static const uint8_t p_isw[5] = {0x33, 0xc0, 0x4c, 0x8b, 0xc9};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t p_isw[5] = {0x33, 0xc0, 0x48, 0x85, 0xc9};                                                       // 0x141160970 is ProcessWeapon
+    #endif
     static const uint8_t p_ap[6] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57};                                                  // 0x141cd4870 attach point
     // OFF by default. Four crashes (exe+2a4d28 x3, exe+d392bc) all on the frame a stowed gun
     // was spawned / bound onto a remote puppet ('puppet stow: slot N stowed ...', 'bp sp-bag ... binds'): the puppet object got relocated / freed
@@ -8855,8 +9203,8 @@ static void feature_armor_visual(void) {
     SUBP("armor_visual: coat_nearfade_tick", coat_nearfade_tick());
     static uint64_t ps_until;
     static int last_masks[T2R_MAX_PEERS + 1]; int masks_now[T2R_MAX_PEERS + 1], masks_changed = 0;   // a helmet / vest coming or going switches the coat THIS frame, not up to 10 frames later (a coat pop on a break)
-    masks_now[T2R_US] = (g_helm > 0 ? 1 : 0) | (g_vest > 0 ? 2 : 0);
-    for (int i = 0; i < T2R_MAX_PEERS; i++) masks_now[i] = (g_peer_helm[i] > 0 ? 1 : 0) | (g_peer_vest[i] > 0 ? 2 : 0);
+    masks_now[T2R_US] = (g_helm > 0 ? 1 : 0) | (g_vest > 0 ? 2 : 0) | (g_visor_broken[T2R_US] ? 4 : 0);
+    for (int i = 0; i < T2R_MAX_PEERS; i++) masks_now[i] = (g_peer_helm[i] > 0 ? 1 : 0) | (g_peer_vest[i] > 0 ? 2 : 0) | (g_visor_broken[i] ? 4 : 0);   // (4: the shield breaking swaps the helmet THIS frame)
     for (int i = 0; i <= T2R_US; i++) if (masks_now[i] != last_masks[i]) masks_changed = 1;
     memcpy(last_masks, masks_now, sizeof last_masks);
     // a fresh / gone helmet: its visor is whole again. Fresh = the points ROSE (bought / granted / respawn), not "at full points": an execution's head
@@ -9399,6 +9747,47 @@ static void xbx_clear_stuck(uint64_t ent, const char *why);  // engine arrows st
 static struct { uint64_t h, frame; uint8_t *proc, *tbl; uint32_t slot, tcnt; uint64_t tent; int zlogged; } g_ck[16];
 static int g_ck_n;
 static uint8_t *live_proc(uint64_t h);
+// R-GE3J (exe+1e0c3b6, job thread, same frame as 'corpse: slot 1 old body ... removed'): of the stored crash reports of..19 crashed
+// within 120 frames of a corpse kill-entity and 12 IN THE SAME FRAME (EEF5 1c20814, Y4WJ 15f8a50, PEDX 15f8b9d, A6YE 1dfc207, D9N9 202a618, DUAQ 15f7642,
+// 4HAC 15f55b7, XS6P 5fa265, MDBR / QGEY / K9EY / L3EH null rip, GE3J), all c0000005, most on a job thread. The quiet window above did not stop it
+// (EEF5: last respawn 76 frames before). The kill came from our tick while the frame's jobs ran. Now the kill runs at the start of
+// ProcessMgr::CompactProcessMemory (cm_hook): that pass moves every process record, so no job holds a process pointer then (winmm runs its own respawn
+// grant at the same point). The tick only queues the body. Direct kill (as before) when the compaction watch is off, no pass was seen for
+// CK_CM_WAIT frames, or the queue is full. t2r-corpse-direct.txt = the old kill from the tick.
+#define CK_CM_WAIT 120
+static struct { volatile LONG64 h; uint64_t frame; uint32_t slot; } g_ckq[CORPSE_N];
+static volatile uint64_t g_ck_cm_frame;                 // frame of the last compaction pass (cm_hook)
+static volatile LONG g_ck_cm_kills;
+static void ck_kill_now(uint64_t h, uint32_t slot, const char *how) {
+    uint64_t hh = h;
+    dc_call(fnv64("kill-entity"), 1, &hh);
+    xlog("corpse: slot %u old body %llx removed%s", slot, (unsigned long long)h, how);
+}
+static int ck_cm_queue(uint64_t h, uint32_t slot) {
+    static int direct = -1;
+    if (direct < 0) { FILE *f = exe_side_open("t2r-corpse-direct.txt", "r"); direct = f != NULL; if (f) { fclose(f); xlog("corpse: kill from the tick (t2r-corpse-direct.txt)"); } }
+    if (direct || !g_ck_cm_frame || g_frame - g_ck_cm_frame > CK_CM_WAIT) return 0;    // no compaction pass seen lately (watch off / not hooked)
+    for (int i = 0; i < CORPSE_N; i++)
+        if (!g_ckq[i].h) { g_ckq[i].frame = g_frame; g_ckq[i].slot = slot; InterlockedExchange64(&g_ckq[i].h, (LONG64)h); return 1; }
+    return 0;
+}
+static void ck_cm_drain(void) {                          // cm_hook, before the compaction pass
+    g_ck_cm_frame = g_frame;
+    for (int i = 0; i < CORPSE_N; i++) {
+        uint64_t h = (uint64_t)InterlockedExchange64(&g_ckq[i].h, 0);
+        if (!h) continue;
+        InterlockedIncrement(&g_ck_cm_kills);
+        static int nl;
+        ck_kill_now(h, g_ckq[i].slot, LOGCAP(nl, 3) ? " (at the compaction point)" : "");
+    }
+}
+static void ck_cm_overdue(void) {                        // tick: a queued body no compaction pass took
+    for (int i = 0; i < CORPSE_N; i++) {
+        if (!g_ckq[i].h || g_frame - g_ckq[i].frame <= CK_CM_WAIT) continue;
+        uint64_t h = (uint64_t)InterlockedExchange64(&g_ckq[i].h, 0);
+        if (h) ck_kill_now(h, g_ckq[i].slot, " (directly: no compaction pass took it)");
+    }
+}
 static void ck_watch(void) {
     if (g_frame % 60) return;
     for (int i = 0; i < 16; i++) {
@@ -9460,9 +9849,9 @@ static void corpse_tick(void) {
                 if (g_ck[k].tbl && !IsBadReadPtr(g_ck[k].tbl, 16)) { g_ck[k].tcnt = *(uint32_t *)(g_ck[k].tbl + 4); g_ck[k].tent = *(uint64_t *)(g_ck[k].tbl + 8); }
             }
         }
-        dc_call(fnv64("kill-entity"), 1, &hh);
-        xlog("corpse: slot %u old body %llx removed", g_corpse[i].slot, (unsigned long long)h);
+        if (!ck_cm_queue(h, g_corpse[i].slot)) ck_kill_now(h, g_corpse[i].slot, "");
     }
+    ck_cm_overdue();
 }
 static int proc_pos(uint8_t *proc, float out[3]);
 static void kd_puppet(uint32_t slot, const uint8_t *peer, uint64_t h);
@@ -9889,15 +10278,23 @@ static const struct { const char *gun; float body, head, table; } FACTIONS_DMG[]
     {ASSAULT_ID, 20, 60, 1e6f},    // 2013 Assault Rifle (net10 assault-rifle-automatic d065a364 'player' 22): 5 body shots, head by zone like the FAR
     {"rifle-galil", 17, 52, 1e6f},      // 2013 Specter (net10 galil fd5f87e5 'player' 17), head 52 = x3 (2 headshots must down like every 2013 auto rifle; 40 left 2 heads = 80 hp, no down; 2 head or 1 head + 3 body = 102 / 103)
     {"rifle-m14-semi", 34, 68, 35},     // 2013 Semi-Auto Rifle: 3 body, 2 head / 1 head + 1 body
+    {VZ58_ID, 34, 68, 35},              // vz58 (re/vburst-1128.md): the Semi-Auto Rifle's 34 / 68 - 3 body or 1 head + 1 body
     {"rifle-burst", 20, 60, 35},        // 2013 Burst Rifle = the 9mm per bullet (wiki: 5 body, 2 head, or 1 head + 2 body - one burst can down); was 17 / 40 (6 body, 3 head)
     {"pistol-cz75-enforcer", 25, 50, 20},   // 2013 Enforcer: 4 body; 2 head / 1 head + 2 body
-    {"pistol-snubby", 25, 50, 20},          // Snubby: 4 body, 2 head inside 8 m; snubby_range_damage cuts it past that
+    {"pistol-snubby", 25, 34, 20},          // Snubby: 4 body inside 8 m; snubby_range_damage cuts it past that. 3 headshots to down (was 2 with head 50): head 34 = 100 hp / 3 rounded up, 2 heads 68, 3 heads 102 (fd_head: t2r-no-snubby-head.txt = the old 50)
     {"pistol-el-diablo", 65, 110, 35},      // 2013 El Diablo (net10 pistol-uber 'player' 65): 2 body, 1 head
     {"rifle-frontier", 66, 92, 55},         // 2013 Frontier Rifle (net10 rifle-short 'player' 64): 2 body; NO headshot multiplier (head = body 64; was 110 = a one-shot down)
     {"rifle-milsniper", 55, 110, 55},       // 2013 Military Sniper (net10 rifle-mil-sniper 'player' 55): 2 body, 1 head
     {VINTAGE_ID, 66, 92, 55},               // Vintage Rifle: the Frontier's (2 body shots to down like the lever rifle; no one-shot head); vintage_range_damage cuts it past 15 m
 };
 #define N_FACTIONS_DMG (sizeof FACTIONS_DMG / sizeof *FACTIONS_DMG)
+static float fd_head(unsigned i) {      // the row's head damage; the Snubby's old 50 (2 heads) with t2r-no-snubby-head.txt
+    if (strcmp(FACTIONS_DMG[i].gun, "pistol-snubby")) return FACTIONS_DMG[i].head;
+    static int off = -1; static uint64_t chk;
+    uint64_t now = GetTickCount64();
+    if (off < 0 || now - chk > 3000) { chk = now; FILE *f = exe_side_open("t2r-no-snubby-head.txt", "r"); off = f != NULL; if (f) fclose(f); }
+    return off ? 50.0f : FACTIONS_DMG[i].head;
+}
 #define TAC_PELLET 0.55f
 // A helmet shot with an arrow did not break: all four arrows of the session came in as zone 0 / 38-60 engine
 // damage (a headshot arrow is zone 9 / 270-300), so the helmet was never asked. For the bows only: a hit entry on a head joint is a headshot
@@ -9938,7 +10335,7 @@ static void factions_gun_damage(uint8_t *di) {
         int by_joint = 0;
         if (!head && (!strcmp(FACTIONS_DMG[i].gun, "bow-ellie") || !strcmp(FACTIONS_DMG[i].gun, "crossbow") || !sane) && bow_head_joint_hit(di)) head = by_joint = 1;
         g_fgd_head = head;
-        *(float *)(di + 0x40) = head ? FACTIONS_DMG[i].head : FACTIONS_DMG[i].body;
+        *(float *)(di + 0x40) = head ? fd_head(i) : FACTIONS_DMG[i].body;
         static int n;
         // the one-shot-head guns (head >= 100: hunting rifle, Military Sniper, El Diablo, bows) always logged: a report that the sniper does not one-shot
         // came after the first 200 lines were spent, so its hits had no zone / joint line
@@ -9955,7 +10352,7 @@ static int factions_head_hit(uint8_t *di) {
     uint64_t w = base_weapon(*(uint64_t *)(di + 0x20));
     float d = *(float *)(di + 0x40);
     for (unsigned i = 0; i < N_FACTIONS_DMG; i++)
-        if (fnv64(FACTIONS_DMG[i].gun) == w) return FACTIONS_DMG[i].head != FACTIONS_DMG[i].body && d == FACTIONS_DMG[i].head;
+        if (fnv64(FACTIONS_DMG[i].gun) == w) return fd_head(i) != FACTIONS_DMG[i].body && d == fd_head(i);
     return 0;
 }
 // 2013 shotguns, EXACT (PS3 EBOOT 0x6dd210 + net10.bin firearm defs; re/shotgun-2013-formula.md). A shot's damage in hp (100 hp players):
@@ -10328,7 +10725,12 @@ static struct {
 // load is silent). Windows keeps a session's volume for the next run, so full volume is also set at startup. t2r-no-music-fade.txt.
 static MMRESULT (WINAPI *g_wo_setvol)(HWAVEOUT, DWORD);
 static int g_sess_vol = -1;
-static void session_volume(float v) {
+// The audio fades no longer use the Windows volume mixer during match start: the fades now move the game's own Effects / Music / Dialogue options (session_volume below, after the options
+// setter) and our PCM mixer's master gain. The Windows session volume is only set back to full once at boot (older builds left it low).
+static volatile float g_mix_master = 1.0f;              // our PCM mixer's master gain (the fades)
+static int g_vf_on;                                      // a fade holds the game's options below the player's values
+static float g_vf_orig[3];                               // the player's Effects / Music / Dialogue while g_vf_on
+static void session_volume_os(float v) {
     if (v < 0.0f) v = 0.0f;
     if (v > 1.0f) v = 1.0f;
     int q = (int)(v * 0xFFFF + 0.5f);
@@ -10342,7 +10744,7 @@ static void session_volume(float v) {
         if (!g_wo_setvol) return;
     }
     g_wo_setvol((HWAVEOUT)(uintptr_t)WAVE_MAPPER, (DWORD)q | ((DWORD)q << 16));
-    if (g_sess_vol < 0 || q == 0xFFFF || q == 0) xlog("music fade: session volume %.2f", v);
+    if (g_sess_vol < 0 || q == 0xFFFF || q == 0) xlog("music fade: Windows session volume %.2f", v);
     g_sess_vol = q;
 }
 static int pcm_ready(void) {
@@ -10377,6 +10779,7 @@ static int sfx_option_raw(float *sfx, float *mus, float *dlg) {
     if (!o || IsBadReadPtr(o, 0x1d900)) return 0;
     fn_opt get = (fn_opt)(base + 0x1a8bcb0);
     *sfx = get(o, 0); *mus = get(o, 1); *dlg = get(o, 2);
+    if (g_vf_on) { *sfx = g_vf_orig[0]; *mus = g_vf_orig[1]; *dlg = g_vf_orig[2]; }   // (a fade: our master gain fades our voices)
     if (g_sfx_hold >= 0.0f) *sfx = g_sfx_hold;          // (the choose page holds the game's Effects at 0: our PCM mixer keeps the player's own level)
     return *sfx == *sfx && *sfx >= 0.0f && *sfx <= 1000.0f;
 }
@@ -10408,7 +10811,7 @@ static float sfx_user_volume(void) {
         if (oo && !IsBadReadPtr(oo, 0x1d900)) {
             char b[600]; int o = 0;
             for (int i = 0; i < 24; i++) { float y = ((float (*)(uint8_t *, int))(base + 0x1a8bcb0))(oo, i); if (hp && y != po[i] && o < 560) o += snprintf(b + o, SNLEFT(b, o), " [%d] %.2f -> %.2f", i, (double)po[i], (double)y); po[i] = y; }
-            if (o) xlog("sfx volume options changed:%s", b);
+            if (o && !g_vf_on) xlog("sfx volume options changed:%s", b);
             hp = 1;
         }
     }
@@ -10509,6 +10912,56 @@ static void sfx_hold_boot(void) {                        // a run that ended whi
     float cur = ((float (*)(uint8_t *, int))((uint8_t *)GetModuleHandleW(NULL) + 0x1a8bcb0))(o, 0);
     if (cur == 0.0f) { sfx_opt_set(o, v); xlog("effects hold: the last run ended held - Effects restored to %.2f", (double)v); }
     f = exe_side_open("t2r-sfx-hold.txt", "w"); if (f) { fputs("none\n", f); fclose(f); }
+}
+// The whole-mix fades (match horn dip + fade to the level load, the TWELVE WEEKS entry, the match end) on the game's own options: Effects (slot 0),
+// Music (1) and Dialogue (2) are set to the player's value x v through the engine's setter (as if the sliders moved), our PCM mixer follows through
+// g_mix_master. v = 1 puts the player's exact values back. The values are kept in t2r-vol-hold.txt while held: a run that ends mid fade gets them back
+// at the next boot (vol_hold_boot). Effects is left alone while the choose page's Effects hold has it. t2r-vol-fade-os.txt = the old Windows session way.
+static void session_volume(float v) {
+    if (v < 0.0f) v = 0.0f;
+    if (v > 1.0f) v = 1.0f;
+    static int os = -1;
+    if (os < 0) { FILE *f = exe_side_open("t2r-vol-fade-os.txt", "r"); os = f != NULL; if (f) fclose(f); if (os) xlog("music fade: Windows session volume (t2r-vol-fade-os.txt)"); }
+    if (os) { session_volume_os(v); return; }
+    g_mix_master = v;
+    uint8_t *o = sfx_opts();
+    if (!o || !sfx_set_ok()) return;
+    float (*get)(uint8_t *, int) = (float (*)(uint8_t *, int))((uint8_t *)GetModuleHandleW(NULL) + 0x1a8bcb0);
+    if (v >= 1.0f) {
+        if (!g_vf_on) return;
+        for (int i = 0; i < 3; i++) if (i || g_sfx_hold < 0.0f) ((fn_opt_set)((uint8_t *)GetModuleHandleW(NULL) + 0x1aa5ac0))(o, i, g_vf_orig[i]);
+        g_vf_on = 0;
+        FILE *f = exe_side_open("t2r-vol-hold.txt", "w"); if (f) { fputs("none\n", f); fclose(f); }
+        xlog("music fade: game volumes back to Effects %.2f Music %.2f Dialogue %.2f", (double)g_vf_orig[0], (double)g_vf_orig[1], (double)g_vf_orig[2]);
+        return;
+    }
+    if (!g_vf_on) {
+        for (int i = 0; i < 3; i++) { float y = get(o, i); g_vf_orig[i] = y == y && y >= 0.0f ? y : 0.0f; }
+        if (g_sfx_hold >= 0.0f) g_vf_orig[0] = g_sfx_hold;
+        g_vf_on = 1;
+        FILE *f = exe_side_open("t2r-vol-hold.txt", "w"); if (f) { fprintf(f, "%.4f %.4f %.4f\n", (double)g_vf_orig[0], (double)g_vf_orig[1], (double)g_vf_orig[2]); fclose(f); }
+        xlog("music fade: game volumes fading from Effects %.2f Music %.2f Dialogue %.2f", (double)g_vf_orig[0], (double)g_vf_orig[1], (double)g_vf_orig[2]);
+    }
+    for (int i = 0; i < 3; i++) {
+        if (!i && g_sfx_hold >= 0.0f) continue;
+        float want = g_vf_orig[i] * v;
+        if (get(o, i) != want) ((fn_opt_set)((uint8_t *)GetModuleHandleW(NULL) + 0x1aa5ac0))(o, i, want);
+    }
+}
+static void vol_hold_boot(void) {                        // a run that ended mid fade: the player's values back (only where ours is still lower)
+    static int done;
+    if (done) return;
+    uint8_t *o = sfx_opts();
+    if (!o || !sfx_set_ok()) return;
+    done = 1;
+    FILE *f = exe_side_open("t2r-vol-hold.txt", "r");
+    if (!f) return;
+    float v[3]; int got = fscanf(f, "%f %f %f", &v[0], &v[1], &v[2]) == 3; fclose(f);
+    if (!got) return;
+    float (*get)(uint8_t *, int) = (float (*)(uint8_t *, int))((uint8_t *)GetModuleHandleW(NULL) + 0x1a8bcb0);
+    for (int i = 0; i < 3; i++) if (v[i] == v[i] && v[i] > get(o, i)) ((fn_opt_set)((uint8_t *)GetModuleHandleW(NULL) + 0x1aa5ac0))(o, i, v[i]);
+    xlog("music fade: the last run ended mid fade - Effects %.2f Music %.2f Dialogue %.2f restored", (double)v[0], (double)v[1], (double)v[2]);
+    f = exe_side_open("t2r-vol-hold.txt", "w"); if (f) { fputs("none\n", f); fclose(f); }
 }
 // stereo waveOut: gl / gr = left / right gain (the sfx volume is applied here, to every sound)
 // ONE persistent waveOut stream (48 kHz stereo) with our own mixer thread (an audio driver broke and the
@@ -10669,6 +11122,7 @@ static void mix_prefault(void) {                                // mixer thread,
         (void)sink;
     }
 }
+static void vc_lob_mix(float *acc, int frames);           // voice.c: lobby voice (2D) added to every mixed block
 static DWORD WINAPI mix_thread(LPVOID unused) {
     (void)unused;
     HANDLE ev = CreateEventA(NULL, FALSE, FALSE, NULL);
@@ -10764,10 +11218,13 @@ static DWORD WINAPI mix_thread(LPVOID unused) {
                 }
                 if (busy > g_mix_busy_max) g_mix_busy_max = busy;
                 LeaveCriticalSection(&g_mix_cs);
+                vc_lob_mix(acc, MIX_FRAMES);
                 if (pfdef) { static int nld; if (LOGCAP(nld, 30)) xlog("audio mixer: %d voice(s) started after this block's page touch - mixed from the next block (20 ms), nothing read cold inside the lock (ps43)", pfdef); }
                 int lim = 0;
+                static float mg_prev = 1.0f;
+                float mg_to = g_mix_master, mg_step = (mg_to - mg_prev) / (float)MIX_FRAMES;
                 for (int f = 0; f < MIX_FRAMES * 2; f++) {
-                    float x = acc[f] * (1.0f / 32768.0f);
+                    float x = acc[f] * (1.0f / 32768.0f) * (mg_prev + mg_step * (float)(f >> 1));
                     if (x != x) x = 0.0f;
                     float ax = x < 0 ? -x : x;
                     if (ax > 0.8f) {        // soft limiter (summed voices used to hard-clip = harsh static): knee at 0.8, tanh to 1.0
@@ -10777,6 +11234,7 @@ static DWORD WINAPI mix_thread(LPVOID unused) {
                     buf[b][f] = (int16_t)(x * 32767.0f);
                 }
                 st_clip += lim;
+                mg_prev = mg_to;
                 hdr[b].dwFlags &= ~WHDR_DONE;
 #ifndef T2R_RELEASE
                 {   // dev: t2r-mix-dump.txt = every mixed buffer appended to t2r-mix.raw (s16 stereo MIX_RATE): what the mixer plays, measurable while A/B are muted
@@ -10806,15 +11264,19 @@ static DWORD WINAPI mix_thread(LPVOID unused) {
     }
     return 0;
 }
-static int pcm_play_voice(const int16_t *src, int n, float gl, float gr, int rate, int dyn, uint64_t ent, const float *wp, float base) {
-    if (!pcm_ready() || n < 2 || rate <= 0) return 0;
+static int mix_ensure(void) {                                   // the mixer stream runs (started on first use); 1 = running
+    if (!pcm_ready()) return 0;
     if (g_mix_state == 0 && InterlockedCompareExchange(&g_mix_state, 2, 0) == 0) {     // 2 = starting (cs not ready for other callers)
         InitializeCriticalSection(&g_mix_cs);
         InterlockedExchange(&g_mix_state, 1);
         HANDLE t = CreateThread(NULL, 0, mix_thread, NULL, 0, NULL);
         if (t) { SetThreadPriority(t, THREAD_PRIORITY_HIGHEST); CloseHandle(t); } else g_mix_state = -1;
     }
-    if (g_mix_state != 1) return 0;
+    return g_mix_state == 1;
+}
+static int pcm_play_voice(const int16_t *src, int n, float gl, float gr, int rate, int dyn, uint64_t ent, const float *wp, float base) {
+    if (!pcm_ready() || n < 2 || rate <= 0) return 0;
+    if (!mix_ensure()) return 0;
     float vol = sfx_user_volume();
     mix_prefetch_wave(src, n);
     EnterCriticalSection(&g_mix_cs);
@@ -11207,7 +11669,11 @@ static uint8_t *cfx_rtmgr(void) {
         static const uint8_t lea_inuse[7] = {0x49, 0x8d, 0x87, 0x70, 0x58, 0x00, 0x00};   // 141b44933 lea rax,[r15+5870h]
         static const uint8_t cmp_n[4] = {0x48, 0x83, 0xfe, 0x17};                         // 141b44951 cmp rsi,17h (23 entries)
         static const uint8_t kill_pro[8] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48}; // 141b59010 KillEffect
+        #ifdef T2R_EXE_L
+        static const uint8_t call_cce[5] = {0xe8, 0xdd, 0x38, 0xfe, 0xff};   // tlou-ii-l.exe bytes (exe-l review)
+        #else
         static const uint8_t call_cce[5] = {0xe8, 0xab, 0x3b, 0xfe, 0xff};                // 141b60d30 call CreateComputeEntry
+        #endif
         ok = !memcmp(exe + 0x1b44933, lea_inuse, 7) && !memcmp(exe + 0x1b44951, cmp_n, 4) && !memcmp(exe + 0x1b59010, kill_pro, 8) &&
              !memcmp(exe + 0x1b60d30, call_cce, 5);
         if (!ok) hook_fail("particle compute entries: exe code differs - table not read, streams keep the slash-ribbon fallback");
@@ -12717,8 +13183,11 @@ static void dmg_probe(uint64_t p1, uint64_t victim, uint8_t *di, uint32_t p4) {
     }
     if (peer && di && !IsBadReadPtr(di, 0x9b8)) gore_note_hit(*(uint32_t *)peer, (uint8_t *)peer, di);
     // a Military Sniper kill must count as a down (the award conversion below must not turn it into an execution): note our sniper hits
+    // only a HEADSHOT on a standing target kills outright now (recv_hit_hook); a body shot downs, and a later shot on that downed body is
+    // an execution, so only the standing headshot is noted
     if (peer && di && !IsBadReadPtr(di, 0x9b8) && *(float *)(di + 0x40) > 0) { static uint64_t msn; if (!msn) msn = fnv64("rifle-milsniper");
-        if (base_weapon(*(uint64_t *)(di + 0x20)) == msn) g_snipe_hit_t60 = g_t60 ? g_t60 : 1; }
+        uint32_t ss = *(uint32_t *)peer;
+        if (base_weapon(*(uint64_t *)(di + 0x20)) == msn && (di[0x9b4] == 9 || g_fgd_head == 1) && ss < T2R_MAX_PEERS && !g_peer_downed[ss]) g_snipe_hit_t60 = g_t60 ? g_t60 : 1; }
     if (peer && di && !IsBadReadPtr(di, 0x9b8) && *(float *)(di + 0x40) > 0) {
         static int nsent;
         if ((di[0x9b4] == 9 || g_fgd_head == 1) && *(uint32_t *)peer < T2R_MAX_PEERS && base_weapon_is_gun(base_weapon(*(uint64_t *)(di + 0x20))))
@@ -13262,7 +13731,11 @@ static void *xb_hook_exe(uint32_t rva, const uint8_t *expect, int n, void *hook,
 static void xb_hooks_install(void) {
     if (g_xb_hooks >= 0) return;
     // mov rax,rsp; mov [rax+20h],rbx; push rsi; push rdi; push r12; push r14; push r15; sub rsp,1b0h
+#ifdef T2R_EXE_L
+    static const uint8_t ht[22] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x20, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xec, 0xe0, 0x01, 0x00, 0x00};   // tlou-ii-l.exe: sub rsp,1e0h
+#else
     static const uint8_t ht[22] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x20, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xec, 0xb0, 0x01, 0x00, 0x00};
+#endif
     // mov [rsp+10h],rbx; mov [rsp+18h],rsi; push rbp; push rdi; push r14; lea rbp,[rsp-47h]; sub rsp,100h
     static const uint8_t up[26] = {0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x55, 0x57, 0x41, 0x56, 0x48, 0x8d, 0x6c, 0x24, 0xb9, 0x48, 0x81, 0xec, 0x00, 0x01, 0x00, 0x00};
     g_xb_ht_tramp = (fn_xb_ht)xb_hook_exe(0xaf5830, ht, 22, (void *)xb_ht_hook, "hand target 0x140af5830", (void **)&g_xb_ht_tramp);
@@ -14256,11 +14729,21 @@ static uint64_t recv_hit_hook(uint64_t me, uint64_t att, uint64_t w, uint64_t am
     // incapacitate them"; sniper: 2 body shots to down, 1 headshot to instantly execute): a sniper hit that would down us - the shooter
     // sends a would-kill hit cut to hp - 1 (see above) - kills instead, as the lethal marker through winmm's own path: normal kill credit /
     // kill feed (killed by MILITARY SNIPER, weapon id kept), no downed state and pose
+    // only a HEADSHOT kills outright now. The shooter
+    // sends the table damage (factions_gun_damage: body 55, head 110, then its armour soak), so a hit above the body value is a headshot; a body
+    // shot (55 or less after the vest) that would down us falls through to the normal down below.
     if (!g_downed && DOWNED_ON && dmg > 0 && dmg < 100000.0f && w && base_weapon(w) == fnv64("rifle-milsniper")) {
         float hp = local_hp();
-        if (hp <= 1.0f || dmg >= hp - 1.0f) {
+        static float body = -1.0f;
+        if (body < 0.0f) { body = 55.0f; for (unsigned i = 0; i < N_FACTIONS_DMG; i++) if (!strcmp(FACTIONS_DMG[i].gun, "rifle-milsniper")) body = FACTIONS_DMG[i].body; }
+        int head = dmg > body + 0.5f;
+        if (!head && (hp <= 1.0f || dmg >= hp - 1.0f)) {
+            static int nb;
+            if (LOGCAP(nb, 50)) xlog("military sniper: body hit %.1f at hp %.1f would down us - a down, not a kill (only a headshot kills outright)", dmg, hp);
+        }
+        if (head && (hp <= 1.0f || dmg >= hp - 1.0f)) {
             du_edge_note("military sniper kill");
-            xlog("military sniper: hit %.1f at hp %.1f would down us - lethal instead (2013: snipers kill outright)", dmg, hp);
+            xlog("military sniper: headshot %.1f at hp %.1f would down us - lethal instead (a sniper headshot kills outright)", dmg, hp);
             // this standing kill plays TLOU2's own sniper-bullet death clip for the shot's side (deathreact.c); nothing else standing does
             if (!psync_active() && !gx_victim_active() && !g_exec_until && !finisher_guard_on() && !g_down_at) dr_own_begin(2 /* DR_SNIPER */, w, g_last_hit_slot, dmg, 0);
             if (!psync_active() && !gx_victim_active() && !g_exec_until) own_gore_kill(w, g_last_hit_slot, 1);     // head gore if the shooter's sync says headshot
@@ -14631,6 +15114,7 @@ static const struct { const char *ammo, *gun; } DMG_AMMO_GUN[] = {
     {"ammo-rifle-vepr", "rifle-vepr"}, {"ammo-rifle", "rifle-remington-bolt"},
     {"ammo-arrow", "bow-ellie"}, {"ammo-shotgun-baserri", "shotgun-baserri-over-under"},
     {"ammo-shotgun", "shotgun-pump"}, {"ammo-crossbow", "crossbow"}, {"ammo-rifle-mpx5", "rifle-mpx5"},
+    {ASSAULT_AMMO, ASSAULT_ID},
 };
 static uint64_t g_dmg_ammo[16], g_dmg_gun[16];
 static int32_t dmg_lookup_hook(void *ctx, uint64_t weapon, uint64_t target, uint64_t map_sid) {
@@ -14751,6 +15235,7 @@ static void int_stage_sting(int kind);   // interrogation.c: the stinger of an N
 static int g_int_lb_stage; static uint64_t g_int_lb_ms, g_int_lb_act_ms;
 static const char *ntf_icon_path(int kind);
 static int ntf_push(int kind, const char *text, float secs);
+static int ntf_push_over_menu(const char *text, float secs);   // notify.c: a server-kind toast drawn on the menu page over the match HUD (imctl_tick)
 static int ntf_kind_of(const char *t);
 static void msg_tag(const char *text, float secs, int icon) {
     if (text && ntf_push(icon ? NTF_COVERT : ntf_kind_of(text), text, secs)) return;
@@ -14821,11 +15306,19 @@ static volatile uint64_t g_move_ms;
 static int msg_is_move(const char *t) { return t && !IsBadReadPtr(t, 12) && (!strncmp(t, "TEAMS: ", 7) || !strncmp(t, "DRUÅ»YNY: ", 10)); }
 static int msg_is_kick(const char *t) { return t && !IsBadReadPtr(t, 30) && (!strncmp(t, "You got kicked from the match", 29) || !strncmp(t, "Wyrzucono ci", 12) || msg_is_move(t)); }   // (+ the Polish kick text)
 static int kn_set(const char *t);       // kicknote.c: the kick text opens a box on the MP menu that stays until closed
+static int kn_note(const char *title, const char *msg);   // kicknote.c: the same box for a plain notice
+static int steam_helper_missing(void); // Steam only + not connected + no t2r-steam.exe running = not started from the launcher
 static uint64_t top_page(void);
 static void msg_hook(const char *text, float secs, int flag, uint64_t id) {
     (void)id;
     // admin kick: the daemon sends the text as op 0x11 right before 0x0d (back to the menu). As a plain HUD line it died with the match (the level unload) and
     // never showed on the menu; as a SERVER-kind toast it is also accepted on the menu pages, waits there for a page, and notify.c re-queues it when the match HUD goes.
+    // the server's "Steam is not connected: open Steam, then start the game with Play.bat" (daemon steam_off, EN / PL) while no Steam helper runs:
+    // the launcher box on the MP menu (feature_steam_status_text / mmreq_hook) says what to do, the toast is dropped
+    if (text && !IsBadReadPtr(text, 24) && (!strncmp(text, "Steam is not connected", 22) || !strncmp(text, "Steam nie jest po", 17)) && steam_helper_missing()) {
+        static int n; if (LOGCAP(n, 6)) xlog("msg: \"%.80s\" dropped (no Steam helper: the launcher box shows instead)", text);
+        return;
+    }
     if (msg_is_kick(text)) {
         g_kick_ms = GetTickCount64();
         if (msg_is_move(text)) { g_move_ms = g_kick_ms; xlog("kick: admin team move - searching again once the MP menu is back"); }
@@ -14854,8 +15347,16 @@ static void msg_hook(const char *text, float secs, int flag, uint64_t id) {
     g_msg_until = GetTickCount64() + (uint64_t)((secs > 0 && secs < 30 ? secs : 5) * 1000) + 1000;
     if (text && mw_show(g_msg_text, secs)) return;
     if (text && match_substate() != 6) {      //: winmm's HUD message off the match HUD drew "Placeholder text." x100 - names the caller
-        static int nl; if (LOGCAP(nl, 12)) xlog("msg: \"%.80s\" goes to winmm's HUD message off the match HUD (substate %d, page 0x%llx, from %p)", text, (int)match_substate(),
-                                         (unsigned long long)top_page(), __builtin_return_address(0));
+        // off the match HUD winmm's HUD message draws its text id's own table text,
+        // "Placeholder text. " x100, whenever our buffer write does not take. Every line that gets here off the HUD now goes to the menu toast
+        // (the SERVER kind, the one notify.c shows on the menu pages; it waits for a page) or is dropped - never winmm's HUD line.
+        // t2r-menu-msg-old.txt next to the exe = the old path.
+        static int old = -1; static uint64_t chk; uint64_t nw = GetTickCount64();
+        if (old < 0 || nw - chk > 2000) { chk = nw; old = GetFileAttributesA("t2r-menu-msg-old.txt") != INVALID_FILE_ATTRIBUTES; }
+        int toast = old ? 0 : ntf_push(NTF_SERVER, text, secs > 0 && secs < 30 ? secs : 5.0f);
+        static int nl; if (LOGCAP(nl, 12)) xlog("msg: \"%.80s\" off the match HUD (substate %d, page 0x%llx, from %p) -> %s", text, (int)match_substate(),
+                                         (unsigned long long)top_page(), __builtin_return_address(0), old ? "winmm's HUD message (t2r-menu-msg-old.txt)" : toast ? "menu toast" : "dropped (no toast widgets)");
+        if (!old) return;
     }
     // every message shares one text id: a queued / still showing one kept its old text (the
     // loadout message over later ones) and queued ones came up as the text table's placeholder
@@ -15548,7 +16049,8 @@ static int puppet_unlock(uint32_t slot, uint64_t h, const char *why) {
 static int g_melee_pose_fix = 1;
 static uint64_t g_mpose_att_frame, g_mpose_vic_frame;   // our visual finisher started (attacker / victim role)
 static int32_t g_mpose_att_slot = -1;
-static uint8_t melee_slot_hook(int32_t slot) {
+// at_tick: the call is winmm's per-peer tick (v1.08 0x180035bac; source winmm: its own site slot)
+static uint8_t melee_slot_answer(int32_t slot, int at_tick) {
     if (slot < 0) return 0;
     int32_t st = *(volatile int32_t *)VMA(0x180135218), tg = *(volatile int32_t *)VMA(0x180135228);
     uint8_t vf = *(volatile uint8_t *)VMA(0x180135240);
@@ -15557,8 +16059,8 @@ static uint8_t melee_slot_hook(int32_t slot) {
     uint8_t r = (uint8_t)(att || vic);                 // == winmm's own answer
     // psync (paired.c): the slot's puppet plays a half of a paired move locally - no net locator / pose
     // writer onto it (the per-peer tick at 0x180035bac takes "in my melee" = skip both)
-    if ((uintptr_t)__builtin_return_address(0) == VMA(0x180035BB1) && psync_gate_slot(slot)) return 1;
-    if (!r || !g_melee_pose_fix || (uintptr_t)__builtin_return_address(0) != VMA(0x180035BB1)) return r;
+    if (at_tick && psync_gate_slot(slot)) return 1;
+    if (!r || !g_melee_pose_fix || !at_tick) return r;
     // tackle ap, victim: the attacker's puppet plays its half around the shared apReference here -
     // no net pose / locator onto it (a 6 s window from an earlier visual finisher would stream it)
     if (slot == tackle_ap_vic_slot()) return r;
@@ -15587,7 +16089,20 @@ static uint8_t melee_slot_hook(int32_t slot) {
              slot, k ? "victim" : "attacker", st, tg, vf, vs, n[k], (unsigned long long)(g_t60 - at));
     return 0;
 }
+
+static uint8_t melee_slot_hook(int32_t slot) {          // entry hook: v1.08 tells the tick by the return address
+    return melee_slot_answer(slot, !t2r_abi_source() && (uintptr_t)__builtin_return_address(0) == VMA(0x180035BB1));
+}
+static uint8_t melee_slot_hook_tick(int32_t slot) {     // source winmm: the tick's own site slot
+    return melee_slot_answer(slot, 1);
+}
 static void install_melee_pose_fix(void) {
+    if (t2r_abi_hook(0x180019980, (void *)melee_slot_hook, NULL)) {
+        int t = t2r_abi_has_slot(0x180035BAC) && t2r_abi_hook(0x180035BAC, (void *)melee_slot_hook_tick, NULL);
+        if (!t) hook_fail("melee pose: source winmm has no tick site slot 0x180035bac, the fix and the paired-move gate stay off");
+        xlog("melee pose: fix installed (FUN_180019980 hooked, tick site %s) (source winmm hook slots)", t ? "hooked" : "MISSING");
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x180019980);
     // test ecx,ecx; js +0x14; cmp dword [rip+0x11b88d],2; jne +0xe; mov al,1
     static const uint8_t expect[16] = {0x85, 0xC9, 0x78, 0x14, 0x83, 0x3D, 0x8D, 0xB8, 0x11, 0x00, 0x02,
@@ -17801,6 +18316,7 @@ static void uc4_ov_off_exec(void);
 static void bp_net_recv(uint32_t slot, const uint8_t *buf, uint64_t len);   // backpack.c
 static void knife_net_recv(uint32_t slot, const uint8_t *buf, uint64_t len);
 static void cl_recv(uint32_t slot, const uint8_t *buf, uint64_t len);   // containers.c (MSG_CLOOT 0x66)
+static int cl_container_near(const float *p, float r);                  // containers.c: a known container of the map within r m of p (1 too when unknown)
 static void mk_recv(uint32_t slot, const uint8_t *buf, uint64_t len);   // medkits.c (MSG_MEDKIT 0x67)
 static void isp_recv(uint32_t slot, const uint8_t *buf, uint64_t len);  // itemspots.c (MSG_ISPOT 0x68)
 static void sd_originate(uint32_t victim, const float *pos);   // itemspots.c: execution supply satchel (our execution killed victim at pos)
@@ -17867,6 +18383,7 @@ static int bs_recv(uint32_t slot, const uint8_t *buf, uint64_t len);
 static int bs_ff_allow(uint32_t slot);
 static void bs_on_hit(uint32_t slot, float dmg);
 static void ch_recv(uint32_t slot, const uint8_t *buf, uint64_t len);      // chat.c (MSG_CHAT 0xC7)
+static void vc_recv_msg(uint32_t slot, const uint8_t *buf, uint64_t len);  // voice.c (MSG_VOICE 0xD0)
 static uint64_t recv_hook_body(uint64_t slot, uint64_t type, uint8_t *buf, uint64_t len) {
     if (nd_relay_in(slot, type, buf, len)) return 0;       // netdirect.c: this message already arrived over the direct path
     if ((uint8_t)slot == SQ_NO_SLOT && (uint8_t)type >= SQ_MIN_TYPE) {   // sender stamped 255 (queued before its session slot was set): every receiver range-checks the slot and drops it
@@ -17893,6 +18410,7 @@ static uint64_t recv_hook_body(uint64_t slot, uint64_t type, uint8_t *buf, uint6
     if ((uint8_t)type == 0xC && buf && len >= 10) xlog("respawn: grant event for slot %u (team %u) from slot %u, we are slot %u%s", buf[8], buf[9], (unsigned)(uint8_t)slot, *(uint32_t *)VMA(0x180138090), (uint8_t)slot ? " - NOT from the host, winmm ignores it" : "");   // NEVT_RESPAWN_GRANT [u64 spawner sid][u8 slot][u8 team]
     if ((uint8_t)type == 0x66 /* MSG_CLOOT */) { cl_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: container loot (containers.c)
     if ((uint8_t)type == 0xC7 /* MSG_CHAT */) { ch_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: a MATCH / TEAM chat line (chat.c)
+    if ((uint8_t)type == 0xD0 /* MSG_VOICE */) { vc_recv_msg((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: voice packet (voice.c, winmm path)
     if ((uint8_t)type == 0x97 /* MSG_DODGE_SWING */) {
         // pace watch (log only, nothing dropped): the sender's own pace lock (melee_pace.c, fists 850 ms between swing starts) is what spaces its swings; a
         // swing announced much sooner than that after the previous one from the same slot means that client's lock did not hold (low fps, no pad block, an old build)
@@ -17974,7 +18492,7 @@ static uint64_t recv_hook_body(uint64_t slot, uint64_t type, uint8_t *buf, uint6
                 xlog("pair: damage message from third player slot %u during our %s half (pair slots %d / %d) - the pair is broken, the hit lands", (unsigned)(uint8_t)slot, cr == 1 ? "attacker" : "victim", ca, cv);
                 g_ctx_third_hit_ms = GetTickCount64();
                 psync_abort("hit by a third player", 1);      // (a running duel ends in recv_hit_hook: mdu_note_hit's third-player rule)
-                if (cr == 2) cd_victim_cancel("our victim half was cut by a third player's hit");      // the pending down of the cut pin would down us standing 4 s later
+                if (cr == 2 && !cd_shint_down("our victim half was cut by a third player's hit")) cd_victim_cancel("our victim half was cut by a third player's hit");      // R-B4VD: the pending down of the cut pin would down us standing 4 s later (a blade takedown past its first blade blow downs us now)
             } else if (cr == 1 && psync_exec_att_own()) {      // the ATTACKER of a takedown is hittable (a third player's hit frees the victim: recv_hit_hook breaks the move); the victim keeps the shield
                 static int nah; if (LOGCAP(nah, 40)) xlog("ctx shield: damage message from slot %u passes - we are the attacker of the takedown (hit breaks it)", (unsigned)(uint8_t)slot);
             } else { static int ncs; if (LOGCAP(ncs, 60)) xlog("ctx shield: damage message from slot %u dropped (our contextual takedown with slot %d runs)", (unsigned)(uint8_t)slot, partner); return 0; }
@@ -18108,7 +18626,7 @@ static uint64_t recv_hook_body(uint64_t slot, uint64_t type, uint8_t *buf, uint6
         }
         xlog("downed: MSG_REVIVE from slot %u for slot %d (we are %u)", (unsigned)(uint8_t)slot, buf && len ? buf[0] : -1, me);
         rv_ps_finish_remote(buf && len ? buf[0] : me);       // the 2013 revive pair: FINISH (both stand up) on every screen
-        if (!buf || !len || buf[0] == me) revived_recv((uint32_t)(uint8_t)slot);
+        if (!buf || !len || buf[0] == me) revived_recv((uint32_t)(uint8_t)slot, len >= 2 && (buf[1] & 1));   // byte 1 bit 0: the reviver was crouched / prone
         else { if (rv_award) award_revive((uint8_t)slot); if (buf[0] < T2R_MAX_PEERS) { g_down_end[buf[0]] = 0; rv_clear(buf[0]); } }
         if ((uint8_t)slot < T2R_MAX_PEERS) {           // the reviver's hand-out ends with the revive
             typedef uint8_t *(*fn_peer)(uint32_t);
@@ -19058,8 +19576,12 @@ static void install_fin_cam_hook(void) {
     uint8_t *base = (uint8_t *)GetModuleHandleW(NULL);
     uint8_t *f = base + 0xa8ec30;
     // push rbx; sub rsp,60h; mov rax,[rip+2dfa5fbh] (security cookie 0x143889238); xor rax,rsp
+    #ifdef T2R_EXE_L
+    static const uint8_t expect[16] = {0x40, 0x53, 0x48, 0x83, 0xec, 0x60, 0x48, 0x8b, 0x05, 0x2b, 0x98, 0xe2, 0x02, 0x48, 0x33, 0xc4};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t expect[16] = {0x40, 0x53, 0x48, 0x83, 0xec, 0x60, 0x48, 0x8b, 0x05, 0xfb, 0xa5, 0xdf, 0x02,
                                        0x48, 0x33, 0xc4};
+    #endif
     if (memcmp(f, expect, 16)) { hook_miss(f, 16, "finisher cam: exe build differs at 0x140a8ec30, hook not installed"); return; }
     uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!t) return;
@@ -19668,8 +20190,10 @@ static void melee_flags_live(void) {      // dev: re-read the melee switch files
 }
 static uint64_t world_ray_kick(const float *a, const float *b);
 static float ray_t(uint64_t job);
+static void strat_trail_tick(void);
 static void feature_spawn_together(void) {
     melee_flags_live();
+    strat_trail_tick();                              // Strategist III ally trails (own_respawn_hook)
     if (!g_spawn_together || match_substate() != 6) return;
     if (!(g_frame % 30)) {      // dev: t2r-regroup.txt = do it again now
         char pth[MAX_PATH]; GetModuleFileNameA(NULL, pth, MAX_PATH);
@@ -19824,6 +20348,8 @@ static float local_hp(void) {
 static float g_bleed_secs;      // this down's bleed-out time
 static uint64_t g_stand_until;  // revived: force stand until this frame
 static int g_stand_prone;       // ... force PRONE instead: revived by a prone reviver's dap-up (revive2013.c set [1]: she rolls back onto her belly)
+static int g_stand_crouch;      // ... force CROUCH instead: the reviver was crouched or prone (a revived player goes into crouch instead of standing up);
+                                // MSG_REVIVE byte 1 bit 0 says so, an old sender (1 byte) = stand as before
 static int rvnr_prone_move(void);       // revive2013.c: the running revive move is the prone dap-up
 // end a finisher half early with a blend: stop-animating(obj, layer, blend seconds, anim, 0) on
 // animate_'s layer (ANIM_LAYER 2: scripts check get-animation-playing?(obj, anim, 2))
@@ -20303,6 +20829,8 @@ static void uc4_getup_tick(void) {
 #define REACH_REPOSE 30
 static int g_uc4_reach_on;
 static int g_rv_prone;                  // the reviver was prone when the hold began - it stays prone (arm gesture only, no forced crouch before / after)
+static int g_rv_low;                    // we (the reviver) were crouched or prone on the first frame of the hold (the hold locks every command but camera /
+                                        // interact, so that is our stance for the whole revive; the ext's own forced crouch starts after it) - MSG_REVIVE byte 1 bit 0
 static uint64_t g_uc4_reach_pup_until[T2R_MAX_PEERS];
 static uint64_t g_reach_crouch_until;   // force-crouch a little past the hand-out so it blends out into crouch idle
 static int reach_clip_on(void) {
@@ -21176,7 +21704,11 @@ static int wpq_install(void) {
     // 0x140f7c870: mov [rsp+0x20],rsi; push rdi; sub rsp,0x60; mov rax,[rip+..]
     static const uint8_t sig_q[12] = {0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48, 0x83, 0xEC, 0x60, 0x48, 0x8B};
     // 0x14205ba10: mov [rsp+0x20],rbx; push rsi; push rdi; push r14; sub rsp,0x90
+    #ifdef T2R_EXE_L
+    static const uint8_t sig_r[16] = {0x48, 0x89, 0x5c, 0x24, 0x20, 0x56, 0x57, 0x41, 0x56, 0x48, 0x81, 0xec, 0xa0, 0x00, 0x00, 0x00};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t sig_r[16] = {0x48, 0x89, 0x5C, 0x24, 0x20, 0x56, 0x57, 0x41, 0x56, 0x48, 0x81, 0xEC, 0x90, 0x00, 0x00, 0x00};
+    #endif
     // 0x14201a720: mov [rsp+0x10],rbx; mov [rsp+0x20],rsi; push rdi; sub rsp,0x20 (15 bytes, position independent)
     static const uint8_t sig_t[15] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48, 0x83, 0xEC, 0x20};
     void **vt = (void **)(exe + 0x2d40d60), **slot = (void **)(exe + 0x2d41128);
@@ -22883,7 +23415,7 @@ static void downed_unstick_tick(void) {
     }
 }
 static struct { uint8_t b[6]; int n; uint64_t next; } g_up_rs;
-static struct { uint8_t who; int n; uint64_t next; } g_rv_rs;
+static struct { uint8_t b[2]; int n; uint64_t next; } g_rv_rs;     // b = MSG_REVIVE payload: [revived slot, flags (bit 0 = we were crouched / prone)]
 static int dc_down_supine(void);        // dcounter.c: our down comes out of the haymaker's collapse (we lie on the back) -> the sit-up clip into the downed pose
 // v5-supine
 // the only takedown whose down used the supine sit-up was the dodge counter's haymaker (dc_down_supine, a fixed row). The duel's lethal blow is
@@ -22921,6 +23453,11 @@ static void downed_set(int on) {
     downed_prone_speed(on);
     g_down_frame = on ? (g_frame ? g_frame : 1) : 0;
     g_down_ms = on ? GetTickCount64() : 0; g_bleed_pause_ms = 0;
+    if (on) {   // R-WJYZ / R-C8S8 (a molotov "lost" when downed mid-throw): the throw state at the down, so a report shows whether the release came (send_hook 'throw at down') or never did
+        uint64_t held = current_weapon();
+        xlog("downed: throw state at the down - held %llx, our last throw %llu ms ago (sid %llx)", (unsigned long long)held,
+             g_own_throw_ms ? (unsigned long long)(g_down_ms - g_own_throw_ms) : 0ULL, (unsigned long long)g_own_throw_sid);
+    }
     // supine down blend (see SUPINE_DOWN_CLIP): lying on the back at the moment of the down (live answer, else a poll within 0.5 s) -> the get-up half, not the standing go-down
     g_supine_me = 0;
     if (on && g_uc4_down && !supine_blend_off() && !(STANDING_FINISHER && g_fin_guard_until && g_t60 < g_fin_guard_until) && !g_cd_vic_down && !g_upg_vic_down) {
@@ -23041,7 +23578,7 @@ static void downed_set(int on) {
         dcam_on_down();      // death-style camera for the go-down until we have control (downcam.c)
     } else dcam_on_up();
 }
-static void revived_recv(uint32_t from) {
+static void revived_recv(uint32_t from, int low) {
     rv_clear(*(uint32_t *)VMA(0x180138090));
     if (!g_downed) return;
     if (g_uc4_dying_until) { xlog("downed: revive from slot %u ignored - the death clip plays", from); return; }
@@ -23056,9 +23593,11 @@ static void revived_recv(uint32_t from) {
     uint64_t hp = REVIVE_HP;
     dc_call(fnv64("set-player-health"), 1, &hp);
     g_stand_prone = rv_victim_move() && rvnr_prone_move();                        // the prone dap-up: we stay down on our belly, the FINISH half rolls us there
+    g_stand_crouch = low && !g_stand_prone;                                       // a crouched / prone reviver: we get up into a crouch (the stance changes under the stand-up clip)
     g_stand_until = g_frame + secs_frames(rv_victim_move() ? 1.3f : 0.5f);      // stand back up (2013); the revive pair's FINISH half stands us up over ~1 s
     if (!pre && !rv_victim_move()) uc4_getup(T2R_US, SID_PLAYER); // late: the hard-landing get-up half now (normally it started before the revive's end; not under the revive pair: its FINISH is our get-up)
-    xlog("downed: revived by slot %u (hp %d, bleed-out paused %.1f s)", from, REVIVE_HP, g_bleed_pause_ms / 1000.0f);
+    xlog("downed: revived by slot %u (hp %d, bleed-out paused %.1f s)%s", from, REVIVE_HP, g_bleed_pause_ms / 1000.0f,
+         g_stand_prone ? " - stays prone" : g_stand_crouch ? " - reviver crouched / prone: we get up into a crouch" : "");
     T2R_NO_MSG("Revived", 2.0f, 0, 0);
 }
 // ---------------------------------------------------------------- downed HUD health bar
@@ -23140,10 +23679,18 @@ static void downed_hud_tick(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     if (sig < 0) {
         static const struct { uint32_t rva; uint8_t n, b[8]; } S[] = {
+            #ifdef T2R_EXE_L
+            {0xF6D860, 8, {0x48, 0x8B, 0xC4, 0x53, 0x48, 0x81, 0xEC, 0xB0}},     // HealthBar::SetFill, tlou-ii-l.exe bytes (exe-l review): sub rsp, 0xb0
+            #else
             {0xF6D860, 8, {0x48, 0x8B, 0xC4, 0x53, 0x48, 0x81, 0xEC, 0xA0}},     // HealthBar::SetFill
+            #endif
             {0x1E5B7C0, 8, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83}},    // widget set colour
             {0xF79F90, 8, {0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x81, 0xE0}},     // HealthAndAmmo getter
+            #ifdef T2R_EXE_L
+            {0x1F21500, 8, {0x48, 0x8B, 0x05, 0xB1, 0x68, 0x64, 0x07, 0x48}}};   // RootGame getter, tlou-ii-l.exe bytes (exe-l review)
+            #else
             {0x1F21500, 8, {0x48, 0x8B, 0x05, 0x21, 0x92, 0x63, 0x07, 0x48}}};   // RootGame getter
+            #endif
         sig = 1;
         for (unsigned i = 0; i < sizeof S / sizeof *S; i++)
             if (memcmp(exe + S[i].rva, S[i].b, S[i].n)) { sig = 0; hook_miss(exe + S[i].rva, S[i].n, "downed hud: exe signature mismatch at +%x (other exe build?), off", S[i].rva); }
@@ -24577,7 +25124,9 @@ static void feature_downed(void) {
     if (g_down_at && g_t60 < g_down_at) { uint64_t none0 = 0; dc_call(fnv64("set-player-cannot-die"), 0, &none0); }
     if (g_down_at && g_t60 >= g_down_at) {
         g_down_at = 0;
-        // a finisher by a BLADE (knife / machete / hatchet ...) used to go downed here and bleed out one frame later
+        int shint = g_shint_t60 && g_t60 - g_shint_t60 < 30; g_shint_t60 = 0;     // an interrupted shiv: a down, never the blade kill below
+        // Blade finishers kill directly (they went into the regular downed pose, then spun around and flew;
+        // bladed weapons killed players in a different way than they are supposed to): a finisher by a BLADE (knife / machete / hatchet ...) used to go downed here and bleed out one frame later
         // (melee_lethal_down_now) - a downed pose, then the ragdoll. The victim now dies AT the clip's kill frame, straight from the clip pose (hp 0 + kill-player,
         // credit to the attacker). Blunt weapons / fists still down. t2r-melee-down-revivable.txt = the old down.
         {   static int koff = -1; static uint64_t kchk; uint64_t kn = GetTickCount64();
@@ -24587,7 +25136,7 @@ static void feature_downed(void) {
             // we were the victim of decides, not whatever hit last wrote g_down_hit.w (a late lethal marker / the chain's earlier blows carry the fists' or another id). Log every decision.
             if (!koff && g_fin_vic_w && g_t60 - g_fin_vic_t60 < 1800 && !melee_blade_kills(g_down_hit.w) && melee_blade_kills(g_fin_vic_w) && GetFileAttributesA("t2r-fin-vic-weapon-old.txt") == INVALID_FILE_ATTRIBUTES) { xlog("finisher end: the hit weapon %llx is no blade - the START's weapon %llx decides", (unsigned long long)g_down_hit.w, (unsigned long long)g_fin_vic_w); g_down_hit.w = g_fin_vic_w; }
             xlog("finisher end check: hp %.1f downed %d, hit weapon %llx (blade kills %d), START weapon %llx, credit slot %u, revivable-file %d", local_hp(), g_downed, (unsigned long long)g_down_hit.w, melee_blade_kills(g_down_hit.w), (unsigned long long)g_fin_vic_w, g_down_slot, koff);
-            if (!koff && !g_downed && local_hp() > 0 && g_down_hit.w && g_down_slot < T2R_MAX_PEERS && melee_blade_kills(g_down_hit.w) && mhfx_class(g_down_hit.w, NULL, &knm) == 2) {
+            if (!shint && !koff && !g_downed && local_hp() > 0 && g_down_hit.w && g_down_slot < T2R_MAX_PEERS && melee_blade_kills(g_down_hit.w) && mhfx_class(g_down_hit.w, NULL, &knm) == 2) {
                 g_down_at = 0; g_fin_guard_until = 0;
                 xlog("finisher by a blade (%s): the victim dies at the kill frame (hp %.1f, credit slot %u) - no downed pose", knm ? knm : "?", local_hp(), g_down_slot);
                 uint64_t a0[2] = {SID_PLAYER, 0}, z0 = 0;
@@ -24600,7 +25149,7 @@ static void feature_downed(void) {
             }
             // (melee_pullout.c pul_failkill_off): the pull-out fail pair's blow kills - the victim dies here, 2 ticks before the pair's hand-off, in the clip's end pose
             // (the blade finisher path above: the lying half kept through the Death enter, limp at the hand-off), not the down + standing fall + death punch
-            if (!g_downed && local_hp() > 0 && g_down_slot < T2R_MAX_PEERS && cd_pul_fail_vic_now()) {
+            if (!shint && !g_downed && local_hp() > 0 && g_down_slot < T2R_MAX_PEERS && cd_pul_fail_vic_now()) {
                 g_down_at = 0; g_fin_guard_until = 0;
                 xlog("pull-out fail: the victim dies at the fail pair's hand-off in its end pose (hp %.1f, credit slot %u) - no down, no death punch (t2r-pullout-death-punch-old.txt = old)", local_hp(), g_down_slot);
                 uint64_t a0[2] = {SID_PLAYER, 0}, z0 = 0;
@@ -24620,12 +25169,12 @@ static void feature_downed(void) {
     }
     if (g_stand_until && g_frame < g_stand_until) {
         uint64_t none = 0;
-        dc_call(fnv64(g_stand_prone ? "player-force-prone" : "player-force-stand"), 0, &none);
+        dc_call(fnv64(g_stand_prone ? "player-force-prone" : g_stand_crouch ? "player-force-crouch" : "player-force-stand"), 0, &none);
     }
     if (g_rv_rs.n > 0) {
         uint64_t tn = GetTickCount64();
         if (match_substate() != 6) g_rv_rs.n = 0;
-        else if (tn >= g_rv_rs.next && g_send_tramp) { g_send_tramp(MSG_REVIVE, &g_rv_rs.who, 1, 0xff); g_rv_rs.n--; g_rv_rs.next = tn + 200; }
+        else if (tn >= g_rv_rs.next && g_send_tramp) { g_send_tramp(MSG_REVIVE, g_rv_rs.b, 2, 0xff); g_rv_rs.n--; g_rv_rs.next = tn + 200; }
     }
     if (g_up_rs.n > 0) {
         uint64_t tn = GetTickCount64();
@@ -24687,7 +25236,7 @@ static void feature_downed(void) {
                 if (g_uc4_ov_on) uc4_ov_set(0, "revive get-up");
                 if (g_uc4_down) uc4_stop(&g_uc4_me);
                 uc4_getup(T2R_US, SID_PLAYER);
-                g_stand_until = g_frame + secs_frames(0.5f); g_stand_prone = 0;
+                g_stand_until = g_frame + secs_frames(0.5f); g_stand_prone = 0; g_stand_crouch = 0;
                 xlog("revive: our get-up starts %.2f s before the revive by slot %u ends", glen, g_rev_by);
             }
         }
@@ -25492,7 +26041,11 @@ static void feature_downed(void) {
     // downed teammate is in revive reach the game's own interactables are off (as while downed); our revive hold reads E itself (interact_down).
     // t2r-revive-native-interact.txt = off.
     {   static int on = -1; static uint64_t chk; if (on < 0 || GetTickCount64() - chk > 3000) { chk = GetTickCount64(); FILE *f = exe_side_open("t2r-revive-native-interact.txt", "r"); on = f == NULL; if (f) fclose(f); }
-        if (on) { uint64_t none = 0; dc_call(fnv64("disable-interact-one-frame"), 0, &none); static uint64_t lg; if (g_t60 - lg > 600) { lg = g_t60; xlog("revive: game interactables off while slot %u is in revive reach (cabinet + revive crash guard)", nslot); } }
+        // pickups stay usable while a downed teammate is in reach; drawers / search / loot stay blocked (a known container of the map within 3 m, or a
+        // running revive hold, or an unknown map = blocked as before). No source for the 3 m reach of a drawer prompt (the engine's own is not decoded): a bit over the
+        // supply box's 1.5 m. t2r-revive-block-all.txt = the old guard (everything off).
+        static int ball = -1; static uint64_t bchk; if (ball < 0 || GetTickCount64() - bchk > 3000) { bchk = GetTickCount64(); FILE *bf = exe_side_open("t2r-revive-block-all.txt", "r"); ball = bf != NULL; if (bf) fclose(bf); }
+        if (on && (ball || revive_frames || cl_container_near(mp, 3.0f))) { uint64_t none = 0; dc_call(fnv64("disable-interact-one-frame"), 0, &none); static uint64_t lg; if (g_t60 - lg > 600) { lg = g_t60; xlog("revive: game interactables off while slot %u is in revive reach (cabinet + revive crash guard)", nslot); } }
     }
     int held = interact_down();    // the game's interact command (E / controller button), hold prompt "Revive"
     uint64_t rev_h = puppet_handle(nslot);
@@ -25533,7 +26086,12 @@ static void feature_downed(void) {
     }
     if (revive_frames == 1) {
         rv_set(nslot, myslot, 1, REVIVE_SECONDS, revive_t0);      // our start (the others' arrive with MSG_UC4_REACH): progress = all revivers added
-        xlog("revive: holding E on slot %u (%.1f s alone, %d reviver(s) attached)", nslot, REVIVE_SECONDS, ((g_rvt[nslot][0].ms != 0) + (g_rvt[nslot][1].ms != 0) + (g_rvt[nslot][2].ms != 0) + (g_rvt[nslot][3].ms != 0)));
+        if (!(g_reach_crouch_until && g_frame < g_reach_crouch_until)) {   // our stance before the revive's own forced crouch (a hold restarted inside the 0.75 s crouch tail keeps the last answer)
+            uint64_t none = 0, cr = dc_call(fnv64("player-is-crouched?"), 0, &none), pr = dc_call(fnv64("player-is-prone?"), 0, &none);
+            g_rv_low = (cr != ~0ULL && (cr & 0xff)) || (pr != ~0ULL && (pr & 0xff));
+        }
+        xlog("revive: holding E on slot %u (%.1f s alone, %d reviver(s) attached, we are %s)", nslot, REVIVE_SECONDS, ((g_rvt[nslot][0].ms != 0) + (g_rvt[nslot][1].ms != 0) + (g_rvt[nslot][2].ms != 0) + (g_rvt[nslot][3].ms != 0)),
+             g_rv_low ? "crouched / prone: they get up into a crouch" : "standing");
         vx_revive_line();      // 2013 revive-ally-start-call
     } else if (!g_rvt[nslot][myslot].ms) {             // another reviver finished it (MSG_REVIVE cleared the table) - done, wait for the release
         revive_frames = 0; wait_release = 1;
@@ -25564,8 +26122,9 @@ static void feature_downed(void) {
         if (rv_rank(nslot, myslot) <= 0 || tn - full_ms > 600) {
             uint8_t who = (uint8_t)nslot;
             if (g_uc4_reach_on) { g_uc4_reach_on = 0; if (!rv_ps_complete(who)) reach_own(0); }   // MSG_REVIVE ends it for the others (the 2013 pair: its FINISH, everywhere)
-            if (g_send_tramp) g_send_tramp(MSG_REVIVE, &who, 1, 0xff);   // everyone: books the revive
-            g_rv_rs.who = who; g_rv_rs.n = 3; g_rv_rs.next = GetTickCount64() + 150;   // single-shot UDP: the revived never got up when it was lost (repeats are ignored by the receiver)
+            g_rv_rs.b[0] = who; g_rv_rs.b[1] = (uint8_t)(g_rv_low ? 1 : 0);   // byte 1 bit 0: the revived gets up into a crouch (an old receiver reads byte 0 only)
+            if (g_send_tramp) g_send_tramp(MSG_REVIVE, g_rv_rs.b, 2, 0xff);   // everyone: books the revive
+            g_rv_rs.n = 3; g_rv_rs.next = GetTickCount64() + 150;   // single-shot UDP: the revived never got up when it was lost (repeats are ignored by the receiver)
             g_peer_downed[nslot] = 0;
             g_revived_at[nslot] = g_t60 ? g_t60 : 1;
             rv_clear(nslot);
@@ -26720,7 +27279,7 @@ static int g_no_throw_skel;
 #endif
 static uint8_t weapon_skel_of(uint64_t w) {          // 0 default, 1 Ellie, 2 Abby (w = base gun)
     static const char *ABBY[] = {"rifle-vepr", "rifle-galil", "shotgun-baserri-over-under", "crossbow",
-                                 "pistol-glock", "pistol-xcaliber", "rifle-m14-semi", "rifle-burst", FLAME_ID, LAUNCHER_ID SHORTY_SKEL_ABBY};   // Launcher: the flamethrower's Abby overlay set
+                                 "pistol-glock", "pistol-xcaliber", "rifle-m14-semi", "rifle-burst", VZ58_ID, FLAME_ID, LAUNCHER_ID SHORTY_SKEL_ABBY};   // Launcher: the flamethrower's Abby overlay set
     static const char *ELLIE[] = {"rifle-remington-bolt", "rifle-mpx5", "shotgun-remington-pump", "bow-ellie",
                                   "pistol-beretta", "pistol-revolver-taurus", "shotgun-tactical", "pistol-cz75-enforcer",
                                   "pistol-el-diablo", "rifle-frontier", "rifle-milsniper", "pistol-snubby", ASSAULT_ID, EXPBOW_ID, VINTAGE_ID SHORTY_SKEL_ELLIE};
@@ -26798,6 +27357,12 @@ static uint8_t skel_fix(uint8_t *player, uint64_t id, uint8_t al) {
     return s;
 }
 static int install_skel_fix(void) {
+    if (t2r_abi_has_slot(0x18002C748)) {                // source winmm: ApplyWeaponSkeleton filters its result through a site slot
+        weapon_skel_of(0); base_weapon(0);             // tables built before winmm's thread can call in
+        t2r_abi_hook(0x18002C748, (void *)skel_fix, NULL);
+        xlog("weapon skeleton: winmm ApplyWeaponSkeleton maps cloned guns to their base gun (single writer of +0x608) (source winmm hook slot)");
+        return 1;
+    }
     uint8_t *at = (uint8_t *)VMA(0x18002C748);
     static const uint8_t expect[6] = {0x88, 0x86, 0x08, 0x06, 0x00, 0x00};     // mov [rsi+0x608], al
     if (memcmp(at, expect, 6)) { hook_miss(at, 6, "weapon skeleton: winmm store differs at 0x18002c748, clone fix not installed"); return 0; }
@@ -27225,7 +27790,7 @@ static void feature_puppet_abby(void) {
     typedef uint8_t *(*fn_peer)(uint32_t);
     typedef uint8_t *(*fn_proc)(uint64_t);
     static const char *ABBY[] = {"rifle-vepr", "rifle-galil", "shotgun-baserri-over-under", "crossbow",
-                                 "pistol-glock", "pistol-xcaliber", "rifle-m14-semi", "rifle-burst", "shotgun-shorty", FLAME_ID, LAUNCHER_ID};
+                                 "pistol-glock", "pistol-xcaliber", "rifle-m14-semi", "rifle-burst", VZ58_ID, "shotgun-shorty", FLAME_ID, LAUNCHER_ID};
     static const char *ELLIE[] = {"rifle-remington-bolt", "rifle-mpx5", "shotgun-remington-pump", "bow-ellie",
                                   "pistol-beretta", "pistol-revolver-taurus", "shotgun-tactical", "pistol-cz75-enforcer",
                                   "pistol-el-diablo", "rifle-frontier", "rifle-milsniper", "pistol-snubby", ASSAULT_ID, EXPBOW_ID, VINTAGE_ID};
@@ -27773,6 +28338,11 @@ static void sq_tick(void) {
     PCB_END(PCB_SQTICK);
 }
 static void install_send_hook(void) {
+    if (t2r_abi_hook(0x18005DC60, (void *)send_hook, (void **)&g_send_real)) {
+        g_send_tramp = send_gate;
+        xlog("send hook installed (finisher id in msg 0x10) (source winmm hook slot)");
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x18005DC60);
     static const uint8_t expect[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
                                        0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
@@ -28078,7 +28648,7 @@ static int exec_freq_always(void) {
 static int g_gx_wset;      // the held weapon's execution pack (gx_wset), set by gunexec_try before the pick
 static int gx_wset(uint64_t weapon) {
     uint64_t b = base_weapon(weapon);
-    if (b == fnv64("rifle-vepr") || b == fnv64("rifle-burst") || b == fnv64("rifle-mpx5")) return 1;   // Semi-Auto, Variable, Burst, Full-Auto (ak-74 / full-auto-scope) rifles
+    if (b == fnv64("rifle-vepr") || b == fnv64("rifle-burst") || b == fnv64("rifle-mpx5") || b == fnv64(VZ58_ID)) return 1;   // Semi-Auto, Variable, Burst, Full-Auto (ak-74 / full-auto-scope) rifles
     if (b == fnv64("rifle-galil") || b == fnv64(ASSAULT_ID)) return 2;                                                                // galil, assault-rifle-automatic (our Assault Rifle)
     return 0;
 }
@@ -29702,6 +30272,7 @@ static const struct { const char *w, *snd[4]; } GX_WEAPON_SHOT[] = {
     {"rifle-remington-bolt-supp", {"sfx-rifle-tommy-player", "sfx-rifle-mpx5-player-suppressed", "sfx-galil-player", "sfx-galil-npc"}},
     {"rifle-m14-semi", {"sfx-rifle-m14-npc"}},
     {"rifle-burst", {"sfx-rifle-vepr-player", "sfx-rifle-vepr-npc"}},     // the Vepr's shot (a clone of it)
+    {VZ58_ID, {"sfx-rifle-dina-npc"}},                                    // vz58: Dina's rifle event, bank rebuilt (dc_data_patches.VZ58_*)
     {"rifle-frontier", {"sfx-rifle-lever-action-npc"}},      // the lever bank with our own mixed shot (frontier_sound.py)
     {"rifle-milsniper", {"sfx-rifle-remington-bolt-player", "sfx-rifle-remington-bolt-npc"}},   // the hunting rifle's shot (its clone; own sounds later)
     {"rifle-m14-semi-supp", {"sfx-rifle-tommy-player", "sfx-rifle-mpx5-player-suppressed", "sfx-galil-player", "sfx-galil-npc"}},
@@ -29933,7 +30504,11 @@ static int gx_fire(void) {
             typedef void *(*fn_cast)(void *);
             typedef void (*fn_init)(void *args, void *chr, int n);
             uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+#ifdef T2R_EXE_L
+            static const uint8_t pi[8] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74}, pc[6] = {0x33, 0xC0, 0x4C, 0x8B, 0xC9, 0x48};   // -l: xor eax,eax; mov r9,rcx; test..
+#else
             static const uint8_t pi[8] = {0x48, 0x89, 0x5C, 0x24, 0x10, 0x48, 0x89, 0x74}, pc[6] = {0x33, 0xC0, 0x48, 0x85, 0xC9, 0x74};
+#endif
             static int chk = -1;
             if (chk < 0) {
                 chk = !memcmp(exe + 0x467800, pi, 8) && !memcmp(exe + 0x1184B30, pc, 6);
@@ -30019,7 +30594,11 @@ volatile uint64_t g_gore_cast_obj;
 static int g_gore_cast_ok;
 static void install_gore_cast_override(void) {
     uint8_t *f = (uint8_t *)GetModuleHandleW(NULL) + 0x3ef720;
+    #ifdef T2R_EXE_L
+    static const uint8_t expect[5] = {0x33, 0xc0, 0x4c, 0x8b, 0xc9};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t expect[5] = {0x33, 0xC0, 0x48, 0x85, 0xC9};
+    #endif
     if (memcmp(f, expect, 5)) { hook_miss(f, 5, "gore: Player cast prologue differs, victim-POV gore on our body stays off"); return; }
     uint8_t *st = alloc_near(f, 64);
     if (!st) { hook_fail("gore: no stub memory near the Player cast"); return; }
@@ -30028,7 +30607,7 @@ static void install_gore_cast_override(void) {
     st[o++] = 0x49; st[o++] = 0x3B; st[o++] = 0x0B;                                   // cmp rcx, [r11]
     st[o++] = 0x75; st[o++] = 0x04;                                                   // jne +4
     st[o++] = 0x48; st[o++] = 0x8B; st[o++] = 0xC1; st[o++] = 0xC3;                   // mov rax, rcx ; ret
-    st[o++] = 0x33; st[o++] = 0xC0; st[o++] = 0x48; st[o++] = 0x85; st[o++] = 0xC9;   // xor eax,eax ; test rcx,rcx   (the replaced instructions)
+    memcpy(st + o, expect, 5); o += 5;                                                // the replaced instructions: xor eax,eax ; test rcx,rcx (-l: xor eax,eax ; mov r9,rcx)
     st[o++] = 0xE9; { int32_t rel = (int32_t)((f + 5) - (st + o + 4)); memcpy(st + o, &rel, 4); o += 4; }
     DWORD old;
     VirtualProtect(st, 64, PAGE_EXECUTE_READ, &old);
@@ -30086,7 +30665,7 @@ static void exec_gore(int shot_i) {
     int torso = g_gx_aim == GXA_TORSO;
     if (g_gx_aim == GXA_KNEE && !knee) { g_gx_region = 0; return; }       // a leg shot whose knee could not be picked: no head gore either
     static const char *const W1[] = {"pistol-beretta", "pistol-glock", "pistol-cz75-enforcer", "pistol-snubby", "rifle-mpx5", ASSAULT_ID};
-    static const char *const W2[] = {"rifle-vepr", "rifle-m14-semi", "rifle-burst", "rifle-galil", "pistol-revolver-taurus", "rifle-frontier"};
+    static const char *const W2[] = {"rifle-vepr", "rifle-m14-semi", "rifle-burst", "rifle-galil", "pistol-revolver-taurus", "rifle-frontier", VZ58_ID};
     static const char *const W8[] = {"rifle-remington-bolt", "rifle-milsniper", VINTAGE_ID, "pistol-el-diablo", "pistol-xcaliber", "rifle-mini-14", "rifle-tommy"};
     static const char *const W4[] = {"shotgun-remington-pump", "shotgun-baserri-over-under", "shotgun-tactical", "shotgun-shorty"};
     int gc = 0;
@@ -30307,7 +30886,7 @@ static void own_gore_kill(uint64_t w, uint32_t att_slot, int snipe) {
     if (head) hs_mark(SID_PLAYER);
     uint64_t wb = base_weapon(w);
     static const char *const W1[] = {"pistol-beretta", "pistol-glock", "pistol-cz75-enforcer", "pistol-snubby", "rifle-mpx5", ASSAULT_ID};
-    static const char *const W2[] = {"rifle-vepr", "rifle-m14-semi", "rifle-burst", "rifle-galil", "pistol-revolver-taurus", "rifle-frontier"};
+    static const char *const W2[] = {"rifle-vepr", "rifle-m14-semi", "rifle-burst", "rifle-galil", "pistol-revolver-taurus", "rifle-frontier", VZ58_ID};
     const char *wn = "shotgun-remington-pump";          // shotguns / heavy / hunting rifle / unknown: the 4-style head blow-off, as exec_gore
     for (size_t k = 0; k < sizeof W1 / sizeof *W1; k++) if (wb == fnv64(W1[k])) wn = "pistol-beretta";
     for (size_t k = 0; k < sizeof W2 / sizeof *W2; k++) if (wb == fnv64(W2[k])) wn = "rifle-vepr";
@@ -30385,7 +30964,7 @@ static void bystander_gore_kill(uint32_t vslot, uint32_t att_slot, int head, uin
     if (head) hs_mark(vh);
     uint64_t wb = base_weapon(w);
     static const char *const W1[] = {"pistol-beretta", "pistol-glock", "pistol-cz75-enforcer", "pistol-snubby", "rifle-mpx5", ASSAULT_ID};
-    static const char *const W2[] = {"rifle-vepr", "rifle-m14-semi", "rifle-burst", "rifle-galil", "pistol-revolver-taurus", "rifle-frontier"};
+    static const char *const W2[] = {"rifle-vepr", "rifle-m14-semi", "rifle-burst", "rifle-galil", "pistol-revolver-taurus", "rifle-frontier", VZ58_ID};
     const char *wn = "shotgun-remington-pump";
     for (size_t k = 0; k < sizeof W1 / sizeof *W1; k++) if (wb == fnv64(W1[k])) wn = "pistol-beretta";
     for (size_t k = 0; k < sizeof W2 / sizeof *W2; k++) if (wb == fnv64(W2[k])) wn = "rifle-vepr";
@@ -30621,6 +31200,18 @@ static void gx_abort(const char *why, int notify) {
             // the upgraded one-shot's blow has landed (its victim half starts at the contact): we still go down - now, with the normal fall
             g_upg_vic_down = 0; g_down_at = g_t60 + 1;
             xlog("melee upgrade: the finisher on us was cut (%s) - we go down now (the blow landed)", why);
+        } else if (g_gx.shiv && !g_gx.upg) {
+            // a shiv cut after the blade went in leaves us DOWNED (credit: the shiv's attacker), not free. Before the first stab: free, as before.
+            double ems = g_gx.t0 > 0.0 ? psync_ms() - g_gx.t0 : (double)(g_t60 - g_gx.start) * (1000.0 / 60.0);
+            int stab = shivkit_first_blade_ms(g_gx.mname), old = shint_old();
+            const char *res = old ? "free (t2r-shiv-interrupt-old.txt)" : g_downed ? "already downed" : stab < 0 ? "free (no stab row for this move)" :
+                              ems < (double)stab ? "free (cut before the first stab)" : "DOWNED now";
+            if (!old && !g_downed && stab >= 0 && ems >= (double)stab) {
+                if (g_gx.slot >= 0 && g_gx.slot < T2R_MAX_PEERS) g_down_slot = (uint32_t)g_gx.slot;
+                g_down_at = g_t60 + 1; g_shint_t60 = g_t60;
+            }
+            xlog("shiv interrupt: %s on us by slot %d cut (%s) %.0f ms into the move, first stab %d ms, kill frame %.0f ms -> %s", g_gx.mname ? g_gx.mname : "?", g_gx.slot, why,
+                 ems, stab, g_gx.kill_s * 1000.0f, res);
         }
     }
     // live report (Houses, frame 58173): the executioner was downed, both halves stopped, but the 2013 execution sounds (pipe whoosh,
@@ -33266,8 +33857,18 @@ static void execute_enemy_tick(const float *mp) {
 #define SHIV13_LOCKOUT_MS 3000
 #define SHIV_STUN_GRACE 0.5f
 static int shiv_stunned(uint32_t sl, uint64_t h) {
-    uint64_t a = h, st = dc_call(SID_NPC_IS_STUNNED, 1, &a);
-    if (st != ~0ULL && (st & 0xff)) return 1;
+    // R-Y7Q8 (Kuzidas, Forest): npc-is-stunned? on OUR puppet is the engine's verdict on our local copy of the body: our burst (a2aa922866d0479d at
+    // -11.46 -0.32 45.16, 'MSG_STUN_BURST sent') stunned the puppet of slot 2 locally although the real player was not stunned - no 'stun: phase start
+    // (remote slot 2)' (= its MSG_STUNNED, sent only by a victim whose own lock runs) was logged, yet the gate said 'stunned slot 2' at 140361 / 140403 /
+    // 140430 and E went out ('shiv: E on slot 2 (1.19 m, stunned)'); 'shot radar: slot 2 fired' at 140334, it hit us at 140380 / 140404, and it refused the
+    // pair at 140460 (REFUSED 3). The victim's own MSG_STUNNED (g_stun_pup_at, below) is the only proof of a real stun.
+    // t2r-shiv-npcstun-old.txt next to the exe = old (the puppet's engine flag counts too), re-read every 2 s.
+    static int old = -1; static uint64_t old_at;
+    if (old < 0 || g_t60 - old_at > 120) { old_at = g_t60; FILE *of = exe_side_open("t2r-shiv-npcstun-old.txt", "r"); old = of != NULL; if (of) fclose(of); }
+    if (old) {
+        uint64_t a = h, st = dc_call(SID_NPC_IS_STUNNED, 1, &a);
+        if (st != ~0ULL && (st & 0xff)) return 1;
+    }
     // the stun bomb stuns the real player; its puppet only plays the stun reaction (MSG_STUNNED) for STUN_SECONDS
     // the puppet shows the stun
     // reaction up to the playout delay + ping after the victim's own lock ended, and its blend-out still reads as stunned - the window runs
@@ -33646,6 +34247,15 @@ static int shiv_enemy_tick(const float *mp) {
         if (!peer[4] || peer[5] || (peer[0x86] && !stn_dbg) || (g_peer_down_at[sl] && g_frame - g_peer_down_at[sl] < 120) || psync_busy_slot(sl) || pair_gap) {
             SHIV_STUN_WHY("lying / busy (peer +4 %u +5 %u +86 %u, down %d, psync %d) - no shiv", sl, peer[4], peer[5], peer[0x86],
                           g_peer_down_at[sl] && g_frame - g_peer_down_at[sl] < 120, psync_busy_slot(sl));
+            {   // R-CD8M: name the refusal for an enemy in reach so the next report shows which term held it
+                float bx = pp[0] - mp[0], bz = pp[2] - mp[2];
+                static uint64_t why_at[T2R_MAX_PEERS];
+                if (bx * bx + bz * bz < 6.25f && g_t60 - why_at[sl] >= S60(2.0f)) {
+                    why_at[sl] = g_t60;
+                    xlog("shiv: slot %u in reach (%.1f m) refused - peer +4 %u +5 %u +86 %u, recently downed %d, paired move on its puppet %d, just left a pair %d", sl,
+                         __builtin_sqrtf(bx * bx + bz * bz), peer[4], peer[5], peer[0x86], g_peer_down_at[sl] && g_frame - g_peer_down_at[sl] < 120, psync_busy_slot(sl), pair_gap);
+                }
+            }
             continue;
         }
         float dx = pp[0] - mp[0], dy = pp[1] - mp[1], dz = pp[2] - mp[2];
@@ -33841,6 +34451,7 @@ static uint32_t directhit_hook(uint8_t *peer, uint64_t w, uint64_t r8, float dmg
     return g_directhit_tramp(peer, w, r8, dmg, lethal);
 }
 static void install_directhit_hook(void) {
+    if (t2r_abi_hook(0x18002CE70, (void *)directhit_hook, (void **)&g_directhit_tramp)) { xlog("dmelee: direct hit hook installed (FUN_18002ce70) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x18002CE70);
     // push r14; push rsi; push rdi; push rbp; push rbx; sub rsp,0x80; movaps [rsp+0x70],xmm7  (18 bytes, no rip-relative operand)
     static const uint8_t expect[18] = {0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x80, 0x00, 0x00, 0x00,
@@ -33883,6 +34494,7 @@ static int tiebreak_winner(int w) {
     return r;
 }
 static void install_tiebreak(void) {
+    if (t2r_abi_hook(0x180034314, (void *)tiebreak_winner, NULL)) { xlog("match end: time-out tie-break installed (a late kill decides an equal-reinforcements draw) (source winmm hook slot)"); return; }
     uint8_t *at = (uint8_t *)VMA(0x180034314);
     static const uint8_t expect[5] = {0x40, 0x88, 0x74, 0x24, 0x20};          // mov byte [rsp+0x20], sil
     if (memcmp(at, expect, 5)) { hook_miss(at, 5, "match end: tie-break site differs at 0x180034314 - not installed"); return; }
@@ -33929,6 +34541,7 @@ static void install_hitsend_hook(void) {
 }
 
 static void install_park_hook(void) {
+    if (t2r_abi_hook(0x180019CC0, (void *)park_hook, (void **)&g_park_tramp)) { xlog("park hook installed (melee damage: the v5-dmg table) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180019CC0);
     static const uint8_t expect[15] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x40, 0x0F, 0x29, 0x74,
                                        0x24, 0x30, 0x0F, 0x28, 0xF2};
@@ -33949,6 +34562,7 @@ static void install_park_hook(void) {
 }
 
 static void install_resolve_hook(void) {
+    if (t2r_abi_hook(0x180019AD0, (void *)resolve_hook, (void **)&g_resolve_tramp)) { xlog("resolve hook installed (Melee Down: refused knockdown / dropped parked hits land) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180019AD0);
     // push rsi/rdi/rbp/rbx; sub rsp,38h; movaps [rsp+20h],xmm6 (13 bytes, no rip-relative operand)
     static const uint8_t expect[13] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x38, 0x0F, 0x29, 0x74, 0x24, 0x20};
@@ -34139,7 +34753,10 @@ static void mis_book(const char *lab) {   // one of our awards -> its daily miss
         // them; the 0xE2 report sends only ids 1..6 + the running mission, so the daemon never sees these)
         static const struct { const char *lab; int id; } CZA[] = {{"Assist", 54}, {"Team Revenge", 55}, {"Streak Stopped", 56}, {"Retaliation", 57},
             {"Rapid Kill", 58}, {"Kill While Hurt", 59}, {"Last One Standing", 60}, {"Craft", 61}, {"Interrogation Denied", 62}, {"Marked Target Killed", 63}};
-        for (size_t i = 0; i < sizeof CZA / sizeof *CZA; i++) if (!_stricmp(lab, CZA[i].lab)) { g_mis_cnt[CZA[i].id]++; break; }
+        for (size_t i = 0; i < sizeof CZA / sizeof *CZA; i++) if (!_stricmp(lab, CZA[i].lab)) {
+            if (CZA[i].id == 60 && g_lms_chal_counted) { g_lms_chal_counted = 0; break; }   // already counted at the popup (lms.c, R-ATXH)
+            g_mis_cnt[CZA[i].id]++; break;
+        }
     }
     if (id == 4) {      // winmm's +30 Headshot: skip when this same headshot was already counted from its down (award_down), else count and remember
         if (g_hs_down_t60 && g_t60 - g_hs_down_t60 < 180) { xlog("mission: Headshot award not counted again - the down of the same headshot was counted %llu frames ago", (unsigned long long)(g_t60 - g_hs_down_t60)); return; }
@@ -34155,7 +34772,7 @@ static void mis_book(const char *lab) {   // one of our awards -> its daily miss
 static int ev_attack_now(void);            // clan state: one of the three matches of an attack event (defined after clan_get)
 static const char *g_award_long;        // award(): a label longer than the 15 chars an SSO string holds (the hook shows / tallies this one)
 static int sk_special_exec_bonus(void);    // skills.c: Executioner II +13 / III +25 on a Special Execution (88 / 100)
-static uint64_t g_snipe_hit_t60;           // g_t60 of our last Military Sniper hit sent (award_hook: its kill is a down, not an execution)
+static uint64_t g_snipe_hit_t60;           // g_t60 of our last Military Sniper headshot on a standing enemy (award_hook: its kill = a down AND an execution)
 // rows paid for the match itself or on top of another row, not for something done in it (they don't count as taking part)
 static int award_free_row(const char *lab) {
     static const char *const free_rows[] = { "Match Won", "Match Lost", "Survived", "Last One Standing", "Comeback Bonus", "Booster Bonus",
@@ -34186,7 +34803,7 @@ static void award_hook(int32_t amount, uint32_t slot, msvc_str *s) {
         // Sniper standing kill (the victim converts the would-down into a kill) was booked as an execution and its down taken back. Our own award
         // within 2 s of our sniper hit stays the Downed Enemy (+100, down counted).
         int snipe_kill = slot == *(uint32_t *)VMA(0x180138090) && g_snipe_hit_t60 && g_t60 - g_snipe_hit_t60 < 120;
-        if (!strcmp(lab, "Downed Enemy") && snipe_kill) xlog("award: Military Sniper kill - booked as Downed Enemy (no execution conversion)");
+        if (!strcmp(lab, "Downed Enemy") && snipe_kill) xlog("award: Military Sniper headshot kill - Downed Enemy + Execution (no conversion of the down)");
         int bk_standing = g_bk_by_frame[slot] && g_frame >= g_bk_by_frame[slot] && g_frame - g_bk_by_frame[slot] <= 3 && !g_bk_by_vicdown[slot];   // our molotov / nail bomb just killed a STANDING victim: downed_death_recent() only saw some OTHER downed player and turned the Downed Enemy into an Execution (4 of 5 own molotov kills in the report)
         if (!strcmp(lab, "Downed Enemy") && !snipe_kill && bk_standing) xlog("award: slot %u molotov / bomb kill of a standing victim - stays a Downed Enemy (no execution conversion)", slot);
         if (!strcmp(lab, "Downed Enemy") && !snipe_kill && !bk_standing && downed_death_recent()) {
@@ -34227,15 +34844,18 @@ static void award_hook(int32_t amount, uint32_t slot, msvc_str *s) {
         // kill of a standing player (molotov, nail / pipe bomb, burn, any instant kill) - the scoreboard counted a down only. It is a kill as well: the
         // executions column (our kills column) +1; the down (+100, downs column) stays like 2013 (kill = net-kill + net-down). A Military Sniper kill
         // stays a pure down, a shiv kill books its own column in the shiv code.
-        if (!strcmp(lab, "Downed Enemy") && !snipe_kill && amount > 0 && slot < T2R_ENGINE_PEERS) {
+        // (): a Military Sniper headshot kill of a standing enemy is now a down AND
+        // an execution, like the molotov / bomb and blade finisher kills below: Downed Enemy (down mission) + Execution (+50, execution mission, the
+        // Military Sniper weapon-execution mission through mis_exec_id's gun in hand) + the kills column.
+        if (!strcmp(lab, "Downed Enemy") && amount > 0 && slot < T2R_ENGINE_PEERS) {
             g_sb_exec[slot * 3]++;
             xlog("award: slot %u outright kill of a standing player - kills (executions) column +1, the down stays", slot);
             // bladed melee finishers did not award execution parts, only downed opponent: our blade finisher kills the victim at the clip's kill
             // frame (no down, victim side "finisher by a blade") - the same down + execution pair as the shiv kill. Our finisher started within 10 s, blade in hand.
             int blade_fin = slot == *(uint32_t *)VMA(0x180138090) && g_blade_att_t60 && g_t60 - g_blade_att_t60 < 180;      // (our attacker half with a blade ran within 3 s: the main tick stamps it)
-            if (bk_standing || blade_fin) {      // a molotov / bomb kill of a STANDING victim = a down AND an execution (Downed Enemy now + Execution, like the shiv kill's pair)
+            if (bk_standing || blade_fin || snipe_kill) {      // (A/B 178-dev1) a molotov / bomb kill of a STANDING victim = a down AND an execution (Downed Enemy now + Execution, like the shiv kill's pair)
                 award(int_pts(50, 30), slot, "Execution");
-                xlog("award: slot %u %s kill of a standing victim - Execution +%d on top of the Downed Enemy", slot, blade_fin ? "blade finisher" : "molotov / bomb", int_pts(50, 30));
+                xlog("award: slot %u %s kill of a standing victim - Execution +%d on top of the Downed Enemy", slot, snipe_kill ? "Military Sniper headshot" : blade_fin ? "blade finisher" : "molotov / bomb", int_pts(50, 30));
                 if (int_defense_bonus(slot, 0xFF)) { award(100, slot, "Lockbox Defense"); xlog("award2013: Lockbox Defense +100 for slot %u (execution near its own lockbox)", slot); }
             }
         }
@@ -34619,9 +35239,9 @@ static void feature_match_end_parts(void) {
     int win = *(int *)(lc + 0x2ca0);
     uint32_t me = *(uint32_t *)VMA(0x180138090);
     if (me > T2R_MAX_PEERS - 1) return;
-    // Balanced for our economy, keeping the even numbers: a 2-4 player match pays ~300-550 parts in actions (down 100,
-    // execution 50.. as 2013), against 2013's 8-player matches, so the 2013 end-of-match values (win 1250 / loss 750 / survived 500) are scaled
-    // to win 500 / loss 250 / survived 100 - a won match still roughly doubles its parts, a lost one adds half.
+    // Same as 2013 (the x0.4 economy scale was for 2-4 player matches; Supply Raid matches now end with 8 players and
+    // clans of 40+ starved on Supply Raid): the 2013 end-of-match values, *net-tdm-stat-rewards* NET_STAT_WIN_GAME 1250 / LOSE_GAME 750
+    // (rules/scoring.md), Interrogation's own table 1000 / 650 (ps4/logic/interrogation-supplies.md).
     if (win >= 0 && win <= 1 && !took_part()) {
         xlog("award2013: match end, winner team %d, ours %d -> no Match %s parts: we took no part in the match (no earned award, bottle or hit; t2r-idle-pays-old.txt = old rule)",
              win, team_of_slot(me), win == team_of_slot(me) ? "Won" : "Lost");
@@ -34629,9 +35249,7 @@ static void feature_match_end_parts(void) {
     }
     if (win >= 0 && win <= 1 && GetFileAttributesA("t2r-no-match-result-parts.txt") == INVALID_FILE_ATTRIBUTES) {
         int won = win == team_of_slot(me);
-        // Interrogation pays its own 2013 table: NET_STAT_WIN_GAME 1000 / LOSE_GAME 650 (interrogation-supplies.md; the Supply Raid 1250 / 750 keep the economy scale 500 / 250 above)
-        // Interrogation 2013 1000 / 650, scaled like Supply Raid's 1250 / 750 -> 500 / 250: 400 / 260
-        int mw = int_pts(500, 400), ml = int_pts(250, 260);
+        int mw = int_pts(1250, 1000), ml = int_pts(750, 650);      // 2013: Supply Raid 1250 / 750, Interrogation 1000 / 650 (was x0.4)
         xlog("award2013: match end, winner team %d, ours %d -> %s +%d", win, team_of_slot(me), won ? "Match Won" : "Match Lost", won ? mw : ml);
         award(won ? mw : ml, me, won ? "Match Won" : "Match Lost");
         const char *tb = NULL; int tba = r13_int_mode() && won ? int_match_bonus(win, &tb) : 0;      // winning-team bonus: box opened 1000 / counters differ by 3+ 600 / by 2 300
@@ -36032,27 +36650,39 @@ static void install_vox_team_only(void) {
     FlushInstructionCache(GetCurrentProcess(), f, 16);
     xlog("vox team-only: receive hook installed");
 }
+// source winmm: FillScoreboardTeam asks for each row's executions value and revives text (net slot, winmm's value)
+static int sb_exec_site(int slot, int value) { return slot >= 0 && slot < T2R_MAX_PEERS ? (int)g_sb_exec[slot * 3] : value; }
+static const char *sb_rev_site(int slot, const char *text) { return slot >= 0 && slot < T2R_MAX_PEERS ? g_sb_rev + slot * 12 : text; }
 static void install_awards(void) {
-    uint8_t *f = (uint8_t *)VMA(0x180033B80);
-    static const uint8_t expect[20] = {0x55, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x6C, 0x24, 0x30,
-                                       0x48, 0xC7, 0x45, 0xF8, 0xFE, 0xFF, 0xFF, 0xFF};
-    if (memcmp(f, expect, 20)) { hook_miss(f, 20, "awards: prologue mismatch, not installed"); return; }
-    uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!t) return;
-    memcpy(t, f, 20);
-    t[20] = 0xFF; t[21] = 0x25; *(uint32_t *)(t + 22) = 0;
-    *(uint64_t *)(t + 26) = (uint64_t)(f + 20);
-    g_award_tramp = (fn_award)t;
     DWORD old;
-    VirtualProtect(f, 20, PAGE_EXECUTE_READWRITE, &old);
-    f[0] = 0xFF; f[1] = 0x25; *(uint32_t *)(f + 2) = 0;
-    *(uint64_t *)(f + 6) = (uint64_t)award_hook;
-    memset(f + 14, 0x90, 6);
-    VirtualProtect(f, 20, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), f, 20);
+    if (t2r_abi_hook(0x180033B80, (void *)award_hook, (void **)&g_award_tramp)) xlog("awards: hook installed (source winmm hook slot)");
+    else {
+        uint8_t *f = (uint8_t *)VMA(0x180033B80);
+        static const uint8_t expect[20] = {0x55, 0x56, 0x57, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x8D, 0x6C, 0x24, 0x30,
+                                           0x48, 0xC7, 0x45, 0xF8, 0xFE, 0xFF, 0xFF, 0xFF};
+        if (memcmp(f, expect, 20)) { hook_miss(f, 20, "awards: prologue mismatch, not installed"); return; }
+        uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (!t) return;
+        memcpy(t, f, 20);
+        t[20] = 0xFF; t[21] = 0x25; *(uint32_t *)(t + 22) = 0;
+        *(uint64_t *)(t + 26) = (uint64_t)(f + 20);
+        g_award_tramp = (fn_award)t;
+        VirtualProtect(f, 20, PAGE_EXECUTE_READWRITE, &old);
+        f[0] = 0xFF; f[1] = 0x25; *(uint32_t *)(f + 2) = 0;
+        *(uint64_t *)(f + 6) = (uint64_t)award_hook;
+        memset(f + 14, 0x90, 6);
+        VirtualProtect(f, 20, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), f, 20);
+    }
     // scoreboard: the executions column read the downs counter (mov r9d,[r12]; mov edx,0x10 at
     // 0x180067cad), revives was a fixed string (lea rdx,[rip+..] at 0x180067d86); r12 = the
     // slot's stats, so our tables with the same stride sit at r12 + (table - stats base)
+    if (t2r_abi_has_slot(0x180067CAD) && t2r_abi_has_slot(0x180067D86)) {   // source winmm: two filter calls, by net slot
+        t2r_abi_hook(0x180067CAD, (void *)sb_exec_site, NULL);
+        t2r_abi_hook(0x180067D86, (void *)sb_rev_site, NULL);
+        xlog("awards: hook + scoreboard executions / revives columns installed (source winmm hook slots)");
+        return;
+    }
     uint8_t *e = (uint8_t *)VMA(0x180067CAD), *r = (uint8_t *)VMA(0x180067D86);
     static const uint8_t ee[9] = {0x45, 0x8B, 0x0C, 0x24, 0xBA, 0x10, 0x00, 0x00, 0x00};
     if (memcmp(e, ee, 9) || r[0] != 0x48 || r[1] != 0x8D || r[2] != 0x15) { hook_miss(e, 9, "awards: scoreboard bytes differ, columns not patched"); return; }
@@ -36265,6 +36895,7 @@ static void winmm_victim_kill_hook(void *arg) {
     ((void (*)(void *))VMA(0x18002D360))(arg);
 }
 static void install_winmm_victim_kill_hook(void) {
+    if (t2r_abi_hook(0x180019AB6, (void *)winmm_victim_kill_hook, NULL)) { xlog("victim kill hook installed (no winmm kill at a finisher's end) (source winmm hook slot)"); return; }
     uint8_t *j = (uint8_t *)VMA(0x180019AB6);
     if (j[0] != 0xE9 || j + 5 + *(int32_t *)(j + 1) != (uint8_t *)VMA(0x18002D360)) { hook_fail("victim kill hook: jump differs, not installed"); return; }
     uint8_t *stub = alloc_near(j, 32);
@@ -36324,6 +36955,7 @@ static uint8_t peer_dead_hook(uint8_t *peer) {
 // Death state whatever the hp, so winmm spectated / credited a kill at its start.
 // While the finisher guard runs, that check reads "not in Death".
 typedef uint8_t (*fn_in_state)(uint64_t);
+static uint8_t du_respawn_watch(uint8_t real);   // death_ui.c: the respawn watchdog (winmm missed our death edge)
 static uint8_t death_check_hook(uint64_t state) {
     if (finisher_guard_on()) {
         uint8_t real = ((fn_in_state)VMA(0x18000B820))(state);
@@ -36331,9 +36963,10 @@ static uint8_t death_check_hook(uint64_t state) {
         if (real != last) { xlog("finisher guard: player in Death state = %u (held off)", real); last = real; }
         return 0;
     }
-    return ((fn_in_state)VMA(0x18000B820))(state);
+    return du_respawn_watch(((fn_in_state)VMA(0x18000B820))(state));
 }
 static void install_death_check_hook(void) {
+    if (t2r_abi_hook(0x18003482A, (void *)death_check_hook, NULL)) { xlog("death check hook installed (finisher victims not dead to winmm until it ends) (source winmm hook slot)"); return; }
     uint8_t *c = (uint8_t *)VMA(0x18003482A);
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18000B820)) {
         hook_fail("death check hook: call site differs, not installed"); return;
@@ -36351,6 +36984,7 @@ static void install_death_check_hook(void) {
     xlog("death check hook installed (finisher victims not dead to winmm until it ends)");
 }
 static void install_peer_dead_hook(void) {
+    if (t2r_abi_hook(0x1800500B0, (void *)peer_dead_hook, (void **)&g_peer_dead_tramp)) { xlog("peer-dead hook installed (finisher victims stay alive until it ends) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x1800500B0);
     static const uint8_t expect[19] = {0x56, 0x57, 0x48, 0x81, 0xEC, 0x28, 0x04, 0x00, 0x00,
                                        0x48, 0x8B, 0x05, 0x00, 0x86, 0x0E, 0x00, 0x48, 0x31, 0xE0};
@@ -36447,7 +37081,7 @@ static void install_melee_finisher(void) {
     install_huge_ray_guard();
     install_probe_guard();
     install_adelta_guard();
-    session_volume(1.0f);                      // (a run that ended mid music fade left the session quiet: Windows keeps it)
+    session_volume_os(1.0f);                   // (a run of an older build that ended mid music fade left the Windows session quiet: Windows keeps it)
     install_hitsend_hook();
     install_tiebreak();
     install_directhit_hook();
@@ -37490,6 +38124,10 @@ static int g_no_banner, g_no_coinimg;    // t2r-no-banner.txt / t2r-no-coinimg.t
 #define ING_BINDING   0x2b671b6be1cdf4a2ULL
 #define ING_BLADE     0x4b53d6abbc677791ULL
 static int g_box_filling;
+// Thread inside OUR call of winmm's OpenSupplyBox (box_open_gate / supplybox.c bod_open, its only callers): that fill is a player's open.
+// (the v1.08 return-address range below has no source-winmm mapping - its end 0x18004F000 resolves to the ABI trap page, so
+// from_open was wrong on the source build: 2013 box rolls, Supplies +100, Lucky Break and the open sound mis-gated.)
+static volatile DWORD g_box_open_tid;
 static void nrbox_fill_begin(uint8_t *rec); static int nrbox_place_first(int kind, uint64_t item, float *xf); static void nrbox_note_spawned(uint64_t h);   // nrbox.c: loot posed into the crate before the engine spawns it
 static volatile DWORD g_box_fill_tid;      // the thread running the fill: a pickup spawn from another thread (kill drop...) is not a box item
 static CRITICAL_SECTION g_box_cs; static volatile LONG g_box_cs_init;     // one box fill at a time (g_b13 plan is shared; fills may run on worker threads)
@@ -37540,7 +38178,8 @@ static void box_open_sound(void) {
 }
 static void boxfill_hook(uint64_t box) {
     uint8_t *ra = (uint8_t *)__builtin_return_address(0);
-    int from_open = ra >= (uint8_t *)VMA(0x18004EE40) && ra < (uint8_t *)VMA(0x18004F000);
+    int from_open = g_box_open_tid == GetCurrentThreadId() ||
+                    (!t2r_abi_source() && ra >= (uint8_t *)VMA(0x18004EE40) && ra < (uint8_t *)VMA(0x18004F000));
     if (InterlockedCompareExchange(&g_box_cs_init, 1, 0) == 0) { InitializeCriticalSection(&g_box_cs); InterlockedExchange(&g_box_cs_init, 2); }
     while (g_box_cs_init != 2) Sleep(0);
     EnterCriticalSection(&g_box_cs);
@@ -37557,6 +38196,7 @@ static void boxfill_hook(uint64_t box) {
 }
 
 static void install_boxfill_hook(void) {
+    if (t2r_abi_hook(0x18004CE10, (void *)boxfill_hook, (void **)&g_boxfill_tramp)) { xlog("boxfill hook installed (crafting plan per box) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x18004CE10);
     static const uint8_t expect[17] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54,
                                        0x56, 0x57, 0x53, 0xB8, 0x48, 0x2A, 0x00, 0x00};
@@ -37586,10 +38226,13 @@ static void box_open_gate(uint64_t *box) {
     }
     if (bo_defer(box)) return;               // supplybox.c: reach first, the real open runs at the hand contact (bod_open)
     int was = *((uint8_t *)box + 0x14);
+    g_box_open_tid = GetCurrentThreadId();
     ((void (*)(uint64_t *))VMA(0x18004EE40))(box);
+    g_box_open_tid = 0;
     b13_after_open(box, was);               // supplybox.c: 2013 refill time
 }
 static void install_box_open_gate(void) {
+    if (t2r_abi_hook(0x18004E0CA, (void *)box_open_gate, NULL)) { xlog("box open gate installed (no supply box while downed) (source winmm hook slot)"); return; }
     uint8_t *call = (uint8_t *)VMA(0x18004E0CA);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x18004EE40)) {
         hook_fail("box open gate: call site differs, not installed"); return;
@@ -37626,6 +38269,7 @@ static const char *ammo_of_gun(const char *gun) {
         if (fnv64(DMG_AMMO_GUN[i].gun) == w) return DMG_AMMO_GUN[i].ammo;
     if (w == fnv64("pistol-glock")) return "ammo-pistol";
     if (w == fnv64("rifle-m14-semi")) return "ammo-rifle-vepr";     // the Vepr's clone: its ammo
+    if (w == fnv64(VZ58_ID)) return "ammo-rifle-vepr";             // the vz58 (a Vepr clone) shares the rifle ammo
     if (w == fnv64("rifle-burst")) return "ammo-rifle-vepr";        // the Burst Rifle (a Vepr clone) shares the rifle ammo (2013)
     if (w == fnv64("pistol-cz75-enforcer")) return "ammo-pistol";   // the Beretta's clone
     if (w == fnv64("pistol-snubby")) return "ammo-revolver";        // the revolver's clone: its ammo
@@ -37636,7 +38280,7 @@ static const char *ammo_of_gun(const char *gun) {
     if (w == fnv64("rifle-milsniper")) return "ammo-rifle";          // the hunting rifle's clone: its ammo
     if (w == fnv64(EXPBOW_ID)) return "ammo-arrow-explosive";       // the Explosive Bow's own pool (pickup look: arrow-bundle, MP_LEVEL_ADDS)
     if (w == fnv64(LAUNCHER_ID)) return "ammo-arrow-explosive";     // the Launcher fires the same explosive arrow (its firearm def's one ammo, dc_data_patches.LAUNCHER)
-    if (w == fnv64(ASSAULT_ID)) return "ammo-rifle-mpx5";       // the game's own ammo for Marlene's rifle in No Return: the Full-Auto Rifle's pool
+    if (w == fnv64(ASSAULT_ID)) return ASSAULT_AMMO;            // its own pool (was the Full-Auto Rifle's ammo-rifle-mpx5, the game's No Return sharing)
     if (w == fnv64(FLAME_ID)) return "ammo-flamethrower";       // the game's own flamethrower fuel (ammo-to-weapon-array); 2013 power weapons get no box ammo (supplybox.c has no row for it)
     return NULL;
 }
@@ -38324,6 +38968,7 @@ static void downer_drop_tick(void) {
     }
 }
 static void install_kill_drop_gate(void) {
+    if (t2r_abi_hook(0x180037A6B, (void *)kill_drop_gate, NULL)) { xlog("drops: kill-drop gate installed (%s) (source winmm hook slot)", g_kill_drop_gate ? "off - no kill drops" : "on - 2013 ammo drop"); return; }
     uint8_t *call = (uint8_t *)VMA(0x180037A6B);
     static const uint8_t expect[5] = {0xE8, 0xF0, 0xC1, 0xFF, 0xFF};
     if (memcmp(call, expect, 5)) { hook_miss(call, 5, "drops: kill-drop call site differs (other winmm build), gate not installed"); return; }
@@ -38555,6 +39200,10 @@ static int frontier_built(void) { return T2R_FRONTIER_BUILT; }
 #define T2R_MILSNIPER_BUILT 0
 #endif
 static int milsniper_built(void) { return T2R_MILSNIPER_BUILT; }
+#ifndef T2R_VZ58_BUILT
+#define T2R_VZ58_BUILT 0
+#endif
+static int vz58_built(void) { return T2R_VZ58_BUILT; }
 // 2013 Assault Rifle (dc_data_patches.ASSAULT): same rule (T2R_ASSAULT_BUILT in faction_guns_built.h)
 #ifndef T2R_ASSAULT_BUILT
 #define T2R_ASSAULT_BUILT 0
@@ -38689,9 +39338,11 @@ static void install_weapon_tables(void) {
     uint32_t *cnt = (uint32_t *)VMA(0x1800A0DA4);
     static const uint64_t LEAS[] = {0x180018A3A, 0x180018ACB, 0x180018BB8, 0x180018A93, 0x180018B96};
     static const uint64_t TARGETS[] = {0x1800A0DB0, 0x1800A0F40, 0x1800A0F40, 0x1800A0E90, 0x1800A0E90};
+    const int src_tabs = t2r_abi_source();               // source winmm: each lea is a table pointer variable (IMM row)
     for (int i = 0; i < 5; i++) {
         uint8_t *f = (uint8_t *)VMA(LEAS[i]);
-        if (f[0] != 0x48 || f[1] != 0x8D || f + 7 + *(int32_t *)(f + 3) != (uint8_t *)VMA(TARGETS[i])) {
+        if (src_tabs ? *(uint8_t *volatile *)f != (uint8_t *)VMA(TARGETS[i]) :
+                       (f[0] != 0x48 || f[1] != 0x8D || f + 7 + *(int32_t *)(f + 3) != (uint8_t *)VMA(TARGETS[i]))) {
             hook_fail("weapon tables: lea at %llx differs, not installed", (unsigned long long)LEAS[i]); return;
         }
     }
@@ -38763,7 +39414,7 @@ static void install_weapon_tables(void) {
         *(const char **)(fr + 0x08) = "streaming/t2r/icons/frontier.png";
         *(uint32_t *)(fr + 0x18) = 2;
         *(uint32_t *)(fr + 0x1c) = 8;                      // start ammo: 4 loaded + 4
-        *(const char **)(fr + 0x28) = "A lever-action rifle. Heavy hits, slow cycling. Two body shots to down.";
+        *(const char **)(fr + 0x28) = "A lever-action rifle. Slow cycling, very accurate, full damage at any range. Two body shots to down.";
         nbase_large = 8;
     }
     // 2013 Burst Rifle (dc_data_patches.BURST, tools/models/burst_rifle.py): the next large row after the Frontier Rifle's (the room is 16 rows: up to 9 base + 5 suppressed),
@@ -38925,7 +39576,7 @@ static void install_weapon_tables(void) {
             *(uint32_t *)(ar + 0x28) = 10;
             *(const char **)(ar + 0x30) = "Military grade rifle with a high rate of fire. Five body shots to down.";
             g_ar_row = npurch++;
-            xlog("assault: purchasable row %u = %s (the game's No Return rifle def, model rifle-assault-firefly, audio set rifle-m4, ammo-rifle-mpx5)", g_ar_row, ASSAULT_ID);
+            xlog("assault: purchasable row %u = %s (the game's No Return rifle def, model rifle-assault-firefly, audio set rifle-m4, ammo %s)", g_ar_row, ASSAULT_ID, ASSAULT_AMMO);
         }
         // 2013 Launcher = the EXPLOSIVE BOW (dc_data_patches.EXPBOW, expbow2013.c): row 9 (the Assault Rifle is row 8; row 10 stays free for the
         // Flamethrower). Wiki "Launcher - Area of effect weapon that downs an enemy in 2 shots (3 LP) [375] {DLC}, starting ammunition 3, magazine 1,
@@ -38997,6 +39648,26 @@ static void install_weapon_tables(void) {
             g_dragon_row = npurch++;
             xlog("dragon: purchasable row %u = %s (Double Barrel clone, incendiary shells; 2 LP, 300 parts, start 4, 4 for 340)", g_dragon_row, DRAGON_ID);
         }
+        // vz58: a semi-auto rifle
+        // purchasable from the Galil's row (a rifle). 3 LP, 450 parts, starts with its magazine 13 + 5, 6 rounds for 300 (was
+        // 2 LP, 300 parts, 8 for 240). Only when the DLL carries it.
+        if (vz58_built() && npurch < purch_cap) {
+            uint8_t *vz = np + npurch * 0x40;
+            memcpy(vz, purch + 2 * 0x40, 0x40);
+            *(const char **)vz = "COMBAT RIFLE";
+            *(const char **)(vz + 0x08) = "streaming/t2r/icons/vz58.png";   // the Combat Rifle icon
+            *(const char **)(vz + 0x10) = VZ58_ID;
+            *(uint32_t *)(vz + 0x18) = 3;
+            *(uint32_t *)(vz + 0x1c) = 15;
+            *(uint32_t *)(vz + 0x20) = 450;
+            *(uint32_t *)(vz + 0x24) = 300;
+            *(uint32_t *)(vz + 0x28) = 6;
+            *(const char **)(vz + 0x30) = "A semi-automatic rifle. Three body shots to down, quick follow-up shots.";
+            *(const char **)(vz + 0x38) = "Rifle rounds for your Combat Rifle.";
+            xlog("vz58: purchasable row %u = %s (Vepr clone on the vz58 model, shot sfx-rifle-dina-npc; 3 LP, 450 parts, start 18, 6 for 300)", npurch, VZ58_ID);
+            npurch++;
+        } else if (vz58_built())
+            xlog("vz58: built but NO purchasable row - the page is full");
         // 2013 Launcher (dc_data_patches.LAUNCHER, wiki `*[[Launcher]] - Area of effect weapon that downs an enemy in 2 shots (3 LP) [375] {DLC}`,
         // "Starting Ammunition: 3", "Ammo - 3 [450]"): the row after the Dragon's Buckshot, from the Flamethrower's row (a purchasable power weapon).
         // Only when the DLL carries it (T2R_LAUNCHER_BUILT), it is for sale (T2R_LAUNCHER_PICK) and the page has room (PURCH_MAX).
@@ -39178,12 +39849,16 @@ static void install_weapon_tables(void) {
     if (!wt_check("large", nl, nlarge, 0x38, 0x28) || !wt_check("small", small_buf, nsmall, 0x38, 0x28) || !wt_check("purchasable", np, npurch, 0x40, 0x30)) {
         hook_fail("weapon tables: self-check FAILED - NOT installed (winmm keeps its own tables)"); return;
     }
-    for (int i = 0; i < 5; i++) {       // all five table loads must be rip-relative leas BEFORE anything is changed (counts without the repoint would read past the old tables)
+    for (int i = 0; i < 5 && !src_tabs; i++) {       // all five table loads must be rip-relative leas BEFORE anything is changed (counts without the repoint would read past the old tables)
         const uint8_t *lf = (const uint8_t *)VMA(LEAS[i]);
         if (IsBadReadPtr(lf, 7) || (lf[0] & 0xFB) != 0x48 || lf[1] != 0x8D || (lf[2] & 0xC7) != 0x05) { hook_fail("weapon tables: table load %d at %llx is not a rip-relative lea - NOT installed", i, (unsigned long long)LEAS[i]); return; }
     }
     memcpy(small_ours, small_buf, nsmall * 0x38);
-    for (int i = 0; i < 5; i++) repoint_lea(LEAS[i], i >= 3 ? (void *)small_ours : i ? (void *)np : (void *)nl);
+    for (int i = 0; i < 5; i++) {
+        void *tab = i >= 3 ? (void *)small_ours : i ? (void *)np : (void *)nl;
+        if (src_tabs) *(void *volatile *)VMA(LEAS[i]) = tab;   // (the counts below are read on every call: pointers first, as on v1.08)
+        else repoint_lea(LEAS[i], tab);
+    }
     VirtualProtect(cnt, 12, PAGE_READWRITE, &old);
     cnt[0] = nlarge; cnt[1] = nsmall; cnt[2] = npurch;
     VirtualProtect(cnt2, 12, PAGE_READWRITE, &old);
@@ -39205,6 +39880,13 @@ static void install_coin_icon(void) {
     if (!mem) { xlog("coin icon: no memory near winmm"); return; }
     size_t off = 0;
     for (size_t i = 0; i < sizeof SITES / sizeof *SITES; i++) {
+        if (t2r_abi_source()) {           // source winmm: the format is a pointer variable (abi IMM row at the lea)
+            char *str = mem + off;
+            strcpy(str, SITES[i].text);
+            off += strlen(SITES[i].text) + 16;
+            *(const char *volatile *)VMA(SITES[i].lea) = str;
+            continue;
+        }
         uint8_t *ins = (uint8_t *)VMA(SITES[i].lea);
         if (ins[0] != 0x48 || ins[1] != 0x8D || ins[2] != 0x15 ||
             ins + 7 + *(int32_t *)(ins + 3) != (uint8_t *)VMA(SITES[i].old_target)) {
@@ -39218,8 +39900,8 @@ static void install_coin_icon(void) {
         *(int32_t *)(ins + 3) = (int32_t)(str - (char *)(ins + 7));
         VirtualProtect(ins + 3, 4, old, &old);
     }
-    FlushInstructionCache(GetCurrentProcess(), (void *)VMA(0x180068330), 0x600);
-    xlog("coin icon: counters use the Trading Post coin image");
+    if (!t2r_abi_source()) FlushInstructionCache(GetCurrentProcess(), (void *)VMA(0x180068330), 0x600);
+    xlog("coin icon: counters use the Trading Post coin image%s", t2r_abi_source() ? " (source winmm variables)" : "");
 }
 
 // ---------------------------------------------------------------- score banner vs backpack
@@ -39271,12 +39953,13 @@ static const struct { uint64_t gun; const char *ammo; int reserve, per_level; co
     {0x5dca761dc4948bdaULL, "ammo-rifle-mpx5", 0, 4},       // rifle-mpx5
     {0x0ULL, "ammo-rifle-vepr", 0, 3, "rifle-m14-semi"},    // our clones: ids from their names
     {0x0ULL, "ammo-rifle-vepr", 6, 3, "rifle-burst"},       // 2013 Burst Rifle start 15 = 9 + 6
+    {0x0ULL, "ammo-rifle-vepr", 5, 0, VZ58_ID},             // vz58 (re/vburst-1128.md): loaded magazine 13 + 5 (magazine 13)
     {0x0ULL, "ammo-pistol", 1, 3, "pistol-cz75-enforcer"},  // 2013 start 8 = 7 + 1
     {0x0ULL, "ammo-revolver", 2, 2, "pistol-snubby"},       // Snubby: start 7 = 5 loaded + 2 (the revolver's 7)
     {0x0ULL, "ammo-shotgun", 3, 1, "shotgun-tactical"},
     {0x0ULL, "ammo-shotgun-baserri", 3, 1, "shotgun-shorty"},   // 2013 Shorty: start 5 = 2 + 3
     {0x0ULL, "ammo-rifle", 4, 1, "rifle-frontier"},              // Frontier Rifle (the hunting rifle's ammo pool): start 8 = 4 + 4
-    {0x0ULL, "ammo-rifle-mpx5", 0, 0, ASSAULT_ID},            // 2013 Assault Rifle (the FAR's ammo pool): the loaded magazine of 20, no reserve at spawn
+    {0x0ULL, ASSAULT_AMMO, 0, 0, ASSAULT_ID},                 // 2013 Assault Rifle (its own pool): the loaded magazine of 20, no reserve at spawn
     {0x0ULL, "ammo-arrow-explosive", 2, 0, LAUNCHER_ID},        // 2013 Launcher (wiki: starting ammunition 3, magazine 1 -> 1 loaded + 2): the explosive arrow's pool
     {0x0ULL, "ammo-arrow-explosive", 2, 0, EXPBOW_ID},          // 2013 Launcher (wiki: starting ammunition 3, magazine 1 -> 1 loaded + 2): its own pool, the game's explosive arrow
     {0x0ULL, "ammo-shotgun-baserri", 2, 1, DRAGON_ID},          // Dragon's Buckshot (the Double Barrel's shells): start 4 = 2 loaded + 2
@@ -39448,7 +40131,22 @@ static void exec_ammo_apply(void) {
     g_gx_clip0 = c1 >= 0 ? c1 : c0 - n;       // the end-of-move check must not 'give back' the deducted rounds
     xlog("exec ammo: %s clip %d -> %d, reserve %d -> %d (%d shot(s)%s)", an, c0, c1, res0, res1, shots, n < shots ? ", capped" : "");
 }
+static uint64_t g_spawnres_item[4], g_spawnres_gun[4], g_spawnres_at; static int g_spawnres_want[4], g_spawnres_n;   // spawn reserve check (spawnkit hook)
 static void reserve_trim(void) {
+    if (g_spawnres_n && g_frame >= g_spawnres_at) {
+        for (int i = 0; i < g_spawnres_n; i++) {
+            int now = (int)inv_qty(g_spawnres_item[i]), clip = -1;
+            if (g_spawnres_gun[i]) {
+                uint64_t ca[2] = {g_spawnres_gun[i], 0};
+                uint64_t c = dc_call(fnv64("get-player-weapon-ammo-in-clip"), 1, ca);
+                if (c != ~0ULL && (uint32_t)c <= 500u) clip = (int)(uint32_t)c;
+            }
+            xlog("spawn: reserve check %llx: %d (wanted %d)%s, gun %llx clip %d", (unsigned long long)g_spawnres_item[i], now, g_spawnres_want[i],
+                 now < g_spawnres_want[i] ? " - LOW" : "", (unsigned long long)g_spawnres_gun[i], clip);
+            g_spawnres_gun[i] = 0;
+        }
+        g_spawnres_n = 0;
+    }
     if (g_grant_chk_item && g_frame >= g_grant_chk_at) {
         xlog("upgrade 2013: grant check: reserve now %d (wanted %d)", (int)inv_qty(g_grant_chk_item), g_grant_chk_want);
         g_grant_chk_item = 0;
@@ -39557,9 +40255,111 @@ static int kit_carry_give(void) {
     return 1;
 }
 
+// ---------------------------------------------------------------- purchasable ammo carries over
+// .
+// 2013 (Factions_MP.wiki "In-Game store": purchased items are conserved after every respawn). winmm gives a bought purchasable again
+// at every spawn and the spawn path then sets its ammo to the starting amount (SPAWN_AMMO reserve, spawn_clip_after_spawn /
+// flame_after_spawn clip), so ammo bought or left over was lost on every death (live 201 R-56FT: "spawn clip: rifle-assault-...
+// clip set to 10" on each respawn after the Assault Rifle was bought). While alive (every 6 frames) we remember the purchasable's
+// loaded rounds and its ammo pool; after the spawn kit the gun gets them back (pac_after_spawn). A pool one of the new life's
+// other guns also uses (Military Sniper with a hunting rifle class, Dragon's Buckshot with the Double Barrel) keeps the spawn
+// amount: the carried number holds the other gun's rounds too. A gun with no known pool (ammo_of_gun NULL) carries its clip only.
+// Dropped at match end, on a class switch and when the purchasable is gone. t2r-no-purch-ammo-carry.txt = old (starting ammo).
+static struct { int valid, clip, reserve; uint64_t gun; const char *name; } g_pac;
+static int pac_off(void) {
+    static int off = -1;
+    if (off < 0) {
+        off = GetFileAttributesA("t2r-no-purch-ammo-carry.txt") != INVALID_FILE_ATTRIBUTES;
+        xlog("purchasable ammo: %s", off ? "starting ammo every life (t2r-no-purch-ammo-carry.txt)" : "carried over from the last life");
+    }
+    return off;
+}
+// the bought purchasable's weapon id string (its GEAR UP row), NULL = none bought / the machete (a melee item, kept elsewhere)
+static const char *pac_purch_id(void) {
+    if (!*(volatile uint8_t *)(VMA(0x180135388) + 0x2c68)) return NULL;     // winmm's "slot 2 bought" byte
+    loadout_t l;
+    memset(&l, 0xff, sizeof l.w);
+    lo_read_obj(&l);
+    const uint32_t *cnt = (const uint32_t *)VMA(0x1800A0DA4);
+    if (l.w[2] == 0xffffffffu || l.w[2] >= cnt[2]) return NULL;
+    const char *id = *(const char **)(lo_purch_tab() + l.w[2] * 0x40 + 0x10);
+    if (!id || IsBadReadPtr(id, 8) || !strcmp(id, "machete")) return NULL;
+    return id;
+}
+static int pac_clip(uint64_t gun) {
+    uint64_t a[2] = {gun, 0};
+    uint64_t r = dc_call(fnv64("get-player-weapon-ammo-in-clip"), 1, a);
+    return r != ~0ULL && (uint32_t)r <= 500u ? (int)(uint32_t)r : -1;
+}
+// alive in the match, out of the spawn routine (feature_keep_track): remember the purchasable's rounds
+static void pac_track(void) {
+    if (g_in_spawn || g_frame % 6 || pac_off()) return;
+    if (!g_pac.valid && !*(volatile uint8_t *)(VMA(0x180135388) + 0x2c68)) return;   // nothing bought: no natives
+    uint64_t me = SID_PLAYER;
+    uint64_t dead = dc_call(0xe93f704f02a9ecd5ULL /* character-is-dead? */, 1, &me);
+    if (dead == ~0ULL || (dead & 0xff)) return;                  // dead: the last life's numbers stay for the spawn
+    const char *id = pac_purch_id();
+    if (!id) {
+        if (g_pac.valid) xlog("purchasable ammo: %s no longer bought - nothing to carry", g_pac.name);
+        g_pac.valid = 0;
+        return;
+    }
+    uint64_t gun = fnv64(id), has = dc_call(fnv64("has-weapon?"), 1, &gun);
+    if (has == ~0ULL || !(has & 0xff)) return;                   // not in the inventory right now: keep the last numbers
+    int clip = pac_clip(gun);
+    if (clip < 0) return;
+    const char *an = ammo_of_gun(id);
+    g_pac.valid = 1; g_pac.gun = gun; g_pac.name = id; g_pac.clip = clip;
+    g_pac.reserve = an ? (int)inv_qty(fnv64(an)) : -1;
+}
+// after the spawn kit, its starting ammo (SPAWN_AMMO / spawn_clip_after_spawn / flame_after_spawn) and before skills_on_spawn
+static void pac_after_spawn(void) {
+    if (!g_pac.valid || pac_off()) return;
+    const char *id = pac_purch_id();
+    if (!id || fnv64(id) != g_pac.gun) {
+        xlog("purchasable ammo: %s not carried - %s", g_pac.name, id ? "another purchasable this life" : "no bought purchasable this life");
+        g_pac.valid = 0;
+        return;
+    }
+    int given = 0;
+    for (int i = 0; i < g_spawn_ngun; i++) if (base_weapon(g_spawn_guns[i]) == base_weapon(g_pac.gun)) given = 1;
+    if (!given) { xlog("purchasable ammo: %s was not given by this spawn - not carried", g_pac.name); return; }
+    int c0 = pac_clip(g_pac.gun);
+    uint64_t sa[2] = {(uint64_t)(uint32_t)g_pac.clip, g_pac.gun};
+    dc_call(fnv64("set-player-weapon-clip-ammo"), 2, sa);
+    int c1 = pac_clip(g_pac.gun);
+    const char *an = ammo_of_gun(id), *shared = NULL;
+    char rs[160] = "no known ammo pool - clip only";
+    if (an && g_pac.reserve >= 0) {
+        uint64_t pool = fnv64(an);
+        for (int i = 0; i < g_spawn_ngun && !shared; i++) {
+            if (base_weapon(g_spawn_guns[i]) == base_weapon(g_pac.gun)) continue;
+            for (size_t k = 0; k < sizeof SPAWN_AMMO / sizeof *SPAWN_AMMO; k++)
+                if ((SPAWN_AMMO[k].gun ? SPAWN_AMMO[k].gun : fnv64(SPAWN_AMMO[k].name)) == base_weapon(g_spawn_guns[i]) && fnv64(SPAWN_AMMO[k].ammo) == pool)
+                    shared = SPAWN_AMMO[k].name ? SPAWN_AMMO[k].name : "the loadout's other gun";
+        }
+        int r0 = (int)inv_qty(pool);
+        if (shared) snprintf(rs, sizeof rs, "%s shared with %s - kept the spawn's %d", an, shared, r0);
+        else if (g_settotal_orig) {
+            uint64_t args[2] = {pool, (uint64_t)g_pac.reserve}, ret[64] = {0};
+            g_settotal_orig(ret, 2, args, 0);
+            int got = (int)inv_qty(pool);
+            if (got < g_pac.reserve) dc_direct(0x7258db3b9e03e625ULL /* player-inventory-add-item-quantity */, pool, (uint64_t)(g_pac.reserve - got), 0);
+            int r1 = (int)inv_qty(pool);
+            snprintf(rs, sizeof rs, "%s reserve %d -> %d (carried %d)", an, r0, r1, g_pac.reserve);
+            if (g_spawnres_n < 4) {                              // reserve_trim's check 6 frames later
+                g_spawnres_item[g_spawnres_n] = pool; g_spawnres_want[g_spawnres_n] = g_pac.reserve; g_spawnres_gun[g_spawnres_n] = g_pac.gun; g_spawnres_n++;
+                g_spawnres_at = g_frame + 6;
+            }
+        }
+    }
+    xlog("purchasable ammo: %s carried over - clip %d -> %d (carried %d), %s", g_pac.name, c0, c1, g_pac.clip, rs);
+}
+
 static void feature_keep_track(void) {
     static int carry_done;
-    if (match_substate() != 6) { carry_done = 0; kit_carry_take(); g_keep_valid = 0; g_nupg = 0; g_keep_melee = 0; g_keep_melee_hp = 0; melee_track_forget(); g_keep_miss = 0; g_machete_owned = 0; g_armor_buys = 0; memset(g_ammo_buys, 0, sizeof g_ammo_buys); armor_set(0, 0); return; }   // match over: stock + upgrades + armour reset
+    if (match_substate() != 6) { carry_done = 0; g_pac.valid = 0; kit_carry_take(); g_keep_valid = 0; g_nupg = 0; g_keep_melee = 0; g_keep_melee_hp = 0; melee_track_forget(); g_keep_miss = 0; g_machete_owned = 0; g_armor_buys = 0; memset(g_ammo_buys, 0, sizeof g_ammo_buys); armor_set(0, 0); return; }   // match over: stock + upgrades + armour reset
+    pac_track();
     if (g_in_spawn || g_frame % 30) return;
     uint64_t me = SID_PLAYER;
     uint64_t dead = dc_call(0xe93f704f02a9ecd5ULL /* character-is-dead? */, 1, &me);
@@ -39906,7 +40706,11 @@ static void female_knife_item(void) {
              (unsigned long long)gw, (unsigned long long)cw, (unsigned long long)id, (long long)(has == ~0ULL ? -1 : (has & 0xff)), ok ? "knife active" : "NOT active");
         if (ok) phase = 2;
         else {
-            phase = 3; g_fem_knife_mode = 0; g_fem_strip_at = g_t60 + S60(0.3f); g_fem_knife_giveups++;
+            phase = 3; g_fem_knife_mode = 0; g_fem_strip_at = g_t60 + S60(0.3f);
+            // only a knife that did not take with the hands empty counts toward the "knife does not work for this build" stop. A player who picked a
+            // gun in the first second is normal play (R-U7LV des: two such lives switched the knife off for the rest of the process, 13 lives
+            // of fists with KNIFE picked).
+            if (cw == 0 || cw == ~0ULL || cw == fists) g_fem_knife_giveups++;
             // ROOT CAUSE of "can't switch weapons until TAB and back" (tabbug.log 179750 / 222769 / 227785 / 246791 -> bag opened 0.1-40 s later):
             // the knife draw (animated: Holster -> Draw states) is overtaken by the player's own pick (a gun, 11 frames after it); 1 s
             // later this "did not take" branch drew the FISTS over that gun - a second animated draw/holster request on a controller that
@@ -40190,7 +40994,7 @@ static void keep_restore(void) {
 // life's ammo, and a bought purchasable stayed - buy a cheap one, switch, keep it). The spawn routine only sets the reserve of the pool of every
 // gun it gives (SPAWN_AMMO), every other ammo pool of the inventory stayed as it was, and winmm's "slot 2 bought" byte (ctx + 0x2c68, read by
 // FUN_180018f20 / set by the purchasable buy FUN_180018fd0) + our g_machete_owned made the spawn kit give the old purchasable again.
-static const char *const AMMO_POOLS[] = {"ammo-pistol", "ammo-revolver", "ammo-revolver-joel","ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-shotgun",
+static const char *const AMMO_POOLS[] = {"ammo-pistol", "ammo-revolver", "ammo-revolver-joel","ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", ASSAULT_AMMO, "ammo-shotgun",
     "ammo-shotgun-baserri", "ammo-arrow", "ammo-crossbow", "ammo-arrow-explosive", "ammo-flamethrower"};
 static int lo_same(const loadout_t *a, const loadout_t *b) { return !memcmp(a->w, b->w, 12) && !memcmp(a->k, b->k, 24); }
 static int lo_owns_purchasable(void) { return *(volatile uint8_t *)(VMA(0x180135388) + 0x2c68) || g_machete_owned; }
@@ -40252,6 +41056,8 @@ static void spawnkit_hook(void) {
                 if (g_keep_melee == fnv64("machete")) { g_keep_melee = 0; g_keep_melee_hp = 0; }
             }
             g_class_changed = 1;
+            if (g_pac.valid) xlog("purchasable ammo: class switch - %s starts with its starting ammo", g_pac.name);
+            g_pac.valid = 0;                 // a class switch starts every gun's ammo fresh (ammo_reset_pools)
             ammo_reset_pools(0);
         } else xlog("loadout: same class picked again - purchasable and ammo rules unchanged");
         xlog("loadout: pending change applied at spawn (%d): guns %u/%u/%u -> %u/%u/%u (read back %u/%u/%u)", g_lo_pending - 1,
@@ -40290,18 +41096,46 @@ static void spawnkit_hook(void) {
             uint64_t args[2] = {fnv64(SPAWN_AMMO[k].ammo), (uint64_t)r};
             uint64_t ret[64] = {0};
             g_settotal_orig(ret, 2, args, 0);
+            // R-HAS7 / C9JV / TZYX / H676: an upgraded gun spawned with the stock give split by its larger clip (revolver 7 | 0) - the
+            // set-total-ammo above left the reserve where the give put it. Read it back and add the shortfall the way an ammo pickup does
+            // (player-inventory-add-item-quantity, as upgrade_ammo_grant), then check it again a few frames later (reserve_trim).
+            int got = (int)inv_qty(fnv64(SPAWN_AMMO[k].ammo));
+            if (got < r) {
+                dc_direct(0x7258db3b9e03e625ULL, fnv64(SPAWN_AMMO[k].ammo), (uint64_t)(r - got), 0);
+                xlog("spawn: %s reserve read back %d after set-total-ammo (wanted %d) - added %d, now %d", SPAWN_AMMO[k].ammo, got, r, r - got,
+                     (int)inv_qty(fnv64(SPAWN_AMMO[k].ammo)));
+            }
+            if (g_spawnres_n < 4) { g_spawnres_item[g_spawnres_n] = fnv64(SPAWN_AMMO[k].ammo); g_spawnres_want[g_spawnres_n] = r; g_spawnres_n++; }
+            g_spawnres_at = g_frame + 6;
             xlog("spawn: %s reserve -> %d (upgrade level %d)", SPAWN_AMMO[k].ammo, r, lv);
             for (size_t q = 0; q < sizeof WEAPON_STATS / sizeof *WEAPON_STATS; q++)
                 if (fnv64(WEAPON_STATS[q].weapon) == gun) {
                     int l2 = lv < 0 ? 0 : lv > 2 ? 2 : lv;
                     xlog("upgrade 2013: spawn %s level %d -> mag %d reserve %d (cap %d) rof %.3f s reload x%.2f", WEAPON_STATS[q].weapon, l2,
                          WEAPON_STATS[q].mag[l2], r, WEAPON_STATS[q].rcap, WEAPON_STATS[q].iv[l2], WEAPON_STATS[q].rl[l2]);
+                    // Weapon upgrades did not raise the starting ammo. The spawn give is the stock amount (Variable Rifle 9 at
+                    // level II, magazine 15), so an upgraded gun started with the base magazine's rounds. 2013: every level raises the starting
+                    // ammo and the gun starts loaded, so an upgraded gun spawns with its full upgraded magazine (the reserve is set above).
+                    if (l2 >= 1 && WEAPON_STATS[q].mag[l2] > WEAPON_STATS[q].mag[0]) {
+                        uint64_t ca[2] = {g_spawn_guns[i], 0};
+                        uint64_t c0 = dc_call(fnv64("get-player-weapon-ammo-in-clip"), 1, ca);
+                        int clip0 = c0 != ~0ULL && (uint32_t)c0 <= 500u ? (int)(uint32_t)c0 : -1;
+                        if (clip0 < WEAPON_STATS[q].mag[l2]) {
+                            uint64_t sa[2] = {(uint64_t)(uint32_t)WEAPON_STATS[q].mag[l2], g_spawn_guns[i]};
+                            dc_call(fnv64("set-player-weapon-clip-ammo"), 2, sa);
+                            uint64_t c1 = dc_call(fnv64("get-player-weapon-ammo-in-clip"), 1, ca);
+                            xlog("spawn clip: %s level %d loaded %d -> %d (full upgraded magazine), read back %d", WEAPON_STATS[q].weapon, l2, clip0,
+                                 WEAPON_STATS[q].mag[l2], c1 != ~0ULL && (uint32_t)c1 <= 500u ? (int)(uint32_t)c1 : -1);
+                        }
+                    }
+                    if (g_spawnres_n > 0 && g_spawnres_item[g_spawnres_n - 1] == fnv64(SPAWN_AMMO[k].ammo)) g_spawnres_gun[g_spawnres_n - 1] = g_spawn_guns[i];
                 }
         }
     wh_check("the spawn ammo");
     flame_after_spawn();                        // flame2013.c: the Flamethrower's clip starts at the wiki's 30
     spawn_clip_after_spawn();                   // Assault Rifle 10 / Military Sniper 4 loaded (2013 starting ammunition)
-    skills_on_spawn();                          // skills.c: shiv, kits, Gunslinger / Second Chance ammo, sync
+    pac_after_spawn();                          // a bought purchasable keeps the last life's rounds 
+    skills_on_spawn();                         // skills.c: shiv, kits, Gunslinger / Second Chance ammo, sync
     wh_check("skills_on_spawn");
     if (g_spawn_noside) { noside_strip("after the spawn"); g_noside_until = g_t60 + S60(4.0f); }
 }
@@ -40428,7 +41262,11 @@ static void install_spatial_guard(void) {
 // path (exe e41de9, also taken when the first lookup or the bit test fails).
 static void install_render_handle_guard(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *site = exe + 0xe41c32;
+#ifdef T2R_EXE_L
+    static const uint8_t tail[4] = {0x48, 0x8b, 0x50, 0x40};          // tlou-ii-l.exe: mov rdx, [rax+0x40] (other register, same use)
+#else
     static const uint8_t tail[4] = {0x48, 0x8b, 0x48, 0x40};          // mov rcx, [rax+0x40]
+#endif
     if (site[0] != 0xE8 || site + 5 + *(int32_t *)(site + 1) != exe + 0xe51920 || memcmp(site + 5, tail, 4)) {
         hook_fail("render handle guard: site differs, not installed"); return;
     }
@@ -40439,8 +41277,8 @@ static void install_render_handle_guard(void) {
     EMIT(0xe8, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)((exe + 0xe51920) - (c + n));   // call e51920
     EMIT(0x48, 0x85, 0xc0);                                                                      // test rax, rax
     EMIT(0x0f, 0x84, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)((exe + 0xe41de9) - (c + n));   // jz skip
-    EMIT(0x48, 0x8b, 0x48, 0x40);                                                                // mov rcx, [rax+0x40]
-    EMIT(0xe9, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)((exe + 0xe41c3b) - (c + n));      // jmp back
+    EMIT(tail[0], tail[1], tail[2], tail[3]);                                                    // mov rcx (-l: rdx), [rax+0x40]
+    EMIT(0xe9, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)((site + 9) - (c + n));            // jmp back
 #undef EMIT
     DWORD old;
     VirtualProtect(c, 0x1000, PAGE_EXECUTE_READ, &old);
@@ -40458,9 +41296,15 @@ static void install_render_handle_guard(void) {
 // function's own exit with 0 edges (exe a8682d: eax = r15d = 0; the out list count is already 0).
 static void install_edge_guard(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *site = exe + 0xa86642;
-    static const uint8_t expect[10] = {0x48, 0x8b, 0x5c, 0x24, 0x30, 0xc5, 0xf8, 0x10, 0x47, 0x40};
+#ifdef T2R_EXE_L
+    // tlou-ii-l.exe loads [rbx] into xmm2 first (no FMA: the subtraction takes a register): mov rbx, [rsp+0x30]; vmovups xmm2, [rbx]
+    static const uint8_t expect[] = {0x48, 0x8b, 0x5c, 0x24, 0x30, 0xc5, 0xf8, 0x10, 0x13};
+#else
+    static const uint8_t expect[] = {0x48, 0x8b, 0x5c, 0x24, 0x30, 0xc5, 0xf8, 0x10, 0x47, 0x40};
+#endif
+    enum { SITE_N = sizeof expect };                                        // stolen bytes (two whole instructions)
     static const uint8_t exit_ins[3] = {0x41, 0x8b, 0xc7};                // a8682d: mov eax, r15d
-    if (memcmp(site, expect, 10) || memcmp(exe + 0xa8682d, exit_ins, 3)) {
+    if (memcmp(site, expect, SITE_N) || memcmp(exe + 0xa8682d, exit_ins, 3)) {
         hook_fail("edge guard: site differs, not installed"); return;
     }
     uint8_t *c = alloc_near(exe + 0xa80000, 0x1000);
@@ -40469,17 +41313,16 @@ static void install_edge_guard(void) {
 #define EMIT(...) do { const uint8_t b_[] = {__VA_ARGS__}; memcpy(c + n, b_, sizeof b_); n += sizeof b_; } while (0)
     EMIT(0x48, 0x85, 0xff);                                                                       // test rdi, rdi
     EMIT(0x0f, 0x84, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)((exe + 0xa8682d) - (c + n));  // jz exit (0 edges)
-    EMIT(0x48, 0x8b, 0x5c, 0x24, 0x30);                                                           // mov rbx, [rsp+0x30]
-    EMIT(0xc5, 0xf8, 0x10, 0x47, 0x40);                                                           // vmovups xmm0, [rdi+0x40]
-    EMIT(0xe9, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)((exe + 0xa8664c) - (c + n));       // jmp back
+    memcpy(c + n, expect, SITE_N); n += SITE_N;                                                   // the stolen instructions
+    EMIT(0xe9, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)((site + SITE_N) - (c + n));        // jmp back
 #undef EMIT
     DWORD old;
     VirtualProtect(c, 0x1000, PAGE_EXECUTE_READ, &old);
-    VirtualProtect(site, 10, PAGE_EXECUTE_READWRITE, &old);
+    VirtualProtect(site, SITE_N, PAGE_EXECUTE_READWRITE, &old);
     site[0] = 0xe9; *(int32_t *)(site + 1) = (int32_t)(c - (site + 5));
-    memset(site + 5, 0x90, 5);
-    VirtualProtect(site, 10, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), site, 10);
+    memset(site + 5, 0x90, SITE_N - 5);
+    VirtualProtect(site, SITE_N, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, SITE_N);
     xlog("edge guard installed");
 }
 // Level entity-table lookup guard (exe+1e9f87c, a job thread, the frame the menu world finished loading after quitting MP and starting again):
@@ -40889,7 +41732,11 @@ static void install_menu_null_guard(void) {
 static void menu_null_guard2_hit(void) { static int n; if (LOGCAP(n, 10)) xlog("menu null guard: be145e reached with the journal object = 0 - skipped"); }
 static void install_menu_null_guard2(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *site = exe + 0xbe145e;
+    #ifdef T2R_EXE_L
+    static const uint8_t expect[12] = {0x48, 0x8b, 0x8f, 0x40, 0x08, 0x00, 0x00, 0xe8, 0x36, 0x13, 0x9a, 0x00};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t expect[12] = {0x48, 0x8b, 0x8f, 0x40, 0x08, 0x00, 0x00, 0xe8, 0x96, 0x37, 0x99, 0x00};
+    #endif
     FILE *off = exe_side_open("t2r-no-menunull-guard.txt", "r");
     if (off) { fclose(off); return; }
     if (memcmp(site, expect, 12)) { hook_fail("menu null guard 2: site differs, not installed"); return; }
@@ -40955,13 +41802,21 @@ static void __attribute__((used)) script_module_unload_fixed(uint8_t *m) {
 }
 static void install_script_unload_fix(void) {
     uint8_t *f = (uint8_t *)GetModuleHandleW(NULL) + 0x17b67c0;
+    #ifdef T2R_EXE_L
+    static const uint8_t expect[48] = {0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x40, 0x48, 0x8b, 0xd9, 0x48, 0x8b, 0x41, 0x48, 0x48, 0x8b, 0x48, 0x60, 0x33, 0xff, 0x48, 0x85, 0xc9, 0x74, 0x11, 0xe8, 0x5f, 0xcc, 0xa6, 0xff, 0x48, 0x8b, 0x43, 0x48, 0x48, 0x89, 0x78, 0x60, 0x48, 0x8b, 0x43, 0x48, 0x48, 0x89, 0x78};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t expect[48] = {     // whole head incl. the free call (e8 0f7ba7ff -> 122e2f0) and the lock / file-close calls' leas
         0x48, 0x89, 0x5c, 0x24, 0x08, 0x57, 0x48, 0x83, 0xec, 0x40, 0x48, 0x8b, 0xd9, 0x48, 0x8b, 0x41,
         0x48, 0x48, 0x8b, 0x48, 0x60, 0x33, 0xff, 0x48, 0x85, 0xc9, 0x74, 0x11, 0xe8, 0x0f, 0x7b, 0xa7,
         0xff, 0x48, 0x8b, 0x43, 0x48, 0x48, 0x89, 0x78, 0x60, 0x48, 0x8b, 0x43, 0x48, 0x48, 0x89, 0x78};
+    #endif
+    #ifdef T2R_EXE_L
+    static const uint8_t tail[24] = {0x48, 0x8d, 0x05, 0x47, 0xec, 0x6f, 0x01, 0x48, 0x89, 0x44, 0x24, 0x20, 0x41, 0xb9, 0xe2, 0x04, 0x00, 0x00, 0x4c, 0x8d, 0x05, 0x65, 0xea, 0x6f};   // tlou-ii-l.exe bytes (exe-l review same code, other rip displacements)
+    #else
     static const uint8_t tail[24] = {       // 17b6822..: lea rax,[func]; mov [rsp+20],rax; mov r9d,4e2; lea r8,[file]; lea rdx,[mtx]
         0x48, 0x8d, 0x05, 0xf7, 0x60, 0x6e, 0x01, 0x48, 0x89, 0x44, 0x24, 0x20, 0x41, 0xb9, 0xe2, 0x04,
         0x00, 0x00, 0x4c, 0x8d, 0x05, 0x15, 0x5f, 0x6e};
+    #endif
     if (memcmp(f, expect, sizeof expect) || memcmp(f + 0x62, tail, sizeof tail)) {
         hook_fail("script unload fix: ScriptModule::Unload differs, not installed"); return;
     }
@@ -40994,8 +41849,12 @@ static volatile LONG *g_ragctl_cnt;
 static uint8_t *volatile *g_ragctl_last;
 static void install_ragctl_guard(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *site = exe + 0x1e0b9ec;
+    #ifdef T2R_EXE_L
+    static const uint8_t expect[17] = {0x49, 0x8b, 0x8f, 0x40, 0x01, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x74, 0x0d, 0xe8, 0xa4, 0x93, 0x00, 0x00};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t expect[17] = {0x49, 0x8b, 0x8f, 0x40, 0x01, 0x00, 0x00, 0x48, 0x85, 0xc9, 0x74, 0x0d,
                                        0xe8, 0x83, 0x90, 0x00, 0x00};       // mov rcx,[r15+140]; test; je 1e0ba05; call 1e14a80
+    #endif
     if (memcmp(site, expect, sizeof expect)) { hook_miss(site, sizeof expect, "ragdoll controller guard: site differs, not installed"); return; }
     uint8_t *c = alloc_near(exe + 0x1e00000, 0x2000);          // page 0 code (RX), page 1 counters (RW)
     if (!c) { xlog("ragdoll controller guard: no memory near the exe"); return; }
@@ -41015,7 +41874,11 @@ static void install_ragctl_guard(void) {
     // second cave: CompositeBody::Relocate (1e0a2e0..) at 1e0a328 - mov r9,rdi / mov r8,rsi / mov rdx,rbp / call 1e14040 (rcx = [rbx+0x140], tested non-null)
     int n2 = 0x100;
     uint8_t *site2 = exe + 0x1e0a328, *c2 = c + n2;
+    #ifdef T2R_EXE_L
+    static const uint8_t expect2[14] = {0x4c, 0x8b, 0xcf, 0x4c, 0x8b, 0xc6, 0x48, 0x8b, 0xd5, 0xe8, 0x3a, 0xa0, 0x00, 0x00};   // tlou-ii-l.exe bytes (exe-l review call 1e3c8d0)
+    #else
     static const uint8_t expect2[14] = {0x4c, 0x8b, 0xcf, 0x4c, 0x8b, 0xc6, 0x48, 0x8b, 0xd5, 0xe8, 0x0a, 0x9d, 0x00, 0x00};
+    #endif
     int ok2 = !memcmp(site2, expect2, sizeof expect2);
     if (!ok2) hook_miss(site2, sizeof expect2, "ragdoll controller guard (relocate): site differs, not installed");
     n = n2;
@@ -41429,22 +42292,26 @@ static void install_spawn_kit(void) {
     uint8_t *f = (uint8_t *)VMA(0x18004C5D0);
     static const uint8_t expect[14] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC,
                                        0x60, 0x04, 0x00, 0x00};
-    if (memcmp(f, expect, 14)) { hook_miss(f, 14, "spawn kit: prologue mismatch, not installed"); return; }
+    // the source winmm since the tlou-ii-l.exe build (winmm-source 154d452): push rbp first and a 0x468 frame - 15 bytes, every one
+    // position-independent (6 pushes + sub rsp, imm32), so the trampoline copies 15 and jumps back to f + 15
+    static const uint8_t expect_rbp[15] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x68, 0x04, 0x00, 0x00};
+    size_t pro = !memcmp(f, expect, 14) ? 14 : !memcmp(f, expect_rbp, 15) ? 15 : 0;
+    if (!pro) { hook_miss(f, 15, "spawn kit: prologue mismatch, not installed"); return; }
     g_give_orig = hook_rec8(SID_GIVE_WEAPON, give_hook);
     g_settotal_orig = hook_rec8(SID_SET_TOTAL_AMMO, settotal_hook);
     if (!g_give_orig || !g_settotal_orig) { xlog("spawn kit: natives not found"); return; }
     uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!t) return;
-    memcpy(t, f, 14);
-    t[14] = 0xFF; t[15] = 0x25; *(uint32_t *)(t + 16) = 0;
-    *(uint64_t *)(t + 20) = (uint64_t)(f + 14);
+    memcpy(t, f, pro);
+    t[pro] = 0xFF; t[pro + 1] = 0x25; *(uint32_t *)(t + pro + 2) = 0;
+    *(uint64_t *)(t + pro + 6) = (uint64_t)(f + pro);
     g_spawnkit_tramp = (fn_void)t;
     DWORD old; VirtualProtect(f, 14, PAGE_EXECUTE_READWRITE, &old);
     f[0] = 0xFF; f[1] = 0x25; *(uint32_t *)(f + 2) = 0;
     *(uint64_t *)(f + 6) = (uint64_t)spawnkit_hook;
     VirtualProtect(f, 14, old, &old);
     FlushInstructionCache(GetCurrentProcess(), f, 14);
-    xlog("spawn kit installed (guns only, limited reserve)");
+    xlog("spawn kit installed (guns only, limited reserve; %u-byte prologue)", (unsigned)pro);
 }
 
 // ---------------------------------------------------------------- no quick-throw lock-on
@@ -42317,6 +43184,65 @@ static void bow_arc_tick(void) {
     used = 1;
 }
 
+// R-RZTE / crash family C: EXCEPTION 80000003 at tlou-ii.exe+1543bc5 = the engine's assert `pDef->m_activePatches == entry` in
+// MaterialTable::LogoutMaterialParamTable (material-table.cpp line 0x157), on the render thread when a geometry's material table logs out
+// (return to title, menu world switch, customize stage removal). The function walks every bound material's material-param patches; a patch that
+// is alone in its def's ring (next == itself) must be the def's active patch, else it asserts (always fatal: int3 after the handler).
+// Every crash log (RZTE x2, MND3, 7YX7, QQNG x2, KD85) shows the same state: entry 5 of a 7-entry table, patch self-linked, the def
+// (sid 1b43fccc69009d9f) with m_activePatches already 0 - the def's ring was reset while this patch was still logged in, so there is
+// nothing left to unlink. Guard: that case skips the patch (jump to the loop's next patch) instead of the assert; the def's ring is left as it is
+// (the stock path after a non-fatal assert would clear it). Counter + last patch / def logged from the tick.
+// Opt-out: t2r-no-mattable-guard.txt next to the exe.
+#define MTG_SITE 0x1543b62          // e8 f9 bc ce ff  call assert-handler getter (first instruction of the assert block)
+#define MTG_NEXT 0x1543bea          // mov rdi, [rdi+0x18]  = the loop's next patch
+static volatile LONG *g_mtg_cnt;
+static void *volatile *g_mtg_last;  // [0] patch, [1] def
+static void install_mattable_guard(void) {
+    FILE *nf = exe_side_open("t2r-no-mattable-guard.txt", "r");
+    if (nf) { fclose(nf); xlog("mattable guard: off (t2r-no-mattable-guard.txt)"); return; }
+    uint8_t *base = (uint8_t *)GetModuleHandleW(NULL), *c = base + MTG_SITE;
+    static const uint8_t want_pre[] = {0x48, 0x39, 0x7d, 0x38, 0x74, 0x6d};          // cmp [rbp+0x38], rdi ; je +0x6d (the def's active patch == entry: fine)
+#ifdef T2R_EXE_L
+    static const uint8_t want[] = {0xe8, 0x89, 0x5e, 0xce, 0xff, 0x48, 0x8b, 0xf0};   // tlou-ii-l.exe bytes (exe-l review call 0x1241120)
+#else
+    static const uint8_t want[] = {0xe8, 0xf9, 0xbc, 0xce, 0xff, 0x48, 0x8b, 0xf0};   // call 0x122f860 ; mov rsi, rax
+#endif
+    static const uint8_t want_next[] = {0x48, 0x8b, 0x7f, 0x18};                       // mov rdi, [rdi+0x18]
+    if (memcmp(c - 6, want_pre, 6) || memcmp(c, want, 8) || memcmp(base + MTG_NEXT, want_next, 4)) { hook_miss(c, 8, "mattable guard: exe code differs, not installed"); return; }
+    uint8_t *stub = alloc_near(c, 128);
+    if (!stub) { hook_fail("mattable guard: no stub memory"); return; }
+    uint8_t *data = stub + 64;
+    g_mtg_cnt = (volatile LONG *)data;
+    g_mtg_last = (void *volatile *)(data + 8);
+    int n = 0;
+    stub[n++] = 0xf0; stub[n++] = 0xff; stub[n++] = 0x05;                              // lock inc dword [rip+cnt]
+    *(int32_t *)(stub + n) = (int32_t)(data - (stub + n + 4)); n += 4;
+    stub[n++] = 0x48; stub[n++] = 0x89; stub[n++] = 0x3d;                              // mov [rip+last], rdi (patch)
+    *(int32_t *)(stub + n) = (int32_t)((data + 8) - (stub + n + 4)); n += 4;
+    stub[n++] = 0x48; stub[n++] = 0x89; stub[n++] = 0x2d;                              // mov [rip+last+8], rbp (def)
+    *(int32_t *)(stub + n) = (int32_t)((data + 16) - (stub + n + 4)); n += 4;
+    stub[n++] = 0xe9;                                                                  // jmp exe+MTG_NEXT
+    *(int32_t *)(stub + n) = (int32_t)((base + MTG_NEXT) - (stub + n + 4)); n += 4;
+    FlushInstructionCache(GetCurrentProcess(), stub, n);
+    DWORD old;
+    if (!VirtualProtect(c, 5, PAGE_EXECUTE_READWRITE, &old)) { hook_fail("mattable guard: site not writable"); return; }
+    uint8_t j[5] = {0xe9};
+    *(int32_t *)(j + 1) = (int32_t)(stub - (c + 5));
+    memcpy(c, j, 5);
+    VirtualProtect(c, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), c, 5);
+    xlog("mattable guard: installed at exe+%x (stub %p) - a broken material-patch ring at a material table logout skips the patch instead of the int3 (crash family C)", MTG_SITE, (void *)stub);
+}
+static void mattable_guard_tick(void) {
+    static LONG seen;
+    if (!g_mtg_cnt || *g_mtg_cnt == seen) return;
+    LONG now = *g_mtg_cnt;
+    xlog("mattable guard: %ld broken material-patch entr%s skipped at a material table logout (total %ld; last patch %p, def %p, def sid %llx) - was the exe+1543bc5 crash",
+         (long)(now - seen), now - seen == 1 ? "y" : "ies", (long)now, g_mtg_last[0], g_mtg_last[1],
+         g_mtg_last[1] && !IsBadReadPtr(g_mtg_last[1], 8) ? (unsigned long long)*(uint64_t *)g_mtg_last[1] : 0ULL);
+    seen = now;
+}
+
 static void netdiag_install(void);
 static void install_spawn_picker(void);
 static void install_bridge(void) {
@@ -42361,6 +43287,7 @@ static void install_bridge(void) {
     install_end_hold();
     install_lq_site();
     install_session_close_diag();
+    install_mattable_guard();  // exe+1543bc5 material-patch assert at a material table logout (crash family C, R-RZTE)
     if (!g_no_coinimg) install_coin_icon();
     install_weapon_tables();
     install_lp_hook();
@@ -42383,6 +43310,7 @@ static int key_edge(int vk) {
 
 static int game_focused(void);
 static uint64_t top_page(void);
+static int mf_procs(void);
 // t2r-test-autofind.txt (A/B test aid: drive both into a match with no window focus or synthetic input, so one can watch
 // something on the other screen): on the idle MP menu with winmm's session connected (state 2), push the matchmaking page - winmm's
 // match page tick starts the search itself once to1/find-match-menu is on the stack (re/decomp_match.c FUN_180063370). Every 20 s at most.
@@ -42457,7 +43385,10 @@ static void feature_page_probe(void) {
         char pg[96] = "";
         if (f1) { if (fscanf(f1, "%95s", pg) != 1) pg[0] = 0; fclose(f1); DeleteFileA("t2r-test-push-once.txt"); }
         if (!strcmp(pg, "pop")) { uint64_t a[2] = {0xeb22d2a512e236b3ULL, 0}; dc_call(0x60e80fc914dc95ceULL /* menu2-pop-page */, 2, a); xlog("page probe: popped the top page (t2r-test-push-once.txt)"); }   // "pop" = close the top page (A/B screenshots)
-        else if (pg[0]) { ((fn_push)VMA(0x18000E040))(0xeb22d2a512e236b3ULL, pg); xlog("page probe: pushed %s (t2r-test-push-once.txt)", pg); }
+        else if (pg[0]) { ((fn_push)VMA(0x18000E040))(0xeb22d2a512e236b3ULL, pg); xlog("page probe: pushed %s (t2r-test-push-once.txt), processes %d", pg, mf_procs()); }
+        static int pc_n; static uint64_t pc_at;   // dev: process count 1 s / 2 s / 4 s after a push or pop (page items spawn over frames)
+        if (pg[0]) { pc_n = 0; pc_at = g_frame; }
+        else if (pc_at && pc_n < 3 && g_frame - pc_at >= (uint64_t)(60 << pc_n)) { xlog("page probe: %d s after, top %llx, processes %d", 1 << pc_n, (unsigned long long)top_page(), mf_procs()); pc_n++; }
     }
 #endif
     if (!g_test_killkey || !game_focused()) return;
@@ -43217,7 +44148,7 @@ static int spn_eval(int slot, int commit, int *qual) {
         int exposed = pred || (hist && hd < 55.0f);
         int ok = (!enemies && !enres) || (den >= need_d && !seen && !near_death);
         cand[nc] = (uint8_t)c; score[nc] = sc; den_a[nc] = den; q[nc] = (uint8_t)(ok | ((ok && !exposed) ? 2 : 0));
-        seen_a[nc] = (uint8_t)(seen ? 1 : 0) | (uint8_t)(pred ? 2 : 0) | (uint8_t)(hist ? 4 : 0); nc++;
+        seen_a[nc] = (uint8_t)(seen ? 1 : 0) | (uint8_t)(pred ? 2 : 0) | (uint8_t)(hist ? 4 : 0) | (uint8_t)(near_death ? 8 : 0); nc++;
         nq += ok; nstrict += ok && !exposed;
     }
     *qual = nq > 0;
@@ -43260,7 +44191,17 @@ static int spn_eval(int slot, int commit, int *qual) {
         for (int i = 0; i < npool; i++) if (!(spn_d(g_spn[last], g_spn[cand[pool[i]]]) < 3.0f)) pool[k++] = pool[i];
         npool = k;
     }
-    {
+    if (!need && (enemies || enres)) {
+        // (a player spawned with an enemy right behind him; reports 23 of 45 logged
+        // fallback picks took a spawner 12-20 m from an enemy or in its view while a farther unseen one was free): nothing passed the hard
+        // rules, so the teammate pull and the random draw no longer decide - the safest spawner is taken (spawn_fallback.h).
+        spf_cand fc[SPN_MAX + 1];
+        for (int i = 0; i < nc; i++) {
+            fc[i].den = den_a[i]; fc[i].score = score[i]; fc[i].seen = seen_a[i] & 1;
+            fc[i].exposed = (seen_a[i] & 6) != 0; fc[i].near_death = (seen_a[i] & 8) != 0;
+        }
+        bi = spf_pick(fc, nc, sat); npool = 1;
+    } else {
         float wsum = 0;
         for (int i = 0; i < npool; i++) wsum += score[pool[i]] - floor_ + 6.0f;
         float r = (float)(spn_rand() % 1000000u) / 1000000.0f * wsum;
@@ -43287,7 +44228,7 @@ static int spn_eval(int slot, int commit, int *qual) {
              slot, myteam, pick, g_spn[pick][0], g_spn[pick][1], g_spn[pick][2], score[bi], best, npool, SPN_BAND, last, den_a[bi] < 1e8f ? den_a[bi] : -1.0f,
              enemies && den_a[bi] < minen ? " BELOW MIN" : "", (seen_a[bi] & 1) ? "SEEN" : vis_ok ? "clear" : "unknown",
              (seen_a[bi] & 2) ? ", enemy reaches it from a predicted place" : "", (seen_a[bi] & 4) ? ", seen in the last 12 s" : "", minen, sat,
-             nq ? "qualified" : "NONE QUALIFIED, best-rated taken", nq, nc, nstrict, dmate < 1e8f ? dmate : -1.0f, enemies, vis_ok ? "known" : "unknown",
+             nq ? "qualified" : "NONE QUALIFIED, safest taken", nq, nc, nstrict, dmate < 1e8f ? dmate : -1.0f, enemies, vis_ok ? "known" : "unknown",
              (unsigned long long)waited);
         // EVERY candidate, in lines of ~900 chars: Rn:enemy m/score + S seen now, P seen from a predicted place, H seen in the last 12 s, x = failed a hard
         // rule, ~ = qualified but exposed, * = the pick
@@ -43437,6 +44378,14 @@ static void spawn_wait_tick(void) {
     }
 }
 static void install_spawn_picker(void) {
+    if (!g_no_spawn_picker && t2r_abi_hook(0x180038300, (void *)spawn_pick_hook, (void **)&g_pick_tramp)) {
+        xlog("spawn picker installed (source winmm hook slot)");
+        if (t2r_abi_hook(0x1800334D0, (void *)respawn_host_hook, (void **)&g_respawn_tramp))
+            xlog("spawn picker: respawn defer hook installed (winmm FUN_1800334d0) (source winmm hook slot)");
+        else
+            hook_fail("spawn picker: respawn defer - no hook slot in this winmm, defer not installed");
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x180038300);
     static const uint8_t expect[19] = {0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56,
                                        0x57, 0x53, 0x48, 0x81, 0xEC, 0xE8, 0x00, 0x00, 0x00};
@@ -44667,6 +45616,8 @@ static void mhw_sweep(void) {
     for (int s = 0; s < T2R_MAX_PEERS; s++) { if (!g_mhw_drawn[s] || pause) mhw_hide(s); g_mhw_drawn[s] = 0; }
 }
 static int sk_peer(uint32_t slot, int id);
+static void vc_tag_icon(uint32_t slot, float left, float ty, float lh, uint32_t alpha);   // voice.c: speaker icon left of the name
+static void vc_tag_sweep(void);
 // A little + sign on teammates that have FAT2 shows which ones can heal you: a green + right after a teammate's name
 // (First Aid Training II+ = can heal a teammate, skills.c). Same text routine and size as the name, 0.75 x, vertically centred on the name line.
 static void tag_mate_medic(uint32_t slot, float right, float ty, float size, uint32_t alpha) {
@@ -44744,9 +45695,11 @@ static void tag_mate_hp(uint32_t slot, uint8_t *peer, uint64_t h, float x, float
 // (los_kick). Teammates stay always on, as in 2013.
 static int fig_slot_dead(uint32_t sl, uint32_t me);
 static void feature_nametags_draw(void);
+static int hc_glow_of(uint32_t slot, float *pulse, int *help);   // helpcall.c: a pinged / calling downed teammate glows (name + body)
+static void hc_tag_line(float cx, float top, float size, uint32_t color, float dist, int help);   // helpcall.c: '+ 23 m' over that name
 static int rkb_role_of(const char *name);    // rankbadge.c: the role of a shown name (rank table, tools/roles.py; 4 = lead dev)
 static float lms_hl_alpha(void);          // lms.c: 2013 enemy highlight (Sudden Death / Last One Standing), 0..1
-static void feature_nametags(void) { feature_nametags_draw(); mhw_sweep(); }
+static void feature_nametags(void) { feature_nametags_draw(); mhw_sweep(); vc_tag_sweep(); }
 static void feature_nametags_draw(void) {
     typedef uint8_t *(*fn_peer)(uint32_t);
     typedef void *(*fn_proc)(uint64_t);
@@ -44806,6 +45759,11 @@ static void feature_nametags_draw(void) {
             uint32_t a = dist < 25.0f ? 255u : dist > 60.0f ? 140u : (uint32_t)(255.0f - 115.0f * (dist - 25.0f) / 35.0f);
             color = (a << 24) | 0x00ffb460u;                 // teammate: light blue (ABGR)
         }
+        // a pinged downed teammate's
+        // name turns amber with a heartbeat glow (rim below) and a small '+ 23 m' above it; the body outline pulses with it (highlight_hook).
+        // A downed player's own call for help: the same in red, faster.
+        float hc_p = 0.0f; int hc_help = 0, hc_on = mate && hc_glow_of(slot, &hc_p, &hc_help);
+        if (hc_on) color = (color & 0xff000000u) | (hc_help ? 0x00a0b0ffu : 0x007ad2ffu);     // ABGR of #ffb0a0 / #ffd27a
         float head[4] = {l[0], l[1] + 2.05f, l[2], 1.0f};
         // height follows the stance (get-joint-locator returns nothing for puppets): standing
         // 2.05 m, prone 0.8 m, eased so it doesn't snap
@@ -44961,6 +45919,26 @@ static void feature_nametags_draw(void) {
                 w += adv[*c] * size;
             }
             float pen = x - w * 0.5f, ty = y - lineh * size;
+            vc_tag_icon(slot, pen, ty, lineh * size, color >> 24);
+            if (hc_on) {
+                // the glow: the glyphs at 8 offsets on two rings, in the glow colour at low alpha (winmm's text has no blur), the alpha beating
+                const uint32_t ga = (color >> 24) & 0xff, gc = hc_help ? 0x001f3affu : 0x001f9affu;   // ABGR of #ff3a1f / #ff9a1f
+                static const float DX[8] = {1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f}, DY[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
+                for (int ring = 1; ring >= 0; ring--) {
+                    const float r = (ring ? 3.6f : 1.8f) * size;
+                    const uint32_t al = (uint32_t)(ga * (ring ? 0.22f : 0.45f) * hc_p);
+                    if (al < 4) continue;
+                    for (int o = 0; o < 8; o++) {
+                        float pp = pen;
+                        for (const unsigned char *c = (const unsigned char *)name; *c; c++) {
+                            if (*c != ' ') { char s[2] = {(char)*c, 0}; ((fn_text_va)VMA(0x1800039D0))(fbits(pp + DX[o] * r), fbits(ty + DY[o] * r), fbits(size), (uint64_t)((al << 24) | gc), "%s", s); }
+                            pp += adv[*c] * size;
+                        }
+                    }
+                }
+                hc_tag_line(x, ty, size, color, dist, hc_help);
+                static int nlg; if (LOGCAP(nlg, 6)) xlog("nametags: slot %u '%s' downed + %s - %s glow on the name and the body", slot, name, hc_help ? "calling for help" : "pinged", hc_help ? "red" : "amber");
+            }
             // Pinkish outline (hot pink #ff3d8b): the lead dev's tag (tools/roles.py role 4, from the rank table) gets a
             // pink rim. winmm's text draw has no outline colour (its only markup is <color=> / <scale>), so the rim is the same glyphs in pink at 8 offsets under the
             // normal tag; the name keeps its own colour and the routine's own dark outline sits between fill and rim.
@@ -44991,8 +45969,21 @@ static void feature_nametags_draw(void) {
         float w, hgt;
         uint32_t lo = (uint32_t)wh, hi = (uint32_t)(wh >> 32);
         memcpy(&w, &lo, 4); memcpy(&hgt, &hi, 4);
+        if (hc_on) {                                         // the glow of the glyph path above, drawn as whole strings
+            const uint32_t ga = (color >> 24) & 0xff, gc = hc_help ? 0x001f3affu : 0x001f9affu;
+            static const float DX[8] = {1, 0.7071f, 0, -0.7071f, -1, -0.7071f, 0, 0.7071f}, DY[8] = {0, 0.7071f, 1, 0.7071f, 0, -0.7071f, -1, -0.7071f};
+            for (int ring = 1; ring >= 0; ring--) {
+                const float r = (ring ? 3.6f : 1.8f) * size;
+                const uint32_t al = (uint32_t)(ga * (ring ? 0.22f : 0.45f) * hc_p);
+                if (al < 4) continue;
+                for (int o = 0; o < 8; o++)
+                    ((fn_text_va)VMA(0x1800039D0))(fbits(x - w * 0.5f + DX[o] * r), fbits(y - hgt + DY[o] * r), fbits(size), (uint64_t)((al << 24) | gc), "%s", name);
+            }
+            hc_tag_line(x, y - hgt, size, color, dist, hc_help);
+        }
         ((fn_text_va)VMA(0x1800039D0))(fbits(x - w * 0.5f), fbits(y - hgt), fbits(size),
                                        (uint64_t)color, "%s", name);
+        vc_tag_icon(slot, x - w * 0.5f, y - hgt, hgt, color >> 24);
         if (mate) { tag_mate_medic(slot, x + w * 0.5f, y - hgt, size, color >> 24); tag_mate_hp(slot, peer, h, x, y, size, color >> 24); }
     }
 }
@@ -45414,6 +46405,13 @@ static uint64_t mark_raycast_obj(int rc) {
     return c;
 }
 static void install_mark_assist(void) {
+    if (t2r_abi_hook(0x18001C58F, (void *)mark_raycast_obj, NULL)) {
+        xlog("mark assist: partly visible enemies under the reticle can be marked (source winmm hook slot)");
+        g_mark_local_orig = (fn_mark_local)VMA(0x18001CEF0);
+        if (t2r_abi_hook(0x18001C6C2, (void *)mark_local_hook, NULL)) xlog("mark restart: marking an already marked enemy restarts its mark (source winmm hook slot)");
+        else hook_fail("mark restart: no hook slot in this winmm, not installed");
+        return;
+    }
     uint8_t *call = (uint8_t *)VMA(0x18001C58F);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != (uint8_t *)VMA(0x18001CD40)) {
         hook_fail("mark assist: call site differs, not installed"); return;
@@ -45855,6 +46853,11 @@ static void highlight_hook(uint64_t h, float r, float g, float b, float a) {
                 // the teammate outline is the SP buddy look (listen-mode buddy draw: dark body + outer glow, feature_mark_style); the colour
                 // pass FILLS the whole body, so it only tints (g_lev_tint_a, 0 = none)
                 if (!g_no_mark_style) a *= g_lev_tint_a;
+                float hp; int hhelp;
+                if (hc_glow_of(slot, &hp, &hhelp)) {           // a pinged / calling downed teammate: amber / red body glow beating with the name, seen through walls too
+                    r = 1.0f; g = hhelp ? 0.16f : 0.55f; b = hhelp ? 0.08f : 0.10f;
+                    a = 0.18f + 0.42f * hp;
+                }
             } else if (!g_no_mark_style && peer[0x9fc]) {
                 // enemy mark: no Hawk-Eyed = the red triangle only; Hawk-Eyed = the buddy-look outline, tinted red
                 if (g_mark_glow[slot]) { r = 1.0f; g = 0.08f; b = 0.06f; a *= g_lev_tint_a; } else a = 0.0f;
@@ -46365,7 +47368,7 @@ static volatile uint32_t g_pa_cap_ok, g_pa_cap_fail, g_pa_cap_op[64], g_pa_cap_s
 // stayed in bind pose. The reads are redirected (5 sites, tiny caves) to a per-slot table filled with the puppet's own AnimData
 // object (+ the 0x18015BA48 equivalent, found in its anim control as winmm's 0x18002a100 does) whenever its generation differs
 // from ours; an empty slot = winmm's own global (unchanged behaviour for same-body pairs).
-static volatile uint64_t pa_ovr50[8], pa_ovr48[8], pa_ovr58[8];   // 58 = the process +0x1c0 object winmm keeps beside the anim control (0x18002a2c1)
+static volatile uint64_t pa_ovr50[T2R_MAX_PEERS], pa_ovr48[T2R_MAX_PEERS], pa_ovr58[T2R_MAX_PEERS];   // 58 = the process +0x1c0 object winmm keeps beside the anim control (0x18002a2c1)
 static int g_pa_ovr_ok;
 static void pa_ovr_set(uint8_t *ac, uint64_t a2);
 static int pa_obj_gen(const uint8_t *o, int32_t *g);
@@ -46374,7 +47377,7 @@ static int pa_obj_gen(const uint8_t *o, int32_t *g);
 // switched to the table of THAT generation instead of being dropped; unknown generation = still dropped (and logged).
 static struct { int32_t gen; uint64_t o50, o48, o58; } g_pa_gc[8]; static volatile uint32_t g_pa_regen[T2R_MAX_PEERS];
 static void pa_gen_fix(uint32_t s, int32_t gen) {
-    if (s >= 8 || !gen) return;
+    if (s >= T2R_MAX_PEERS || !gen) return;
     int32_t mg = 0; const uint8_t *mine = *(uint8_t *const volatile *)VMA(0x18015BA50);
     if (!pa_obj_gen(mine, &mg)) return;
     uint64_t cur = pa_ovr50[s]; int32_t eff = mg;
@@ -46460,6 +47463,7 @@ static void pa_cap_diag(uint64_t list, uint64_t a, uint64_t b) {
     g_pa_cap_struct++;          // only known ops: order / size / the closing op 4
 }
 static int pa_redirect_call(uint32_t site_va, uint32_t target_va, void *hook, const char *what) {
+    if (t2r_abi_hook(0x180000000ULL + site_va, hook, NULL)) { xlog("puppet anim: %s call hooked (source winmm hook slot)", what); return 1; }
     uint8_t *c = (uint8_t *)VMA(0x180000000ULL + site_va);
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x180000000ULL + target_va)) {
         hook_fail("puppet anim: %s call differs, not hooked", what); return 0;
@@ -46625,6 +47629,8 @@ static uint64_t pa_root_hook(uint64_t proc, uint64_t a2, uint64_t a3, uint64_t a
 }
 // copy n prologue bytes (position independent, checked) to a trampoline and jmp abs into the hook
 static void *pa_inline_hook(uint64_t va, const uint8_t *expect, int n, void *hook, const char *what, void **tramp_out) {
+    void *slot_orig = NULL, **so = tramp_out ? tramp_out : &slot_orig;   // published before the swap
+    if (t2r_abi_hook(va, hook, so)) { xlog("puppet anim: %s hooked (source winmm hook slot)", what); return *so; }
     uint8_t *f = (uint8_t *)VMA(va);
     if (memcmp(f, expect, n)) { hook_miss(f, n, "puppet anim: %s prologue differs, not hooked", what); return NULL; }
     uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
@@ -46707,13 +47713,13 @@ static void pa_ovr_set(uint8_t *ac, uint64_t a2) {
         return;
     }
 }
-// cave: dst = override_table[slot] if non-zero (slot < 8) else [default global]; every other register and the flags the sites need are kept
+// cave: dst = override_table[slot] if non-zero (slot < T2R_MAX_PEERS) else [default global]; every other register and the flags the sites need are kept
 static int pa_cave(uint8_t *c, int dst, int slot_reg, int slot_rbp, volatile uint64_t *tbl, uint64_t dflt) {
     uint8_t *p = c; int d = dst & 7, hi = dst >= 8;
     *p++ = 0x51;                                                                   // push rcx
     if (slot_rbp) { *p++ = 0x8B; *p++ = 0x8D; *(uint32_t *)p = 0x18E8; p += 4; }   // mov ecx,[rbp+0x18e8]
     else { *p++ = 0x44; *p++ = 0x89; *p++ = (uint8_t)(0xC0 | ((slot_reg & 7) << 3) | 1); }   // mov ecx,r12d / r11d
-    *p++ = 0x83; *p++ = 0xF9; *p++ = 7;                                            // cmp ecx,7
+    *p++ = 0x83; *p++ = 0xF9; *p++ = T2R_MAX_PEERS - 1;                            // cmp ecx,N-1 (9-slot winmm: slot 8 is a player)
     *p++ = 0x77; uint8_t *ja = p++;                                                // ja def
     *p++ = hi ? 0x49 : 0x48; *p++ = (uint8_t)(0xB8 | d); *(uint64_t *)p = (uint64_t)tbl; p += 8;       // mov dst,tbl
     *p++ = hi ? 0x4D : 0x48; *p++ = 0x8B; *p++ = (uint8_t)((d << 3) | 4); *p++ = (uint8_t)(0xC0 | (1 << 3) | d);   // mov dst,[dst+rcx*8]
@@ -46742,9 +47748,33 @@ static int pa_ovr_site(uint32_t site_va, int dst, int slot_reg, int slot_rbp, ui
     FlushInstructionCache(GetCurrentProcess(), c, 7);
     return 1;
 }
+// source winmm: each read of g_localSkel / g_localAnimTable / g_localFgAnimData in the receiver and the replay is a call
+// through a site slot keyed by its v1.08 address, with the puppet's slot as the argument (no caves, no byte checks)
+static uint64_t pa_src_pick(volatile uint64_t *tbl, int slot, uint64_t glob) {
+    uint64_t v = (unsigned)slot < T2R_MAX_PEERS ? tbl[slot] : 0;
+    return v ? v : (uint64_t)*(uint8_t *const volatile *)VMA(glob);
+}
+static uint64_t pa_src_skel(int slot) { return pa_src_pick(pa_ovr50, slot, 0x18015BA50); }
+static uint64_t pa_src_table(int slot) { return pa_src_pick(pa_ovr48, slot, 0x18015BA48); }
+static uint64_t pa_src_fad(int slot) { return pa_src_pick(pa_ovr58, slot, 0x18015BA58); }
 static void install_puppet_tables(void) {
     FILE *f = exe_side_open("t2r-no-puppet-tables.txt", "r");
     if (f) { fclose(f); xlog("puppet anim: per-puppet anim tables OFF (t2r-no-puppet-tables.txt)"); return; }
+    if (t2r_abi_has_slot(0x18002941D)) {
+        if (!t2r_abi_has_slot(0x18002949C) || !t2r_abi_has_slot(0x1800295DE) || !t2r_abi_has_slot(0x180027C8F) || !t2r_abi_has_slot(0x180027EBE)) {
+            hook_fail("puppet anim: a per-puppet anim table slot is missing - per-puppet anim tables not installed");
+            return;
+        }
+        int ok =t2r_abi_hook(0x18002941D, (void *)pa_src_skel, NULL) &&      // receiver: gen check
+                 t2r_abi_hook(0x18002949C, (void *)pa_src_fad, NULL) &&       // receiver: FgAnimData for the feather resolve
+                 t2r_abi_hook(0x1800295DE, (void *)pa_src_skel, NULL) &&      // receiver: the feather entry check's skeleton
+                 t2r_abi_hook(0x180027C8F, (void *)pa_src_skel, NULL) &&      // replay: the feather masks' rig
+                 t2r_abi_hook(0x180027EBE, (void *)pa_src_table, NULL);       // replay: the clip resolve table
+        g_pa_ovr_ok = ok;
+        if (!ok) hook_fail("puppet anim: a per-puppet anim table slot is missing - per-puppet anim tables not installed");
+        else xlog("puppet anim: per-puppet anim tables installed (a puppet whose body has another anim table than ours keeps its own: male/female pairs) (source winmm hook slots)");
+        return;
+    }
     static const uint8_t m_rax[3] = {0x48, 0x8B, 0x05}, m_r8[3] = {0x4C, 0x8B, 0x05}, m_r14[3] = {0x4C, 0x8B, 0x35};
     // (0x2949C reads 0x15BA58, not 0x15BA50 - the first install refused; 0x29532 is a sixth read of 0x15BA50)
     if (!pa_ovr_site_ok(0x2941D, m_rax, 0x15BA50) || !pa_ovr_site_ok(0x2949C, m_rax, 0x15BA58) || !pa_ovr_site_ok(0x295DE, m_r8, 0x15BA50) ||
@@ -46772,7 +47802,7 @@ static void pa_ovr_tick(void) {
     if (!g_pa_ovr_ok) return;
     int over = match_substate() != 6;
     if (over) memset(g_pa_gc, 0, sizeof g_pa_gc);
-    for (uint32_t s = 0; s < 8; s++) {
+    for (uint32_t s = 0; s < T2R_MAX_PEERS; s++) {
         if (!pa_ovr50[s] && !pa_ovr48[s] && !pa_ovr58[s]) continue;
         if (over || s >= T2R_ENGINE_PEERS || !*(uint8_t *volatile *)PA_SLOT(s)) { pa_ovr50[s] = 0; pa_ovr48[s] = 0; pa_ovr58[s] = 0; }
     }
@@ -46788,6 +47818,13 @@ static void install_puppet_anim(void) {
 // (1) one byte: 0x180027248 (2nd byte of the cmp imm32) 0x05 <-> 0x1f; (2) the aligned dword at
 // 0x1800271a0 = 01 0F 8F 17 (cmp's imm8, jg rel32) <-> 01 90 E9 17 (nop; jmp, same rel32), CAS'd
 static void puppet_anim_patch(int on) {
+    if (t2r_abi_source()) {                // source winmm: kAnimStaleMs / kAnimReacquireFrames are variables (IMM rows)
+        *(volatile int32_t *)VMA(0x180027247) = on ? 0x1FDC : 0x5DC;
+        *(volatile int32_t *)VMA(0x1800271A0) = on ? 0 : 3;
+        xlog("puppet anim: smoothing %s (NPC-graph fallback after %u ms, recovery flash %s) (source winmm variables)", on ? "on" : "OFF (t2r-no-puppet-smooth.txt)",
+             on ? 0x1fdcu : 0x5dcu, on ? "off" : "2 frames");
+        return;
+    }
     uint8_t *thr = (uint8_t *)VMA(0x180027246), *jg = (uint8_t *)VMA(0x1800271A0);
     static const uint8_t cmp_orig[5] = {0x3D, 0xDC, 0x05, 0x00, 0x00}, cmp_new[5] = {0x3D, 0xDC, 0x1F, 0x00, 0x00};
     static const uint8_t jg_orig[8] = {0x01, 0x0F, 0x8F, 0x17, 0x03, 0x00, 0x00, 0x48}, jg_new[8] = {0x01, 0x90, 0xE9, 0x17, 0x03, 0x00, 0x00, 0x48};
@@ -47101,6 +48138,7 @@ static void posew_hook(uint32_t slot, uint64_t handle, void *data) {
     g_posew_tramp(slot, handle, fin);
 }
 static void install_posew_hook(void) {
+    if (t2r_abi_hook(0x1800297B0, (void *)posew_hook, (void **)&g_posew_tramp)) { xlog("pose writer hook installed (dead puppets ragdoll freely) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x1800297B0);
     // push rsi; push rdi; push rbx; sub rsp,0x20; cmp ecx,3; ja +0x18f (rel32)
     static const uint8_t expect[16] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x83, 0xF9, 0x03,
@@ -47225,6 +48263,7 @@ static void locator_hook(uint64_t h, void *loc) {
     mct_locator_post(h);                               // melee_duel_contact.c (timeline off: on top of the net locator)
 }
 static void install_fling_hook(void) {
+    if (t2r_abi_hook(0x180035DDF, (void *)locator_hook, NULL)) { xlog("fling: locator hook installed (dead puppets no longer moved by the net position) (source winmm hook slot)"); return; }
     uint8_t *c = (uint8_t *)VMA(0x180035DDF);         // call 0x18000b0e0 (per-peer tick, after the move)
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18000B0E0)) { hook_fail("fling: locator call differs, not installed"); return; }
     uint8_t *stub = alloc_near(c, 32);
@@ -47277,6 +48316,7 @@ static void puppet_comp_event(uint8_t *obj, uint64_t arg) {
     ((void (*)(void *, uint64_t))((uintptr_t *)cvt)[0x128 / 8])(c, arg);
 }
 static void install_puppet_comp_guard(void) {
+    if (t2r_abi_hook(0x180050F61, (void *)puppet_comp_event, NULL)) { xlog("puppet event guard: installed (event 5 on a dead / converted puppet is dropped) (source winmm hook slot)"); return; }
     uint8_t *c = (uint8_t *)VMA(0x180050F61);         // jmp 0x18002c290 (tail of the peer-event helper 0x180050f20)
     if (c[0] != 0xE9 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18002C290)) { hook_fail("puppet event guard: jump differs, not installed"); return; }
     uint8_t *stub = alloc_near(c, 32);
@@ -47321,6 +48361,7 @@ static uint64_t puppet_prop_set(uint8_t *obj) {
     return set;
 }
 static void install_puppet_prop_guard(void) {
+    if (t2r_abi_hook(0x18002C414, (void *)puppet_prop_set, NULL)) { xlog("hit event lookup guard: installed (a corpse-class peer object has no prop set to read) (source winmm hook slot)"); return; }
     static const uint8_t orig[7] = {0x48, 0x8b, 0xb1, 0x20, 0x30, 0x00, 0x00};   // mov rsi,[rcx+0x3020]
     uint8_t *c = (uint8_t *)VMA(0x18002C414);
     if (memcmp(c, orig, 7)) { hook_miss(c, 7, "hit event lookup guard: bytes differ, not installed"); return; }
@@ -47415,12 +48456,39 @@ static void install_bow_mirror_hook(void) {
     if (nf) { fclose(nf); xlog("bow string fix: OFF (t2r-no-bow-string-fix.txt)"); return; }
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     uint8_t *site = exe + 0x116dca2;
+#ifdef T2R_EXE_L
+    // tlou-ii-l.exe has no BMI2: the class bit is read with mov rdx,[rdx+rcx*8+0x28]; movzx ecx,al; shr rdx,cl and lands in dl (rax / rcx are
+    // free scratch there in both builds, but the stub keeps them). Same stub with the bit in dl, table walk in rcx / eax.
+    static const uint8_t expect[11] = {0x80, 0xe2, 0x01, 0x48, 0x89, 0x55, 0x60, 0xbe, 0x01, 0x00, 0x00};  // and dl,1; mov [rbp+0x60],rdx; mov esi,1
+    static const uint8_t pre[3] = {0x48, 0xd3, 0xea};                                                       // shr rdx,cl (the class-bit read)
+    enum { STOLEN = 7 };
+#else
     static const uint8_t expect[10] = {0x24, 0x01, 0x48, 0x89, 0x45, 0x60, 0xbe, 0x01, 0x00, 0x00};       // and al,1; mov [rbp+0x60],rax; mov esi,1
     static const uint8_t pre[7] = {0xc4, 0xe2, 0xeb, 0xf7, 0x44, 0xc1, 0x28};                              // shrx rax,[rcx+rax*8+0x28],rdx (the class-bit read)
-    if (memcmp(site, expect, sizeof expect) || memcmp(site - 7, pre, sizeof pre)) { hook_miss(site, 10, "bow string fix: exe bytes differ, not installed"); return; }
+    enum { STOLEN = 6 };
+#endif
+    if (memcmp(site, expect, sizeof expect) || memcmp(site - sizeof pre, pre, sizeof pre)) { hook_miss(site, 10, "bow string fix: exe bytes differ, not installed"); return; }
     uint8_t *st = (uint8_t *)alloc_near(site, 64);
     if (!st) { hook_fail("bow string fix: no stub memory"); return; }
     int n = 0;
+#ifdef T2R_EXE_L
+    st[n++] = 0x80; st[n++] = 0xE2; st[n++] = 0x01;          // and dl,1
+    st[n++] = 0x75; st[n++] = 0x24;                          // jnz done
+    st[n++] = 0x51; st[n++] = 0x50;                          // push rcx; push rax
+    st[n++] = 0x48; st[n++] = 0xB9; *(uint64_t *)(st + n) = (uint64_t)g_bow_mirror_tab; n += 8;     // mov rcx, table
+    st[n++] = 0xB8; *(uint32_t *)(st + n) = T2R_MAX_PEERS; n += 4;                                  // mov eax, count
+    st[n++] = 0x48; st[n++] = 0x39; st[n++] = 0x19;          // loop: cmp [rcx],rbx   (rbx = the bow's owner object)
+    st[n++] = 0x74; st[n++] = 0x0A;                          // je found
+    st[n++] = 0x48; st[n++] = 0x83; st[n++] = 0xC1; st[n++] = 0x08;   // add rcx,8
+    st[n++] = 0xFF; st[n++] = 0xC8;                          // dec eax
+    st[n++] = 0x75; st[n++] = 0xF3;                          // jnz loop
+    st[n++] = 0xEB; st[n++] = 0x02;                          // jmp out
+    st[n++] = 0xB2; st[n++] = 0x01;                          // found: mov dl,1
+    st[n++] = 0x58; st[n++] = 0x59;                          // out: pop rax; pop rcx
+    st[n++] = 0x48; st[n++] = 0x89; st[n++] = 0x55; st[n++] = 0x60;   // done: mov [rbp+0x60],rdx
+    st[n++] = 0xE9; *(int32_t *)(st + n) = (int32_t)((site + STOLEN) - (st + n + 4)); n += 4;
+    if (n != 50 || st[37] != 0xB2 || st[39] != 0x58 || st[41] != 0x48) { hook_fail("bow string fix: stub layout error (%d)", n); return; }
+#else
     st[n++] = 0x24; st[n++] = 0x01;                          // and al,1
     st[n++] = 0x75; st[n++] = 0x24;                          // jnz done (the engine's own bit is set: nothing to add)
     st[n++] = 0x51; st[n++] = 0x52;                          // push rcx; push rdx
@@ -47435,20 +48503,28 @@ static void install_bow_mirror_hook(void) {
     st[n++] = 0xB0; st[n++] = 0x01;                          // found: mov al,1
     st[n++] = 0x5A; st[n++] = 0x59;                          // out: pop rdx; pop rcx
     st[n++] = 0x48; st[n++] = 0x89; st[n++] = 0x45; st[n++] = 0x60;   // done: mov [rbp+0x60],rax
-    st[n++] = 0xE9; *(int32_t *)(st + n) = (int32_t)((exe + 0x116dca8) - (st + n + 4)); n += 4;
+    st[n++] = 0xE9; *(int32_t *)(st + n) = (int32_t)((site + STOLEN) - (st + n + 4)); n += 4;
     if (n != 49 || st[36] != 0xB0 || st[38] != 0x5A || st[40] != 0x48) { hook_fail("bow string fix: stub layout error (%d)", n); return; }
+#endif
     DWORD old;
     VirtualProtect(st, 64, PAGE_EXECUTE_READ, &old);
-    VirtualProtect(site, 6, PAGE_EXECUTE_READWRITE, &old);
-    site[0] = 0xE9; *(int32_t *)(site + 1) = (int32_t)(st - (site + 5)); site[5] = 0x90;
-    VirtualProtect(site, 6, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), site, 6);
+    VirtualProtect(site, STOLEN, PAGE_EXECUTE_READWRITE, &old);
+    site[0] = 0xE9; *(int32_t *)(site + 1) = (int32_t)(st - (site + 5)); memset(site + 5, 0x90, STOLEN - 5);
+    VirtualProtect(site, STOLEN, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, STOLEN);
     g_bow_mirror_on = 1;
     xlog("bow string fix: installed (exe+0x116dca2: the mirror class bit also reads 1 for a bow-holding puppet; our own body already has it)");
 }
 static void install_bow_string_guard(void) {
     static const uint32_t RVAS[5] = {0x116f4c1, 0x116f908, 0x116f9c5, 0x116fb31, 0x116ff46};
+#ifdef T2R_EXE_L
+    // tlou-ii-l.exe swaps r14 / r15 in this function (owner in r14); everything else the stub restores is the same (checked)
+    static const uint8_t pro[7] = {0x4c, 0x8b, 0xdc, 0x57, 0x41, 0x56, 0x48};      // mov r11,rsp; push rdi; push r14; sub rsp,..
+    enum { OWNER_MODRM = 0xf1 };                                                     // mov rcx,r14
+#else
     static const uint8_t pro[7] = {0x4c, 0x8b, 0xdc, 0x57, 0x41, 0x57, 0x48};      // mov r11,rsp; push rdi; push r15; sub rsp,..
+    enum { OWNER_MODRM = 0xf9 };                                                     // mov rcx,r15
+#endif
     static const uint8_t join[4] = {0x48, 0x8b, 0xcf, 0xc5};                         // mov rcx,rdi; vzeroupper at 0x14116ffe6
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     if (memcmp(exe + 0x116f180, pro, 7) || memcmp(exe + 0x116ffe6, join, 4)) { hook_miss(exe + 0x116f180, 7, "bow string guard: exe bytes differ, not installed"); return; }
@@ -47467,7 +48543,7 @@ static void install_bow_string_guard(void) {
                                       0xc4, 0x41, 0x30, 0x57, 0xc9,                       // vxorps xmm9,xmm9,xmm9
                                       0x31, 0xf6,                                         // xor esi,esi
                                       0x48, 0x83, 0xec, 0x20,                             // sub rsp,0x20
-                                      0x4c, 0x89, 0xf9};                                  // mov rcx,r15 (the owner)
+                                      0x4c, 0x89, OWNER_MODRM};                           // mov rcx,r15 (-l: r14) (the owner)
     memcpy(stub, restore, sizeof restore); n = sizeof restore;
     stub[n++] = 0x48; stub[n++] = 0xB8; *(uint64_t *)(stub + n) = (uint64_t)bow_string_nan; n += 8;   // mov rax, helper
     stub[n++] = 0xFF; stub[n++] = 0xD0;                                                // call rax
@@ -47524,7 +48600,12 @@ static void install_keyframe_guard(void) {
     uint8_t *s1 = exe + 0x203ec3d, *s2 = exe + 0x203ed09, *tg_call = exe + 0x122f860;
     static const uint8_t ja1[2] = {0x77, 0x79}, ja2[2] = {0x77, 0x71};
     static const uint8_t ln1[8] = {0xc7, 0x44, 0x24, 0x20, 0x5c, 0x03, 0x00, 0x00}, ln2[8] = {0xc7, 0x44, 0x24, 0x20, 0x5d, 0x03, 0x00, 0x00};
+#ifdef T2R_EXE_L
+    // tlou-ii-l.exe keeps the linear velocity in xmm8 and the angular one in xmm6 (Steam exe: xmm10 / xmm8); the code around is the same (checked)
+    static const uint8_t t1[4] = {0xc5, 0xf8, 0x10, 0x25}, t2[4] = {0xc5, 0xb8, 0x54, 0x05};
+#else
     static const uint8_t t1[4] = {0xc5, 0xf8, 0x10, 0x25}, t2[4] = {0xc5, 0xa8, 0x54, 0x05};
+#endif
     if (s1[0] != 0xE8 || s1 + 5 + *(int32_t *)(s1 + 1) != tg_call || s2[0] != 0xE8 || s2 + 5 + *(int32_t *)(s2 + 1) != tg_call ||
         memcmp(exe + 0x203ec3b, ja1, 2) || memcmp(exe + 0x203ed07, ja2, 2) || memcmp(exe + 0x203ec87, ln1, 8) || memcmp(exe + 0x203ed53, ln2, 8) ||
         memcmp(exe + 0x203ecae, t1, 4) || memcmp(exe + 0x203ed7a, t2, 4)) {
@@ -47536,7 +48617,11 @@ static void install_keyframe_guard(void) {
     g_kfg_cnt = (volatile LONG *)(c + 0x1000);
     int n = 0;
     uint8_t *sites[2] = {s1, s2}, *back[2] = {exe + 0x203ecae, exe + 0x203ed7a}, *stub[2];
+#ifdef T2R_EXE_L
+    static const uint8_t zero[2][5] = {{0xc4, 0x41, 0x38, 0x57, 0xc0}, {0xc4, 0xe1, 0x48, 0x57, 0xf6}};   // vxorps xmm8 (lin) / xmm6 (ang, 3-byte VEX form)
+#else
     static const uint8_t zero[2][5] = {{0xc4, 0x41, 0x28, 0x57, 0xd2}, {0xc4, 0x41, 0x38, 0x57, 0xc0}};   // vxorps xmm10 (lin) / xmm8 (ang)
+#endif
     for (int i = 0; i < 2; i++) {
         stub[i] = c + n;
         c[n++] = 0xf0; c[n++] = 0xff; c[n++] = 0x05; *(int32_t *)(c + n) = (int32_t)((c + 0x1000 + 4 * i) - (c + n + 4)); n += 4;   // lock inc dword [cnt i]
@@ -48350,6 +49435,7 @@ static int quiet_screen(void);
 // 'entry trace' logs every top-page change of both stacks with the black fade value, so a click / flash in a log is placed to the frame.
 #define TITLE_STACK 0x1f5962a2ce9803c8ULL
 static uint64_t page_id(const char *page);
+static int mf_procs(void);
 static void title_sounds_tick(void) {
     typedef uint64_t (*fn_top)(uint64_t);
     static uint64_t conn, last_tt, last_mt, off_until; static int muted, nl;
@@ -48358,9 +49444,12 @@ static void title_sounds_tick(void) {
     if (tt != last_tt || mt != last_mt) {
         uint64_t a[8] = {0};
         uint64_t bf = dc_call(0xb55ca68cc38e541aULL /* get-black-fade */, 0, a);
-        if (LOGCAP(nl, 120)) xlog("entry trace: title stack top %llx%s, menu stack top %llx, black fade %llx, match state %d, title sounds %s",
+        if (LOGCAP(nl, 120)) xlog("entry trace: title stack top %llx%s, menu stack top %llx, black fade %llx, match state %d, title sounds %s, processes %d",
                                   (unsigned long long)tt, tt == conn ? " (connecting)" : "", (unsigned long long)mt, (unsigned long long)bf,
-                                  (int)match_substate(), muted ? "off" : "on");
+                                  (int)match_substate(), muted ? "off" : "on", mf_procs());
+        // (exe+144afc0 'more than 10000 Processes', in-match OPTIONS > controls cases R-RAXY / 5DWA / 7A8K): the engine's live
+        // process count at every menu top change, also past the entry trace's cap, once it is near the limit
+        else if (mf_procs() >= 8500) { static int nh; if (LOGCAP(nh, 400)) xlog("menu procs: top %llx, match state %d, processes %d (engine limit 10000)", (unsigned long long)mt, (int)match_substate(), mf_procs()); }
         last_tt = tt; last_mt = mt;
     }
     if (conn && tt == conn) off_until = now + 1500;
@@ -48379,8 +49468,56 @@ static void stack_quiet_tick(void) {
     if (q) { if (!g_stack_mute_until) stack_sounds(0); g_stack_mute_until = g_frame + 3; }
     if (q != was) { xlog("menu sounds: quiet window %s", q ? "on" : "off"); was = q; }
 }
+// exe+144afc0 'We have more than 10000 Processes!', the in-match case (R-ZDKB / R-CDE6 kerem, RAXY, 5DWA, 7A8K, Z46J, UV8A): in a match
+// the OPTIONS controls page and its sub-pages are the costliest pages. A/B (A, solo match): pause 7105, OPTIONS +194, controls +961,
+// control configuration +1297 = 9554 of the engine's 10000 processes (view controls +265). With more players the base is higher, and the
+// next spawn crosses the limit (R-ZDKB: an enemy respawned 19 frames before the crash, with pause > OPTIONS > controls open).
+// In a match the controls page and its sub-pages close at once, with the line "Controls can be changed in the main menu".
+// The controls page stays on the stack under its sub-pages: page_on_stack(fnv64) (winmm's stack name form, see
+// pl_gate_page in privlobby.c). While it is on the stack, the top page closes, one pop per page instance (feature_matchflow's guard: a pop
+// still queued -> wait; our pop ran (g_ui_gen + 1) and the top has not changed yet -> wait 2 s, then pop again). Never popped: the pages
+// under the controls page (OPTIONS, the MP options, the pause menu), in case the stack read lags one frame behind a pop.
+static int mf_procs(void);
+#define IMCTL_MENU_PROCS 8400       // the remap page costs +1297: from here a push could cross the engine's 10000
+static void imctl_tick(void) {
+    static uint64_t S_CTL, popped_top, pop_f; static unsigned pop_gen; static int n_closed;
+    static const uint64_t CTL_TOP[] = {0x4ba302b35e997109ULL /* page-options-controls */, 0xd2b75493553a71c2ULL /* pc/menu/page-button-remap-pc */,
+                                       0x57b51d3c0dac87eaULL /* pc/menu/page-view-controls */, 0x4703fa9d2a0ee472ULL /* pc/menu/page-view-controls_nofade */};
+    static const uint64_t KEEP[] = {0xf04c66b5c9b6fe47ULL /* to1/options-menu-ingame */, 0xca7635e12235d6eaULL /* to1/options-menu-multiplayer */,
+                                    0x551d59115bb4c9abULL /* to1/pause-menu */};
+    if (!S_CTL) S_CTL = fnv64("page-options-controls");
+    uint8_t ms = match_substate();
+    uint64_t top = top_page();
+    int ctl_top = 0, keep = 0;
+    for (size_t i = 0; i < sizeof CTL_TOP / sizeof CTL_TOP[0]; i++) if (top == CTL_TOP[i]) ctl_top = 1;
+    for (size_t i = 0; i < sizeof KEEP / sizeof KEEP[0]; i++) if (top == KEEP[i]) keep = 1;
+    int in_match = ms >= 3 && ms <= 6;
+    // exe+144afc0 on the MENU side (R-FHNQ, R-H2M9, R-7HVG: match state 2, page cycle options-controls > button-remap > view-controls, the assert
+    // 'We have more than 10000 Processes' on the last push; the build had no menu-side guard, the in-match one is above). A long session leaves the menu
+    // world with a high process count (R-H2M9: 167k frames, 73 puppet grants; the count was not logged in 201), and the controls pages cost +961 /
+    // +1297 (A/B). Above IMCTL_MENU_PROCS the controls pages close at once with a line; below it they work as before.
+    int procs = in_match ? 0 : mf_procs();
+    int high = !in_match && procs >= IMCTL_MENU_PROCS;
+    int on = (in_match || high) && top && !keep && (ctl_top || page_on_stack(S_CTL));
+    if (!on) {
+        if (n_closed) xlog("in-match controls: %d page(s) closed, top now %llx, processes %d", n_closed, (unsigned long long)top, mf_procs());
+        n_closed = 0; popped_top = 0;
+        return;
+    }
+    if (g_mq_n) return;                                                                           // a pop of ours still queued
+    if (top == popped_top && g_ui_gen == pop_gen + 1 && g_frame - pop_f < 120) return;            // it ran, the stack has not shown the new top yet
+    if (top == popped_top && g_ui_gen == pop_gen + 1) xlog("in-match controls: page %llx still on top 2 s after the pop - closing it again", (unsigned long long)top);
+    if (!n_closed) {
+        xlog("in-match controls: page %llx opened %s (state %d, processes %d) - closing the controls pages (engine limit 10000)",
+             (unsigned long long)top, in_match ? "in a match" : "with the process count near the limit", (int)ms, mf_procs());
+        ntf_push_over_menu(in_match ? "Controls can be changed in the main menu" : "Restart the game to change the controls", 5.0f);
+    }
+    popped_top = top; pop_gen = g_ui_gen; pop_f = g_frame; n_closed++;
+    pop_page();
+}
 static void menu_queue_tick(void) {
     stack_quiet_tick();
+    imctl_tick();
     if (g_stack_mute_until && g_frame >= g_stack_mute_until) { g_stack_mute_until = 0; stack_sounds(1); }
     uint64_t t = top_page();
     if (t != g_mq_top) { g_mq_top = t; g_mq_top_at = g_frame; }
@@ -48428,6 +49565,15 @@ static int ui_rect_ss(uint64_t w, float *x0, float *y0, float *x1, float *y1) {
         if (x < *x0) *x0 = x; if (x > *x1) *x1 = x;
         if (y < *y0) *y0 = y; if (y > *y1) *y1 = y;
     }
+    // wider than 16:9 the
+    // engine's screen space is 2160 high and 2160 * aspect wide, with the 16:9 layout centred in it. Live 3440x1440 logs (R-DH9S, R-9A52, R-92JY):
+    // FIND MATCH rect (840,524)-(1740,580) vs (180,524)-(1080,580) at 16:9 and 16:10 = + (5160 - 3840) / 2 = 660. ui_cursor_canvas gives the cursor
+    // in the 16:9 layout units (the centred box), so a click landed ~440 px right of the button. The rect is shifted into those units here,
+    // so every rect test (and keybind's cell placement from a row rect) matches the cursor. 16:10 / 4:3: no shift (their rects are the 16:9 values).
+    // t2r-uw-rect-old.txt: the unshifted rect.
+    static int old = -1;
+    if (old < 0) { FILE *f = exe_side_open("t2r-uw-rect-old.txt", "r"); old = f != NULL; if (f) fclose(f); }
+    if (!old && g_hud_asp > 16.0f / 9.0f + 0.01f) { float xo = (UI_CANVAS_H * g_hud_asp - UI_CANVAS_W) * 0.5f; *x0 -= xo; *x1 -= xo; }
     return *x1 > *x0 && *y1 > *y0;
 }
 static int ui_select_is_mouse(void);   // (ui_click_gate_tick's neighbour: a select edge that came from a click)
@@ -48617,7 +49763,7 @@ static void mf_parse(const char *t) {
 // booster -> 0xE9 "v=1 bc1=2 .. bc7=0 bp=3 ba=0 bn=4" (bc = owned, bp = picked for the next match, ba = used by
 // the running match, bn = survivors to the next booster) + the mission fields (mi / mp / ml / mrN / lm*) + mf = the
 // server's seconds between the end of CHOOSE LOADOUT and the level start (booster stage + loading + 1; 0 = old flow).
-typedef struct { int ok, bc[8], bp, ba, bn, mi, mp, ml, mr[MIS_N], p[3], lmi, lmp, lmt, lms, lmb, lml, lmd, mf, mz, lmz, lmx, mg[3], mev; } meta_t;   // mg = the running mission's three tier goals, mev = 1: it trains an event
+typedef struct { int ok, bc[8], bp, ba, bn, mi, mp, ml, mr[MIS_N], p[3], lmi, lmp, lmt, lms, lmb, lml, lmd, mf, mz, lmz, lmx, mg[3], mev, bk; } meta_t;   // bk = 1: a late backfill, its booster is not used up (daemon boost_keep)   // mg = the running mission's three tier goals, mev = 1: it trains an event
 static meta_t g_meta;
 static volatile LONG g_meta_ver;
 static void meta_parse(const char *t) {
@@ -48632,6 +49778,7 @@ static void meta_parse(const char *t) {
         else if (!strcmp(k, "bp")) m.bp = x;
         else if (!strcmp(k, "ba")) m.ba = x;
         else if (!strcmp(k, "bn")) m.bn = x;
+        else if (!strcmp(k, "bk")) m.bk = x;
         else if (!strcmp(k, "mi")) m.mi = x;
         else if (!strcmp(k, "mp")) m.mp = x;
         else if (!strcmp(k, "ml")) m.ml = x;
@@ -48657,6 +49804,35 @@ static void meta_parse(const char *t) {
     g_meta = m;
     LeaveCriticalSection(&g_clan_cs);
     InterlockedIncrement(&g_meta_ver);
+}
+// R-5S9F: the server took the pick (daemon 18:43:13 'MISSION choose ... Revives ok')
+// but every reply was lost on the way back ('clan: op ef try 3/3 failed ... 0 reply bytes', the daemon was swamped by the post-match burst). m.mi stayed
+// 0 here, so the picker was pushed again on every main-menu return (up to 4 pushes) and each later pick was 'refused' (a mission runs). Now a pick sent
+// for this clan day holds the picker (feature_missions, cl13_pick_due) until a meta reply (0xE9) arrives after it, asked for with 0xE8 every 3 s;
+// that reply's m.mi decides (set: done; 0: the pick never reached the server, the picker comes back). Given up after 5 min (the old behaviour).
+static volatile LONG g_meta_rx;                  // 0xE9 replies received
+static int g_ms_sent_day = -1; static LONG g_ms_sent_rx; static uint64_t g_ms_sent_at;
+// R-BWRS ('INTRO LOOPING') / R-Z6PM ('kicked back to picking my faction repeatedly'): the same lost reply for the side pick. The daemon took it
+// ('CLAN side ... WLF ok', then 12 x 'refused (clan alive)'), every 0xE4 reply was lost ('op e4 try 3/3 failed ... 0 reply bytes'), the clan state
+// stayed st 0 and CHOOSE YOUR SIDE came back 8 s later with its unskippable intro, again and again. Now a sent side holds the page until a clan
+// state reply (0xE1) arrives after it, asked for with 0xE0 every 3 s; that reply decides (st 1: done; still no side: the page comes back). 2 min max.
+static volatile LONG g_clan_rx;                  // 0xE1 replies received
+static int g_side_sent; static LONG g_side_sent_rx; static uint64_t g_side_sent_at;
+static int side_unconfirmed(void) {
+    if (!g_side_sent) return 0;
+    if (g_clan_rx != g_side_sent_rx || GetTickCount64() - g_side_sent_at > 120000) {
+        xlog("clan: the side pick is %s", g_clan_rx != g_side_sent_rx ? "answered" : "still unanswered after 2 min - the page may come back");
+        g_side_sent = 0; return 0;
+    }
+    return 1;
+}
+static int ms_pick_unconfirmed(int day) {
+    if (g_ms_sent_day < 0 || g_ms_sent_day != day) return 0;
+    if (g_meta_rx != g_ms_sent_rx || GetTickCount64() - g_ms_sent_at > 300000) {
+        xlog("missions: the pick of day %d is %s", day, g_meta_rx != g_ms_sent_rx ? "answered" : "still unanswered after 5 min - the picker may come back");
+        g_ms_sent_day = -1; return 0;
+    }
+    return 1;
 }
 static meta_t meta_get(void) {
     meta_t m;
@@ -48934,15 +50110,22 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
     if (!ws && (ws = LoadLibraryA("ws2_32.dll"))) ((fn_startup)GetProcAddress(ws, "WSAStartup"))(0x0202, wsa);
     if (!ws) { InterlockedExchange(&g_clan_busy, 0); return 0; }
     t2r_net net;
-    const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
-    if (!t2r_net_load(&net, ws) || memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) {
-        hook_fail("clan: server address bytes differ in winmm, clan off");
-        InterlockedExchange(&g_clan_busy, 0);
-        return 0;
-    }
     t2r_sin a = {2 /* AF_INET */, 0, 0, {0}};
-    a.addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
-    uint16_t port = *(const uint16_t *)(pp + 2);
+    uint16_t port;
+    if (t2r_abi_source()) {                     // source winmm: net::matchmaking::ServerAddr() / ServerPort() (v1.08 0x180059320 / 0x180059340)
+        if (!t2r_net_load(&net, ws)) { hook_fail("clan: winsock not loaded, clan off"); InterlockedExchange(&g_clan_busy, 0); return 0; }
+        a.addr = ((uint32_t (*)(void))VMA(0x180059320))();
+        port = ((uint16_t (*)(void))VMA(0x180059340))();
+    } else {                                    // v1.08: the encoded address and the port are immediates in those two functions
+        const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
+        if (!t2r_net_load(&net, ws) || memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) {
+            hook_fail("clan: server address bytes differ in winmm, clan off");
+            InterlockedExchange(&g_clan_busy, 0);
+            return 0;
+        }
+        a.addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
+        port = *(const uint16_t *)(pp + 2);
+    }
     a.port = (uint16_t)((port >> 8) | (port << 8));
     uint8_t frame[340];
     int n = g_clan_req.len + 1;
@@ -48967,7 +50150,7 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
         got = t2r_rpc(&net, &a, frame, n + 2, rep, (int)sizeof rep - 1, vote_poll ? 1200 : crit_op ? 2500 : 3000, vote_poll ? 2500 : 3500, vote_poll ? 2500 : crit_op ? 3500 : 4000, &sent);   // connect 2.5-3 s, the whole reply within 3.5-4 s
         ln = got >= 3 ? (rep[0] & 0xff) + ((rep[1] & 0xff) << 8) : 0;
         rop = ln >= 1 && got >= ln + 2 ? (uint8_t)rep[2] : 0;
-        valid = rop == 0xE1 || rop == 0xD1 || rop == 0xEB || rop == 0xE9 || rop == 0xC7 || rop == 0xB5 || rop == 0xB7 || rop == 0xB3 || rop == 0xCB || rop == 0xC9 || rop == 0xBF || rop == 0xA9 || rop == 0xAA || rop == 0xAB || rop == 0xA3;
+        valid = rop == 0xE1 || rop == 0xD1 || rop == 0xEB || rop == 0xE9 || rop == 0xC7 || rop == 0xB5 || rop == 0xB7 || rop == 0xB3 || rop == 0xCB || rop == 0xC9 || rop == 0xBF || rop == 0xA9 || rop == 0xAA || rop == 0xAB || rop == 0xA3 || rop == 0xAD || rop == 0xAF;
         if (valid) {
             if (att > 1) xlog("clan: op %02x answered on try %d (%u ms in all)", g_clan_req.op, att, (unsigned)(GetTickCount64() - t_first));
             break;
@@ -48994,6 +50177,7 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
     if (valid && rop == 0xE1) {
         rep[ln + 2] = 0;
         clan_parse(rep + 3);
+        InterlockedIncrement(&g_clan_rx);             // (after clan_parse: a side pick waiting for its answer sees the new state)
         xlog("clan: op %02x -> %s", g_clan_req.op, rep + 3);
     } else if (valid && rop == 0xD1) {                // custom name state
         rep[ln + 2] = 0;
@@ -49006,6 +50190,7 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
     } else if (valid && rop == 0xE9) {                // boosters / missions
         rep[ln + 2] = 0;
         meta_parse(rep + 3);
+        InterlockedIncrement(&g_meta_rx);             // (after meta_parse: a pick waiting for its answer sees the new m.mi)
         xlog("meta: op %02x -> %s", g_clan_req.op, rep + 3);
     } else if (valid && rop == 0xC7) {                // map packs the server accepted
         rep[ln + 2] = 0;
@@ -49022,6 +50207,11 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
         rep[ln + 2] = 0;
         ach_parse(rep + 3);
         if (rop == 0xAB) ach_live_ack();
+    } else if (valid && rop == 0xAF) {                // a part of the customization copy stored (customize.c)
+        cz_upload_ack();
+    } else if (valid && rop == 0xAD) {                // unlock progress restore (customize.c, cz_restore.h)
+        rep[ln + 2] = 0;
+        cz_restore_ingest(rep + 3);
     } else if (valid && rop == 0xBF) {                // the rank table (rankbadge.c)
         rep[ln + 2] = 0;
         rkb_parse(rep + 3);
@@ -49040,6 +50230,8 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
         // something else lately (srv_alive_within): during an outage the give-up counters must not run (they ended hwid / perf reports for the session).
         if (g_clan_req.op == 0xBF && srv_alive_within(60000)) g_rkb_dead++;      // an older server ignores the rank table op: stop asking after 2 tries
         else if (g_clan_req.op == 0xCA && srv_alive_within(60000)) g_perf_dead++;     // an older server ignores the report: stop after 2 tries
+        else if (g_clan_req.op == 0xAE) cz_upload_noreply();                  // a customization part unanswered: the upload restarts later
+        else if (g_clan_req.op == 0xAC) cz_restore_noreply();                 // an older daemon has no restore op: stop after 2 tries
         else if (g_clan_req.op == 0xB2 && !srv_alive_within(60000) && g_hwid_tries > 0) InterlockedDecrement(&g_hwid_tries);   // (sent while the daemon was down: not a try)
         if (g_clan_fail <= 2 || g_clan_fail % 20 == 0)           // (not one line per failed poll through a long outage)
             xlog("clan: op %02x to %u.%u.%u.%u:%u - no reply (%ld in a row, next routine request in %u ms)", g_clan_req.op, a.addr & 255, (a.addr >> 8) & 255,
@@ -49048,12 +50240,13 @@ static DWORD WINAPI clan_worker(LPVOID arg) {
     InterlockedExchange(&g_clan_busy, 0);
     return 0;
 }
+static clan_t clan_get(void);
 static int clan_send(uint8_t op, const uint8_t *extra, int extra_len) {   // 1 = sent (one request at a time)
     static char tok[65];
     static int init;
     if (!init) { InitializeCriticalSection(&g_clan_cs); init = 1; }
     if (!tok[0] && !clan_token(tok)) { tok[0] = 0; return 0; }
-    if (extra_len > (op == 0xA9 || op == 0xAB || op == 0xA1 || op == 0xCA ? 250 : 48)) return 0;   // 0xA1: install check report; 0xCA: the perf report with its per-peer loss trailer 3 (mem_probe.c) is up to ~100 B
+    if (extra_len > (op == 0xA9 || op == 0xAB || op == 0xA1 || op == 0xCA || op == 0xAE ? 250 : 48)) return 0;   // 0xA1: install check report; 0xCA: the perf report with its per-peer loss trailer 3 (mem_probe.c) is up to ~100 B
     // outage backoff (outage.h): polls are not started while the last requests failed (1.5 s, 3, 6, 10 s +-25 %); what the player did (side,
     // vote, booster, mission, name) and the match report always go, one at a time
     int crit = op == 0xE2 || op == 0xE4 || op == 0xEC || op == 0xEE || op == 0xEF || op == 0xD0 || op == 0xD2;
@@ -49063,6 +50256,8 @@ static int clan_send(uint8_t op, const uint8_t *extra, int extra_len) {   // 1 =
     if (op == 0xEA && g_mf_stage_now == 1) crit = 1;
     if (!crit && g_clan_hold && (int32_t)((LONG)GetTickCount() - g_clan_hold) < 0) return 0;
     if (InterlockedCompareExchange(&g_clan_busy, 1, 0)) return 0;
+    if (op == 0xE4) { g_side_sent = 1; g_side_sent_rx = g_clan_rx; g_side_sent_at = GetTickCount64(); }   // (side_unconfirmed)
+    if (op == 0xEF) { clan_t cc = clan_get(); g_ms_sent_day = cc.ok ? cc.day : -1; g_ms_sent_rx = g_meta_rx; g_ms_sent_at = GetTickCount64(); }   // (ms_pick_unconfirmed)
     g_clan_req.op = op;
     memcpy(g_clan_req.pl, tok, 64);
     if (extra_len > 0) memcpy(g_clan_req.pl + 64, extra, extra_len);
@@ -49152,6 +50347,22 @@ static int menu_edge_pad(const char *name, int *held) {
 }
 #define MENU_PREV_TAB(h) menu_edge_pad("menu-prev-tab", h)
 #define MENU_NEXT_TAB(h) menu_edge_pad("menu-next-tab", h)
+// R-EJ53 (Customize tabs double step on one press): on the keyboard Q / E are BOTH the page's own key read and the engine's
+// menu-prev-tab / menu-next-tab command. The pages OR'd the two edges, and the key edge short-circuited the command read, so the command's held
+// flag stayed 0 and its edge fired a tick later: two steps from one press (the log shows "category X (next)" twice, one tick apart).
+// tab_edge_kc reads both every poll; a key press owns the command until the key and the command have both been up for 3 polls (an
+// engine command that lands a tick after the key edge is the same press). A pad press (no key) still comes through the command alone.
+static int tab_edge_kc(int keynow, int *hk, const char *cmd, int *hc, int *own) {
+    int ke = keynow && !*hk;
+    *hk = keynow;
+    int ce = menu_edge_pad(cmd, hc);
+    if (ke) { *own = 1; return 1; }
+    if (*own) {
+        if (!keynow && !*hc) { if (++*own > 3) *own = 0; } else *own = 1;
+        return 0;
+    }
+    return ce;
+}
 // Same fix as for the flickering timers: on the R3 gear up pages alpha / visibility / pivot were written every frame
 // too (rows, pills, icons, rules) - the same engine trait as the per-frame text writes (missed draws) and it restarted the rows' focus fades. While an R3
 // page is up these three skip a write that repeats the widget's last value (per widget handle, re-asserted every 5 s; the cache restarts on page changes
@@ -51020,6 +52231,7 @@ static void feature_clan(void) {
             if (lc && !IsBadReadPtr(lc, 0x2ca8)) {     // customize.c unlocks: the winner team (+0x2ca0, 2 = draw; the end banner's source) and the map (+0x18)
                 cz_end_map = lc[0x18];
                 cz_end_win = lc[0x2ca4] ? *(int *)(lc + 0x2ca0) : -1;
+                cz_end_team = team_of_slot(*(uint32_t *)VMA(0x180138090));
             }
         }
     } else if (was_in && (out_t0 ? now - out_t0 > 2000 : (out_t0 = now, 0))) {
@@ -51066,7 +52278,7 @@ static void feature_clan(void) {
             ach_match_over();                           // the achievement report follows (op 0xA9, achieve.c)
             {   // CUSTOMIZE unlock progress: the result, the map and every counter of the match (all ids, not only the reported ones)
                 int czd = me < T2R_ENGINE_PEERS && sb_ok_deaths(me) > 0 ? sb_ok_deaths(me) : 0;
-                cz_career_match(cz_end_win >= 0 && cz_end_win != 2 && cz_end_win == team_of_slot(me), cz_end_map, g_mis_cnt, MIS_N, g_cw_best,
+                cz_career_match(cz_end_win >= 0 && cz_end_win != 2 && cz_end_win == cz_end_team, cz_end_map, g_mis_cnt, MIS_N, g_cw_best,
                                 czd > g_cw_deaths ? czd : g_cw_deaths);
             }
             xlog("clan: match over, %d parts earned + %d supply bottles (scoreboard parts %u) -> %s", g_clan_parts, g_clan_bottles, sb, ok ? "sent" : "busy - kept, retried until it goes out");
@@ -51291,6 +52503,10 @@ static void feature_clan(void) {
         // when the veil is off (the user got the menu another way)
         int wait_ok = g_veil_on ? (!g_clan_busy && now > g_side_wait_until && now - g_side_closed_at > 600)
                                 : now - g_side_closed_at > 5000;
+        if (side_unconfirmed()) {                          // R-BWRS / R-Z6PM: our pick waits for its answer - ask for the clan state, no new page
+            static uint64_t ask; if (!g_clan_busy && now - ask >= 3000 && clan_ask_state()) ask = now;
+            wait_ok = 0;
+        }
         // the clan died on the WLF menu - CHOOSE YOUR SIDE came up over the WLF stadium (the switch to the forest waits for the MP
         // menu on top, the side page blocked it), and picking the same side kept that stadium: no switch, the MP menu came back without input.
         // The side page waits for the forest (the no-side scene) on screen; the side pick then always switches scene, the path that works.
@@ -51329,6 +52545,9 @@ static void feature_clan(void) {
 // Seattle day 1 forest ride; the mod's original was the med-hidden-ascent shrine).
 static const uint64_t MS_NODE_AT[3] = {0x18004C2AEULL, 0x180064554ULL, 0x18006536CULL};
 static const uint64_t MS_SUB_AT[3] = {0x18004C2B8ULL, 0x180064563ULL, 0x180065376ULL};
+// their imm64 operands (site + 2): a source winmm has a variable at each (abi IMM rows)
+static const uint64_t MS_NODE_OP[3] = {0x18004C2B0ULL, 0x180064556ULL, 0x18006536EULL};
+static const uint64_t MS_SUB_OP[3] = {0x18004C2BAULL, 0x180064565ULL, 0x180065378ULL};
 static const struct { uint64_t node, sub; const char *name, *first; } MS_SCENE[3] = {
     {0x69e1bd6853680065ULL /* to1-levels */, 0xcf395444ec12ccf9ULL /* to1-main-menu */, "Seattle forest (default)", NULL},
     {0x1e719e95915d5df9ULL /* starlight-levels */, 0xf591897dc505b455ULL /* starlight-main-menu */, "WLF stadium", "to1-menu-wlf"},
@@ -51360,6 +52579,14 @@ static int ms_switching(void);                    // task-subnode-active? per sc
 // shrine pose = sky + void, and took the controls.
 static int ms_on_menu(void) { uint8_t s = match_substate(); return s == 1 || s == 2; }
 static int ms_patch(int i, int chk) {
+    if (t2r_abi_source()) {             // source winmm: the six imm64 operands are variables (abi IMM rows at each operand, site + 2)
+        for (int k = 0; k < 3; k++) {
+            int sc = MS_NODE_AT[k] == 0x180064554ULL ? chk : i;
+            *(volatile uint64_t *)VMA(MS_NODE_OP[k]) = MS_SCENE[sc].node;
+            *(volatile uint64_t *)VMA(MS_SUB_OP[k]) = MS_SCENE[sc].sub;
+        }
+        return 1;
+    }
     for (int k = 0; k < 3; k++) {
         uint8_t *n = (uint8_t *)VMA(MS_NODE_AT[k]), *s = (uint8_t *)VMA(MS_SUB_AT[k]);
         if (n[0] != 0x48 || (n[1] & 0xf8) != 0xb8 || s[0] != 0x48 || (s[1] & 0xf8) != 0xb8) return 0;
@@ -52336,12 +53563,12 @@ static const struct { const char *weapon; int rof, reload, dmg, acc; } GUN_STATS
     {"bow-ellie", 3, 5, 8, 6}, {"crossbow", 2, 3, 8, 7},
     {EXPBOW_ID, 6, 3, 9, 3},            // Explosive Bow = 2013 Launcher: the def's .3 s (the draw / reload bound the real cadence), area damage, a lobbed arc (least accurate)
     {"pistol-beretta", 7, 8, 3, 5}, {"pistol-glock", 7, 7, 3, 4}, {"pistol-revolver-taurus", 4, 4, 5, 6},
-    {"rifle-m14-semi", 5, 5, 5, 8}, {"rifle-burst", 7, 6, 4, 4}, {"pistol-cz75-enforcer", 6, 7, 4, 7}, {"pistol-snubby", 7, 4, 4, 3}, {"shotgun-tactical", 2, 4, 8, 6},
+    {"rifle-m14-semi", 5, 5, 5, 8}, {"rifle-burst", 7, 6, 4, 4}, {VZ58_ID, 6, 5, 5, 7}, {"pistol-cz75-enforcer", 6, 7, 4, 7}, {"pistol-snubby", 6, 4, 4, 3}, {"shotgun-tactical", 2, 4, 8, 6},
     {"shotgun-shorty", 2, 3, 10, 1}, {"pistol-el-diablo", 2, 4, 9, 9},     // El Diablo 1.0 s (nerfed)
-    {"rifle-frontier", 1, 4, 9, 9},     // 1.1 s lever cycle (more accurate), clip 4, reload x1, 64 dmg (2 body), accurate
+    {"rifle-frontier", 1, 4, 9, 9},     // 1.29 s lever cycle (1.45, was 1.10), clip 4, reload x1, 66 dmg (2 body), the most accurate unscoped gun (spread 0.45 x 2013 rifle-short)
     {ASSAULT_ID, 9, 6, 3, 5},      // 2013 Assault Rifle: .125 s, clip 20, 22 dmg (5 body)
     {"rifle-galil", 10, 6, 2, 4},       // 2013 Specter: .10 s, clip 20, 17 dmg
-    {VINTAGE_ID, 2, 4, 8, 6},           // Vintage Rifle: bolt .95 s (2 bars by the formula; the Frontier's 1.10 s = 1), the Frontier's reload, damage 8 (the Frontier's 66, falls off past 15 m), accuracy 6 (the 2013 rifle-short spread, wider than the Frontier's 9)
+    {VINTAGE_ID, 1, 4, 8, 5},           // Vintage Rifle: bolt 1.15 s (1 bar by the formula, like the Frontier's 1.29 s); the Frontier's reload, damage 8 (the Frontier's 66, falls off past 15 m), accuracy 5 (spread 1.25 x 2013 rifle-short, wider than the Frontier's 9)
     {"rifle-milsniper", 3, 3, 9, 10},   // bolt cycle .75 s (a bolt action like the hunting rifle), clip 5, 55 dmg (2 body, 1 head), scoped = most accurate
     {FLAME_ID, 10, 4, 10, 1},           // 2013 Flamethrower: continuous stream, tank of 100, 75 per tick (instantly kills), 6.5 m
     {DRAGON_ID, 2, 3, 10, 2},           // Dragon's Buckshot: the Double Barrel's bars (same gun; the burn is on top)
@@ -52349,14 +53576,15 @@ static const struct { const char *weapon; int rof, reload, dmg, acc; } GUN_STATS
 };
 // Real sustained interval T per gun (the input of the rate-of-fire formula above); test_stat_display.py checks each against its source.
 static const struct { const char *weapon; float t; } ROF_IV[] = {
-    {"rifle-vepr", 0.30f}, {"rifle-remington-bolt", 0.75f}, {"rifle-mpx5", 0.24f}, {"shotgun-baserri-over-under", 0.90f}, {"shotgun-remington-pump", 0.30f},
+    {"rifle-vepr", 0.30f}, {"rifle-remington-bolt", 0.75f}, {"rifle-mpx5", 0.214f}, {"shotgun-baserri-over-under", 0.90f}, {"shotgun-remington-pump", 0.30f},
     {"bow-ellie", 0.75f}, {"crossbow", 0.90f}, {EXPBOW_ID, 0.30f},
     {"pistol-beretta", 0.23f}, {"pistol-glock", 0.2333f},             // glock: (2 x .11 + .48 gap) / 3
     {"pistol-revolver-taurus", 0.50f}, {"rifle-m14-semi", 0.40f},
+    {VZ58_ID, 0.33f},                                                // vz58: semi-auto 0.33 s (dc_data_patches.VZ58_STATS)
     {"rifle-burst", 0.24f},                                          // (2 x .11 + .5 gap) / 3
-    {"pistol-cz75-enforcer", 0.30f}, {"pistol-snubby", 0.25f}, {"shotgun-tactical", 1.00f}, {"shotgun-shorty", 1.05f}, {"pistol-el-diablo", 1.00f},
-    {"rifle-frontier", 1.10f}, {ASSAULT_ID, 0.125f}, {"rifle-galil", 0.10f}, {"rifle-milsniper", 0.75f}, {FLAME_ID, 0.10f},
-    {VINTAGE_ID, 0.95f},                                             // Vintage Rifle level 0 bolt cycle (WEAPON_STATS iv[0])
+    {"pistol-cz75-enforcer", 0.30f}, {"pistol-snubby", 0.28f}, {"shotgun-tactical", 1.00f}, {"shotgun-shorty", 1.05f}, {"pistol-el-diablo", 1.00f},
+    {"rifle-frontier", 1.29f}, {ASSAULT_ID, 0.125f}, {"rifle-galil", 0.10f}, {"rifle-milsniper", 0.75f}, {FLAME_ID, 0.10f},
+    {VINTAGE_ID, 1.15f},                                             // Vintage Rifle level 0 bolt cycle (WEAPON_STATS iv[0])
     {LAUNCHER_ID, 0.30f},                                            // net10 grenade-launcher def +0x0 (dc_data_patches LAUNCHER_INTERVAL)
     {DRAGON_ID, 0.90f},                                              // the Double Barrel's interval (synced to its def, weapon_stats_apply)
 };
@@ -52402,11 +53630,17 @@ static DWORD WINAPI wheel_thread(void *arg) {
 // sees the WM_MOUSEWHEEL the window gets (and the raw-input wheel, WM_INPUT, if the game only takes raw input) as the game pulls its messages - no
 // cross-thread wait. The LL hook stays only as the fallback until the in-thread path has seen one wheel notch (then it is never installed again).
 static volatile LONG g_wheel_gm_acc, g_wheel_gm_raw, g_wheel_gm_legacy, g_wheel_gm_ok;
+// 1 while the chat types: the wheel scrolls the chat and
+// the game never sees it (the raw-input wheel is cleared in gearup13.c kt_grid_hook, the window message here)
+static volatile ULONGLONG g_wheel_eat;           // a GetTickCount64 deadline, refreshed every frame the chat types (a chat that stops ticking frees the wheel in 300 ms)
 static HHOOK g_wheel_gm_hook;
 static LRESULT CALLBACK wheel_gm_proc(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && wp == PM_REMOVE) {
-        const MSG *m = (const MSG *)lp;
-        if (m->message == WM_MOUSEWHEEL) { InterlockedAdd(&g_wheel_gm_acc, (LONG)(short)HIWORD(m->wParam)); g_wheel_gm_legacy = 1; g_wheel_gm_ok = 1; }
+        MSG *m = (MSG *)lp;
+        if (m->message == WM_MOUSEWHEEL) {
+            InterlockedAdd(&g_wheel_gm_acc, (LONG)(short)HIWORD(m->wParam)); g_wheel_gm_legacy = 1; g_wheel_gm_ok = 1;
+            if (GetTickCount64() < g_wheel_eat) m->message = WM_NULL;
+        }
         else if (m->message == WM_INPUT) {      // (read only: GetRawInputData can be called again by the game's own handler)
             RAWINPUT ri; UINT sz = sizeof ri;
             if (GetRawInputData((HRAWINPUT)m->lParam, RID_INPUT, &ri, &sz, sizeof(RAWINPUTHEADER)) != (UINT)-1 && ri.header.dwType == RIM_TYPEMOUSE &&
@@ -53225,6 +54459,30 @@ static int steam_connected(void) {
     fclose(f);
     return up;
 }
+// Notice to launch through the launcher: the launcher starts the Steam helper (release/launcher/lib/game/steam.js
+// startSteamHelper: <client>/steam/t2r-steam.exe) BEFORE it starts the game. A game started from Steam has the mod files in its folder but no helper,
+// so the status file never says connected and the menu said SERVER UNAVAILABLE. No t2r-steam.exe process while not connected = not started from
+// the launcher (or the helper ended): the menu line and a box on the MP menu say to start from the launcher. A process snapshot every 5 s at most,
+// only while Steam is not connected. t2r-no-launcher-note.txt = the old SERVER UNAVAILABLE only.
+#include <tlhelp32.h>
+static int g_no_lnote;
+static const char *const LNOTE_TITLE = "START FROM THE LAUNCHER";
+static const char *const LNOTE_MSG = "MATCHES NEED THE TWELVE WEEKS LAUNCHER. CLOSE THE GAME, OPEN THE LAUNCHER AND PRESS PLAY. DO NOT START THE GAME FROM STEAM.";
+static int steam_helper_missing(void) {
+    static uint64_t at; static int missing = -1;
+    if (!g_steam_only || g_no_lnote || steam_connected()) return 0;
+    if (missing >= 0 && GetTickCount64() - at < 5000) return missing;
+    at = GetTickCount64();
+    HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (sn == INVALID_HANDLE_VALUE) return missing = 0;           // cannot tell: the old text
+    PROCESSENTRY32W pe; pe.dwSize = sizeof pe;
+    int seen = 0;
+    for (BOOL ok = Process32FirstW(sn, &pe); ok && !seen; ok = Process32NextW(sn, &pe)) seen = !_wcsicmp(pe.szExeFile, L"t2r-steam.exe");
+    CloseHandle(sn);
+    if (missing != !seen) xlog("steam only: Steam helper (t2r-steam.exe) %s", seen ? "running" : "not running - the game was not started from the launcher (or the helper ended)");
+    missing = !seen;
+    return missing;
+}
 // The status shares the MP menu's native online counter group (anim-group.onlineGroup: count,
 // dot, "ONLINE" label): the label becomes "ONLINE  /  STEAM CONNECTED" or, in red,
 // "STEAM NOT CONNECTED". winmm itself sets onlineCount the same way (FUN_18000e180(widget
@@ -53352,14 +54610,18 @@ static void feature_steam_status_text(void) {
         uint64_t dis[2] = {fm, up ? 0 : 1};      // can't be pressed (native disabled component)
         dc_call(fnv64("menu2-set-component-disabled"), 2, dis);
     }
-    if (up == last && w == last_w) return;
-    ((fn_settext)VMA(0x180064450))(w, up ? "ONLINE   <font color=\"#6cd36c\">SERVER CONNECTED</font>"
-                                         : "ONLINE   <font color=\"#e04848\">SERVER UNAVAILABLE</font>");
+    int nol = !up && steam_helper_missing();             // no Steam helper = not started from the launcher
+    if (nol) { static int boxed; if (!boxed && kn_note(LNOTE_TITLE, LNOTE_MSG)) boxed = 1; }    // the box once per game start (again on FIND MATCH: mmreq_hook)
+    int st = up ? 1 : nol ? 2 : 0;
+    if (st == last && w == last_w) return;
+    ((fn_settext)VMA(0x180064450))(w, st == 1 ? "ONLINE   <font color=\"#6cd36c\">SERVER CONNECTED</font>"
+                                    : st == 2 ? "ONLINE   <font color=\"#e04848\">START FROM THE LAUNCHER</font>"
+                                              : "ONLINE   <font color=\"#e04848\">SERVER UNAVAILABLE</font>");
     // the group's dot sits at the label's original left edge, inside the longer text: hidden
     uint64_t dot = ((fn_widget)VMA(0x18000E180))("anim-group.onlineGroup.onlineDot", 0x5e9c41f501722276ULL);
     if (dot) { uint64_t a[2] = {dot, 0}; dc_call(fnv64("gui2-set-widget-visible"), 2, a); }
-    if (last != up) xlog("steam only: menu shows %s", up ? "connected" : "not connected");
-    last = up; last_w = w;
+    if (last != st) xlog("steam only: menu shows %s", st == 1 ? "connected" : st == 2 ? "not connected, no Steam helper (start from the launcher)" : "not connected");
+    last = st; last_w = w;
 }
 // Moving people between teams: the move is still a leave + join in progress (the engine has no live team
 // switch for a player), but the player no longer has to press FIND MATCH: the MP menu comes back, this pushes the search page once (as the party follow does),
@@ -53391,6 +54653,7 @@ static void mmreq_hook(void *a, uint8_t b, uint8_t c, void *d, void *e) {
     else if (!(g_steam_only && !steam_connected()) && modepick_gate()) return;     // no mode picked for this search yet: the page asks
     if (g_steam_only && !steam_connected()) {
         xlog("find match refused: Steam not connected");
+        if (steam_helper_missing() && kn_note(LNOTE_TITLE, LNOTE_MSG)) xlog("find match refused: no Steam helper - launcher box due");
         // the request still goes out (without it the page drops back to the title screen):
         // the server doesn't queue players without a Steam helper and shows the reason in the
         // native notification panel; the matchmaking page is popped next frame (as a back press)
@@ -53399,6 +54662,7 @@ static void mmreq_hook(void *a, uint8_t b, uint8_t c, void *d, void *e) {
     g_mmreq_tramp(a, b, c, d, e);
 }
 static void install_mmreq_hook(void) {
+    if (t2r_abi_hook(0x180057110, (void *)mmreq_hook, (void **)&g_mmreq_tramp)) { xlog("steam only: find match needs the Steam helper (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180057110);
     static const uint8_t expect[15] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53,
                                        0x48, 0x83, 0xEC, 0x70};
@@ -55467,7 +56731,9 @@ static void install_marker_draw_hook(void) {
 // Respawn countdown: winmm plays sfx-rl-round-timer-tick-positive every second of it
 // (0x180034b8b, respawn timer at lobby object +0x2bf8, last second +0x2c04). 2013 had no tick:
 // the call is NOPed (the second is still recorded).
+static void t2r_site_nop(void) {}      // a silenced call site of a source winmm (its slot): the call returns at once
 static void patch_respawn_tick(void) {
+    if (t2r_abi_hook(0x180034B8BULL, (void *)t2r_site_nop, NULL)) { xlog("respawn countdown: tick sound removed (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180034B8BULL);
     static const uint8_t orig[5] = {0xE8, 0xD0, 0x69, 0xFD, 0xFF};
     if (memcmp(f, orig, 5)) { hook_miss(f, 5, "respawn tick patch: bytes differ, skipped"); return; }
@@ -55500,7 +56766,9 @@ static volatile int g_wave_srv = -1;
 // A live server never sets them; an older ext ignores them.
 static volatile int g_srv_test_flags;
 static void (*g_timer_start)(void *, float);
+static volatile uint64_t g_resp_timer_ms;   // GetTickCount64 of winmm's last respawn countdown start (its death edge ran): death_ui.c du_respawn_watch
 static void wave_timer_start(void *timer, float secs) {
+    g_resp_timer_ms = GetTickCount64();
     char path[MAX_PATH];
     float early = sk_respawn_early();
     float w = WAVE_W, mn = WAVE_MIN;
@@ -55551,6 +56819,10 @@ static void wave_timer_start(void *timer, float secs) {
     g_timer_start(timer, secs);
 }
 static void install_wave_respawn(void) {
+    if (t2r_abi_hook(0x180034A63ULL, (void *)wave_timer_start, (void **)&g_timer_start)) {   // the old pointer: NetTimer::Start
+        xlog("wave respawn: hook installed (default on; server switch T2R_WAVE_RESPAWN) (source winmm hook slot)");
+        return;
+    }
     uint8_t *call = (uint8_t *)VMA(0x180034A63ULL);
     uint8_t *orig = (uint8_t *)VMA(0x18002C0E0ULL);
     if (call[0] != 0xE8 || call + 5 + *(int32_t *)(call + 1) != orig) {
@@ -55584,6 +56856,11 @@ static void patch_box_medkit(void) {
     char *sl = strrchr(path, 92);
     if (sl) strcpy(sl + 1, "t2r-no-medkit.txt");
     if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) return;
+    if (t2r_abi_source()) {                // source winmm: the compare limit is a variable (IMM row), int8 49 -> 127
+        *(volatile int8_t *)VMA(0x18004D6BFULL) = 0x7F;
+        xlog("box medkit: a box refill's bonus roll gives a medkit to a player holding none, at any health (health<50 test removed) (source winmm variable)");
+        return;
+    }
     uint8_t *gate = (uint8_t *)VMA(0x18004D646ULL), *cmp = (uint8_t *)VMA(0x18004D6BFULL);
     static const uint8_t orig_a[6] = {0x0F, 0x85, 0x2C, 0x02, 0x00, 0x00}, orig_b[6] = {0x0F, 0x85, 0x1B, 0x01, 0x00, 0x00};
     static const uint8_t nop6[6] = {0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00};
@@ -55603,6 +56880,7 @@ static void patch_countdown_blink(void) {
     static const uint64_t at[2] = {0x1800641A8ULL, 0x1800641B9ULL};
     static const uint8_t orig[2][5] = {{0xE8, 0x33, 0x1F, 0x00, 0x00}, {0xE8, 0xA2, 0x15, 0x00, 0x00}};
     for (int i = 0; i < 2; i++) {
+        if (t2r_abi_hook(at[i], (void *)t2r_site_nop, NULL)) continue;   // source winmm hook slot
         uint8_t *f = (uint8_t *)VMA(at[i]);
         if (memcmp(f, orig[i], 5)) { hook_miss(f, 5, "countdown blink patch: bytes differ at %llx, skipped", (unsigned long long)at[i]); continue; }
         DWORD old; VirtualProtect(f, 5, PAGE_EXECUTE_READWRITE, &old);
@@ -55745,6 +57023,7 @@ esc_done:;
 }
 
 static void install_skillpage_hook(void) {
+    if (t2r_abi_hook(0x180066840, (void *)skillpage_hook, (void **)&g_skillpage_tramp)) { xlog("gear up: loadout list installed (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180066840);
     // push r15/r14/r12/rsi/rdi/rbp/rbx; sub rsp,0x430
     static const uint8_t expect[17] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
@@ -55828,6 +57107,7 @@ static int mh_secs_hook(void) {
 static void install_match_horn_hook(void) {
     FILE *f0 = exe_side_open("t2r-no-match-horn.txt", "r");
     if (f0) { fclose(f0); xlog("match horn: off (t2r-no-match-horn.txt)"); return; }
+    if (t2r_abi_hook(0x180059300, (void *)mh_secs_hook, NULL)) { g_mh_hooked = 1; xlog("match horn: countdown getter hooked (the level start waits for the horn) (source winmm hook slot)"); return; }
     uint8_t *f = (uint8_t *)VMA(0x180059300);
     // sub rsp,28h; call FUN_18004bf70; mov eax,[rax+1b8h]; add rsp,28h; ret
     static const uint8_t expect[20] = {0x48, 0x83, 0xEC, 0x28, 0xE8, 0x67, 0x2C, 0xFF, 0xFF, 0x8B, 0x80, 0xB8, 0x01, 0x00, 0x00,
@@ -56848,6 +58128,8 @@ static void mf_booster_fill(int slot) {
     snprintf(b, sizeof b, "streaming/t2r/icons/booster-%s.png", MF_BOOSTER_ICON[f]);
     ui_image("anim-group.booster.boBig", b);
     if (!mt.ok) snprintf(b, sizeof b, "CONFIRM");
+    else if (mt.bk && mt.bp == f && f) snprintf(b, sizeof b, "LATE JOIN - %s WILL NOT BE USED UP", MF_BOOSTER[f][0]);   // a join past 70 % keeps the booster
+    else if (mt.bk && mf_bo_n > 1) snprintf(b, sizeof b, "LATE JOIN - BOOSTERS ARE NOT USED UP THIS MATCH");
     else if (mt.bp == f) snprintf(b, sizeof b, "CHOSEN: %s", mt.bp ? MF_BOOSTER[f][0] : "NOTHING");
     else if (mf_bo_n == 1) snprintf(b, sizeof b, "NO BOOSTERS - %d MORE SURVIVORS FOR THE NEXT ONE", mt.bn);
     else snprintf(b, sizeof b, "CONFIRM");
@@ -57517,6 +58799,8 @@ static void feature_missions(void) {
     uint64_t now = GetTickCount64(), top = top_page();
     clan_t c = clan_get();
     meta_t m = meta_get();
+    int ms_wait = c.ok && ms_pick_unconfirmed(c.day);     // R-5S9F: a pick sent for this clan day waits for its answer (no new push meanwhile)
+    if (ms_wait) { static uint64_t ask_at; if (!g_clan_busy && now - ask_at >= 3000 && clan_send(0xE8, NULL, 0)) ask_at = now; }
     // after a scene switch, once the new scene fades in (fade state 0). Fade probe (a log and a clip): the mission
     // page pushed in the settle phase (state 3, still black) was faded OUT by the engine 4 frames later (alpha 0.96 -> 0 via
     // 0x141e5cc0c) and never came back - the invisible / late page. Pages go on only after the fade-in started.
@@ -57543,7 +58827,7 @@ static void feature_missions(void) {
             // pushed again 700 ms after every close (Esc closed it, it came straight back; a new clan has nothing to pick). Now: only when a
             // pick is really due (the offer rule of cl13_pick_due / the main-menu branch) and once per clan day; a closed page -> the MP menu
             int due = c.ok && c.st == 1 && c.fac && !c.rc && m.ok && !m.mi && !g_clan_busy && g_lo_state == LO_NONE && !g_pm.pending && !ev_due(&c) &&
-                      ev_win_start(c.day) >= 0 && last_offer_day != c.day;
+                      ev_win_start(c.day) >= 0 && last_offer_day != c.day && !ms_wait;
             int wait_data = (!c.ok || !m.ok) && now - g_ms_main_pending_at < 3000;
             if (due && now - push_at >= 700) {
                 push_page(on_clan ? "to1/clan13" : "to1/mission-choose"); push_at = now; pushes++; last_offer_day = c.day;
@@ -57559,7 +58843,7 @@ static void feature_missions(void) {
         int f3 = ne_key_edge(VK_F3, &f3_held);
         if (top != last_top) main_since = top == PAGE_MAIN ? now : 0;
         last_top = top;
-        if (top != PAGE_MAIN || !c.ok || c.st != 1 || !c.fac || c.rc || !m.ok || m.mi || g_lo_state != LO_NONE || g_pm.pending || ev_due(&c) ||     // (a clan event's screen comes first)
+        if (top != PAGE_MAIN || !c.ok || c.st != 1 || !c.fac || c.rc || !m.ok || m.mi || ms_wait || g_lo_state != LO_NONE || g_pm.pending || ev_due(&c) ||     // (a clan event's screen comes first)
             (now - g_side_closed_at < 2500 && !g_ms_reoffer) || now - push_at < 700 || pushes >= 4 || (ms_switching() && !(g_ms_reoffer && main_since && now - main_since >= 900)))   // (a scene switch wipes the page stack;
             // right after the switch's main-menu re-push the mission page goes on while still black, not after the fade in - it showed the menu, a black gap, then the page)
             return;
@@ -58000,6 +59284,9 @@ static int ui_select_is_mouse(void) {   // the left button is down (or went up <
     return g_lb_now || (g_lb_up_ms && GetTickCount64() - g_lb_up_ms < 350);
 }
 static int lq_gate(int *hit);                   // LEAVE GAME's ARE YOU SURE box (lq_tick, far below): 1 = the box is up, *hit = LEAVE MATCH under the cursor
+static int rp_gate(void);                       // REPORT PLAYER box over the ESC menu (report.c): 1 = the box is up
+static volatile int g_rp_click;                 // (report.c) the press while its box is up: nobody else sees g_click_edge then
+static int g_rp_up;                             // (report.c) the box is up: chat.c / voice.c leave the keys and the row clicks to it
 static void ui_click_gate_tick(void) {
     static int off = -1, lb_prev, n_log;
     static uint64_t P_MF, P_SIDE, P_PM, P_MC, P_NAME, P_PP, P_PS, P_EV, P_MAINM, P_FMM;
@@ -58019,6 +59306,10 @@ static void ui_click_gate_tick(void) {
     if (lq_gate(&hit)) {
         // the box over the Esc page: a click passes only on LEAVE MATCH (its select reaches LEAVE GAME = the leave hook); STAY / empty space never
         // reach the stock menu under the dim (lq_tick acts on the click itself)
+    } else if (rp_gate()) {
+        hit = 0;                                 // REPORT PLAYER over the Esc page: no click reaches the menu under it; the press is report.c's alone
+        g_rp_click = g_click_edge;
+        g_click_edge = 0;
     } else if (top == P_MF) {
         int st = g_mf_stage_now;
         int vn = mf_get().n;
@@ -58165,6 +59456,7 @@ static uint8_t click_gate_hook(uint64_t sid) {
     return r;
 }
 static void install_click_gate(void) {
+    if (t2r_abi_hook(0x180068AF0, (void *)click_gate_hook, (void **)&g_act_tramp)) { xlog("click gate: menu-select query hooked (source winmm hook slot)"); return; }
     // push rsi; push rdi; sub rsp,0x428; mov rdi,rcx (12 bytes, position independent) -> mov rax,imm64; jmp rax
     static const uint8_t pro[12] = {0x56, 0x57, 0x48, 0x81, 0xEC, 0x28, 0x04, 0x00, 0x00, 0x48, 0x89, 0xCF};
     uint8_t *f = (uint8_t *)VMA(0x180068AF0);
@@ -58620,6 +59912,7 @@ static uint64_t *acc_reason_thunk(void *item, uint64_t *out) {
     return out;
 }
 static const char *acc_txt_thunk(void *tab, uint64_t sid, uint8_t *found) {
+    { const char *d = vc_dyn_text(sid); if (d) { if (found) *found = 1; return d; } }      // voice rows: device names / percent steps (voice.c)
     if (g_acc_na_sid && sid == g_acc_na_sid) { static int nl; if (LOGCAP(nl, 5)) xlog("access: reason text looked up"); if (found) *found = 1;
         // the native reason lines are markup: "<br><br><font color=\"t2-red\">To modify this setting, enable ...</font>" (two line breaks under the
         // description, the menu's red)
@@ -58777,9 +60070,17 @@ static uint64_t g_hud_fade_t0;
 static int g_no_hud_fade;
 static int g2_ok(void) {
     static const struct { uint32_t rva; uint8_t n, b[10]; } S[] = {
+        #ifdef T2R_EXE_L
+        {RVA_HUD_ROOT_MP, 7, {0x4C, 0x8B, 0x05, 0x09, 0x52, 0x60, 0x08}},   // tlou-ii-l.exe bytes (exe-l review)
+        #else
         {RVA_HUD_ROOT_MP, 7, {0x4C, 0x8B, 0x05, 0xF9, 0xB4, 0x5D, 0x08}},
+        #endif
         {RVA_WIDGET_ALPHA, 8, {0xC5, 0xFA, 0x10, 0x91, 0xBC, 0x03, 0x00, 0x00}},
+        #ifdef T2R_EXE_L
+        {RVA_GUI2_SYSTEM, 9, {0x8B, 0xC1, 0x48, 0x8D, 0x0D, 0xE7, 0x57, 0x00, 0x03}},   // tlou-ii-l.exe bytes (exe-l review)
+        #else
         {RVA_GUI2_SYSTEM, 9, {0x8B, 0xC1, 0x48, 0x8D, 0x0D, 0x27, 0x01, 0xFE, 0x02}},
+        #endif
         {RVA_GUI2_FIND, 10, {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x33, 0xDB, 0x48, 0xB8}},
         {RVA_GUI2_CHILD, 10, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x30}},
         {RVA_GUI2_SIBLING, 10, {0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x30}}};
@@ -59132,6 +60433,7 @@ static void install_no_connect_notes(void) {
     static const uint64_t SITES[3] = {0x1800358d5, 0x180051954, 0x180051c4e};
     int n = 0;
     for (int i = 0; i < 3; i++) {
+        if (t2r_abi_hook(SITES[i], (void *)t2r_site_nop, NULL)) { n++; continue; }   // source winmm hook slot
         uint8_t *c = (uint8_t *)VMA(SITES[i]);
         if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18000bc00)) { hook_fail("connect notes: site %d differs, left", i); continue; }
         DWORD old; VirtualProtect(c, 5, PAGE_EXECUTE_READWRITE, &old);
@@ -59436,7 +60738,7 @@ static void srch_name_write(uint64_t w, const char **tp) {
         for (int i = 0; i < 8; i++) if (nh[i] == w) { r = i; break; }
     }
     if (r < 0) return;
-    if (r >= 1 && *(volatile int *)VMA(0x180167968) >= 3) {      // MATCH FOUND: row r shows the r-th player of the our-team-first order (a write of a roster name only: placeholders stay)
+    if (r >= 1 && *(volatile int *)VMA(0x180167968) == 4) {      // MATCH FOUND (4 = matched; 3 = searching, the record may be the last match: friends13.c fr_lobby_tabs): row r shows the r-th player of the our-team-first order (a write of a roster name only: placeholders stay)
         static char srt[0x32];
         uint8_t *lo = lobby_obj();
         int idx[8], en[8], nr = lobby_rows_sorted(lo, idx, en), known = 0;
@@ -59835,7 +61137,11 @@ static int probe_hook(const float *s, const float *e, int a3, void *a4, void *a5
 static void install_probe_guard(void) {
     uint8_t *f = (uint8_t *)GetModuleHandleW(NULL) + 0x1e84600;
     static const uint8_t P[14] = {0x40, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x70};   // push rbp,r12-r15; sub rsp,70h
+    #ifdef T2R_EXE_L
+    if (memcmp(f, P, 14) || f[0x140] != 0xcc) { hook_miss(f, 14, "prone probe guard: ProbeHavokMarked prologue differs, not installed"); return; }
+    #else
     if (memcmp(f, P, 14) || f[0x147] != 0xcc) { hook_miss(f, 14, "prone probe guard: ProbeHavokMarked prologue differs, not installed"); return; }
+    #endif
     uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!t) return;
     memcpy(t, f, 14);
@@ -59990,8 +61296,8 @@ static void install_adelta_guard(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *f = exe + 0xaefc40;
     // mov rax,rsp; mov [rax+10h],rbx; push rsi; push rdi; push r12; push r14; push r15 (15 bytes, no rip-relative operand)
     static const uint8_t P[15] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x10, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57};
-    static const uint8_t CALL[5] = {0xe8, 0xcb, 0x05, 0xd2, 0xff};   // exe+dcf670: call 0x140aefc40 (its only caller, the player anim-delta step)
-    if (memcmp(f, P, 15) || memcmp(exe + 0xdcf670, CALL, 5)) { hook_miss(f, 15, "anim delta guard: 0x140aefc40 prologue / caller differs, not installed"); return; }
+    uint8_t *call = exe + 0xdcf670;                                  // exe+dcf670: call 0x140aefc40 (its only caller, the player anim-delta step)
+    if (memcmp(f, P, 15) || call[0] != 0xe8 || call + 5 + *(int32_t *)(call + 1) != f) { hook_miss(f, 15, "anim delta guard: 0x140aefc40 prologue / caller differs, not installed"); return; }
     uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!t) return;
     memcpy(t, f, 15);
@@ -60018,7 +61324,12 @@ static void install_radar_fade(void) {
     memcpy(t, f, 12);
     t[12] = 0xff; t[13] = 0x25; *(uint32_t *)(t + 14) = 0; *(uint64_t *)(t + 18) = (uint64_t)(f + 12);
     g_text_tramp = (uint64_t)t;
-    g_radar_lo = VMA(0x180060e60); g_radar_hi = VMA(0x180061858);
+    g_radar_lo = VMA(0x180060e60);
+    if (t2r_abi_source()) {             // source winmm: DrawRadar's end from its unwind entry (v1.08: 0x180061858)
+        DWORD64 b = 0;
+        PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry((DWORD64)g_radar_lo, &b, NULL);
+        g_radar_hi = rf ? b + rf->EndAddress : g_radar_lo;
+    } else g_radar_hi = VMA(0x180061858);
     DWORD old; VirtualProtect(f, 12, PAGE_EXECUTE_READWRITE, &old);
     f[0] = 0x48; f[1] = 0xb8; *(uint64_t *)(f + 2) = (uint64_t)radar_text_stub; f[10] = 0xff; f[11] = 0xe0;   // mov rax, stub; jmp rax
     VirtualProtect(f, 12, old, &old);
@@ -60034,6 +61345,13 @@ static void install_radar_fade(void) {
 #define HUD_SHIFT_U 72.0f
 static void install_radar_shift(void) {
     static const uint64_t SITES[2] = {0x18006105B, 0x18006179D};
+    if (t2r_abi_source()) {                // source winmm: the disc, arrow and blips all draw from the centre variable (DATA row)
+        volatile float *c0 = (volatile float *)VMA(0x1800A79D0);
+        if (c0[0] != 105.0f) { hook_fail("hud shift: radar centre is %g, not installed", (double)c0[0]); return; }
+        c0[0] += HUD_SHIFT_U;
+        xlog("hud shift: radar (disc, arrow, blips) moved down %.0f units (source winmm variable)", HUD_SHIFT_U);
+        return;
+    }
     float *ctr = (float *)VMA(0x1800A79D0), *cen = (float *)VMA(0x1800A79E8);
     for (int i = 0; i < 2; i++) {
         uint8_t *c = (uint8_t *)VMA(SITES[i]);
@@ -60523,7 +61841,26 @@ static void sess_close_diag(uint64_t ret, uint32_t eax_in) {
 }
 // stub in front of FUN_180058810 (`mov eax,[0x180167968]; ret`, 7 bytes): eax = real state; if it is not 4 and the virtual-state byte is set, call
 // ra_state_hook (all volatile registers + xmm0..5 saved: the callers may be MSVC whole-program code that expects the original to clobber eax only).
+// source winmm: GetState() and reset(int wsaError) go through hook slots (net-matchmaking.cpp)
+static int (*g_ra_getstate_orig)(void);
+static volatile uint8_t g_ra_flag_mem;
+static int ra_getstate_hook(void) {
+    int s = g_ra_getstate_orig();
+    return s != 4 && g_ra_flag_mem ? ra_state_hook() : s;
+}
+static void (*g_sess_reset_orig)(int);
+static void sess_reset_hook(int wsa_error) {
+    sess_close_diag((uint64_t)(uintptr_t)__builtin_return_address(0), (uint32_t)wsa_error);
+    g_sess_reset_orig(wsa_error);
+}
 static void install_session_reattach(void) {
+    if (t2r_abi_has_slot(0x180058810)) {
+        g_ra_flag = &g_ra_flag_mem;                    // (set before the swap: the hook reads it)
+        if (t2r_abi_hook(0x180058810, (void *)ra_getstate_hook, (void **)&g_ra_getstate_orig))
+            xlog("session reattach: installed (source winmm hook slot on GetState, flag %p)", (void *)g_ra_flag);
+        else g_ra_flag = NULL;
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x180058810);
     static const uint8_t expect[7] = {0x8B, 0x05, 0x52, 0xF1, 0x10, 0x00, 0xC3};
     if (memcmp(f, expect, 7)) { hook_miss(f, 7, "session reattach: getter prologue differs, not installed"); return; }
@@ -60572,6 +61909,11 @@ static void install_session_reattach(void) {
 }
 static void install_session_close_diag(void) {
     static const uint64_t SITES[9] = {0x180056f82, 0x18005792e, 0x180057bae, 0x18005827d, 0x18005873a, 0x180058c2e, 0x180058d6e, 0x180058f52, 0x18005907e};
+    if (t2r_abi_hook(0x180056C30, (void *)sess_reset_hook, (void **)&g_sess_reset_orig)) {   // source winmm: the close is reset(wsaError)
+        xlog("session close diag: installed (source winmm hook slot: every close of winmm's session socket logs its cause)");
+        install_session_reattach();
+        return;
+    }
     uint8_t *tg = (uint8_t *)VMA(0x180056c30);
     for (int i = 0; i < 9; i++) {
         uint8_t *c = (uint8_t *)VMA(SITES[i]);
@@ -60608,6 +61950,11 @@ static void install_session_close_diag(void) {
 static void install_end_hold(void) {
     // (the 'cave' at f+0x13A is NOT 14 bytes of padding - 0x18004c2da..df is int3 but 0x18004c2e0 is a live `jmp 0x180030a50` thunk,
     // so the old cave check always refused and the whole hold was dead. The 5-byte E9 now goes to a stub from alloc_near (within rel32).)
+    if (t2r_abi_hook(0x18004C1A0, (void *)me_leave_hook, (void **)&g_me_orig)) {   // source winmm: Match::Reset through a hook slot
+        g_me_installed = 1;
+        xlog("match end: leave hook installed (source winmm hook slot)");
+        return;
+    }
     uint8_t *f = (uint8_t *)VMA(0x18004C1A0);
     static const uint8_t expect[7] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x20};
     if (memcmp(f, expect, 7) || f[7] != 0x48 || !((f[8] == 0x89 && f[9] == 0xCE) || (f[8] == 0x8B && f[9] == 0xF1))) { hook_miss(f, 7, "match end: hook prologue mismatch, not installed"); return; }
@@ -60640,9 +61987,11 @@ static void install_end_hold(void) {
 static uint64_t lq_site_g1, lq_tail_g[4], lq_tail_b, lq_tail_d, lq_tail_fn;   // the handler's tail after the leave call (lq_leave_now)
 // The tick's own leave (the box's click fallback / the Esc page gone): the leave, then what winmm's LEAVE GAME handler does after it
 // (4 globals = 0, the session close 0x180057800, a byte and a dword = 0) - the bare leave alone would leave the session open.
+static int g_lq_src;                                    // source winmm: lq_tail_fn is LeaveMatchTail() (the globals are its own)
 static void lq_leave_now(void *ctx) {
     g_me_orig(ctx, 0);
     if (!lq_tail_fn) return;
+    if (g_lq_src) { ((void (*)(void))lq_tail_fn)(); return; }
     for (int i = 0; i < 4; i++) *(volatile uint64_t *)lq_tail_g[i] = 0;
     ((void (*)(void))lq_tail_fn)();
     *(volatile uint8_t *)lq_tail_b = 0;
@@ -60655,8 +62004,20 @@ static uint64_t lq_site_stub(void *ctx, uint8_t mode) {
     *(volatile uint64_t *)lq_site_g1 = 0;
     return 0;
 }
+static uint8_t (*g_lq_src_leave)(void);                 // source winmm: LeaveMatchLeave (the leave; false)
+static uint8_t lq_src_site(void) {
+    g_lq_held_now = 0;
+    g_lq_src_leave();                                   // (Match::Reset -> me_leave_hook runs first)
+    return g_lq_held_now ? 1 : 0;
+}
 static void install_lq_site(void) {
     if (!g_me_installed) return;
+    if (t2r_abi_has_slot(0x180064EAF)) {
+        lq_tail_fn = (uint64_t)VMA(0x180064EB4); g_lq_src = 1;   // LeaveMatchTail
+        t2r_abi_hook(0x180064EAF, (void *)lq_src_site, (void **)&g_lq_src_leave);
+        xlog("leave confirm: LEAVE GAME leave call hooked (source winmm hook slot, tail %p)", (void *)lq_tail_fn);
+        return;
+    }
     uint8_t *c = (uint8_t *)VMA(0x180064EAF), *m = c + 5;
     static const uint8_t pre[5] = {0x48, 0x89, 0xC1, 0x31, 0xD2};    // mov rcx, rax; xor edx, edx (just before the call)
     if (memcmp(c - 5, pre, 5) || c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x18004C1A0) ||
@@ -61187,6 +62548,7 @@ static volatile float g_xcam_av[4][3];     // pelvis, spined, headb, root of the
 // Opt-out t2r-xcam-live-base.txt (read at every start) = the old live-engine base.
 static double gsh_now(void);
 static volatile int g_xswing_off, g_xswing_n; static volatile float g_xswing_deg;   // cam-swing (xcam_filter blend-in): t2r-cam-swing-old.txt (set at xcam_start) / frames that kept the lens on the pivot + the widest orbit seen (deg)
+static volatile int g_xfz_hold;      // R-56FT (xcam_start): back to back after another move camera - the frozen base is SHOWN through the camera choice
 static volatile int g_xfz_on, g_xfz_gen;        // main thread (xcam_start): blend in from the frozen last shown camera; gen bumps at every start
 static float g_lshow[2][8]; static volatile double g_lshow_t[2]; static volatile int g_lshow_ok[2];   // render thread: the final camera of the last frame
 static volatile float g_xfz_pr[3][2]; static volatile int g_xfz_n, g_xfz_used;   // blend-in pitch min / max (deg): [0] live engine, [1] our target, [2] shown
@@ -61448,7 +62810,12 @@ static void *xcam_filter(uint8_t *dst, const float *loc) {
     static float lastY[2][3]; static int lastY_ok[2];
     if (w <= 0.0f) {      // nothing of ours shown yet: the frozen base follows what IS shown until the blend starts
         if (fz_ok[k] && g_lshow_ok[k] && gsh_now() - g_lshow_t[k] < 0.1) memcpy(fz[k], g_lshow[k], sizeof fz[k]);
-        lastY_ok[k] = 0; return (void *)loc;
+        lastY_ok[k] = 0;
+        // R-56FT (cczack Shipyard 52098-52125, clip 0:06): a takedown started 8 frames after the pin escape, while that escape's hand-back ran.
+        // The camera choice took 5 frames (w 0); this branch passed the LIVE engine camera (126 deg round from behind our body, pitched 34..48 deg up)
+        // on those frames and the blend-in started from it. Back to back (g_xfz_hold): the last shown camera stays on screen until the blend starts.
+        if (g_xfz_hold && fz_ok[k] && g_xfz_on) { memcpy(buf[k], loc, sizeof buf[k]); memcpy(buf[k], fz[k], sizeof fz[k]); return buf[k]; }
+        return (void *)loc;
     }
     if (yl < 0.2f && lastY_ok[k]) {   // a near-vertical view (authored top-down shots, e.g. the back shiv's camera 6): world-up gives no stable
         // up there; carry the previous frame's up instead (no flip / spin as the tiny horizontal part of the view moves)
@@ -62045,6 +63412,8 @@ static struct {
     float lim; double last; int lim_ok;                   // render thread: the smoothed wall limit (pull-in instant, release <= 1.5 m/s)
     volatile uint32_t n_wall, n_body, n_floor; volatile float push_max, pull_max;
     uint64_t ray; int rs; float rlen;                // main thread: the ray job (kick one frame, read the next)
+    float ob[4][4][3]; volatile int on;              // main thread (mvid1126): other players' bodies near us - root +0.15, pelvis, chest, head; count (0 = t2r-down-lens-others-old.txt)
+    volatile uint32_t n_other; volatile float other_max;
 } g_dlg;
 static void *dlg_filter(uint8_t *dst, void *r) {
     static float buf[2][32] __attribute__((aligned(16)));
@@ -62099,6 +63468,41 @@ static void *dlg_filter(uint8_t *dst, void *r) {
             pushed += 0.05f;
         }
         if (pushed > 0.0f) { moved = 1.0f; if (k == 0) { g_dlg.n_body++; if (pushed > g_dlg.push_max) g_dlg.push_max = pushed; } }
+        // mvid1126 (match log 295248 'matchdiag pos: 0* ... downed | 1 scar-female-09 (-88.6,-8.9,-249.8) ... cam
+        // (-87.5,-7.2,-249.6)'): we lay downed, the enemy walked up and bent over us - the downed camera looked down from above our body and her head,
+        // neck and backpack came up THROUGH the lens: the inside of her head mesh filled the screen for ~0.5 s. This guard knew walls and our own body
+        // only. Other players' bodies near us are capsules too (same radii + the 0.12 m lens margin); the lens steps out of one sideways, away from its
+        // axis (not along the chest -> lens line: that would go up through her and out the top). Our own body is checked again after each step.
+        // t2r-down-lens-others-old.txt = the old guard (main thread stops filling the list).
+        int no = g_dlg.on; no = no < 0 ? 0 : no > 4 ? 4 : no;
+        float pushed_o = 0.0f;
+        for (int it = 0; it < 24 && no; it++) {
+            int hit = -1, hb = -1;
+            for (int j = 0; j < no && hit < 0; j++) {
+                const float (*q)[3] = (const float (*)[3])g_dlg.ob[j];
+                const float top[3] = {q[3][0], q[3][1] + 0.12f, q[3][2]};
+                const float *sa[4] = {q[3], q[2], q[1], q[0]}, *sb[4] = {top, q[3], q[2], q[1]}; const float sr[4] = {0.29f, 0.37f, 0.37f, 0.40f};
+                for (int i = 0; i < 4; i++) if (xcam_seg_dist(P, sa[i], sb[i]) < sr[i]) { hit = j; hb = i; break; }
+                if (hit >= 0) {
+                    const float *a = sa[hb], *e = sb[hb];
+                    float ab[3] = {e[0] - a[0], e[1] - a[1], e[2] - a[2]}, ap[3] = {P[0] - a[0], P[1] - a[1], P[2] - a[2]};
+                    float ll = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2], t = ll > 1e-6f ? (ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / ll : 0.0f;
+                    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+                    float n[3] = {ap[0] - ab[0] * t, ap[1] - ab[1] * t, ap[2] - ab[2] * t}, nl = __builtin_sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                    if (nl < 1e-3f) { n[0] = dir[0]; n[1] = dir[1]; n[2] = dir[2]; nl = 1.0f; }
+                    for (int i = 0; i < 3; i++) P[i] += n[i] / nl * 0.05f;
+                    pushed_o += 0.05f;
+                }
+            }
+            if (hit < 0) break;
+            for (int it2 = 0; it2 < 8; it2++) {   // ... and never into our own body by that step
+                int inside = 0;
+                for (int i = 0; i < 4; i++) if (xcam_seg_dist(P, cap[i].a, cap[i].b) < cap[i].r) { inside = 1; break; }
+                if (!inside) break;
+                for (int i = 0; i < 3; i++) P[i] += dir[i] * 0.05f;
+            }
+        }
+        if (pushed_o > 0.0f) { moved = 1.0f; if (k == 0) { g_dlg.n_other++; if (pushed_o > g_dlg.other_max) g_dlg.other_max = pushed_o; } }
         float fy = g_dlg.me[1] + 0.07f;
         if (P[1] < fy) { P[1] = fy; moved = 1.0f; if (k == 0) g_dlg.n_floor++; }
     }
@@ -62200,6 +63604,7 @@ __attribute__((used)) void *icam_filter(uint8_t *dst, const float *loc) {
 // release builds (the hook is not installed). Log: "cam smooth:". Delete the file and restart to turn it off.
 typedef void *(*fn_look)(void *, float *, const float *, void *, uint64_t, const float *, uint64_t);
 static fn_look g_look_tramp;
+static void aimk_look(void *st, float *out, float in0, float in1, const float *lim);   // melee_aimkeep.c: the player's aim back after a paired move
 static float g_cs_tau = 60.0f; static int g_cs_mode = 2, g_cs_pitch = 1;      // mode: 0 = pad only, 1 = mouse only, 2 = all
 static struct { void *key; float v[2]; uint64_t t; } g_cs[4];
 static float cs_wrap(float a) { while (a > 180.0f) a -= 360.0f; while (a < -180.0f) a += 360.0f; return a; }
@@ -62207,6 +63612,7 @@ static void *look_hook(void *st, float *out, const float *in, void *settings, ui
     if (!in || !out || IsBadReadPtr(in, 8) || IsBadWritePtr(out, 8)) return g_look_tramp(st, out, in, settings, ads, lim, t);
     float in0 = in[0], in1 = in[1];
     void *r = g_look_tramp(st, out, in, settings, ads, lim, t);
+    if (__builtin_isfinite(out[0]) && __builtin_isfinite(out[1])) aimk_look(st, out, in0, in1, lim && !IsBadReadPtr(lim, 16) ? lim : NULL);
     static double inv; static int nlog;
     if (inv == 0.0) { LARGE_INTEGER f; QueryPerformanceFrequency(&f); inv = 1.0 / (double)f.QuadPart; }
     LARGE_INTEGER qc; QueryPerformanceCounter(&qc);
@@ -62252,7 +63658,11 @@ static void install_cam_smooth(void) {
     g_cs_tau = tau; g_cs_pitch = pi != 0; g_cs_mode = !strcmp(md, "mouse") ? 1 : !strcmp(md, "pad") ? 0 : 2;
     uint8_t *base = (uint8_t *)GetModuleHandleW(NULL);
     uint8_t *f = base + 0x7e38b0;
+    #ifdef T2R_EXE_L
+    static const uint8_t expect[15] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x18, 0x48, 0x89, 0x68, 0x20, 0x56, 0x57, 0x41, 0x56};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t expect[15] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89, 0x70, 0x18};
+    #endif
     if (memcmp(f, expect, 15)) { hook_miss(f, 15, "cam smooth: exe differs at 0x1407e38b0, not hooked"); return; }
     uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!t) return;
@@ -63343,8 +64753,15 @@ static int xcam_start(uint64_t vic_h, float dur_s, int side, int pair, float kil
     {   // v5-cam6: started while we are down (the down camera shows a framed view): blend in from the frozen last shown camera, not the live engine camera.
         // (pin camera / duel framing hand-overs keep their own base: gsh_filter under g_pcam.ho / g_spm_ho)
         int dn = (g_gdn.on || g_downed) && !(g_spm_ho || g_pcam.ho), lb = dn && xcam_side_flag("t2r-xcam-live-base.txt");
-        g_xfz_on = dn && !lb; g_xfz_gen++; g_xfz_used = 0; g_xfz_n = 0; g_xswing_n = 0; g_xswing_deg = 0.0f; g_xswing_off = xcam_side_flag("t2r-cam-swing-old.txt");
+        // R-56FT (the note in xcam_filter's w <= 0 branch): started while the previous move camera's hand-back runs or the ps41 behind-the-body hold is on -
+        // blend in from the last shown camera (that hold / hand-back on screen), shown through the camera choice. t2r-xcam-b2b-base-old.txt = the live camera.
+        int hb2 = g_ehb_on, bh2 = s41b_held(), b2b = !dn && (hb2 || bh2) && !(g_spm_ho || g_pcam.ho) && !xcam_side_flag("t2r-xcam-b2b-base-old.txt");
+        g_xfz_on = (dn && !lb) || b2b; g_xfz_hold = b2b; g_xfz_gen++; g_xfz_used = 0; g_xfz_n = 0; g_xswing_n = 0; g_xswing_deg = 0.0f; g_xswing_off = xcam_side_flag("t2r-cam-swing-old.txt");
         if (dn) xlog("xcam: %s starts while we are down - blend-in base: %s", name ? name : "?", lb ? "the live engine camera (t2r-xcam-live-base.txt)" : "the last shown camera, frozen (v5-cam6)");
+        else if (hb2 || bh2) xlog("xcam: %s starts back to back (%s%s) - blend-in base: %s", name ? name : "?", hb2 ? "the previous hand-back runs" : "",
+                                  bh2 ? (hb2 ? ", the behind-the-body hold is on" : "the behind-the-body hold is on") : "",
+                                  b2b ? "the last shown camera, kept on screen through the camera choice (R-56FT; t2r-xcam-b2b-base-old.txt = live)" :
+                                  (g_spm_ho || g_pcam.ho) ? "the duel framing / pin camera hand-over's own" : "the live engine camera (t2r-xcam-b2b-base-old.txt)");
     }
     g_xcam_pesc = 0; g_xph.on = 0; g_xph.last_ok = 0;
     dcam_yield();      // a down camera that still runs hands the filter over (the execution / takedown camera re-initialises it)
@@ -63373,6 +64790,12 @@ static int xcam_start(uint64_t vic_h, float dur_s, int side, int pair, float kil
     g_xcam_t0 = g_t60; g_xcam_ms0 = psync_ms(); g_xcam_dur = dur_s > 1.0f ? S60(dur_s) : 60; g_xcam_trk_off = 0.0f; g_xcam_iw = name && iw_name(name);
     g_xcam_h = vic_h; g_xcam_arm = g_xcam_arm_tgt = 1.0f; g_xcam_ray = 0; g_xcam_ray_state = 0; g_xg_lift = 0.0f; g_xg_state = 0; g_xg_off = -1; g_xg_nlog = 0;
     g_xcam_sign = 0; g_xcam_w = 0; g_xcam_role = role; g_xcam_snap = 1; xo_reset(0); xo_reset(1);
+    // mvid1126 (match log 264773-264777: a duel finisher's first shown frame showed one frame of another view, 93 deg off,
+    // then back - 'camcont: DISPLAYED jump 93.4 deg / 2.25 m in 1 frame ... cause: exec blend-out ends'): g_xcam_out still held the PREVIOUS move's
+    // way-out value (1) through the camera choice ticks, as every start of that match shows ('behindcam: ps41 - hand-back from <the previous move>' and
+    // 'spmelee cam: framing runs under the attacker's blend-out' on each start frame). The duel framing, the behind-the-body hold and the filter's input
+    // read that flag; it flipped to 0 on the first shown frame. A new camera is not on its way out. t2r-xcam-start-out-old.txt = the old stale flag.
+    if (!xcam_side_flag("t2r-xcam-start-out-old.txt")) g_xcam_out = 0;
     g_ehb_off = xcam_side_flag("t2r-no-exec-cam-blend.txt");
     if (g_ehb_on) xlog("execcam: fix new execution camera while the previous hand-back was running - cut to the live camera, the new one blends in");
     g_ehb_on = 0; g_ehb_arm = 1.0f; g_ehb_op_ok = 0; g_ehb_rstate = 0; g_ehb_ray = 0;
@@ -64254,7 +65677,7 @@ static void xcam_tick(void) {
 weights:;
     if (!g_xcam_valid) { g_xcam_w = 0.0f; return; }   // nothing computed yet: never blend toward a stale / zero camera
     if (g_xcam_choice_state < 2) { g_xcam_w = 0.0f; return; }   // the 2013 camera choice is still out (2 ticks): nothing shown yet
-    if (!g_xcam_shown) { g_xcam_shown = 1; g_xcam_show_f = elf; }   // the blend-in (or the cut) counts from the first shown frame
+    if (!g_xcam_shown) { g_xcam_shown = 1; g_xcam_show_f = elf; g_xfz_hold = 0; }   // the blend-in (or the cut) counts from the first shown frame (R-56FT: the held base ends)
     float (*bl)(float) = g_xcam_long || g_xcam_spbl ? icam_smooth : xcam_blend2;        // 2013: blend curve type 2; TLOU2 SP takedown: smoothstep in
     float win = g_xcam_bin_f > 0.5f ? (g_xcam_t2in ? icam_smooth : bl)((elf - g_s42_hitch - g_xcam_show_f) / g_xcam_bin_f) : 1.0f;      // (g_xcam_t2in: exec entry as TLOU2's)          // 0 = 2013's cut (victim)
     // shiv victim POV: the victim camera holds while the death screen's
@@ -64798,6 +66221,10 @@ static void feature_escb_match(void) {
 static void feature_menu_lock(void) {
     static int ok = -1;
     static float last[7];
+    if (ok < 0 && t2r_abi_source()) {     // source winmm: the camera constants are variables (abi DATA / IMM rows), written the same way
+        ok = 1;
+        xlog("menu lock: winmm menu camera variables found (source winmm)");
+    }
     if (ok < 0) {                              // the lock's code as expected: movaps / movsd / movss rip loads, mov [rsp+28h], imm32
         const uint8_t *a = (const uint8_t *)VMA(0x1800647CBULL), *b = (const uint8_t *)VMA(0x1800647D7ULL),
                       *c = (const uint8_t *)VMA(0x1800647E5ULL), *d = (const uint8_t *)VMA(0x1800647FCULL);
@@ -65904,6 +67331,28 @@ static int intro_team_points(int team, const float *pos, int *near_i, float *nea
     return cnt;
 }
 static float g_intro_fix_p[3]; static int g_intro_fix_on;   // intro: our own point when winmm put us on a teammate's
+// R-CXMW (Resort, team 0, 4th player): the shipped pak's to1-t0-intro-spawn-point-4 stands at y -14.57 (75.76 -14.57 53.99) while points 1-3 stand at y 5.40,
+// so the 4th player of the team fell through the void at the match start (y -13.4 one frame after the spawn, -72 at the intro, dead on the first frame of the match;
+// the same point shows in two more Resort logs as 'intro: spawn position 75.79 -25.29 53.99' / '75.77 -16.73 54.00'). The late-joiner pick already refuses such a
+// point (JIP_INTRO_DROP_M); the normal intro now does too: our point's x z, the y of the team's highest point. t2r-no-intro-under.txt = off.
+static int g_no_intro_under;
+static int g_intro_under_on; static float g_intro_under_p[3];   // the corrected spot while it applies (the match-start respawn at state 6 puts a new body on the same under-map point)
+static int intro_team_top(int team, float *out) {
+    typedef uint64_t (*fn_loc)(uint64_t);
+    typedef void *(*fn_pos)(float *, uint64_t);
+    int found = 0; float top = -1e9f;
+    for (int i = 1, miss = 0; i <= 8 && miss < 3; i++) {
+        char nm[40]; snprintf(nm, sizeof nm, "to1-t%d-intro-spawn-point-%d", team, i);
+        uint64_t loc = ((fn_loc)VMA(0x18000ADB0))(fnv64(nm));
+        float b[16] = {0};
+        if (loc && loc != ~0ULL && !IsBadReadPtr((void *)loc, 8)) ((fn_pos)VMA(0x18000A6F0))(b, loc);
+        if (!loc || loc == ~0ULL || (b[0] == 0 && b[1] == 0 && b[2] == 0) || b[0] != b[0]) { miss++; continue; }
+        miss = 0;
+        if (b[1] > top) { top = b[1]; found = 1; }
+    }
+    if (found) *out = top;
+    return found;
+}
 static int g_ig_want;                  // feature_match_intro_inner: this frame is inside our intro (until control is given)
 static void set_invincible(uint64_t who, int on);
 // Intro guard (see g_intro_guard): on while the intro runs - the engine's invincibility on our body (covers fire / explosions that
@@ -65986,6 +67435,7 @@ static void feature_match_intro_inner(void) {
                     d[0] /= l; d[2] /= l;
                     bpos[0] = pl[0] - d[0] * INTRO_BACK; bpos[1] = pl[1]; bpos[2] = pl[2] - d[2] * INTRO_BACK;
                     bdir[0] = d[0]; bdir[2] = d[2];
+                    float underp[3] = {0, 0, 0}; int under = 0;     // our point stands under the map: the corrected spot (x z of the point, y of the team's floor)
                     {   // which point winmm gave us, and a clear spot for a player beyond the team's points (players clipping inside each other)
                         static uint64_t lg_t0;
                         int tm, tsz, cnt, ni; float nd, np3[3] = {0, 0, 0};
@@ -66000,7 +67450,7 @@ static void feature_match_intro_inner(void) {
                             }
                         }
                         int np = intro_team_points(tm, pl, &ni, &nd, np3);
-                        g_intro_fix_on = 0;
+                        g_intro_fix_on = 0; g_intro_under_on = 0;
                         if (np > 0 && n <= np && (ni != n || nd > 0.5f)) {   // standing on another point than ours: move the base to ours
                             char nm2[40]; snprintf(nm2, sizeof nm2, "to1-t%d-intro-spawn-point-%d", tm, n);
                             uint64_t loc = ((uint64_t (*)(uint64_t))VMA(0x18000ADB0))(fnv64(nm2));
@@ -66010,6 +67460,21 @@ static void feature_match_intro_inner(void) {
                                 bpos[0] += tp[0] - pl[0]; bpos[1] = tp[1]; bpos[2] += tp[2] - pl[2];
                                 memcpy(g_intro_fix_p, tp, 12); g_intro_fix_on = 1;
                                 xlog("intro spawn: standing on point %d (%.2f m) but ours is %d - moving to it (%.2f %.2f %.2f)", ni, nd, n, tp[0], tp[1], tp[2]);
+                            }
+                        }
+                        if (!g_no_intro_under && np > 1 && n <= np) {   // our own point is under the map (R-CXMW): stand on the team's floor at its x z
+                            float topy;
+                            char nm3[40]; snprintf(nm3, sizeof nm3, "to1-t%d-intro-spawn-point-%d", tm, n);
+                            uint64_t loc3 = ((uint64_t (*)(uint64_t))VMA(0x18000ADB0))(fnv64(nm3));
+                            float tq[16] = {0};
+                            if (loc3 && loc3 != ~0ULL && !IsBadReadPtr((void *)loc3, 8)) ((void *(*)(float *, uint64_t))VMA(0x18000A6F0))(tq, loc3);
+                            if (loc3 && loc3 != ~0ULL && tq[0] == tq[0] && (tq[0] != 0 || tq[2] != 0) && intro_team_top(tm, &topy) && topy - tq[1] > JIP_INTRO_DROP_M) {
+                                underp[0] = tq[0]; underp[1] = topy; underp[2] = tq[2]; under = 1;
+                                bpos[0] = tq[0] - d[0] * INTRO_BACK; bpos[1] = topy; bpos[2] = tq[2] - d[2] * INTRO_BACK;
+                                memcpy(g_intro_fix_p, underp, 12); g_intro_fix_on = 1;
+                                memcpy(g_intro_under_p, underp, 12); g_intro_under_on = 1;
+                                xlog("intro spawn: point %d of team %d is under the map (%.2f %.2f %.2f, %.1f m below the team's highest point y %.2f) - standing on %.2f %.2f %.2f instead",
+                                     n, tm, tq[0], tq[1], tq[2], topy - tq[1], topy, underp[0], underp[1], underp[2]);
                             }
                         }
                         float off = 0.0f;
@@ -66027,7 +67492,7 @@ static void feature_match_intro_inner(void) {
                         }
                     }
                     float g0[3] = {bpos[0], bpos[1] + 1.0f, bpos[2]}, g1[3] = {bpos[0], bpos[1] - 0.6f, bpos[2]};
-                    float w0[3] = {pl[0], pl[1] + 1.0f, pl[2]}, w1[3] = {bpos[0], bpos[1] + 1.0f, bpos[2]};
+                    float w0[3] = {under ? underp[0] : pl[0], (under ? underp[1] : pl[1]) + 1.0f, under ? underp[2] : pl[2]}, w1[3] = {bpos[0], bpos[1] + 1.0f, bpos[2]};
                     // knee-height wall ray (intro_late_back): from the spot the walk-in ends on (bpos + INTRO_BACK forward: our own point,
                     // sideways spread included) back to bpos - not from pl, which may be another point with a teammate on it (0x1b07 stops on bodies)
                     float k0[3] = {bpos[0] + bdir[0] * INTRO_BACK, bpos[1] + INTRO_KNEE, bpos[2] + bdir[2] * INTRO_BACK}, k1[3] = {bpos[0], bpos[1] + INTRO_KNEE, bpos[2]};
@@ -66087,7 +67552,18 @@ static void feature_match_intro_inner(void) {
         // shifted start, so t is the same as before when the fade begins (450 / 400 ms).
         {   // late joiner: ask the server's answer once more (the query ran during the load); unknown = not late
             int l = g_no_jip_safe ? 0 : jip_late_query();
-            jip = l == 1; jp_wait = jip; jp_done = 0; jp_tp_ok = 0; jp_tp_at = 0;
+            jip = l == 1;
+            if (!g_no_jip_safe && l < 0) {
+                // (R-4Z3K, Hospital): the server's answer was lost in a server stall, and the engine had put the joiner at the world origin
+                // (-0.01 -2.52 0.01: no intro spawner is handed to a late joiner). The normal intro kept it there; it fell under the map and died.
+                // A start at the origin is never an intro point: that is a late join, so the late-joiner pick runs.
+                float ob[16]; const float *op = player_locator(ob);
+                if (op && __builtin_fabsf(op[0]) < 0.5f && __builtin_fabsf(op[2]) < 0.5f) {
+                    jip = 1;
+                    xlog("jip intro: no answer to 'late joiner?', but we start at the world origin (%.2f %.2f %.2f) - late-joiner pick", op[0], op[1], op[2]);
+                }
+            }
+            jp_wait = jip; jp_done = 0; jp_tp_ok = 0; jp_tp_at = 0;
             memset(&g_jp, 0, sizeof g_jp);
             hold_end = s0 + INTRO_BLACK_MS;
             if (jip) {
@@ -66140,7 +67616,13 @@ static void feature_match_intro_inner(void) {
             const float *vp = player_locator(vb);
             if (vp) {
                 verified = 1;
-                if (g_intro_bpos_ok && !jip) {
+                if (g_intro_under_on && !jip && g_intro_under_p[1] - vp[1] > 3.0f) {   // R-CXMW: the match-start respawn put a new body on the under-map point
+                    float yaw = __builtin_atan2f(dir[0], dir[2]);
+                    float rot[4] = {0, __builtin_sinf(yaw * 0.5f), 0, __builtin_cosf(yaw * 0.5f)};
+                    teleport_player_to(g_intro_under_p, rot);
+                    stepped_back = 0; g_intro_bpos_ok = 0;
+                    xlog("intro: the new body stands %.1f m under the corrected spot (y %.2f vs %.2f) - moved onto it", g_intro_under_p[1] - vp[1], vp[1], g_intro_under_p[1]);
+                } else if (g_intro_bpos_ok && !jip) {
                     float dx = vp[0] - g_intro_bpos[0], dz = vp[2] - g_intro_bpos[2];
                     float d2 = __builtin_sqrtf(dx * dx + dz * dz);
                     if (d2 > 0.75f) {
@@ -66287,6 +67769,7 @@ static int g_keep_subs;
 // defaults (2 1 1 1 1) are applied and saved; afterwards the file follows the player's changes
 // (feature_settings_persist) and is applied on every MP entry.
 static char g_settings_path[MAX_PATH];
+// (REGION PREFERENCE is a working row now, see g_region_pref2 / dedicated.c; only INPUT PREFERENCE is still the greyed-out mockup below)
 // ---- REGION PREFERENCE / INPUT PREFERENCE: MOCKUP rows on OPTIONS > MULTIPLAYER, greyed out and locked at ANY until the
 // dedicated servers. "we'll use it when we switch to dedicated servers, and when Any would be selected the ping limit would be raised
 // from the default 160ms (i think that's reasonable for location preference) to 220."
@@ -66304,6 +67787,34 @@ static char g_settings_path[MAX_PATH];
 #define MOCK_LOCKED 1
 static volatile int32_t g_region_pref;      // 0 ANY, 1 NORTH AMERICA, 2 EUROPE (t2r-settings.txt 12th field)
 static volatile int32_t g_input_pref;       // 0 ANY, 1 CONTROLLER, 2 KEYBOARD AND MOUSE (13th field)
+// REGION PREFERENCE is a working row: its value lives in g_region_pref2, t2r-settings.txt field 23 (0 ANY, 1 NORTH AMERICA, 2 EUROPE;
+// a file without it = ANY), sent to the daemon in the 0xC4 report (dedicated.c). g_region_pref (field 11) stays a reserved 0.
+static volatile int32_t g_region_pref2;
+// VOICE CHAT rows (voice.c,): t2r-settings.txt fields 16-18. DISABLE VOICE CHAT (0 = voice on), VOICE CHAT MODE (0 PUSH TO TALK, 1 OPEN MIC),
+// PUSH TO TALK KEY (index into VC_KEYS: V / B / T / CAPS LOCK / MOUSE 4 / MOUSE 5). t2r-voice.txt (dev / tuning) overrides them.
+static volatile int32_t g_voice_off, g_voice_mode, g_voice_key;
+// ONE row VOICE CHAT = OFF / PUSH TO TALK / OPEN MIC (data source
+// to1-voice-chat) in place of DISABLE VOICE CHAT + VOICE CHAT MODE. Its value lives here; the saved fields stay 16 / 17 (g_voice_off / _mode).
+static volatile int32_t g_voice_chat3 = 1;
+static void voice_chat3_sync(void) {
+    static int32_t l3 = -1, loff = -1, lmode = -1;
+    if (l3 >= 0 && g_voice_chat3 != l3) {                       // the row changed: off / mode follow
+        int32_t v = g_voice_chat3 < 0 || g_voice_chat3 > 2 ? 1 : g_voice_chat3;
+        g_voice_off = v == 0;
+        if (v) g_voice_mode = v == 2;
+    } else if (l3 < 0 || g_voice_off != loff || g_voice_mode != lmode)   // first call / loaded settings / t2r-voice.txt: the row follows
+        g_voice_chat3 = g_voice_off ? 0 : g_voice_mode ? 2 : 1;
+    l3 = g_voice_chat3; loff = g_voice_off; lmode = g_voice_mode;
+}
+// PUSH TO TALK / MARK rebind cells on OPTIONS > MULTIPLAYER (keybind.c): fields 19-20 = a Windows
+// virtual-key code, 0 = the default (PUSH TO TALK: the VC_KEYS pick above, V; MARK: the game's own Flashlight binding)
+static volatile int32_t g_ptt_vk, g_mark_vk;
+// fields 21-23: MICROPHONE (0 = the Windows default, n = waveIn device n - 1), MICROPHONE VOLUME and
+// VOICE CHAT VOLUME (steps 0..10 = 0..200 %, 5 = 100 %). Voice output is the game's own output device (in a match the voice plays inside the
+// game's audio engine, which is what places it on the talker), so there is no output device row.
+static volatile int32_t g_mic_dev, g_mic_vol = 5, g_voice_vol = 5;
+static const char *const VC_KEY_CI[6] = {"TO1_VOICE_KEY_V", "TO1_VOICE_KEY_B", "TO1_VOICE_KEY_T", "TO1_VOICE_KEY_CAPS", "TO1_VOICE_KEY_M4", "TO1_VOICE_KEY_M5"};
+static const int VC_KEYS[6] = {'V', 'B', 'T', VK_CAPITAL, VK_XBUTTON1, VK_XBUTTON2};
 static int32_t *settings_ptr(int i) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     switch (i) {
@@ -66316,31 +67827,44 @@ static int32_t *settings_ptr(int i) {
     case 7: return (int32_t *)&g_mp_ui_off;       // DISABLE MP UI (our own option, widget row selectorDisableMpUi)
     case 8: case 9: case 10: return (int32_t *)&g_mp_hide[i - 8];   // DISABLE RADAR / LIVES COUNTER / SUPPLIES / PARTS (child rows)
     case 14: return (int32_t *)&g_mp_hide[3];     // DISABLE CHAT (chat)
+    case 15: return (int32_t *)&g_voice_off;      // DISABLE VOICE CHAT (voice)
+    case 16: return (int32_t *)&g_voice_mode;     // VOICE CHAT MODE: 0 PUSH TO TALK, 1 OPEN MIC
+    case 17: return (int32_t *)&g_voice_key;      // PUSH TO TALK KEY (VC_KEYS index)
+    case 18: return (int32_t *)&g_ptt_vk;         // PUSH TO TALK rebind cell (virtual key, 0 = field 17)
+    case 19: return (int32_t *)&g_mark_vk;        // MARK rebind cell (virtual key, 0 = the Flashlight binding)
+    case 20: return (int32_t *)&g_mic_dev;        // MICROPHONE (0 = Windows default, n = waveIn device n - 1)
+    case 21: return (int32_t *)&g_mic_vol;        // MICROPHONE VOLUME step 0..10 (x 20 %)
+    case 22: return (int32_t *)&g_voice_vol;      // VOICE CHAT VOLUME step 0..10 (x 20 %)
     case 13: return (int32_t *)&g_p1m_pref;       // PART I MAPS (working row, forced 0 while locked - see p1m_locked)
-    case 11: return (int32_t *)&g_region_pref;    // REGION PREFERENCE (mockup row, reserved: always 0 = ANY while MOCK_LOCKED)
+    case 11: return (int32_t *)&g_region_pref;    // reserved (was the REGION PREFERENCE mockup), always 0
+    case 23: return (int32_t *)&g_region_pref2;   // REGION PREFERENCE: 0 ANY, 1 NORTH AMERICA, 2 EUROPE, 3 ASIA-PACIFIC
     case 12: return (int32_t *)&g_input_pref;     // INPUT PREFERENCE (mockup row, reserved: always 0 = ANY while MOCK_LOCKED)
     default: return (int32_t *)VMA(0x18013822C);  // 60 FPS LOCK = winmm to1-menu-fps-cap (range 0..1, default 1; the page's movss 60.0 at winmm 0x1800633cd)
     }
 }
-#define NSETTINGS 15
+#define NSETTINGS 24
 static int32_t g_settings_last[NSETTINGS];
 static int g_settings_ok;
 static void settings_save(void) {
     FILE *f = fopen(g_settings_path, "w");
     if (!f) return;
     for (int i = 0; i < NSETTINGS; i++) fprintf(f, "%d ", i == 13 ? p1m_store() : *settings_ptr(i));       // PART I MAPS: the kept choice while the row is locked
-    fputs("\n# subtitles names colors reticle radar bow-arc fps-lock mp-ui-off hide-radar hide-lives hide-supplies region-pref input-pref part1-maps chat-off (t2r)\n", f);
+    fputs("\n# subtitles names colors reticle radar bow-arc fps-lock mp-ui-off hide-radar hide-lives hide-supplies region-pref input-pref part1-maps chat-off voice-off voice-mode voice-key ptt-vk mark-vk mic-dev mic-vol voice-vol region-pref (t2r)\n", f);
     fclose(f);
 }
 static void apply_settings_defaults(void) {
     if (g_keep_subs) return;
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+    #ifdef T2R_EXE_L
+    static const uint8_t expect[7] = {0x48, 0x8d, 0x05, 0xd0, 0xce, 0x0e, 0x07};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t expect[7] = {0x48, 0x8D, 0x05, 0x60, 0x82, 0x0D, 0x07};   // lea rax,[rip+0x70d8260]
+    #endif
     if (memcmp(exe + 0x1c82c59, expect, 7)) { hook_miss(exe + 0x1c82c59, 7, "settings: exe build differs, skipped"); return; }
-    int32_t v[NSETTINGS] = {2, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0};
+    int32_t v[NSETTINGS] = {2, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 5, 0};
     FILE *f = fopen(g_settings_path, "r");
-    int nf = f ? fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10],
-                        &v[11], &v[12], &v[13], &v[14]) : 0;   // an old 5/6-field file keeps the later defaults (bow arc on, fps lock on)
+    int nf = f ? fscanf(f, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &v[10],
+                        &v[11], &v[12], &v[13], &v[14], &v[15], &v[16], &v[17], &v[18], &v[19], &v[20], &v[21], &v[22], &v[23]) : 0;   // an old 5/6-field file keeps the later defaults (bow arc on, fps lock on)
     int have = nf >= 5;
     if (f) fclose(f);
     if (v[5] != 0) v[5] = 1;
@@ -66351,6 +67875,13 @@ static void apply_settings_defaults(void) {
     for (int i = 11; i < 13; i++) if (v[i] < 0 || v[i] > 2 || MOCK_LOCKED) v[i] = 0;   // region / input preference: 0..2, held at ANY while the rows are a mockup
     if (v[13] != 0) v[13] = 1;
     if (v[14] != 0) v[14] = 1;
+    if (v[15] != 0) v[15] = 1;
+    if (v[16] != 0) v[16] = 1;
+    if (v[17] < 0 || v[17] > 5) v[17] = 0;
+    for (int i = 18; i < 20; i++) if (v[i] < 2 || v[i] > 254 || v[i] == VK_ESCAPE) v[i] = 0;   // never left mouse / Esc (menus need them)
+    if (v[20] < 0 || v[20] > 8) v[20] = 0;
+    for (int i = 21; i < 23; i++) if (v[i] < 0 || v[i] > 10) v[i] = 5;
+    if (v[23] < 0 || v[23] > 3) v[23] = 0;                       // REGION PREFERENCE (a file from before field 23: ANY)
     g_p1m_keep = v[13];                                          // (the row reads 0 until the Part I maps are seen; the kept choice comes back then)
     for (int i = 0; i < NSETTINGS; i++) *settings_ptr(i) = v[i];
     if (!have || nf < NSETTINGS) settings_save();
@@ -66359,6 +67890,7 @@ static void apply_settings_defaults(void) {
     xlog("settings: %s subtitles %d names %d colors %d reticle %d radar %d bow arc %s", have ? "restored" : "defaults",
          v[0], v[1], v[2], v[3], v[4], v[5] ? "on" : "off");
     xlog("settings: fps lock %s, DISABLE MP UI %s (radar %d lives %d supplies %d), DISABLE CHAT %s applied (file)", v[6] ? "on" : "off", v[7] ? "on" : "off", v[8], v[9], v[10], v[14] ? "on" : "off");
+    xlog("settings: voice chat %s, %s, push to talk key %d (vk 0x%02x), mark vk 0x%02x, microphone %d, mic volume %d %%, voice volume %d %%", v[15] ? "OFF" : "on", v[16] ? "open mic" : "push to talk", v[17], v[18], v[19], v[20], v[21] * 20, v[22] * 20);
 }
 // BOW AIM ARC selector row on OPTIONS > MULTIPLAYER, built exactly like spec's three (reticle / menu fps cap / radar):
 //  - widget (names_widgets.add_options_hint): a Reference to menu/components/selector-default.widget in the page's `contents`
@@ -66379,7 +67911,7 @@ static uint64_t bds_ds_sid(void *ds) { return *(uint64_t *)((uint8_t *)ds + 8); 
 // the mockup rows (see g_region_pref): 1 = REGION PREFERENCE, 2 = INPUT PREFERENCE, 0 = another source
 static int bds_mock(void *ds) {
     uint64_t sid = bds_ds_sid(ds);
-    return sid == fnv64("to1-region-pref") ? 1 : sid == fnv64("to1-input-pref") ? 2 : 0;
+    return sid == fnv64("to1-region-pref") ? 1 : sid == fnv64("to1-input-pref") ? 2 : 0;   // (1 = REGION PREFERENCE: working since 2 = the INPUT PREFERENCE mockup)
 }
 static int bds_p1(void *ds) { return bds_ds_sid(ds) == fnv64("to1-p1-pref"); }   // PART I MAPS (the working row)
 // our own selector rows (OFF / ON): BOW AIM ARC, DISABLE MP UI, its child rows; the mockup rows (3 values); NULL = not ours (winmm's detour answers)
@@ -66388,19 +67920,32 @@ static volatile int32_t *bds_ours(void *ds) {
     if (sid == fnv64("to1-bow-arc")) return &g_bow_arc_pref;
     if (sid == fnv64("to1-mp-ui-off")) return &g_mp_ui_off;
     for (int k = 0; k < 4; k++) if (sid == fnv64(MPUI_SID[k])) return &g_mp_hide[k];
+    if (sid == fnv64("to1-voice-off")) return &g_voice_off;
+    if (sid == fnv64("to1-voice-mode")) return &g_voice_mode;
+    if (sid == fnv64("to1-voice-chat")) return &g_voice_chat3;
+    if (sid == fnv64("to1-voice-key")) return &g_voice_key;
+    if (sid == fnv64("to1-voice-mic")) return &g_mic_dev;
+    if (sid == fnv64("to1-mic-vol")) return &g_mic_vol;
+    if (sid == fnv64("to1-voice-vol")) return &g_voice_vol;
     if (bds_p1(ds)) return &g_p1m_pref;
     int m = bds_mock(ds);
-    return m == 1 ? &g_region_pref : m == 2 ? &g_input_pref : NULL;
+    return m == 1 ? &g_region_pref2 : m == 2 ? &g_input_pref : NULL;
 }
 static int g_bds_sources;      // 1 = our data sources exist (mpui_sync refreshes them only then)
 static int g_bds_hooked_any(void) { return g_bds_sources; }
 // the text cipher of item `index` (dc_data_patches.patch_text_ciphers adds the TO1_* ones)
 static uint64_t bds_item_sid(void *ds, int index) {
-    static const char *const REG[3] = {"TO1_PREF_ANY", "TO1_REGION_NA", "TO1_REGION_EU"};
+    static const char *const REG[4] = {"TO1_PREF_ANY", "TO1_REGION_NA", "TO1_REGION_EU", "TO1_REGION_APAC"};   // (+ ASIA-PACIFIC, the a test server box)
     static const char *const INP[3] = {"TO1_PREF_ANY", "TO1_INPUT_PAD", "TO1_INPUT_KBM"};
     int m = bds_mock(ds);
-    if (m) return fnv64((m == 1 ? REG : INP)[index >= 0 && index <= 2 ? index : 0]);
+    if (m == 1) return fnv64(REG[index >= 0 && index <= 3 ? index : 0]);
+    if (m) return fnv64(INP[index >= 0 && index <= 2 ? index : 0]);
     if (bds_p1(ds)) return fnv64(index == 1 ? "TO1_P1_ALWAYS" : "TO1_P1_DEFAULT");
+    if (bds_ds_sid(ds) == fnv64("to1-voice-mode")) return fnv64(index == 1 ? "TO1_VOICE_OPEN" : "TO1_VOICE_PTT");
+    if (bds_ds_sid(ds) == fnv64("to1-voice-chat")) return fnv64(index == 2 ? "TO1_VOICE_OPEN" : index == 1 ? "TO1_VOICE_PTT" : "MENU_OFF");
+    if (bds_ds_sid(ds) == fnv64("to1-voice-key")) return fnv64(VC_KEY_CI[index >= 0 && index < 6 ? index : 0]);
+    if (bds_ds_sid(ds) == fnv64("to1-voice-mic")) return vc_dyn_sid(1, index);      // device names (voice.c vc_dyn_text answers them)
+    if (bds_ds_sid(ds) == fnv64("to1-mic-vol") || bds_ds_sid(ds) == fnv64("to1-voice-vol")) return vc_dyn_sid(0, index);   // "0%" .. "200%"
     return index == 1 ? fnv64("MENU_ON") : fnv64("MENU_OFF");
 }
 static void *bds_item_hook(void *ds, int index, void *widget) {
@@ -66419,11 +67964,13 @@ static void *bds_item_hook(void *ds, int index, void *widget) {
 }
 static void bds_range_hook(void *ds, int *mn, int *mx, int *df) {
     if (!bds_ours(ds)) { g_bds_range_t(ds, mn, mx, df); return; }
-    *mn = 0; *mx = bds_mock(ds) ? 2 : 1; *df = 0;
+    *mn = 0; *mx = bds_mock(ds) == 1 ? 3 : bds_mock(ds) || bds_ds_sid(ds) == fnv64("to1-voice-chat") ? 2 : bds_ds_sid(ds) == fnv64("to1-voice-key") ? 5 : 1; *df = bds_ds_sid(ds) == fnv64("to1-voice-chat") ? 1 : 0;
+    if (bds_ds_sid(ds) == fnv64("to1-voice-mic")) { *mx = vc_mic_count(); *df = 0; }
+    if (bds_ds_sid(ds) == fnv64("to1-mic-vol") || bds_ds_sid(ds) == fnv64("to1-voice-vol")) { *mx = 10; *df = 5; }
 }
 static int32_t *bds_val_hook(void *ds) {
     volatile int32_t *v = bds_ours(ds);
-    if (v && MOCK_LOCKED && bds_mock(ds)) *v = 0;   // mockup: whatever reached the value is back at ANY on the next read (the row is disabled anyway)
+    if (v && MOCK_LOCKED && bds_mock(ds) == 2) *v = 0;   // mockup: whatever reached the value is back at ANY on the next read (the row is disabled anyway)
     if (v && bds_p1(ds)) {                          // PART I MAPS: DEFAULT while locked (no Part I maps installed), the kept choice once they are
         if (p1m_locked()) { g_p1m_was_locked = 1; *v = 0; }
         else if (g_p1m_was_locked) { g_p1m_was_locked = 0; *v = g_p1m_keep; }
@@ -66443,7 +67990,7 @@ static int32_t *bds_val_hook(void *ds) {
 typedef int (*fn_bds_state)(void *);
 static fn_bds_state g_bds_state_orig;
 static int bds_state_hook(void *ds) {
-    if (MOCK_LOCKED && ds && bds_mock(ds)) return 2;
+    if (MOCK_LOCKED && ds && bds_mock(ds) == 2) return 2;
     if (ds && bds_p1(ds) && p1m_locked()) return 2;       // PART I MAPS: greyed out while no Part I maps are installed
     int r = g_bds_state_orig(ds);
     if (ds) acc_diag(ds, r);
@@ -66479,6 +68026,18 @@ static void bds_ensure_hook(void) {
     for (int k = 0; k < 3; k++) rc[k] = create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64(MPUI_SID[k]), fnv64(CI[k]), 0, 0);
     uint64_t rch = create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64(MPUI_SID[3]), fnv64("TO1_MP_CHAT_OFF"), 0, 0);      // DISABLE CHAT (chat)
     xlog("settings: DISABLE CHAT data source %s created (%p), value %s", MPUI_SID[3], (void *)rch, g_mp_hide[3] ? "ON" : "OFF");
+    uint64_t rv[3] = {create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-voice-off"), fnv64("TO1_VOICE_OFF"), 0, 0),       // voice (voice.c)
+                      create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-voice-mode"), fnv64("TO1_VOICE_MODE"), 0, 0),
+                      create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-voice-key"), fnv64("TO1_VOICE_KEY"), 0, 0)};
+    voice_chat3_sync();
+    uint64_t rv3 = create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-voice-chat"), fnv64("TO1_VOICE_CHAT"), 0, 0);
+    xlog("settings: VOICE CHAT row source to1-voice-chat created (%p), value %d (0 OFF, 1 PUSH TO TALK, 2 OPEN MIC)", (void *)rv3, g_voice_chat3);
+    uint64_t rvm[3] = {create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-voice-mic"), fnv64("TO1_VOICE_MIC"), 0, 0),
+                       create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-mic-vol"), fnv64("TO1_MIC_VOL"), 0, 0),
+                       create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-voice-vol"), fnv64("TO1_VOICE_VOL"), 0, 0)};
+    xlog("settings: MICROPHONE / MICROPHONE VOLUME / VOICE CHAT VOLUME sources created (%p %p %p): device %d of %d, %d %%, %d %%", (void *)rvm[0], (void *)rvm[1], (void *)rvm[2],
+         g_mic_dev, vc_mic_count(), g_mic_vol * 20, g_voice_vol * 20);
+    xlog("settings: VOICE CHAT data sources created (%p %p %p): %s, %s, key %d", (void *)rv[0], (void *)rv[1], (void *)rv[2], g_voice_off ? "OFF" : "on", g_voice_mode ? "open mic" : "push to talk", g_voice_key);
     // the mockup rows: greyed out by bds_state_hook; the vtable each got is logged (expected exe+0x2f4cb68, the slot wrapped)
     uint64_t rp1 = create_ds(exe + 0x949F7A6, fnv64("Menu2::DataSourceSelector"), fnv64("to1-p1-pref"), fnv64("TO1_P1_MAPS"), 0, 0);
     xlog("settings: PART I MAPS data source to1-p1-pref created (%p), value %s", (void *)rp1, g_p1m_pref ? "ALWAYS" : "DEFAULT");
@@ -66487,7 +68046,7 @@ static void bds_ensure_hook(void) {
     for (int k = 0; k < 2; k++) {
         uintptr_t vt = rm[k] && !IsBadReadPtr((void *)rm[k], 16) ? *(uintptr_t *)rm[k] : 0;
         xlog("settings: %s data source created (%p, vtable exe+%llx%s)", k ? "INPUT PREFERENCE" : "REGION PREFERENCE", (void *)rm[k],
-             vt ? (unsigned long long)(vt - (uintptr_t)exe) : 0ULL, vt == (uintptr_t)(exe + BDS_VT_RVA) ? ", greyed out" : " - NOT the wrapped vtable, row stays enabled");
+             vt ? (unsigned long long)(vt - (uintptr_t)exe) : 0ULL, vt == (uintptr_t)(exe + BDS_VT_RVA) ? (k ? ", greyed out" : ", working row") : " - NOT the wrapped vtable, row stays enabled");
     }
     done = 1; g_bds_sources = 1;
     xlog("settings: DISABLE RADAR / LIVES COUNTER / SUPPLIES / PARTS data sources created (%p %p %p), values %d %d %d", (void *)rc[0], (void *)rc[1], (void *)rc[2],
@@ -66501,8 +68060,10 @@ static void install_bow_options(void) {
     static const uint8_t P_VAL[19] = {0x55, 0x56, 0x48, 0x83, 0xec, 0x28, 0x48, 0x8d, 0x6c, 0x24, 0x20, 0x48, 0xc7, 0x45, 0x00, 0xfe, 0xff, 0xff, 0xff};
     static const uint8_t P_ENS[14] = {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xec, 0xf0, 0x00, 0x00, 0x00};
     if (g_bds_hooked) return;
-    if (memcmp((void *)VMA(0x180068E80), P_ITEM, sizeof P_ITEM) || memcmp((void *)VMA(0x180069050), P_RANGE, sizeof P_RANGE) ||
-        memcmp((void *)VMA(0x180069170), P_VAL, sizeof P_VAL) || memcmp((void *)VMA(0x180065070), P_ENS, sizeof P_ENS)) {
+    // a source winmm has hook slots for all four (other entry bytes): faction_hook_at takes the slot path
+    int slots = t2r_abi_has_slot(0x180068E80) && t2r_abi_has_slot(0x180069050) && t2r_abi_has_slot(0x180069170) && t2r_abi_has_slot(0x180065070);
+    if (!slots && (memcmp((void *)VMA(0x180068E80), P_ITEM, sizeof P_ITEM) || memcmp((void *)VMA(0x180069050), P_RANGE, sizeof P_RANGE) ||
+        memcmp((void *)VMA(0x180069170), P_VAL, sizeof P_VAL) || memcmp((void *)VMA(0x180065070), P_ENS, sizeof P_ENS))) {
         hook_fail("settings: BOW AIM ARC row not hooked (winmm data-source detours differ - other winmm build)");
         return;
     }
@@ -66518,14 +68079,18 @@ static void install_bow_options(void) {
 }
 static void feature_settings_persist(void) {
     static const char *const nm[NSETTINGS] = {"subtitles", "names", "colors", "reticle", "radar", "BOW AIM ARC", "60 FPS LOCK", "DISABLE MP UI", "DISABLE RADAR",
-                                              "DISABLE LIVES COUNTER", "DISABLE SUPPLIES / PARTS", "REGION PREFERENCE", "INPUT PREFERENCE", "PART I MAPS", "DISABLE CHAT"};
+                                              "DISABLE LIVES COUNTER", "DISABLE SUPPLIES / PARTS", "REGION PREFERENCE", "INPUT PREFERENCE", "PART I MAPS", "DISABLE CHAT",
+                                              "DISABLE VOICE CHAT", "VOICE CHAT MODE", "PUSH TO TALK KEY", "PUSH TO TALK CELL", "MARK CELL",
+                                              "MICROPHONE", "MICROPHONE VOLUME", "VOICE CHAT VOLUME", "REGION PREFERENCE"};
     if (!g_settings_ok || (g_frame % 60)) return;
+    voice_chat3_sync();
     int changed = 0;
     for (int i = 0; i < NSETTINGS; i++)
         if (*settings_ptr(i) != g_settings_last[i]) {
             g_settings_last[i] = *settings_ptr(i); changed = 1;
             if (i == 13 && !p1m_locked()) g_p1m_keep = g_p1m_pref ? 1 : 0;
-            xlog("settings: option row %s -> %d%s", nm[i], g_settings_last[i], ((i >= 5 && i < 11) || i == 14) ? (g_settings_last[i] ? " (ON)" : " (OFF)") : i == 13 ? (g_settings_last[i] ? " (ALWAYS)" : " (DEFAULT)") : "");
+            if (i == 23) xlog("regionpref: set to %s", g_settings_last[i] == 2 ? "EUROPE" : g_settings_last[i] == 1 ? "NORTH AMERICA" : "ANY");
+            xlog("settings: option row %s -> %d%s", nm[i], g_settings_last[i], ((i >= 5 && i < 11) || i == 14 || i == 15) ? (g_settings_last[i] ? " (ON)" : " (OFF)") : i == 16 ? (g_settings_last[i] ? " (OPEN MIC)" : " (PUSH TO TALK)") : i == 13 ? (g_settings_last[i] ? " (ALWAYS)" : " (DEFAULT)") : "");
         }
     if (changed) { settings_save(); xlog("settings: saved the player's change (fps lock %s)", g_settings_last[6] ? "on" : "off"); }
 }
@@ -67283,6 +68848,7 @@ static void cm_hook(void *pm) {
     g_cm_hook_frame = g_frame;
     czs_kill_drain();            // (before the pass and before the hold-back test: a removal done here holds this pass back too)
     rgq_drain("at the compaction point", 'Q');   // our own respawn grant, queued by resp_grant_hook (same rule: this pass and the next 2 held back)
+    flrq_drain(0);               // puppet re-spawns of the faction look heal / art refresh (fl_respawn_puppet)
     if (g_cm_skip_until && g_frame <= g_cm_skip_until) {         // one of our removals this frame / the last two: see g_cm_skip_until
         static int off = -1;
         if (off < 0) { FILE *f_ = exe_side_open("t2r-no-cm-skip.txt", "r"); off = f_ != NULL; if (f_) fclose(f_); }
@@ -67297,6 +68863,7 @@ static void cm_hook(void *pm) {
     uint8_t *ct0 = me0 && !IsBadReadPtr(me0 + 0x2F60, 8) ? *(uint8_t **)(me0 + 0x2F60) : NULL;
     ragctl_watch("before compaction");
     comp_owner_check("before a compaction pass");
+    ck_cm_drain();                                       // queued corpse kills (corpse_tick): no job holds a process pointer here
     uint64_t cdt_ = cd_cm_begin(g_frame, (uint32_t)GetTickCount64(), GetCurrentThreadId(), (uint32_t)g_dcr_i);     // crashdiag.h: 'a compaction is running' + one ring entry
     LARGE_INTEGER cq0_, cq1_; static int64_t cqf_;
     if (!cqf_) { LARGE_INTEGER f_; QueryPerformanceFrequency(&f_); cqf_ = f_.QuadPart ? f_.QuadPart : 1; }
@@ -67864,6 +69431,8 @@ static uint64_t sreq_hook(uint64_t sm, uint64_t desc, uint64_t params, uint64_t 
             int gate = sc && !ours;        // our own instant holster / unarmed draw passes; the engine's animated stow does not
             int is_auto45 = 0;             // This request comes from the item controller's auto-holster (not a switch the player asked for)
             int hold = !sc && !ours && !hfix_hold_exempt() && (hfix_melee_hold() || hfix_keep_melee());   // (ps57: not while our backpack menu is open)      // v5-wpn2: the melee hold after a pair half (above); v5-fb3: through our dodge / ground strike clip
+            // R-EGA8 the log names the hold that refused (every hold was logged as 'melee hold after a pair half', +33300 ms against its 600 ms window)
+            const char *hwhy = !hold ? NULL : hfix_melee_hold() ? "melee hold after a pair half" : "melee kept in the hand (our dodge / ground strike clip / hit reaction)";
             // the duel-wide hold refuses only the item controller's AUTO-holster (PlayerItemController::Update, exe+be036c..be0698 on the stack):
             // a switch / gun draw the player asks for goes through.
             // The same request is the one left over from a refused pair / reaction holster: it stays raised every frame until it passes (A [111246]-[111319]
@@ -67889,7 +69458,8 @@ static uint64_t sreq_hook(uint64_t sm, uint64_t desc, uint64_t params, uint64_t 
                             chain = 0;
                         }
                     }
-                    if (hfix_duel_hold() || chain) hold = 1;
+                    if (hfix_duel_hold()) { hold = 1; hwhy = "duel hold (engaged duel + 0.6 s)"; }
+                    else if (chain) { hold = 1; hwhy = "auto-holster chain (3 s after the last fight activity)"; }
                 }
                 if (is_auto && hold) auto_last_f = g_frame;
             }
@@ -67918,7 +69488,7 @@ static uint64_t sreq_hook(uint64_t sm, uint64_t desc, uint64_t params, uint64_t 
             // holstered the very frame the gate dropped, so the request is raised again and again during the move
             if (hfix_log_ok()) {
                 char line[480], w[64]; int k = snprintf(line, sizeof line, "holster fix: Holster item state request %s (%s%s), frame %llu from", gate ? "SKIPPED" : "passed",
-                                                         gate && hold ? "melee hold after a pair half" : hfix_scope_name(sc), ours ? ", our own call" : "", (unsigned long long)g_frame);
+                                                         gate && hold && hwhy ? hwhy : hfix_scope_name(sc), ours ? ", our own call" : "", (unsigned long long)g_frame);
                 for (USHORT j = 0; j < n; j++) { mod_off((uint64_t)bt[j], w, sizeof w); k += snprintf(line + k, SNLEFT(line, k), " %s", w); }
                 xlog("%s", line);
             }
@@ -68869,6 +70439,13 @@ static void crash_report(EXCEPTION_POINTERS *ep) {
     g_xlog_nolimit = 0;
     xlog_flush_now();
 }
+#include "crashguard.c"   // fail-soft at 13 engine sites that read a freed object (relocator 6c5723, anim ring 16046a6, GetParent 1340b1c, ...)
+// R-FYM7 / R-WWAM (live 169) / R-3QXE (166), "crashed after opening a drawer / when I picked something up": the DC script interpreter's
+// call-through-a-frame-slot opcode (exe+14b73fd: rcx = [rsi]; r10 = [rcx]; ... call r10 at exe+14b741a) ran with rsi = a static object
+// (exe+3d5b1f8) whose first qword points at a cell holding -1, so the call jumped to -1 (fault address ffffffffffffffff). Root cause not found
+// yet (the slot's owner is unknown). Recovery: that one call returns 0 (its result slot [rsp+0x88] zeroed) and the script goes on, as a
+// native that found nothing. Only this exact shape is touched (fault rip -1 with the return address exe+14b741d on the stack, or the call
+// instruction itself with r10 not canonical). Logged with the slot words for the root cause. t2r-no-dccall-guard.txt = off (crash as before).
 static volatile LONG g_dccall_fix_n;
 static LONG CALLBACK dccall_veh(EXCEPTION_POINTERS *ep) {
     if (!ep || !ep->ExceptionRecord || !ep->ContextRecord || ep->ExceptionRecord->ExceptionCode != 0xC0000005) return EXCEPTION_CONTINUE_SEARCH;
@@ -69034,7 +70611,7 @@ static float vz_sfov_hook(uint64_t wid, void *d) {
 }
 typedef void *(*fn_vlook)(void *, float *, const float *, void *, uint64_t, const float *, uint64_t);
 static fn_vlook g_vz_look_orig;
-static void *vz_look_hook(void *st, float *out, const float *in, void *settings, uint64_t ads, const float *lim, uint64_t t) {
+static void *vz_look_scale(void *st, float *out, const float *in, void *settings, uint64_t ads, const float *lim, uint64_t t) {
     float k = g_vz_k;
     if (!g_vz_fov_on || !(k > 0.05f && k < 0.999f) || !in || !out || IsBadReadPtr(in, 8) || IsBadWritePtr(out, 8)) return g_vz_look_orig(st, out, in, settings, ads, lim, t);
     float in0 = in[0], in1 = in[1];       // (in may alias out: the call at 0x1407e21e6 passes distinct buffers, the other site too, but copy first)
@@ -69051,10 +70628,25 @@ static void *vz_look_hook(void *st, float *out, const float *in, void *settings,
     }
     return r;
 }
+static void aimk_look(void *st, float *out, float in0, float in1, const float *lim);   // melee_aimkeep.c
+// the engine look update's hook in every build - the zoom scale above, then the aim keeper (melee_aimkeep.c) sees the update: it calibrates
+// the look state against the camera on free frames and writes the player's saved aim into it at a paired move's hand-back.
+static void *vz_look_hook(void *st, float *out, const float *in, void *settings, uint64_t ads, const float *lim, uint64_t t) {
+    int ok = in && out && !IsBadReadPtr(in, 8) && !IsBadWritePtr(out, 8);
+    float in0 = ok ? in[0] : 0.0f, in1 = ok ? in[1] : 0.0f;
+    void *r = vz_look_scale(st, out, in, settings, ads, lim, t);
+    if (ok && __builtin_isfinite(out[0]) && __builtin_isfinite(out[1])) aimk_look(st, out, in0, in1, lim && !IsBadReadPtr(lim, 16) ? lim : NULL);
+    return r;
+}
 static void install_vzoom_hooks(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     static const uint8_t ex_fov[15] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xC2, 0x48, 0x8B, 0xD9, 0x48, 0x8B, 0xD1};      // exe 0x1411633d0
+#ifdef T2R_EXE_L
+    // tlou-ii-l.exe: mov rax,rsp; mov [rax+18h],rbx; mov [rax+20h],rbp; push rsi; push rdi; push r14 (15 bytes, whole instructions, no rip operand)
+    static const uint8_t ex_look[15] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x18, 0x48, 0x89, 0x68, 0x20, 0x56, 0x57, 0x41, 0x56};
+#else
     static const uint8_t ex_look[15] = {0x48, 0x8b, 0xc4, 0x48, 0x89, 0x58, 0x08, 0x48, 0x89, 0x68, 0x10, 0x48, 0x89, 0x70, 0x18};     // exe 0x1407e38b0
+#endif
     struct { uint32_t rva; const uint8_t *ex; void *hook; void **orig; const char *nm; } H[2] = {
         {0x11633d0, ex_fov, (void *)vz_sfov_hook, (void **)&g_vz_sfov_orig, "scoped fov getter"},
         {0x7e38b0, ex_look, (void *)vz_look_hook, (void **)&g_vz_look_orig, "look update"}};
@@ -69252,7 +70844,7 @@ static void feature_rifle_scope(void) {
         // the M14 (a Vepr clone) inherits the Vepr's scope ability but has no scope: never
         g_vzoom_gun = w == vepr;   // (base_weapon maps the suppressed twin to it)
         g_vz_wid = g_vzoom_gun ? held : 0;
-        g_vepr_noscope = w == fnv64("rifle-m14-semi")   /* (the Variable Rifle scopes from spawn, not only at upgrade II) */ || w == fnv64("rifle-burst") || w == fnv64("rifle-frontier") || w == fnv64(VINTAGE_ID);
+        g_vepr_noscope = w == fnv64("rifle-m14-semi")   /* (the Variable Rifle scopes from spawn, not only at upgrade II) */ || w == fnv64("rifle-burst") || w == fnv64(VZ58_ID) || w == fnv64("rifle-frontier") || w == fnv64(VINTAGE_ID);
         // El Diablo (2013: "press X while aiming to zoom in"): the hunting pistol's scope bundle
         // (tools/features/weapon_clone.add_scope_entry) - once per life when first held, as it is
         // bought mid-match (winmm gives the bought gun again at each spawn: a new instance)
@@ -69372,6 +70964,7 @@ static volatile int g_jip_srv_on;            // the server answered join in prog
 static volatile uint32_t g_hm_alive_mask;    // newest 0xE7 alive mask (slots the server still counts as in the match) and when it came
 static volatile uint64_t g_hm_alive_ms;
 static volatile LONG g_hm_prep;              // planned handover announced by the server (state 3): poll fast, flag 'prepared'
+static int g_ded;                            // dedicated.c: this session is a dedicated match (forward declaration)
 static int g_hm_curhost;                      // slot we believe hosts (0 at start): a migration whose old host is still alive = planned handover
 static int pt_host_slot_ok(uint32_t slot) { return pt_host_ok(slot, g_hm_curhost, *(volatile uint8_t *)VMA(HM_ROLE), *(uint32_t *)VMA(0x180138090)); }
 static int pt_peer_pos(uint32_t slot, float *out3) {      // same read as skills.c sk_peer_pos (puppet process -> locator at +0x100)
@@ -69517,43 +71110,80 @@ static float hm_now(void) {           // winmm's clock: steady_clock seconds (QP
     return (float)((double)c.QuadPart / (double)f.QuadPart);
 }
 static int hm_server(t2r_sin *a) {    // the server address patched into winmm (as clan_worker)
-    const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
-    if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
+    uint16_t port;
     a->family = 2;
-    a->addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
-    uint16_t port = *(const uint16_t *)(pp + 2);
+    if (t2r_abi_source()) {             // source winmm: ServerAddr() / ServerPort() (v1.08 0x180059320 / 0x180059340)
+        a->addr = ((uint32_t (*)(void))VMA(0x180059320))();
+        port = ((uint16_t (*)(void))VMA(0x180059340))();
+    } else {
+        const uint8_t *ipp = (const uint8_t *)VMA(0x180059321), *pp = (const uint8_t *)VMA(0x180059340);
+        if (memcmp(ipp, "\xc7\x44\x24\x04", 4) || pp[0] != 0x66 || pp[1] != 0xb8) return 0;
+        a->addr = *(const uint32_t *)(ipp + 4) ^ 0x5A3C9E17u;
+        port = *(const uint16_t *)(pp + 2);
+    }
     a->port = (uint16_t)((port >> 8) | (port << 8));
     memset(a->zero, 0, sizeof a->zero);
     return 1;
 }
+// R-EUQJ: a player was named the new host but the daemon logged "not polling host migration" for him, and nothing on the client
+// said why. The worker now records why a request got no usable answer; host_migration_tick logs it (first failures, then every 20th,
+// plus the recovery), hm_ask logs a missing token / a failed thread start, and a request stuck in flight is reported.
+// g_hm_why: 1 no ws2_32, 2 no server address in winmm, 3 winsock functions missing, 4 connect / send failed, 5 no reply bytes, 6 wrong reply.
+static volatile LONG g_hm_why, g_hm_why_got, g_hm_why_ms, g_hm_why_b;
+static volatile ULONGLONG g_hm_busy_t;     // GetTickCount64 of the request in flight (0 = none)
+static const char *hm_why_str(LONG w) {
+    return w == 1 ? "ws2_32 not loaded" : w == 2 ? "no server address in winmm (code differs)" : w == 3 ? "winsock functions missing" :
+           w == 4 ? "connect / send to the server failed" : w == 5 ? "connected, no reply" : w == 6 ? "reply is not a host-migration answer" : "?";
+}
 static DWORD WINAPI hm_worker(LPVOID arg) {
     LONG gen = (LONG)(intptr_t)arg;
+    ULONGLONG t0 = GetTickCount64();
     HMODULE ws = LoadLibraryA("ws2_32.dll");     // winmm started winsock long ago
     t2r_sin a;
     t2r_net net;
-    LONG res = 2;
-    if (ws && hm_server(&a) && t2r_net_load(&net, ws)) {
+    LONG res = 2, why = 0, gotv = 0, b = 0;
+    if (!ws) why = 1;
+    else if (!hm_server(&a)) why = 2;
+    else if (!t2r_net_load(&net, ws)) why = 3;
+    else {
         uint8_t frame[3 + sizeof g_hm_req];
         int n = (int)sizeof g_hm_req + 1;
         frame[0] = (uint8_t)n; frame[1] = 0; frame[2] = 0xE6;
         memcpy(frame + 3, g_hm_req, sizeof g_hm_req);
         char rep[64];
-        int got = t2r_rpc(&net, &a, frame, n + 2, rep, sizeof rep, 3000, 1500, 1500, NULL);
+        int sent = 0;
+        int got = t2r_rpc(&net, &a, frame, n + 2, rep, sizeof rep, 3000, 1500, 1500, &sent);
         if (got >= 8 && rep[0] == 6 && rep[1] == 0 && (uint8_t)rep[2] == 0xE7) {
             memcpy(g_hm_rep, rep + 3, 5);
             res = 1;
             srv_mark_alive();
+        } else {
+            why = !sent ? 4 : got <= 0 ? 5 : 6;
+            gotv = got;
+            for (int i = 0; i < 4 && i < got; i++) b |= (LONG)((uint32_t)(uint8_t)rep[i] << (8 * i));
         }
     }
+    InterlockedExchange(&g_hm_why, why);
+    InterlockedExchange(&g_hm_why_got, gotv);
+    InterlockedExchange(&g_hm_why_b, b);
+    InterlockedExchange(&g_hm_why_ms, (LONG)(GetTickCount64() - t0));
     InterlockedExchange(&g_hm_rep_gen, gen);
     InterlockedExchange(&g_hm_have, res);
+    g_hm_busy_t = 0;
     InterlockedExchange(&g_hm_busy, 0);
     return 0;
 }
 static void hm_ask(int silent, int epoch) {
     static char tok[65];
-    if (!tok[0] && !clan_token(tok)) { tok[0] = 0; return; }
+    static unsigned notok;
+    if (!tok[0] && !clan_token(tok)) {
+        tok[0] = 0;
+        if (notok++ % 200 == 0) xlog("host migration: NOT asking the server - no login token (tlou-ii-mp.json missing / unreadable), %u time(s) so far", notok);
+        return;
+    }
+    if (notok) { xlog("host migration: login token found after %u failed read(s) - asking the server", notok); notok = 0; }
     if (InterlockedCompareExchange(&g_hm_busy, 1, 0)) return;
+    g_hm_busy_t = GetTickCount64();
     memcpy(g_hm_req, tok, 64);
     // (frames 89797-90281): the old host was on its death countdown when the planned handover ran; its respawn request to the new
     // host (slot 1) was sent 4 times (90406 ... 90949) and never granted ('RESPAWNING' for good, had to quit). A player who is dead / on the death
@@ -69566,10 +71196,20 @@ static void hm_ask(int silent, int epoch) {
     g_hm_req[64] = (uint8_t)((silent ? 1 : 0) | 2 | (prep_ok ? 4 : 0));   // bit1 = this ext can do a planned handover, bit2 = prepared for one
     g_hm_req[65] = (uint8_t)epoch;
     HANDLE h = CreateThread(NULL, 0, hm_worker, (LPVOID)(intptr_t)g_hm_arm_gen, 0, NULL);
-    if (!h) { InterlockedExchange(&g_hm_busy, 0); return; }
+    if (!h) {
+        static unsigned tf;
+        if (tf++ % 50 == 0) xlog("host migration: request thread did not start (error %lu), %u time(s)", (unsigned long)GetLastError(), tf);
+        g_hm_busy_t = 0; InterlockedExchange(&g_hm_busy, 0); return;
+    }
     CloseHandle(h);
 }
+static const uint8_t HM_BYE_NEW[6], HM_GRANT_NEW[9];
 static int hm_patch(uint64_t va, const uint8_t *from, const uint8_t *to, int n) {   // 1 = bytes are 'to' now
+    if (t2r_abi_source()) {             // source winmm: both checks are byte flags (abi IMM rows at the same addresses), 1 = the patched behaviour
+        (void)from; (void)n;
+        *(volatile uint8_t *)VMA(va) = (to == HM_BYE_NEW || to == HM_GRANT_NEW) ? 1 : 0;
+        return 1;
+    }
     uint8_t *p = (uint8_t *)VMA(va);
     if (!memcmp(p, to, n)) return 1;
     if (memcmp(p, from, n)) return 0;
@@ -69787,7 +71427,7 @@ static void feature_host_migration(void) {
     uint64_t now = GetTickCount64();
     uint8_t *hm_lc = lobby_obj();
     int hm_ended = hm_lc && !IsBadReadPtr(hm_lc + 0x2ca4, 1) && hm_lc[0x2ca4];      // the match is over (end banner / fade hold): no new host for a finished match
-    if (!role || match_substate() != 6 || hm_ended || (armed && g != gen)) {
+    if (!role || match_substate() != 6 || hm_ended || g_ded || (armed && g != gen)) {
         if (armed) {                                    // session over: winmm as it was
             if (was_silent && !hm_ended) { g_conn_lost_match = 1; xlog("host migration: session closed while the host was quiet - the clan report will say the link was lost"); }   // not a deliberate leave
             hm_patch(0x18005BC9A, HM_BYE_NEW, HM_BYE_ORIG, 6);
@@ -69798,7 +71438,7 @@ static void feature_host_migration(void) {
         hold_start = 0;
         hm_arm_t = hm_hitch_t = hm_last_tick = 0; hm_first_logged = 0;
         g_hm_prep = 0; g_hm_curhost = 0;
-        if (!role || match_substate() != 6 || hm_ended) return;
+        if (!role || match_substate() != 6 || hm_ended || g_ded) return;     // g_ded (dedicated.c): the match server is the host for good - no election, the daemon would name a player
     }
     if (!armed) { armed = 1; gen = g; next_ask = 0; hm_arm_t = hm_now(); hm_hitch_t = 0; hm_last_tick = 0; hm_first_logged = 0; InterlockedIncrement(&g_hm_arm_gen); }
     LONG have = InterlockedExchange(&g_hm_have, 0);
@@ -69807,8 +71447,23 @@ static void feature_host_migration(void) {
         have = 0;
     }
     static int hm_fails;                                // requests in a row without an answer: the polls spread out (1, 2, 4, 5 s +-25 %) instead of one connection per 0.5 s
-    if (have == 2) { if (++hm_fails >= 2) { uint64_t d = now + t2r_backoff_ms(hm_fails - 1, 1000, 5000); if (next_ask < d) next_ask = d; } }
-    else if (have == 1) hm_fails = 0;
+    static uint64_t hm_fail_since;
+    if (have == 2) {
+        if (!hm_fails) hm_fail_since = now;
+        if (++hm_fails >= 2) { uint64_t d = now + t2r_backoff_ms(hm_fails - 1, 1000, 5000); if (next_ask < d) next_ask = d; }
+        if (hm_fails <= 3 || hm_fails % 20 == 0)        // R-EUQJ: say why the server did not answer (was silent)
+            xlog("host migration: server request failed %d time(s) in a row (%.1f s): %s after %ld ms (got %ld bytes %08lx) | role %u, epoch %d, host quiet %s",
+                 hm_fails, (double)(now - hm_fail_since) / 1000.0, hm_why_str(g_hm_why), (long)g_hm_why_ms, (long)g_hm_why_got, (unsigned long)(uint32_t)g_hm_why_b,
+                 role, epoch, was_silent ? "yes" : "no");
+    } else if (have == 1) {
+        if (hm_fails) xlog("host migration: server answers again after %d failed request(s) (%.1f s)", hm_fails, (double)(now - hm_fail_since) / 1000.0);
+        hm_fails = 0;
+    }
+    {   // a request still in flight long after t2r_rpc's bound (~6 s): the worker is stuck, no poll goes out until it returns
+        static uint64_t stuck_said;
+        ULONGLONG bt = g_hm_busy_t;
+        if (g_hm_busy && bt && GetTickCount64() - bt > 10000 && stuck_said != bt) { stuck_said = bt; xlog("host migration: request still in flight after %.1f s - no poll until it returns", (double)(GetTickCount64() - bt) / 1000.0); }
+    }
     if (have == 1) {
         int en = g_hm_rep[0], host = g_hm_rep[1], ep = g_hm_rep[2], alive = g_hm_rep[3], st = g_hm_rep[4];
         if (en != srv_on) xlog("host migration: server %s", en ? "supports it" : "does not support it");
@@ -70158,7 +71813,7 @@ static void ghost_peer_reap(void) {
     for (uint32_t s = 0; s < (uint32_t)T2R_ENGINE_PEERS && s < T2R_MAX_PEERS; s++) {
         uint8_t *pr = s == me ? NULL : ((fn_peer)t2r_peer)(s);
         if (g_jip_listed >> s & 1) reaped &= ~(1u << s);
-        if (!pr || (reaped >> s & 1) || !pr[4] || (g_jip_listed >> s & 1) || (int)s == g_hm_curhost || g_posew_n[s] != last_n[s]) { last_n[s] = g_posew_n[s]; since[s] = 0; continue; }
+        if (!pr || (reaped >> s & 1) || !pr[4] || (g_jip_listed >> s & 1) || ((int)s == g_hm_curhost && !g_ded) || g_posew_n[s] != last_n[s]) { last_n[s] = g_posew_n[s]; since[s] = 0; continue; }
         if (!since[s]) { since[s] = now; continue; }
         if (now - since[s] < GHOST_SILENT_MS) continue;
         xlog("ghost peer: slot %u is not in the server's roster and sent nothing for %.0f s - dropped (puppet removed%s)", s, (now - since[s]) / 1000.0, role == 1 ? ", peer entry cleared" : "");
@@ -70380,6 +72035,7 @@ static int gl_life_has_tac(void);   // gunlimit.c
 #include "medkits.c"           // health kits: added-map spots + 2013-timer respawn on every map
 #include "itemspots.c"         // random item spots: one of a few pickups (or none) at hand placed SceneEditor spots, respawning
 #include "interrogation.c"     // 2013 Interrogation mode (server T2R_MODE=interrogation)
+#include "dedicated.c"         // dedicated match servers: matchd is a hub outside the slots, carrier States, spawn reports, region pings
 #include "interrogation_hud.c" // its HUD as widgets: INTERROGATIONS bars + padlock stages, ATTACK / DEFEND markers, hold prompt (tools/features/interrogation_hud_widgets.py)
 #include "modepick.c"          // FIND MATCH -> SUPPLY RAID / INTERROGATION box on the MP menu with live search counts (anim-group.modeBox, daemon op 0xBC / 0xBD)
 #include "nrbox.c"             // No Return supply crate (rl-cache-crate-military) over every supply box, open / close mirrored (re/nr-supply-box.md; t2r-old-supplybox.txt = off)
@@ -70482,6 +72138,7 @@ static int sg_body_at(const float *p, float (*pos)[3], int n, float r) {
 static uint64_t ps_weapon_now(void) { return g_ps.role && g_ps.kind == PS_MELEE_EXEC && g_ps.weapon != ~0ULL ? g_ps.weapon : 0; }   // (ex_begin: a wooden bat's pipe-class execution)
 #include "deathreact.c"        // directional TLOU2 death clips: a downed player shot dead / a standing player killed by the Military Sniper (tools/re/death_react_tables.py)
 #include "voxchar.c"          // a player body whose head has no voice (KELLIE) gets its faction's voice group
+#include "voipspike.c"        // dev only: VOIP stage 2 spike, runtime PCM through the engine (re/voip-spike-1123.md, t2r-voip-spike.txt)
 #include "loadheap.c"         // the level heap in the log: pages in use, overflow pool, peaks (191 LoadingHeap crash)
 #include "vintage.c"           // Vintage Rifle: the Part I hunting rifle gunshot from the Part I pack side file (p1-vintage.pcm), else the hunting rifle event
 #include "dragon2013.c"         // Dragon's Buckshot: incendiary Double Barrel shells - burn ticks, MSG_DRAGON 0xB7, burn fx (after deathreact.c: BD_FX)
@@ -71166,10 +72823,16 @@ sg_ease_done:
 #include "melee_spcam.c"      // SP melee camera framing on the free-swing melee camera (t2r-no-sp-melee-cam.txt)
 #include "melee_tell.c"       // melee WINDUP TELL: swish + effort grunt at every swing start, contact 320 ms after it (t2r-tell-ms.txt, t2r-no-melee-tell.txt)
 #include "melee_dodge.c"       // melee dodge: only while an enemy swing is about to land, i-frames, miss for the attacker, limits for both (t2r-no-melee-dodge.txt)
+#include "melee_aimkeep.c"     // the player's aim survives a paired move / cinematic camera (t2r-aimkeep-old.txt = measure only)
 #include "dcounter.c"        // dodge counter: a melee press after a successful dodge plays the connected SP counter (psync pair), 2 x fist damage, escape-dodge window, 4 s cooldown (re/scripted-melee-1026.md; t2r-no-dodge-counter.txt)
 #include "padinject.c"       // engine-level virtual pad: presses / sticks injected into the Pad before Joypad::Update (re/pad-inject-1026.md; t2r-no-pad-inject.txt = off)
 #include "melee_pace.c"        // slower melee cadence: next swing start waits fists 0.7 s / weapons 0.85 s (whiff 1.0 s, dodged +0.3 s), a press inside it is replayed (t2r-melee-pace.txt, t2r-no-melee-pace.txt)
 #include "netdirect.c"         // direct melee path: melee-critical ext messages also straight to the peer through the Steam helper (re/netdirect-1026.md; t2r-no-direct-melee.txt)
+#include "voice.c"             // in-game voice chat (VOIP, re/voip-spike-1123/feature-design.md; t2r-voice.txt, t2r-no-voice.txt)
+#include "report.c"            // REPORT PLAYER from the ESC menu: the warning icon on the rows, the box (report_widgets.py; t2r-no-report.txt)
+#include "uidump.c"            // dev: menu page widget tree dump (t2r-ui-dump.txt)
+#include "keybind.c"           // PUSH TO TALK / MARK rebind cells on OPTIONS > MULTIPLAYER + the MARK key (names_widgets.py KEY_ROWS; settings fields 19-20)
+#include "lipsync.c"                   // voice chat moves the talker's mouth (engine lip-sync articulation hook,)
 #include "melee_hitreact.c"   // SP melee hit reactions: full-body ellie-1h-hr-* clip on a landed blow, cut after 0.3-0.45 s, blend back to the stick; the attacker's next swing waits for it (t2r-no-sp-hitreact.txt)
 #include "melee_exchange.c"  // melee EXCHANGE: ENGAGE -> ATTACK (defender decides on a shared clock) -> COMBO / DODGED -> dcounter, MSG_MEX 0x9C (re/melee-exchange-1027.md; t2r-no-melee-exchange.txt)
 #include "melee_seq.c"       // melee SEQUENCE: a landed blow of the exchange plays the SP synced hit pair (psync), buffered combo press, 2.5 s anti-chain (re/melee-seq-1027.md; t2r-no-melee-seq.txt)
@@ -71892,7 +73555,34 @@ static void hang_watch_tick(void) {
         xlog("hang watch: on - a match tick stalled 4 s logs the main thread's stack and writes t2r-hang-<pid>.dmp (once)");
     }
 }
+// Exe-build guard: every exe address in this DLL is for one game exe. The Steam build is tlou-ii.exe (PE timestamp 687df976,
+// SizeOfImage 9a68000); the T2R_EXE_L build (tools/ext/exe_l_build.py) is for tlou-ii-l.exe, the same game built without AVX2 / BMI2
+// (687dfaa4 / 9aa0000), which Steam starts on CPUs without AVX2. On any other exe the ext does nothing at all (one boot note), so a
+// mismatched winmm / ext / exe set never patches code it was not made for.
+#ifdef T2R_EXE_L
+#define EXT_EXE_STAMP 0x687dfaa4u
+#define EXT_EXE_IMAGE 0x9aa0000u
+#else
+#define EXT_EXE_STAMP 0x687df976u
+#define EXT_EXE_IMAGE 0x9a68000u
+#endif
+static int ext_exe_ok(void) {
+    static int ok = -1;
+    if (ok < 0) {
+        uint8_t *b = (uint8_t *)GetModuleHandleW(NULL);
+        IMAGE_NT_HEADERS *nt = (IMAGE_NT_HEADERS *)(b + ((IMAGE_DOS_HEADER *)b)->e_lfanew);
+        ok = nt->FileHeader.TimeDateStamp == EXT_EXE_STAMP && nt->OptionalHeader.SizeOfImage == EXT_EXE_IMAGE;
+        if (!ok) {
+            char m[160];
+            snprintf(m, sizeof m, "exe build %08lx / %lx is not the one this t2r-ext.dll is for (%08x / %x): ext off",
+                     (unsigned long)nt->FileHeader.TimeDateStamp, (unsigned long)nt->OptionalHeader.SizeOfImage, EXT_EXE_STAMP, EXT_EXE_IMAGE);
+            boot_note(m);
+        }
+    }
+    return ok;
+}
 __declspec(dllexport) void t2r_tick(void) {
+    if (!ext_exe_ok()) return;
     if (!g_winmm && !g_boot_veh) g_boot_veh = AddVectoredExceptionHandler(1, boot_veh);   // pre-init safety net, removed at the end of the init block
     stall_tick_begin();
     prof_tick_begin();
@@ -71901,6 +73591,7 @@ __declspec(dllexport) void t2r_tick(void) {
     g_t60 = GetTickCount64() * 60 / 1000;
     hang_watch_tick();
     rgq_tick();
+    flrq_drain(1);
     sq_tick();
     nd_tick();
     // attach_census_tick(): OFF (both clients crashed at exe+1cd488c called from t2r-ext.dll - the census reads the attach
@@ -72017,6 +73708,8 @@ __declspec(dllexport) void t2r_tick(void) {
         xlog("trade fix: %s", g_no_trade_fix ? "OFF (t2r-no-trade-fix.txt)" : "on");
         strcpy(s + 1, "t2r-no-intro-back.txt");
         g_no_intro_back = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+        strcpy(s + 1, "t2r-no-intro-under.txt");      // intro point under the map (Resort t0 point 4) raised to the team's floor
+        g_no_intro_under = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
         strcpy(s + 1, "t2r-ray-mask.txt");            // world_ray_kick collision mask (hex), default 0x207
         { FILE *f = fopen(path, "r"); if (f) { unsigned mk; if (fscanf(f, "%x", &mk) == 1 && mk) g_world_ray_mask = mk; fclose(f); xlog("world ray: mask %x (t2r-ray-mask.txt)", g_world_ray_mask); } }
         strcpy(s + 1, "t2r-no-intro-cam.txt");        // 2013 match-start camera: ON again (back if fixed - every map's team starts
@@ -72137,6 +73830,8 @@ __declspec(dllexport) void t2r_tick(void) {
         g_no_jip_safe = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
         strcpy(s + 1, "t2r-steam-only.txt");
         g_steam_only = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
+        strcpy(s + 1, "t2r-no-launcher-note.txt");
+        g_no_lnote = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
         strcpy(s + 1, "t2r-no-interrogation.txt");
         g_no_int = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
 #ifdef T2R_RELEASE   // release build: test switches off even if a flag file exists
@@ -72160,6 +73855,9 @@ __declspec(dllexport) void t2r_tick(void) {
         AddVectoredExceptionHandler(1, hpw_veh);
         AddVectoredExceptionHandler(1, wpw_veh);
         AddVectoredExceptionHandler(1, dccall_veh);   // (registered last = asked first) the script interpreter's bad native call target
+        cg_install();                                 // crashguard.c: find the 13 engine crash sites by their bytes
+        hkl_install();                                // crashguard.c: Havok broad-phase leaf count guard (exe+24df382 / 24e11f0)
+        AddVectoredExceptionHandler(1, cg_veh);       // asked before the crash filter: a recovered fault leaves no first-chance line, its own "crash guard #" line instead
         if (!g_ragdoll_sync) install_posew_hook();
         install_fling_hook();
         install_puppet_comp_guard();
@@ -72233,6 +73931,7 @@ __declspec(dllexport) void t2r_tick(void) {
         if (!g_no_throw_owner) install_recv_hook();
         if (g_boot_veh) { RemoveVectoredExceptionHandler(g_boot_veh); g_boot_veh = NULL; }   // crash_veh / the log own the faults from here
     }
+    PF(ded_latch());                               // dedicated.c: FIRST - a slot-0 player of a dedicated match joins matchd before any host-only feature runs
     PROF(0, feature_recipes());
     PROF(1, install_bridge());
     { static int hs; if (!hs && g_frame >= 120) { hs = 1; hr_summary(); stubpool_summary(); } }   // hookreg.h: 'HOOK registry: N patched ranges, M conflicts, K failed checks' once in the menu
@@ -72241,6 +73940,9 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(mem_probe_tick());
     PF(memmap_tick());
     PF(rsdiag_tick());
+    PF(mattable_guard_tick());
+    PF(cg_tick());
+    PF(hkl_tick());
     PF(perf_report_tick());
     PF(hwid_report_tick());
     PF(attest_report_tick());
@@ -72390,6 +74092,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(feature_friends13());                      // the in-game FRIENDS / PARTY panel (friends13.c)
     PF(achc_tick());                              // the achievement unlock card, top left on the menu pages (achieve_ui.c)
     PF(feature_lbnr());                           // the leaderboard page's frame + own row (lbnr.c)
+    PF(nr_prompt_hover_fx());                     // NR boxed prompts: hover box like the native legend (nrui.c)
     PF(nr_glide_tick());                          // the focus outlines / scroll thumbs ease to their new place (nrui.c, after every page that moves one)
     PF(feature_supp_picker());
     PF(legend_layout());
@@ -72413,11 +74116,13 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(ch_amb_release_tick());
     PF(sfx_hold_release_tick());
     PF(sfx_hold_boot());
+    PF(vol_hold_boot());                           // a run that ended mid music fade gets the player's game volumes back
     PF(feature_combat_music());
     PF(feature_music_stingers());
     PF(lms_tick());                                // lms.c: 2013 Last One Standing / Sudden Death states
     PF(feature_overtime());                         // overtime.c: hold the match clock while a team is out of lives (before anything reads the clock)
     PF(lq_tick());                                  // LEAVE GAME's ARE YOU SURE box (before the end hold: both act on the leave hook)
+    PF(rp_tick());                                  // REPORT PLAYER box over the ESC menu (report.c)
     PF(feature_match_end_hold());                   // winmm's leave held back for the banner + fade to black (before the banner reads g_me_hold_on)
     PF(feature_hud_overlays());                     // NR end-of-match banner + match-start title card
     PF(skills_tick());                              // skills.c
@@ -72487,6 +74192,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(bp_net_tick());                            // backpack.c: own phase out, puppets in
     PF(feature_keybinds());
     PF(spawn_vis_tick());
+    PF(ded_tick());                                 // dedicated.c
     PF(own_spawn_report_tick());
     PF(feature_stun_lock());
     stunvox_tick();                         // 2013 stun voice lines (scheduled by stun_local / MSG_STUNNED)
@@ -72548,6 +74254,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(feature_puppet_anim());
     PF(feel_tick());
     PF(mdg_tick());                                // melee_dodge.c: dodge gate / window / limits (t2r-no-melee-dodge.txt = off)
+    PF(aimk_tick());                               // melee_aimkeep.c: the aim before a paired move, put back at its hand-back
     PF(mo_tick());                                 // motion.c: closes the frame's write records, per-match summary (t2r-motion-cap.txt = speed cap, default off)
     PF(mhstun_tick());                             // melee_stagger.c: the interrupt of a landed melee blow (t2r-no-melee-hitstun.txt = off)
     PF(bloodbuild_tick());
@@ -72636,6 +74343,13 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(feature_test_autofind());
     PF(feature_vox_test());
     PF(vx_tick());                          // more team lines: down / death edges, delayed lines, t2r-vox-classic.txt
+    PF(vc_tick());                          // voice chat (voice.c)
+    PF(uid_tick());                         // dev: menu page dump (uidump.c)
+    PF(feature_keybind());                  // PTT / MARK in-place rebind on OPTIONS > MULTIPLAYER (keybind.c)
+    PF(keybind_mark_tick()); PF(feature_lipsync());                // the MARK key in a match -> flashlight-toggle (keybind.c)
+#ifndef T2R_RELEASE
+    PF(vsp_tick());                         // dev: VOIP spike (t2r-voip-spike.txt)
+#endif
     PF(feature_spawn_raytest());
 #ifndef T2R_RELEASE
     PF(feature_floor_bake());               // measure the real floor under the box / spawn spawners -> t2r-floor-bake.txt

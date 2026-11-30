@@ -887,6 +887,13 @@ static int bot_step(char *cmd, const char *args, char *why, size_t wn) {
         if (el < (uint64_t)ms) return 0;
         padinj_stick_off(); snprintf(why, wn, "sticks L %.2f %.2f R %.2f %.2f for %d ms", lx, ly, rx, ry, ms); return 1;
     }
+    if (!strcmp(cmd, "cmdcount")) {   // (finrel aim A/B: an injected aim showed 'aim 0' of 17 frames in a finisher): "cmdcount <command> <ms>" = frames joypad-command-active? was on, for a baseline
+        char nm[40] = "aim"; int ms = 1000; sscanf(args, "%39s %d", nm, &ms);
+        if (g_bot.ph == 0) { g_bot.ph = 1; g_bot.i0 = 0; g_bot.i1 = 0; }
+        g_bot.i1++; if (pad_cmd_on(nm)) g_bot.i0++;
+        if (el < (uint64_t)ms) return 0;
+        snprintf(why, wn, "%s active in %d of %d frames", nm, g_bot.i0, g_bot.i1); return 1;
+    }
     if (!strcmp(cmd, "press")) {    // "press <command> [ms]": one engine-level press of any joypad command, crouch / prone state logged before and 1.5 s after
         char c[48] = ""; int ms = 150; sscanf(args, "%47s %d", c, &ms);
         uint64_t none = 0;
@@ -967,7 +974,11 @@ static int bot_step(char *cmd, const char *args, char *why, size_t wn) {
         return el > (uint64_t)to ? (snprintf(why, wn, "no swing announced in %d ms", to), -1) : 0;
     }
     if (!strcmp(cmd, "dodge")) {
-        char dir[12] = "any", at[12] = "120"; sscanf(args, "%11s %11s", dir, at);
+        char dir[12] = "any", at[12] = "120", st[16] = ""; sscanf(args, "%11s %11s %15s", dir, at, st);
+        // (mirror A/B: a bot attacker never throws the horizontal blow from the right a no-stick LEFT dodge needs): "dodge any <ms> stickleft|stickright"
+        // holds the left stick from 150 ms before the press to 400 ms after it (the dev bot stick read, unfocused test mode), so the stick picks the side.
+        float stx = !strcmp(st, "stickleft") ? -1.0f : !strcmp(st, "stickright") ? 1.0f : 0.0f;
+        if (stx != 0.0f && g_bot.ph == 3 && g_bot.a1 <= now + 150) { padinj_install(); padinj_nofocus(1); padinj_stick(stx, 0.0f, 0.0f, 0.0f, 60, g_bot.pad_swap); }
         if (g_bot.ph == 0) { g_bot.a0 = g_mdg.seq_n; g_bot.i0 = -1; g_bot.ph = strcmp(at, "now") ? 1 : 2; if (g_bot.ph == 1) xlog("bot: dodge dir %s (the engine picks the move from the swing class) waits for the next swing announce, press at +%s ms", dir, at); }
         if (g_bot.ph == 1) {
             for (int q = 0; q < T2R_MAX_PEERS; q++) if (g_mdg.sw[q].seq > (uint32_t)g_bot.a0 && !is_teammate((uint32_t)q)) {
@@ -977,6 +988,7 @@ static int bot_step(char *cmd, const char *args, char *why, size_t wn) {
         }
         if (g_bot.ph == 3 && now < g_bot.a1) return 0;
         if (g_bot.ph == 3 || g_bot.ph == 2) {
+            if (stx != 0.0f) { padinj_install(); padinj_nofocus(1); padinj_stick(stx, 0.0f, 0.0f, 0.0f, 400, g_bot.pad_swap); }
             g_bot.a1 = now; bot_press(0, 120); g_bot.ph = 4;
             xlog("bot: dodge: evade press injected (path %s, window open %d, cooldown left %lld ms) tms %llu", bot_path_name(), g_mdg.window_open, (long long)(g_mdg.cooldown_until > now ? g_mdg.cooldown_until - now : 0), PT_MS);
             return 0;

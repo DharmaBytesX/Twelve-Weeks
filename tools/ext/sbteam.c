@@ -72,7 +72,7 @@ static void sbt_resolve(void) {                                   // a new page 
 static void sbt_forget(void) { g_sbn_up = 0; }                    // the page is gone: its next instance starts at the template places
 // ---- the block swap
 static const char *const SBT_BLK[] = {"name", "tag", "rl", "tot_downs", "tot_executions", "tot_revives", "tot_deaths", "tot_parts"};
-static const char *const SBT_ROW[] = {"bg", "name", "parts", "downs", "executions", "deaths", "revives", "ping", "input", "rkIcon", "rkNum", "me", "tag"};
+static const char *const SBT_ROW[] = {"bg", "name", "parts", "downs", "executions", "deaths", "revives", "ping", "input", "rkIcon", "rkNum", "me", "tag", "vcIcon", "vcIconL1", "vcIconL2", "vcIconL3", "vcIconLM", "rpIcon", "rpIconH"};     // (vcIcon: voice.c speaker,)
 static int sbt_shift(const char *path, float dy) {
     g_settext_in = 1; uint64_t w = ui_w(path); g_settext_in = 0;
     float x, y;
@@ -144,6 +144,17 @@ static void sbt_live(int our, uint64_t now) {
             snprintf(p, sizeof p, "anim-group.scoreboard.team%d_tot_%s", tm, SBT_COLS[k]);
             snprintf(b, sizeof b, "%d", v);
             ui_text(p, v >= 0 ? b : "");
+        }
+        if (our == 0 || our == 1) {                             // the faction names follow what each team WEARS here, not winmm's fixed row names
+            // (a Seraphite saw "WLF  US" on top): our block = our own faction (music_faction: 0 WLF, 1 Seraphites, the faction looks' source),
+            // the enemy block = the other one. Written only when it differs, so winmm's own rewrite is corrected and our write does not loop.
+            int fac = tm == our ? music_faction() : !music_faction();
+            const char *want = loc_tr(fac ? "SERAPHITES" : "WLF");
+            if (g_sbtn[tm] && strcmp(g_sbtname[tm], want)) {
+                static int said; if (LOGCAP(said, 6)) xlog("sbteam: block team%d named %s (winmm wrote '%s', ours = team%d)", tm, want, g_sbtname[tm], our);
+                snprintf(p, sizeof p, "anim-group.scoreboard.team%d_name", tm); ui_text(p, want);
+                snprintf(g_sbtname[tm], sizeof g_sbtname[tm], "%s", want);
+            }
         }
         {                                                       // US / THE ENEMY after the faction name, the rule from there to SBT_RULE_END
             const char *tn = g_sbtname[tm];

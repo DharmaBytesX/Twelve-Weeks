@@ -176,7 +176,11 @@ static void blood_pin(int want) {
     if (want == g_bpin || g_bpin_bad) return;
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     static const uint8_t pro[8] = {0x48, 0x89, 0x5c, 0x24, 0x10, 0x57, 0x48, 0x83};               // 1420803a0 / 142080430
+    #ifdef T2R_EXE_L
+    static const uint8_t thunk[9] = {0x48, 0x8b, 0x49, 0x70, 0xe9, 0x07, 0x4e, 0x53, 0x00};   // tlou-ii-l.exe bytes (exe-l review)
+    #else
     static const uint8_t thunk[9] = {0x48, 0x8b, 0x49, 0x70, 0xe9, 0x57, 0x5f, 0x52, 0x00};       // 141b5a440: mov rcx,[rcx+70]; jmp 1420803a0
+    #endif
     if (memcmp(exe + 0x20803a0, pro, 8) || memcmp(exe + 0x2080430, pro, 8) || memcmp(exe + 0x1b5a440, thunk, 9)) {
         g_bpin_bad = 1; hook_fail("feel: blood modules: particle module pool code differs - not held"); return;
     }

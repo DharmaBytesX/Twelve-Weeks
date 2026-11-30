@@ -14,8 +14,7 @@
 //   our pool == 8                       -> "Only 8 Reinforcements Left" (only when the match started with more)
 //   our pool == 0                       -> after 5 s "Sudden Death" (7 s) + the enemy highlight
 //   (enemy pool == 0: the few-enemies vox, already in the vox code)
-// Award: stat 0x4fa98037, 2013 *net-tdm-stat-rewards* 500 parts, scaled to 100 like the old end-of-match "Survived" it replaces
-// (economy). Paid once per match, only to the last player of the team while not killed. t2r-no-survived-bonus.txt = off.
+// Award: stat 0x4fa98037, 2013 *net-tdm-stat-rewards* 500 parts; Interrogation's table 200 (same as 2013: was 100, the x0.4 economy). Paid once per match, only to the last player of the team while not killed. t2r-no-survived-bonus.txt = off.
 // Enemy highlight (ss-comp-player-highlight): 5 s after the event every enemy is marked for the local player: fade in 3 s, full 5 s,
 // fade out 3 s, hidden 20 s, repeating to the match end (31 s cycle). Each event restarts the cycle. Drawn as the marked red name
 // tag (feature_nametags: through walls, any range; 2013 drew a red 'marked-man' icon 2.1 m over the enemy).
@@ -122,7 +121,7 @@ static void lms_award(const char *why) {
     if (!took_part()) { xlog("lms: Last One Standing not paid (%s): we took no part in the match (t2r-idle-pays-old.txt = old rule)", why); return; }
     if (GetFileAttributesA("t2r-no-survived-bonus.txt") != INVALID_FILE_ATTRIBUTES) { xlog("lms: Last One Standing not paid (t2r-no-survived-bonus.txt)"); return; }
     xlog("lms: Last One Standing +100 (%s)", why);
-    award(100, me, "Last One Standing");
+    award(int_pts(500, 200), me, "Last One Standing");     // 2013: Supply Raid 500, Interrogation 200
 }
 // late join parts (2013 stat 0x405271b1, 100 parts per point): minutes gone minus 1, + 2 / 4 / 6 when the enemy has 1 / 2 / 3 more
 // players spawned. Once per match, at our first spawn as a late joiner.
@@ -146,6 +145,7 @@ static void lms_tick(void) {
     uint64_t now = GetTickCount64();
     if (match_substate() != 6) {
         if (g_lms.armed || g_lms.late_done || g_lms.late_elapsed >= 0.0f) { memset(&g_lms, 0, sizeof g_lms); g_lms.late_elapsed = -1.0f; }
+        g_lms_chal_counted = 0;
         g_lms_box = 0;
         return;
     }
@@ -202,7 +202,15 @@ steps:
             if (t >= 1500 && !(*s & 1)) { *s |= 1; lms_popup("One vs One!"); lms_award("one vs one"); }
             break;
         case LMS_LAST:
-            if (t >= 5000 && !(*s & 1)) { *s |= 1; lms_popup("Last One Standing"); lms_hl_start(now + 5000, "last one standing"); }
+            if (t >= 5000 && !(*s & 1)) {
+                *s |= 1; lms_popup("Last One Standing"); lms_hl_start(now + 5000, "last one standing");
+                // R-ATXH (the log has the popup twice, no award line: the parts
+                // award below needs 10 s alive and both times the player died 2-3 s after the popup). The challenge is "BE YOUR TEAM'S LAST ONE STANDING":
+                // the popup is that state, so the CUSTOMIZE counter (id 60) takes it when we are the one standing; the +parts award keeps its 10 s rule
+                // and does not count it a second time (g_lms_chal_counted).
+                uint32_t me = *(uint32_t *)VMA(0x180138090);
+                if (me < T2R_MAX_PEERS && !fig_slot_dead(me, me) && took_part()) { g_mis_cnt[60]++; g_lms_chal_counted = 1; xlog("lms: Last One Standing counted for the CUSTOMIZE challenge (we stand, %d this match)", g_mis_cnt[60]); }
+            }
             if (t >= 10000 && !(*s & 2)) { *s |= 2; lms_award("last one standing"); }
             break;
         case LMS_SD:

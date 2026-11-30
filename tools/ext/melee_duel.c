@@ -247,7 +247,20 @@ static uint64_t mdu_vic_melee(int s) {
     if (!w || w == ~0ULL) return 0;
     return melee_class_of(base_weapon(w), NULL) >= 0 || melee_class_of(w, NULL) >= 0 ? w : 0;
 }
-static int mdu_engaged_now(void) { return g_mdu.on; }   // ctxdown.c cd_vic_gun_tick: no gun draw-back between two blows of an engaged duel
+// R-EGA8 / R-MLGZ (stuck with equipped weapon, no weapon cross; earlier R-37YQ, R-U4CT, R-LU4N): this returned g_mdu.on, which is the
+// t2r-melee-duel.txt FEATURE flag (mdu_on), not an engaged duel. With the duel on (live default) every caller saw "a duel is engaged" for the whole match:
+// hfix_hold_tick kept g_hfix_duel_t60 fresh every frame, so the duel hold (hfix_duel_hold) and the ps45 duel anim keep refused the engine's put-away / holster
+// anim actions and its auto-holster request whenever a melee item was in the hand, outside any fight (EGA8 Hillside [117287]-[117334]: 'ps45 duel anim keep ...
+// (duel engaged ...)' with no ENGAGE in the match since 33 s, 1 ENGAGE in the whole match; nae_tick logged 'a duel is engaged' at every life start with held 0).
+// Engaged = the duel has a partner (mdu_engage sets g_mdu.slot, mdu_reset clears it), the same test mdu_owns_react uses. t2r-duel-engaged-old.txt = the old reading.
+static int mdu_engaged_now(void) {
+    static int old = -1; static uint64_t at; uint64_t n = GetTickCount64();
+    if (old < 0 || n - at > 2000) { at = n; int o = GetFileAttributesA("t2r-duel-engaged-old.txt") != INVALID_FILE_ATTRIBUTES;
+        if (o != old) { xlog("DUEL: 'duel engaged' (holster holds, auto-equip hold, victim gun draw-back) %s", o ? "= the duel FEATURE is on (t2r-duel-engaged-old.txt, old)" : "= a duel with a partner is running (R-EGA8)"); }
+        old = o;
+    }
+    return old ? g_mdu.on : g_mdu.on && g_mdu.slot >= 0;
+}   // ctxdown.c cd_vic_gun_tick: no gun draw-back between two blows of an engaged duel
 static int mdu_warp_owns(void) { return g_mdu.on && g_mdu.sw_on && !g_mdu.sw_done; }   // melee_hitreact.c mhg_tick: our duel swing's warp is the one mover of our body (the hit-reaction glide added up to 0.12 m a frame on top, SNAP 0.22 m)
 // ps30 (the plain blow on a bat holder gave the wrong hit reactions; hitting a player who does not respond should feel exactly like hitting an NPC in No Return when
 // it does not parry; SP clip 20.9-22.0 s + melee-cur.log F=121948: the

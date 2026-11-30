@@ -514,15 +514,23 @@ static int pl_gate_page(uint64_t top) {
     // A client crashed on the CHOOSE LOADOUT push with OPTIONS > controls > a sub-page stacked ("We have more than 10000 Processes!",
     // exe+144afc0 in ProcessMgr::OnProcessSpawned under Process::SpawnProcess). Its pages close one per top like the mod pages; never
     // the search page itself (pl_match_found needs it on the stack, and it is never the top here).
-    {   static uint64_t P_OI, P_OM, P_FM2;
-        if (!P_OI) { P_OI = page_id("options-menu-ingame"); P_OM = page_id("options-menu-multiplayer"); P_FM2 = page_id("find-match-menu"); }
-        if (top && top != P_FM2 && (top == P_OI || top == P_OM || page_on_stack(P_OI) || page_on_stack(P_OM))) return 1;
+    // Two id forms (fix): top_page() returns the widget-path id (page_id), but page_on_stack() (winmm 0x18000E2A0) only matches
+    // winmm's fnv64 form, like ESCB_PAUSE_PAGE / escb_opts_open. With page_id here it never matched (every logged
+    // "root / skill / mf on stack" read 0, even with that page on top), so this gate and pl_match_found never held: no
+    // "match found - closed" line in any report, and the 201 crashes R-UVGN / R-BQHV pushed to1/matchflow over OPTIONS > controls >
+    // the control configuration page and hit the 10000 processes (to1/matchflow on the crash stack, exe+1beb0fe Gui2 item spawn).
+    {   static uint64_t P_OI, P_OM, P_FM2, S_OI, S_OM;
+        if (!P_OI) {
+            P_OI = page_id("options-menu-ingame"); P_OM = page_id("options-menu-multiplayer"); P_FM2 = page_id("find-match-menu");
+            S_OI = fnv64("to1/options-menu-ingame"); S_OM = fnv64("to1/options-menu-multiplayer");
+        }
+        if (top && top != P_FM2 && (top == P_OI || top == P_OM || page_on_stack(S_OI) || page_on_stack(S_OM))) return 1;
     }
     return 0;
 }
 static int pl_match_found(void) {
     static uint64_t P_FM;
-    if (!P_FM) P_FM = page_id("find-match-menu");
+    if (!P_FM) P_FM = fnv64("to1/find-match-menu");    // page_on_stack form (see pl_gate_page)
     uint8_t *o = lobby_obj();
     return o && !IsBadReadPtr(o + 0x1b4, 4) && *(int *)(o + 0x1b4) == 2 && match_substate() != 6 && page_on_stack(P_FM);
 }

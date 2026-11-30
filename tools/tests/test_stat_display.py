@@ -85,7 +85,7 @@ for name, g in (("GALIL_INTERVAL", "rifle-galil"), ("EXPBOW_INTERVAL", "bow-expl
 for name, g in (("DIABLO_STATS", "pistol-el-diablo"), ("ASSAULT_STATS", "rifle-assault-firefly-ellie-player")):
     m = re.search(r"^%s = \(([0-9.]+)," % name, dc, re.M)
     check(bool(m) and abs(iv[g] - float(m.group(1))) < 0.002, "%s: ROF_IV == %s[0]" % (g, name))
-check(iv["rifle-frontier"] == 1.10 and "FR_CYC[3] = {1.10f, 0.95f, 0.80f}" in ext, "frontier: ROF_IV 1.10 = the lever cycle base (FR_CYC, rechamber rate since fix-frgate)")
+check(iv["rifle-frontier"] == 1.29 and "FR_CYC[3] = {1.29f, 1.16f, 1.03f}" in ext, "frontier: ROF_IV 1.29 = the lever cycle base (FR_CYC)")
 check(iv["rifle-milsniper"] == iv["rifle-remington-bolt"] == 0.75 and 'T2R_MILSNIPER_SEMI", "0") == "1"' in dc,
       "military sniper: bolt cycle like the hunting rifle (.75 s) while T2R_MILSNIPER_SEMI is off")
 

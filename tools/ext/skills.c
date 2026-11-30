@@ -69,7 +69,7 @@ static const sk_def_t SK[SK_COUNT] = {
         {"Know when you've been marked.",
          "Know when you've been marked and see nearby enemies on the radar.",
          "Know when you've been marked, see nearby enemies on the radar, and respawn on an ally several seconds early."},
-        "Radar: enemies within 8 m. III: respawns 3 s early on the safest living ally (the host picks the spawner next to him; there is no ally chooser)."},
+        "Radar: enemies within 8 m. III: respawns 3 s early next to the safest living ally: own_respawn_hook (t2r-ext.c) moves our own respawn onto a spot the ally stood on, 2-7 m from it; no safe ally = the host's spawner. There is no ally chooser."},
     [SK_HAWK] = {"HAWK-EYED", SK_ICON("hawk"), 3, {2, 3, 4}, 7,
         {"Your marks last 3 seconds longer. Aim at an enemy and press |gen:flashlight| to mark.",
          "Your marks last 3 seconds longer and marked enemies glow.",
@@ -865,7 +865,13 @@ static void sk_parts_hook(int amount) {
     int bonus = (int)__builtin_ceil(amount * (lv >= 2 ? 0.20 : 0.10) / 5.0) * 5;  // winmm rounds to 5s too
     uint8_t *o = (uint8_t *)VMA(0x180135388);
     *(int32_t *)(o + 0x2ba0 + sk_me() * 0xc) += bonus;
-    xlog("skills: Collector +%d parts (of %d)", bonus, amount);
+    // (player report: "the parts bonus from collector doesn't work, unless the value is hidden"): the bonus reached only the match balance.
+    // 2013 xp-boost-in-game raises the parts the match pays, so it also counts toward the day's supplies: its own COLLECTOR row on the
+    // post-match page, in the reported parts, and a popup like every other parts gain
+    g_clan_parts += bonus;
+    pm_tally("Collector", bonus);
+    popup_push(bonus, "Collector");
+    xlog("skills: Collector +%d parts (of %d) - match earned %d", bonus, amount, g_clan_parts);
 }
 static void sk_jmp(uint64_t at, const uint8_t *expect, int n, void *to, const char *what) {
     uint8_t *f = (uint8_t *)VMA(at);
@@ -2422,7 +2428,7 @@ static void skills_on_spawn(void) {
     if (skl(SK_COVERT) >= 3) xlog("skills: Covert Training 3: cannot be marked (peers refuse our slot in sk_mark / sk_marks)");
     if (skl(SK_FORT) >= 2 && !inv_qty(0xa4311670996f650aULL)) { dc_direct(SID_ADD_QTY, 0xa4311670996f650aULL, 1, 0); xlog("skills: Fortitude 2: starting health kit (now %llu)", (unsigned long long)inv_qty(0xa4311670996f650aULL)); }
     if (skl(SK_FORT)) xlog("skills: Fortitude %d: bleed-out x%.2f, crawl x%.2f, downed hp x%.2f, %d parts after a big heal", skl(SK_FORT), skl(SK_FORT) >= 2 ? 1.5f : 1.25f, sk_fort_crawl(), skl(SK_FORT) >= 2 ? 1.38f : 1.0f, skl(SK_FORT) >= 2 ? 50 : 25);
-    if (skl(SK_STRAT) >= 3) xlog("skills: Strategist 3: respawn %.0f s early, on the safest living ally (host picks the spawner near him)", sk_respawn_early());
+    if (skl(SK_STRAT) >= 3) xlog("skills: Strategist 3: respawn %.0f s early, next to the safest living ally (own_respawn_hook)", sk_respawn_early());
     // Gunslinger: pistol ammo +50% / x2 of the 2013 starting ammo (9mm 10, Revolver 7, Enforcer 8);
     // Second Chance: +25% / +50% reserve per 2 deaths without a down (max twice)
     int stacks = g_sk_death_streak / 2 > 2 ? 2 : g_sk_death_streak / 2;

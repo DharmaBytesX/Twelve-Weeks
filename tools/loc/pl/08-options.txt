@@ -12,3 +12,4 @@ An unsupported language was detected, Project FEDRA currently only supports Engl
 Generators cause a lot of noise and will attract nearby enemies when turned on. => Generatory robią dużo hałasu i po włączeniu przyciągają pobliskich wrogów.
 A bomb has been found and diffused by the scars. => Blizny znalazły bombę i ją rozbroiły.
 Not available in Twelve Weeks. => Niedostępne w Twelve Weeks.
+Controls can be changed in the main menu => Sterowanie można zmienić w menu głównym

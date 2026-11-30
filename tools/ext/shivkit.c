@@ -41,6 +41,16 @@ static const struct { const char *move; int kit; uint16_t ms; } SK_PLAN[] = {
     {"shiv-interrogate-enter-back", SK_STAB, 2450}, {"shiv-interrogate-enter-back", SK_THROAT, 2550}, {"shiv-interrogate-enter-back", SK_DEATH, 2550},
     {"shiv-interrogate-enter-front-dup", SK_STAB, 2150}, {"shiv-interrogate-enter-front-dup", SK_DEEP, 2250}, {"shiv-interrogate-enter-front-dup", SK_DEATH, 2250},
 };
+// The move's first blade contact, ms from the move start (gx's own clock, ems): its first STAB / DEEP / THROAT row above; -1 = no row.
+// (t2r-ext.c gx_abort, a shiv cut at or after this point leaves its victim DOWNED instead of free.)
+static int shivkit_first_blade_ms(const char *move) {
+    int best = -1;
+    if (!move) return -1;
+    for (size_t p = 0; p < sizeof SK_PLAN / sizeof SK_PLAN[0]; p++)
+        if (!strcmp(SK_PLAN[p].move, move) && (SK_PLAN[p].kit == SK_STAB || SK_PLAN[p].kit == SK_DEEP || SK_PLAN[p].kit == SK_THROAT) && (best < 0 || SK_PLAN[p].ms < best))
+            best = SK_PLAN[p].ms;
+    return best;
+}
 // The moment the MP attacker clip really pulls the blade out (ms from the move start), measured from the baked 2013 clip: the weapon-hand prop's distance to the
 // victim's neck / spine / pelvis (re/factions2013/t1anim decoded poses in the pair's align space, 30 fps) stays ~0.5 m (blade in) from the stab until it jumps to > 1.2 m
 // within 4 frames. shiv-stealth-front (Joel's atk-shiv-fw-finisher, right hand): stab in at 0.50-0.57 s, held, out at 1.57-1.60 (clear 1.70 s). The SP death kit puts the

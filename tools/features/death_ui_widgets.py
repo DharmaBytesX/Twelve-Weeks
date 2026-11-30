@@ -35,7 +35,7 @@ CARD_X, CARD_Y = 228, 1720           # KILLED BY card, top-left
 COUNT_R, COUNT_Y = 3612, 1720        # countdown, right edge
 COUNT_SHADE = "streaming/t2r/icons/death-count-shade.png"   # tools/models/make_icons.radial_shade (square, radial falloff)
 SHADE_SUB = "streaming/t2r/clan/menu-shade-sub.png"         # tools/models/figures/ship.py (feathered rectangle)
-SWITCH_GLYPH = "gen:attack"          # LMB / RT glyph, resolved by the engine (glyph id UNVERIFIED: check in game)
+SWITCH_GLYPH = "gen:attack"          # the MELEE button glyph (X on a pad: screenshot R-U8CE; engine-resolved, device aware). R-U8CE: death_ui.c du_switch_button now also switches on the melee command, so this label is true
 SPEC_Y = 1872                        # spectate prompt line (was 1990, under the engine's bottom black gradient; now inside the 90 % title-safe area, y < 1944)
 
 
@@ -136,7 +136,7 @@ def add_death_ui(wdir):
     # items later in the list draw on top, so the band's shade no longer dims the E row (it was emitted after it and covered it)
     # ---- spectating bar, bottom centre above the E prompt: "SPECTATING" (red death-banner label style) + the teammate's name
     # (killer-name style, double-buffered like the countdown) on a dark soft panel, and the switch prompt: the engine's input glyph
-    # (SWITCH_GLYPH: LMB on keyboard / RT on a pad) + "TO SWITCH TEAMMATES". Alpha driven by t2r-ext (DT_BAR / DT_SWITCH).
+    # (SWITCH_GLYPH: the melee button; fire / RT / RB switch too) + "TO SWITCH TEAMMATES". Alpha driven by t2r-ext (DT_BAR / DT_SWITCH).
     g = group("dSpecBar", top, 3.5)
     shd = _new(img_t, g, "dSpecShade", -1.0, path=SHADE_SUB, scaleMode="Stretch", **{"tint.start": 0xFFFFFFFF, "tint.end": 0xFFFFFFFF})
     new.append(_bc(shd, -1000, 1540, 2000, 500))   # (uifix.png: the E row sat on the feathered bottom edge): band 1540..2040, the feather leaves ~the same visible margin under the E row as above SPECTATING

@@ -32,10 +32,10 @@
 //     snapped; above 1.5 m (respawn, teleport) it snaps. Sample pairs more than 4 m apart are never
 //     interpolated. The anim replay's clock target is set to the same R (patched load at 0x180027e10),
 //     so pose and root use one timeline.
-//  3. Send cap (t2r-net-sendcap.txt = Hz, opt-in, re-read every 5 s): msg 5 + 7 at most at that rate
-//     instead of every frame (decision at 0x18005d09b, so the reliable queue / acks stay intact).
-//     Off by default: msg 5 may carry one-frame state fields that a skipped frame would lose (not
-//     verified).
+//  3. Send cap (t2r-net-sendcap.txt = Hz, re-read every 5 s; 0 = every frame): msg 5 + 7 at most at that
+//     rate instead of every frame (decision at 0x18005d09b, so the reliable queue / acks stay intact).
+//     Default 30 Hz when winmm says every peer of its protocol has the pose ring (.t2r8 feature bit 0:
+//     protocol 72), every frame otherwise: a v1.08 winmm blends only two poses and steps at a capped rate.
 //  4. "net stats:" every 10 s: per slot rx rates, loss, jitter, delay, extrapolation, snaps, and a
 //     stutter count for winmm's formula and for the smoothed output; tx per message type.
 // All messages and their formats stay as they are: old peers are unaffected.
@@ -464,17 +464,20 @@ static void ns_request_timer(void) {
 static uint64_t g_ns52_ok_ms[T2R_MAX_PEERS];
 static uint64_t ns52_stale_ms(uint32_t slot) { if (slot >= T2R_MAX_PEERS || !g_ns52_ok_ms[slot]) return 0; return GetTickCount64() - g_ns52_ok_ms[slot]; }
 typedef uint64_t (*fn_ns_apply)(uint8_t *, void *, uint32_t, float);
+static fn_ns_apply g_ns_apply_orig;                        // source winmm: the apply call's site slot value (PushStateAt)
 static uint64_t ns_apply_body(uint8_t *peer, void *data, uint32_t seq, float t) {
-    uint64_t r = ((fn_ns_apply)VMA(0x18004C490))(peer, data, seq, t);
+    uint64_t r = (g_ns_apply_orig ? g_ns_apply_orig : (fn_ns_apply)VMA(0x18004C490))(peer, data, seq, t);
     if (!peer) return r;
     uint32_t slot = *(uint32_t *)peer;
     if (slot >= T2R_MAX_PEERS) return r;
     if (!(r & 0xff)) { g_ns[slot].st_m5_rej++; return r; }
+    ded_note_seq(slot, seq);                            // dedicated.c: a later State with this sequence is a matchd carrier
     g_ns52_ok_ms[slot] = GetTickCount64();
     ns_on_state(slot, seq, (const float *)(peer + 0x68), (const float *)(peer + 0x74), peer + 0xc5);
     return r;
 }
 static uint64_t ns_apply_hook(uint8_t *peer, void *data, uint32_t seq, float t) {      // perf30b 'paths:' wrapper (cost incl. winmm's own apply)
+    if (ded_skip_state(peer, data, seq)) return 1;      // dedicated match: a matchd carrier State, only its event block counts (dedicated.c)
     PCB_BEGIN(PCB_APPLY5, 0);
     uint64_t r = ns_apply_body(peer, data, seq, t);
     PCB_END(PCB_APPLY5);
@@ -886,7 +889,18 @@ static void ns_call_to(uint8_t *c, uint8_t *st) {
 }
 // msg 7 receive call site 0x18005bf6c -> stub: mov r11, &g_ns_m7seq; mov [r11], r14d (the header seq);
 // mov rax, hook; jmp rax
+// source winmm: the call is RecvAnimCmds(slot, data, bits, skel, epoch, sendMs, seq) through a site slot
+typedef void (*ns_recv7_fn)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+static ns_recv7_fn g_ns_recv7_hook;
+static void ns_recv7_src(uint64_t slot, uint64_t data, uint64_t bits, uint64_t skel, uint64_t epoch, uint64_t send_ms, uint64_t seq) {
+    g_ns_m7seq = (uint32_t)seq;
+    g_ns_recv7_hook(slot, data, bits, skel, epoch, send_ms);
+}
 static int ns_redirect_recv7(void *hook) {
+    if (t2r_abi_has_slot(0x18005BF6C)) {
+        g_ns_recv7_hook = (ns_recv7_fn)hook;               // (calls NetSetRemoteAnimCmds back by its old address)
+        return t2r_abi_hook(0x18005BF6C, (void *)ns_recv7_src, NULL);
+    }
     uint8_t *c = (uint8_t *)VMA(0x18005BF6C);
     if (c[0] != 0xE8 || c + 5 + *(int32_t *)(c + 1) != (uint8_t *)VMA(0x1800293A0)) return 0;
     uint8_t *st = alloc_near(c, 64); size_t o = 0;
@@ -941,6 +955,8 @@ static int ns_patch_anim_clock(void) {
     ns_patch(c, p, 12);
     return 1;
 }
+// source winmm: the replay clock's target is a filter call (slot, newest list time - 25 ms) through a site slot
+static float ns_clock_src(int slot, float def) { return (unsigned)slot < T2R_MAX_PEERS && g_ns_anim[slot].valid ? g_ns_anim[slot].tgt : def; }
 // send decision (0x18005d09b: inc dword [seq]; mov r15b,1) -> jmp stub: ns_send_gate() ? (inc, r15b=1, back
 // to 0x18005d0a4) : 0x18005d0de (xor r15d,r15d: this frame sends no msg 5 / 7). rsp is 16-aligned there;
 // no volatile register is live across the site.
@@ -1140,8 +1156,11 @@ static void ns_read_switches(void) {
     // budget charged only on sent packets), events ride winmm's reliable channel, shots are a counter - a skipped frame loses
     // nothing, and the playout buffer interpolates. Halves every sender's and the host relay's traffic (4v4 stutter).
     // t2r-net-sendcap.txt: Hz (20..240), 0 = every frame (winmm's own behaviour)
-    int hz = 0;                                  // the 30 Hz cap made remote players move choppily - every frame again (t2r-net-sendcap.txt = a cap)
+    // the 30 Hz cap made remote players move choppily (the two-pose blend). winmm's pose ring fixes that (A/B:
+    // "looks smooth"), so the cap is the default where every peer has the ring (g_s8_feat bit 0), every frame elsewhere.
+    int hz = (g_s8_feat & 1u) ? 30 : 0;
     if ((f = exe_side_open("t2r-net-sendcap.txt", "r"))) { if (fscanf(f, "%d", &hz) != 1) hz = 0; if (hz > 0 && hz < 20) hz = 20; if (hz < 0) hz = 0; fclose(f); }
+    static int cap_logged; if (!cap_logged++) xlog("net smooth: send cap default %s (winmm pose ring for every peer: %s)", (g_s8_feat & 1u) ? "30 Hz" : "off", (g_s8_feat & 1u) ? "yes" : "no");
     if ((f = exe_side_open("t2r-no-relay-dedup.txt", "r"))) { fclose(f); if (!g_ns_dedup_off) xlog("net smooth: host relay dedup OFF (t2r-no-relay-dedup.txt)"); g_ns_dedup_off = 1; }
     else g_ns_dedup_off = 0;
     // opt-IN (t2r-m7-lod.txt): the 30 Hz cap felt choppy and the saving is small (~6-8 %); far peers at full rate by default
@@ -1169,12 +1188,16 @@ static void install_netsmooth(void) {
     if (f) fclose(f);
     for (int i = 0; i < T2R_MAX_PEERS; i++) ns_reset(&g_ns[i]);
     ns_read_switches();
-    int a = ns_redirect_call(0x18005BD97, 0x18004C490, (void *)ns_apply_hook);
-    int c = g_ns_rebase ? ns_patch_anim_clock() : 0;
-    int g = ns_patch_send_gate();
+    // source winmm: the apply call, the clock target and the send decision are site slots (no stubs, no byte checks)
+    int a = t2r_abi_has_slot(0x18005BD97) ? t2r_abi_hook(0x18005BD97, (void *)ns_apply_hook, (void **)&g_ns_apply_orig)
+                                          : ns_redirect_call(0x18005BD97, 0x18004C490, (void *)ns_apply_hook);
+    int c = !g_ns_rebase ? 0 : t2r_abi_has_slot(0x180027E10) ? t2r_abi_hook(0x180027E10, (void *)ns_clock_src, NULL) : ns_patch_anim_clock();
+    int g = t2r_abi_has_slot(0x18005D09B) ? t2r_abi_hook(0x18005D09B, (void *)ns_send_gate, NULL) : ns_patch_send_gate();
     static const uint8_t lp[16] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28};
     uint8_t *ls = (uint8_t *)VMA(0x18005A9F0);
-    if (!memcmp(ls, lp, 16)) {
+    if (t2r_abi_hook(0x18005A9F0, (void *)ns_lowsend_hook, (void **)&g_ns_lowsend_tramp)) {
+        // source winmm: SendRaw's slot (slot first: its prologue can match the v1.08 bytes by chance)
+    } else if (!memcmp(ls, lp, 16)) {
         uint8_t *t = VirtualAlloc(NULL, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
         if (t) {
             memcpy(t, ls, 16);
