@@ -2,6 +2,7 @@
 
 #include "hit-rel.hpp"
 
+#include "dragon2013.hpp"
 #include "net/protocol/net-protocol.hpp"
 
 #include <algorithm>
@@ -172,6 +173,10 @@ namespace net::match::hitrel {
             return 0;
         uint8_t hit[0x16] = {};
         std::memcpy(hit, buf, std::min<uint64_t>(len, sizeof hit));
+        // ext hr_send_hit is ext-internal; the native Dragon owner observes the same
+        // 22-byte type-3 hit here. It ignores its own burn ticks, so this cannot loop.
+        if (slot < kMaxNetPlayers)
+            dragon2013::NoteSentHit(hit, sizeof hit, static_cast<uint8_t>(slot));
         if (slot >= kMaxNetPlayers || len < 0x16) {
             if (slot < kMaxNetPlayers)
                 ++g_sentPlain[static_cast<uint8_t>(slot)];

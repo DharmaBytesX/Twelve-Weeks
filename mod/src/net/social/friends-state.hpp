@@ -20,6 +20,8 @@ namespace net::social {
     inline constexpr int kMaxRequests = 30;
     inline constexpr int kMaxInvites = 8;
     inline constexpr int kMaxMembers = 8;
+    inline constexpr int kMaxRecent = 10;
+    inline constexpr int kMaxThread = 12;
 
     struct Friend {
         char id[40]{}, name[36]{}, status[12]{};
@@ -33,6 +35,17 @@ namespace net::social {
         int leader = 0, ready = 0, me = 0;
     };
 
+    // Private messages (daemon's "recent" + "chat"): newest conversations and the
+    // open thread. Messages arrive oldest-first; the thread keeps the newest lines.
+    struct Recent {
+        char id[40]{}, name[36]{}, text[132]{};
+        int me = 0, age = 0, unread = 0;
+    };
+    struct ThreadLine {
+        char text[420]{};
+        int me = 0, age = 0;
+    };
+
     struct State {
         int  ok = 0;
         char err[16]{};
@@ -43,6 +56,10 @@ namespace net::social {
         Friend friends[kMaxFriends]{};
         Request in[kMaxRequests]{}, out[kMaxRequests]{}, pinv[kMaxInvites]{};
         Member m[kMaxMembers]{};
+        int nrc = 0, nth = 0, unreadTotal = 0, hasChat = 0;
+        char chatWith[40]{};
+        Recent recent[kMaxRecent]{};
+        ThreadLine thread[kMaxThread]{};   // newest kMaxThread lines, oldest first
     };
 
     enum class RowKind { Add, PartyInvite, Request, Friend, Outgoing };
@@ -72,7 +89,8 @@ namespace net::social {
 
     // right-hand list: ADD FRIEND, party invites, requests in, friends, requests sent
     int  Rows(const State* d, Row* out, int cap);
-    int  Badge(const State* d);                       // requests + party invites
+    int  UnreadTotal(const State* d);                 // sum of positive unread counts
+    int  Badge(const State* d);                       // requests + invites + unread messages
 
     int  Presence(const char* status);                // 0 offline .. 4 in a match
     bool CanInvite(const State* d, const Friend* f);

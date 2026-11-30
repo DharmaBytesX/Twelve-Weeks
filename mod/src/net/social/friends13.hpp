@@ -10,7 +10,8 @@
 //   0xD8 [64B token][u8 ver=1][u8 lang 0 en / 1 pl][u8 sub][UTF-8 arg]
 //   0xD9 [JSON state]                     (a refused write still carries fresh state)
 // Sub ops: 1 state, 3 add, 4 accept, 5 remove / decline / cancel, 6 invite,
-// 7 join, 8 decline-party, 9 leave, 10 kick, 11 promote, 12 ready.
+// 7 join, 8 decline-party, 9 leave, 10 kick, 11 promote, 12 ready,
+// 13 message ("<friend id>\n<text>"), 14 chat thread ("<friend id>").
 //
 // Poll cadence (ext): 3 s with the panel up, 2.5 s in a party, 15 s on the menus;
 // an action goes first and its reply becomes the fresh state. Never in a match.
@@ -26,11 +27,18 @@
 //
 // Honest gates: engine / winmm text writes for the SEARCHING rows still pass through
 // the ext's pinned settext hook (no second hook); the mirror only observes writes made
-// through engine::widget::SetText plus the read-only roster. Lobby object writes, the
-// scoreboard's pink rim (no scoreboard settext note) and the own-badge clan 0xE1 role
-// stay ext-owned. Every widget path resolves through engine::widget and is inert when
-// the widget defs are absent. The party / search state itself is fully native (parsed
-// from the daemon) and drives requeue + the search gate.
+// through engine::widget::SetText plus the read-only roster. Lobby object writes stay
+// ext-owned, the scoreboard's pink rim is owned by net/social/name-rim.cpp, and the
+// own-badge clan 0xE1 role is now native here (DrawBadgeRole). MESSAGES visuals depend
+// on the anim-group.msg widget defs of friends13_widgets.py: absent in this pak, every
+// widget path resolves through engine::widget and stays inert. The party / search state
+// itself is fully native (parsed from the daemon) and drives requeue + the search gate.
+//
+// The MESSAGES editor shares the one engine::text_input::Begin(Owner::Friends) gate
+// with the ADD-name field (never both at once, no second keyboard hook). Its typed
+// text / caret are carried across a Backspace page re-push through the existing
+// g_panel.backFrame path when the engine re-pushes the page; if the engine does not
+// re-push, the held text is dropped instead of closing the page (documented limit).
 
 namespace net::friends13 {
 

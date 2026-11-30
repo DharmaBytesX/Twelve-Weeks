@@ -273,6 +273,35 @@ enum NetEventType : uint8_t {
     // ext's exact byte. Body is customize-core.hpp `core::Msg()`: [u8 ver][u16 table id]
     // [u8 counter][2 x ([u8 sex][7 x u8 worn index])] -- kMsgLen bytes, broadcast.
     NEVT_CUSTOM_LOOK = 0x59,
+
+    // 2013 container loot (tools/ext/containers.c), pinned to MSG_CLOOT 0x66.
+    // [u8 op] ask seed; [u8 op][u32 LE seed] host answer; [u8 op][u8 ci][u8 roll] taken.
+    // Opt-in only: t2r-container-loot.txt (net/match/containers.*).
+    NEVT_CLOOT       = 0x66,
+
+    // 2013 Explosive Bow / Launcher (tools/ext/expbow2013.c), pinned to MSG_EXPBOW_BURST 0x7B.
+    // [f32 pos x3][u8 launcher flag]; legacy 12-byte bodies have no flag byte and decode
+    // as Explosive Bow. The owner also queues Launcher judging in explosives2013.*.
+    NEVT_EXPBOW_BURST = 0x7B,
+
+    // 2013 flamethrower (tools/ext/flame2013.c), pinned to MSG_FLAME 0x90.
+    // [u8 on/off] -- keep-alives repeat the current state, never a damage payload.
+    NEVT_FLAME       = 0x90,
+
+    // 2013 explosives result (tools/ext/explosives2013.c), pinned to MSG_BLASTRES 0x93.
+    // [u8 kind][u8 probes reached][u8 band][u8 damage][u8 absorbed], victim -> thrower.
+    // 0x93 is also a daemon tag inside 0xE3/0xE5 reports, a different wire.
+    NEVT_BLASTRES    = 0x93,
+
+    // Dragon's Buckshot burn (tools/ext/dragon2013.c), pinned to MSG_DRAGON 0xB7.
+    // [u8 victim][u8 tenths] -- ignite / refresh only; burn ticks use reliable hits.
+    // 0xB7 is also NetDaemonOp::kClanPageRep on the daemon socket, a different wire.
+    NEVT_DRAGON      = 0xB7,
+
+    // Flashlight aim / on-off (tools/ext/flashlight.c), pinned to MSG_FLASH 0xAB.
+    // [u8 bit0 on][i16 yaw x10000 LE][i16 pitch x10000 LE]; legacy 1-byte bodies accepted.
+    // 0xAB is also NetDaemonOp::kAchLive on the daemon socket, a different wire.
+    NEVT_FLASH       = 0xAB,
 };
 
 // ---- other wire opcodes introduced by the ext -> mod port -------------------------------

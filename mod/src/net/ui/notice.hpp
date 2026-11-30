@@ -50,4 +50,10 @@ namespace net::notice {
     // Test / level-reload helper.
     void Reset();
 
+    // Number of kind-'p' lines currently held for the end of a match whose rendered
+    // text is a private message ("MESSAGE FROM " / "WIADOMOŚĆ OD "). Stateless: the
+    // friends panel subtracts the count it saw at its last state parse so a message
+    // already included in the daemon's unread_total is not counted twice.
+    int HeldFriendMessages();
+
 }

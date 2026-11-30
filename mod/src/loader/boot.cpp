@@ -81,6 +81,12 @@
 #include "net/match/joelmm.hpp"
 #include "net/match/mp-snow.hpp"
 #include "net/match/weather.hpp"
+#include "net/match/containers.hpp"
+#include "net/match/dragon2013.hpp"
+#include "net/match/expbow2013.hpp"
+#include "net/match/explosives2013.hpp"
+#include "net/match/flame2013.hpp"
+#include "net/match/flashlight.hpp"
 #include "net/gift/gift.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/social/friends13.hpp"
@@ -322,6 +328,8 @@ namespace boot {
 			engine::down_cam::Install();     // new write-capable render-camera filter
 			net::match::death_react::Install(); // Health::ApplyDamage watch (opcode 0x72)
 			net::match::feel::Install();     // walk-key watches + hit-reaction owner (opcode 0x73)
+			net::match::flame2013::Install(); // gated npc-fire guard (prologue-checked, inert without assets)
+			net::match::flashlight::Install(); // gated winmm / define / pool seams (opt-in sidecar)
 			net::anim::paired::hold::Install(); // death-anim / clear-all / held-hp / peer-dead gates (ext paired.c)
 			net::match::skill_sync::Tick(); // MSG_SK_SYNC 0x50 keep-alive (after replication settles slots)
 			net::match::melee_pullout_bridge::PostNetTick(); // SP camera / pair placement after replication
@@ -415,6 +423,14 @@ namespace boot {
 			net::match::death_react::Tick(); // directional death clips / camera / ragdoll gates (ext deathreact.c)
 			net::match::feel::Tick();        // blood trails / pools, wounded gait, walk key, hit reactions (ext feel.c)
 			net::match::weather::Tick(now);  // host blizzard 0xAC, doorway fog, wind pin, storm beds (ext weather.c)
+			// 2013 gameplay owners. All are native sole owners while t2r-ext.dll is absent;
+			// all validate their own data/assets and stay inert without generated map data.
+			net::match::containers::Tick();      // opt-in drawer / cabinet loot (0x66)
+			net::match::dragon2013::Tick();      // Dragon shells, 0xB7 ignite + burn ticks
+			net::match::expbow2013::Tick();      // explosive arrow detonation + 0x7B burst
+			net::match::explosives2013::Tick();  // 0x93 blast judging + molotov fire fields
+			net::match::flame2013::Tick();       // 0x90 flame state / cone damage ticks
+			net::match::flashlight::Tick();      // opt-in 0xAB aim sync / puppet lights
 		}
 
 		static void Late()

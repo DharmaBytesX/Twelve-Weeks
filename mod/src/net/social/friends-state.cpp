@@ -1,6 +1,7 @@
 #include "friends-state.hpp"
 
 #include "engine/locale.hpp"
+#include "net/chat/chat-core.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -223,6 +224,54 @@ namespace net::social {
                 else j.Skip();
             }
         }
+        void ReadRecent(Json& j, Recent& r)
+        {
+            r = Recent{};
+            char k[16];
+            if (!j.Eat('{')) { j.bad = true; return; }
+            while (j.Key(k, sizeof k)) {
+                if (!std::strcmp(k, "id"))         j.Str(r.id, sizeof r.id);
+                else if (!std::strcmp(k, "name"))  j.Str(r.name, sizeof r.name);
+                else if (!std::strcmp(k, "t"))     j.Str(r.text, sizeof r.text);
+                else if (!std::strcmp(k, "me"))    r.me = j.Int();
+                else if (!std::strcmp(k, "age"))   r.age = j.Int();
+                else if (!std::strcmp(k, "unread")) r.unread = j.Int();
+                else j.Skip();
+                if (j.bad) return;
+            }
+        }
+        void ReadChat(Json& j, State& d)
+        {
+            char k[16];
+            if (!j.Eat('{')) { j.bad = true; return; }
+            d.hasChat = 1;                      // an empty chat object still opens the thread
+            while (j.Key(k, sizeof k)) {
+                if (!std::strcmp(k, "with")) j.Str(d.chatWith, sizeof d.chatWith);
+                else if (!std::strcmp(k, "msgs")) {
+                    if (!j.Eat('[')) { j.bad = true; return; }
+                    while (j.More()) {
+                        ThreadLine t{};
+                        char k2[16];
+                        if (!j.Eat('{')) { j.bad = true; return; }
+                        while (j.Key(k2, sizeof k2)) {
+                            if (!std::strcmp(k2, "t"))   j.Str(t.text, sizeof t.text);
+                            else if (!std::strcmp(k2, "me"))  t.me = j.Int();
+                            else if (!std::strcmp(k2, "age")) t.age = j.Int();
+                            else j.Skip();
+                            if (j.bad) return;
+                        }
+                        // oldest-first input: drop the oldest line when the ring is full
+                        if (d.nth == kMaxThread) {
+                            std::memmove(d.thread, d.thread + 1,
+                                sizeof(ThreadLine) * (kMaxThread - 1));
+                            --d.nth;
+                        }
+                        d.thread[d.nth++] = t;
+                    }
+                } else j.Skip();
+                if (j.bad) return;
+            }
+        }
 
     } // namespace
 
@@ -286,10 +335,32 @@ namespace net::social {
                     if (j.bad) break;
                 }
                 if (d->nm == 0) d->hasParty = 0;
+            } else if (!std::strcmp(k, "recent")) {
+                if (!j.Eat('[')) { j.bad = true; break; }
+                while (j.More()) {
+                    Recent t;
+                    ReadRecent(j, t);
+                    if (d->nrc < kMaxRecent && t.id[0]) d->recent[d->nrc++] = t;
+                    if (j.bad) break;
+                }
+            } else if (!std::strcmp(k, "unread")) {   // {"<account>": n, ...}
+                char k2[48];
+                if (!j.Eat('{')) { j.bad = true; break; }
+                while (j.Key(k2, sizeof k2)) {
+                    int n = j.Int();
+                    if (n > 0) d->unreadTotal += n;
+                    if (j.bad) break;
+                }
+            } else if (!std::strcmp(k, "chat")) {
+                ReadChat(j, *d);
             } else j.Skip();
             if (j.bad) return false;
         }
-        return !j.bad && d->meId[0] != 0;
+        if (j.bad || d->meId[0] == 0) return false;
+        // ext friends13.c: the slur filter applies to messages, not names or ids.
+        for (int i = 0; i < d->nrc; i++) net::chat::core::Censor(d->recent[i].text);
+        for (int i = 0; i < d->nth; i++) net::chat::core::Censor(d->thread[i].text);
+        return true;
     }
 
     int Rows(const State* d, Row* out, int cap)
@@ -303,7 +374,12 @@ namespace net::social {
         return n;
     }
 
-    int Badge(const State* d) { return d->ni + d->npi; }
+    int UnreadTotal(const State* d) { return d ? d->unreadTotal : 0; }
+
+    int Badge(const State* d)
+    {
+        return d ? d->ni + d->npi + d->unreadTotal : 0;
+    }
 
     int Presence(const char* st)
     {

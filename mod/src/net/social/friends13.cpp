@@ -13,6 +13,7 @@
 #include "engine/frame.hpp"
 #include "engine/locale.hpp"
 #include "engine/lobby.hpp"
+#include "engine/menu-input.hpp"
 #include "engine/script.hpp"
 #include "engine/text-input.hpp"
 #include "engine/widget.hpp"
@@ -21,7 +22,9 @@
 #include "net-account.hpp"
 #include "net-gui2.hpp"
 #include "net-matchmaking.hpp"
+#include "chat/chat-core.hpp"
 #include "net/match/match-liveness.hpp"
+#include "net/online/clan-state.hpp"
 #include "notify.hpp"
 #include "notice.hpp"
 #include "friends-state.hpp"
@@ -44,11 +47,17 @@ namespace net::friends13 {
 
         constexpr int    kLeftRows = 6;
         constexpr int    kRightRows = 7;
+        constexpr int    kMsgRows = 5;          // ext FM_NV: conversation tiles on screen
+        constexpr int    kQuickN = 4;           // ext FM_NQ
         constexpr int    kToastN = 6;
         constexpr size_t kTokenLen = 64;
-        constexpr size_t kArgMax = 100;
-        constexpr size_t kRepCap = 24000;
+        constexpr size_t kArgMax = 480;         // ext FR_ARGMAX (S_MSG = "<id>\n<text>")
+        constexpr size_t kMsgArg = 420;         // ext FM_MSG_ARG (the daemon's text cap)
+        constexpr size_t kRepCap = 60000;       // ext: state + up to 24000 bytes of thread
+        constexpr size_t kThreadAllowance = 24000;
         constexpr size_t kReqLen = 64 + 3 + kArgMax;
+        constexpr int    kSubMsg = 13;          // S_MSG (not in social::Action)
+        constexpr uint8_t kSubChat = static_cast<uint8_t>(NetDaemonChatSub::kSay); // S_CHAT, sub 14
         constexpr uint8_t kOpReq = static_cast<uint8_t>(NetDaemonOp::kFriendsRequest);
         constexpr uint8_t kOpRep = static_cast<uint8_t>(NetDaemonOp::kFriendsReply);
         constexpr uint64_t kFlagMs = 5000;
@@ -74,7 +83,7 @@ namespace net::friends13 {
         struct NetState {
             bool  have = false;
             int   ver = 0;
-            int   fails = 0, okOnce = 0, dead = 0;
+            int   fails = 0, okOnce = 0;
             uint64_t nextPoll = 0, okAt = 0;
             bool  actPending = false;
             int   actSub = 0;
@@ -87,16 +96,60 @@ namespace net::friends13 {
             char  msg[200]{};
             uint64_t msgUntil = 0;
             int   lastNf = 0, lastNi = 0, lastNm = 0, lastNpi = 0;
+
+            // Private messages (sub 13 / 14): a queued send, the awaited reply and
+            // the open conversation's thread. All arrays are bounded.
+            bool  sendPending = false, sendInflight = false, fetch = false;
+            char  with[40]{};
+            char  wname[40]{};
+            uint64_t selMs = 0;
+            int   heldAtParse = 0;
+            int   nth = 0;
+            bool  haveThread = false;
+            social::ThreadLine thread[social::kMaxThread]{};
+            int   qf = 0;
+            char  sendArg[kMsgArg]{};
         };
 
         struct PanelState {
             bool up = false, closing = false, dirty = true, typing = false;
-            int  col = 0, foc[2]{}, off[2]{};
+            int  col = 0, foc[3]{}, off[3]{};
             int  blen = 0, caret = 0;
             char buf[40]{};
             uint64_t enterMs = 0, closeMs = 0, typMs = 0, editMs = 0;
             uint64_t backFrame = 0;
+
+            // MESSAGES editor: the SAME Owner::Friends gate as `buf` above; at most
+            // one of `typing` and `msgTyping` is ever true.
+            bool  msgTyping = false;
+            char  msgBuf[kMsgArg]{};
+            int   msgLen = 0, msgCaret = 0, msgChars = 0;
+            uint64_t msgEditMs = 0;
         };
+
+        // One MESSAGES list entry: recent conversations first, then other friends.
+        struct MsgEntry {
+            char id[40]{}, name[36]{}, status[12]{}, text[132]{};
+            int me = 0, unread = 0;
+        };
+        constexpr int kMsgEntries = 64;
+        MsgEntry g_msgEntries[kMsgEntries]{};
+        int      g_msgN = 0;
+
+        // Hover boxes of the MESSAGES tiles / chip row / typing line (canvas-local).
+        int  g_hvMsgQ = -1;
+        bool g_hvMsgField = false;
+        float g_qx[kQuickN]{}, g_qw[kQuickN]{};
+
+        // Typed message state carried across the engine's Backspace page re-push.
+        struct MsgHeld {
+            bool valid = false, typing = false;
+            int  col = 1, foc[3]{}, off[3]{}, caret = 0, chars = 0, qf = 0;
+            char with[40]{}, wname[40]{}, buf[kMsgArg]{};
+            int  len = 0;
+            uint64_t typMs = 0;
+        } g_msgHeld;
+        bool g_fromPause = false;
 
         struct ToastState {
             int st = 0;                    // 0 idle, 1 in, 2 hold, 3 out
@@ -168,6 +221,19 @@ namespace net::friends13 {
         uint64_t Now() { return GetTickCount64(); }
 
         bool Pl() { return engine::locale::IsPolish(); }
+
+        // notice.c kind-'p' lines carrying a private message show at once (and ask
+        // for the state immediately); requests / invites give way to their card.
+        bool IsMessageLine(const char* t)
+        {
+            if (!t || !t[0]) return false;
+            static const char* const kPrefix[] = {
+                "MESSAGE FROM ", "WIADOMOŚĆ OD "
+            };
+            for (const char* p : kPrefix)
+                if (!std::strncmp(t, p, std::strlen(p))) return true;
+            return false;
+        }
 
         void Sfx(const char* name) { AUDIO::PLAY_SOUND(SID(name)); }
 
@@ -653,7 +719,10 @@ namespace net::friends13 {
                 frame[1] = static_cast<uint8_t>(n >> 8);
                 frame[2] = kOpReq;
                 std::memcpy(frame + 3, job, static_cast<size_t>(g_jobN));
-                char rep[sizeof g_rep + 16];
+                // A thread reply can be ~24 KB on top of the state; keep the 60 KB
+                // receive buffer off the worker's small stack. The frame length is
+                // 16-bit, so this is well within the wire format.
+                static char rep[sizeof g_rep + 16];
                 int sent = 0;
                 const int got = net::daemon::Rpc(a, frame, n + 2, rep,
                     static_cast<int>(sizeof rep) - 1, 2500, 3500, 3500, &sent);
@@ -726,6 +795,12 @@ namespace net::friends13 {
             if (have == 1) {
                 State tmp;
                 if (social::Parse(&tmp, g_rep, static_cast<size_t>(g_repLen.load()))) {
+                    // ext fr_net_tick: messages pass the same chat slur filter before
+                    // anything is copied into the owner state.
+                    for (int i = 0; i < tmp.nrc; i++)
+                        net::chat::core::Censor(tmp.recent[i].text);
+                    for (int i = 0; i < tmp.nth; i++)
+                        net::chat::core::Censor(tmp.thread[i].text);
                     if (g_net.actInflight) {
                         if (!tmp.ok) {
                             Msg(social::ErrorText(tmp.err), false);
@@ -740,12 +815,45 @@ namespace net::friends13 {
                         }
                         g_net.actInflight = false;
                     }
+                    if (g_net.sendInflight) {
+                        if (!tmp.ok) {
+                            const char* err = !std::strcmp(tmp.err, "rate")
+                                ? Tr("TOO MANY MESSAGES - WAIT A MOMENT", "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ")
+                                : !std::strcmp(tmp.err, "notfriend")
+                                ? Tr("YOU CAN ONLY MESSAGE FRIENDS", "WIADOMOŚCI MOŻNA PISAĆ TYLKO DO ZNAJOMYCH")
+                                : social::ErrorText(tmp.err);
+                            Msg(err, false);
+                            Sfx("sfx-menu-error");
+                            TO1_LOG("friendsui: message refused: %s\n", tmp.err);
+                        } else {
+                            TO1_LOG("friendsui: message sent\n");
+                        }
+                        g_net.sendInflight = false;
+                    }
+                    // The thread belongs to the open conversation only; a send reply
+                    // carries its own optimistic thread, so never overwrite that.
+                    if (tmp.hasChat && g_net.with[0] && !std::strcmp(tmp.chatWith, g_net.with)
+                        && !g_net.sendPending && tmp.nth >= 0 && tmp.nth <= social::kMaxThread) {
+                        size_t bytes = 0;
+                        for (int i = 0; i < tmp.nth; i++)
+                            bytes += std::strlen(tmp.thread[i].text) + 1;
+                        if (bytes <= kThreadAllowance) {
+                            std::memcpy(g_net.thread, tmp.thread, sizeof g_net.thread);
+                            g_net.nth = tmp.nth;
+                            g_net.haveThread = true;
+                            g_panel.dirty = true;
+                        }
+                    }
+                    const int oldUnread = g_state.unreadTotal;
                     g_state = tmp;
                     g_net.have = true;
                     ++g_net.ver;
                     g_net.okAt = now;
                     g_net.fails = 0;
                     g_net.okOnce = 1;
+                    g_net.heldAtParse = net::notice::HeldFriendMessages();
+                    if (g_state.unreadTotal > oldUnread)
+                        g_net.nextPoll = 0;   // a new message also wants its notice line now
                     if (g_state.nf != g_net.lastNf || g_state.nm != g_net.lastNm
                         || g_state.ni != g_net.lastNi || g_state.npi != g_net.lastNpi) {
                         g_net.lastNf = g_state.nf;
@@ -760,6 +868,7 @@ namespace net::friends13 {
                     g_panel.dirty = true;
                 } else {
                     g_net.actInflight = false;
+                    g_net.sendInflight = false;
                     g_net.nextPoll = now + 10000;
                 }
             } else if (have == 2 || have == 3) {
@@ -771,15 +880,19 @@ namespace net::friends13 {
                             5.5f, 0);
                     g_net.actInflight = false;
                 }
-                g_net.nextPoll = now + (g_net.fails < 3 ? 6000 : 20000);
-                if (have == 2 && net::daemon::AliveWithin(60000) && g_net.fails >= 3
-                    && !g_net.okOnce) {
-                    g_net.dead = 1;
-                    TO1_LOG("friendsui: the server does not answer op 0xD8 (older server) - not asking again\n");
+                if (g_net.sendInflight) {
+                    Msg(Tr("MESSAGE NOT SENT - NO ANSWER FROM THE SERVER",
+                        "NIE WYSŁANO - SERWER NIE ODPOWIADA"), false);
+                    g_net.sendInflight = false;
                 }
+                g_net.nextPoll = now + (g_net.fails < 3 ? 6000 : 20000);
+                // No "older server - stop asking" latch: a daemon restart made the
+                // friends panel dead for the whole session. Back off, then try again.
+                if (g_net.fails == 3)
+                    TO1_LOG("friendsui: the server did not answer op 0xD8 3 times - asking every 20 s\n");
                 g_panel.dirty = true;
             }
-            if (g_net.dead || g_busy.load()) return;
+            if (g_busy.load()) return;
             if (g_net.actPending) {
                 if (Start(g_net.actSub, g_net.actArg)) {
                     g_net.actPending = false;
@@ -787,9 +900,589 @@ namespace net::friends13 {
                 }
                 return;
             }
-            if (!menuOk || now < g_net.nextPoll) return;
-            if (Start(1, ""))
+            if (g_net.sendPending) {
+                if (Start(kSubMsg, g_net.sendArg)) {
+                    g_net.sendPending = false;
+                    g_net.sendInflight = true;
+                }
+                return;
+            }
+            const bool threadUp = panelUp && g_net.with[0]
+                && (g_panel.col == 2 || !g_state.hasParty);
+            if (threadUp && g_net.fetch && now - g_net.selMs >= 200) {
+                if (Start(kSubChat, g_net.with)) {
+                    g_net.fetch = false;
+                    g_net.nextPoll = now + 3000;
+                }
+                return;
+            }
+            if (!(menuOk || panelUp) || now < g_net.nextPoll) return;
+            if (Start(threadUp ? kSubChat : 1, threadUp ? g_net.with : ""))
                 g_net.nextPoll = now + (panelUp ? 3000 : g_state.hasParty ? 2500 : 15000);
+        }
+
+        // ---- MESSAGES: list, editor, thread, quick replies ----------------------------
+        // ext friends13_widgets.py "msg" group geometry (canvas units, group-local).
+        constexpr float kMsgX = 148.0f, kMsgW = 1676.0f;
+        constexpr float kMsgYTop = 470.0f, kMsgYLow = 760.0f;
+        constexpr float kMsgTy = 54.0f, kMsgTdy = 146.0f;
+        constexpr float kMsgTw = 560.0f, kMsgTh = 130.0f;
+        constexpr float kMsgPx = 600.0f, kMsgPw = 1076.0f;
+        constexpr float kMsgQy = 752.0f, kMsgQh = 46.0f, kMsgQGap = 16.0f;
+        constexpr float kMsgQpt = 30.0f;
+        constexpr float kMsgFy = 826.0f, kMsgFh = 96.0f;
+        constexpr float kMsgFpt = 39.0f;
+
+        bool MsgAvail() { return g_net.have && engine::widget::Page("anim-group.msg") != 0; }
+
+        bool MsgShown(float* my)
+        {
+            if (!MsgAvail()) return false;
+            if (!g_state.hasParty) { *my = kMsgYLow; return true; }
+            if (g_panel.col == 2) { *my = kMsgYTop; return true; }
+            return false;
+        }
+
+        int MsgListBuild()
+        {
+            int n = 0;
+            for (int i = 0; i < g_state.nrc && i < social::kMaxRecent && n < kMsgEntries; i++) {
+                const social::Recent& r = g_state.recent[i];
+                MsgEntry& e = g_msgEntries[n++];
+                e = MsgEntry{};
+                std::snprintf(e.id, sizeof e.id, "%s", r.id);
+                std::snprintf(e.name, sizeof e.name, "%s", r.name);
+                std::snprintf(e.text, sizeof e.text, "%s", r.text);
+                e.me = r.me;
+                e.unread = r.unread;
+                for (int k = 0; k < g_state.nf && k < social::kMaxFriends; k++)
+                    if (!std::strcmp(g_state.friends[k].id, r.id)) {
+                        std::snprintf(e.status, sizeof e.status, "%s", g_state.friends[k].status);
+                        if (!e.name[0])
+                            std::snprintf(e.name, sizeof e.name, "%s", g_state.friends[k].name);
+                    }
+            }
+            for (int k = 0; k < g_state.nf && k < social::kMaxFriends && n < kMsgEntries; k++) {
+                const social::Friend& f = g_state.friends[k];
+                bool dup = false;
+                for (int i = 0; i < g_state.nrc && i < social::kMaxRecent && !dup; i++)
+                    dup = !std::strcmp(g_state.recent[i].id, f.id);
+                if (dup) continue;
+                MsgEntry& e = g_msgEntries[n++];
+                e = MsgEntry{};
+                std::snprintf(e.id, sizeof e.id, "%s", f.id);
+                std::snprintf(e.name, sizeof e.name, "%s", f.name);
+                std::snprintf(e.status, sizeof e.status, "%s", f.status);
+            }
+            g_msgN = n;
+            return n;
+        }
+
+        int MsgFind(const char* id)
+        {
+            if (!id || !id[0]) return -1;
+            for (int i = 0; i < g_msgN; i++)
+                if (!std::strcmp(g_msgEntries[i].id, id)) return i;
+            return -1;
+        }
+
+        void MsgWindow(int n)
+        {
+            if (n <= 0) { g_panel.foc[2] = g_panel.off[2] = 0; return; }
+            if (g_panel.foc[2] >= n) g_panel.foc[2] = n - 1;
+            if (g_panel.foc[2] < 0) g_panel.foc[2] = 0;
+            if (g_panel.foc[2] < g_panel.off[2]) g_panel.foc[2] = g_panel.off[2];
+            if (g_panel.foc[2] >= g_panel.off[2] + kMsgRows)
+                g_panel.off[2] = g_panel.foc[2] - kMsgRows + 1;
+            if (g_panel.off[2] > n - kMsgRows) g_panel.off[2] = n - kMsgRows;
+            if (g_panel.off[2] < 0) g_panel.off[2] = 0;
+        }
+
+        void MsgAge(int age, char* out, size_t n)
+        {
+            if (age < 60) std::snprintf(out, n, "%s", Tr("NOW", "TERAZ"));
+            else if (age < 3600)
+                std::snprintf(out, n, Tr("%d MIN AGO", "%d MIN TEMU"), age / 60);
+            else if (age < 86400)
+                std::snprintf(out, n, Tr("%d H AGO", "%d GODZ. TEMU"), age / 3600);
+            else
+                std::snprintf(out, n, Tr("%d D AGO", "%d DNI TEMU"), age / 86400);
+        }
+
+        // The message editor: same Owner::Friends gate as the ADD-name field. All
+        // moves stay on UTF-8 boundaries; no second keyboard hook is installed.
+        bool MsgAllowed(uint32_t cp)
+        {
+            if (!net::chat::core::Drawable(cp)) return false;
+            if (cp >= 0x80) return true;
+            return (cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z')
+                || (cp >= '0' && cp <= '9') || cp == ' ' || cp == '-' || cp == '_'
+                || cp == '.' || cp == ':' || cp == '[' || cp == ']' || cp == '?'
+                || cp == '!' || cp == '\'' || cp == ',' || cp == '+' || cp == '/'
+                || cp == '(' || cp == ')';
+        }
+        int MsgPrevCh(int i)
+        {
+            if (i > 0) i--;
+            while (i > 0 && (static_cast<unsigned char>(g_panel.msgBuf[i]) & 0xC0) == 0x80) i--;
+            return i;
+        }
+        int MsgNextCh(int i)
+        {
+            if (i < g_panel.msgLen) i++;
+            while (i < g_panel.msgLen && (static_cast<unsigned char>(g_panel.msgBuf[i]) & 0xC0) == 0x80) i++;
+            return i;
+        }
+        void MsgCut(int from, int to)
+        {
+            if (from < 0 || to > g_panel.msgLen || from >= to) return;
+            std::memmove(g_panel.msgBuf + from, g_panel.msgBuf + to,
+                static_cast<size_t>(g_panel.msgLen - to + 1));
+            g_panel.msgLen -= to - from;
+            g_panel.msgCaret = from;
+            g_panel.msgChars = 0;
+            for (int i = 0; i < g_panel.msgLen; i++)
+                if ((static_cast<unsigned char>(g_panel.msgBuf[i]) & 0xC0) != 0x80)
+                    g_panel.msgChars++;
+            g_panel.msgEditMs = Now();
+            g_panel.dirty = true;
+        }
+        void MsgPut(uint32_t cp)
+        {
+            if (!MsgAllowed(cp) || g_panel.msgChars >= static_cast<int>(net::chat::core::kMaxChars))
+                return;
+            char u[4];
+            size_t k = 0;
+            if (!net::chat::core::PutUtf8(u, sizeof u, &k, cp) || k == 0) return;
+            if (g_panel.msgLen + static_cast<int>(k) + 1 >= static_cast<int>(kMsgArg)) return;
+            std::memmove(g_panel.msgBuf + g_panel.msgCaret + k, g_panel.msgBuf + g_panel.msgCaret,
+                static_cast<size_t>(g_panel.msgLen - g_panel.msgCaret + 1));
+            std::memcpy(g_panel.msgBuf + g_panel.msgCaret, u, k);
+            g_panel.msgLen += static_cast<int>(k);
+            g_panel.msgCaret += static_cast<int>(k);
+            g_panel.msgChars++;
+            g_panel.msgBuf[g_panel.msgLen] = 0;
+            g_panel.msgEditMs = Now();
+            g_panel.dirty = true;
+        }
+        void MsgPaste()
+        {
+            char utf8[512];
+            if (!engine::text_input::Paste(utf8, sizeof utf8)) return;
+            const size_t n = std::strlen(utf8);
+            const unsigned char* s = reinterpret_cast<const unsigned char*>(utf8);
+            for (size_t i = 0; i < n;) {
+                int l = 0;
+                uint32_t cp = net::chat::core::Utf8Next(s + i, n - i, &l);
+                if (l <= 0) break;
+                i += static_cast<size_t>(l);
+                MsgPut(cp == '\n' || cp == '\r' || cp == '\t' ? ' ' : cp);
+            }
+        }
+        void MsgTypingStart()
+        {
+            if (g_panel.msgTyping || g_panel.typing || !g_net.with[0]) return;
+            if (!engine::text_input::Begin(engine::text_input::Owner::Friends)) return;
+            g_panel.msgBuf[0] = 0;
+            g_panel.msgLen = g_panel.msgCaret = g_panel.msgChars = 0;
+            g_panel.msgTyping = true;
+            g_panel.msgEditMs = Now();
+            g_msgHeld.valid = false;
+            Sfx("sfx-select");
+            g_panel.dirty = true;
+        }
+        void MsgTypingStop()
+        {
+            if (!g_panel.msgTyping) return;
+            g_panel.msgTyping = false;
+            engine::text_input::End(engine::text_input::Owner::Friends);
+            g_msgHeld.valid = false;
+            g_panel.dirty = true;
+        }
+
+        const char* Quick(int k, bool shown)
+        {
+            // The chip labels and the text actually sent both go through the
+            // locale table (with the inline Polish fallback), like every other
+            // ported string; the sent form stays lower-case as in the ext.
+            if (k < 0 || k >= kQuickN) k = 0;
+            if (shown) {
+                switch (k) {
+                case 1: return Tr("ONE MORE?", "JESZCZE JEDEN?");
+                case 2: return Tr("INVITE ME", "ZAPROŚ MNIE");
+                case 3: return Tr("REVIVE ME", "OŻYW MNIE");
+                default: return Tr("GG", "GG");
+                }
+            }
+            switch (k) {
+            case 1: return Tr("one more?", "jeszcze jeden?");
+            case 2: return Tr("invite me", "zaproś mnie");
+            case 3: return Tr("revive me", "ożyw mnie");
+            default: return Tr("gg", "gg");
+            }
+        }
+
+        void MsgSend(const char* text)
+        {
+            if (!g_net.with[0] || !text || !text[0]) return;
+            if (g_net.sendPending || g_net.sendInflight) {
+                Msg(Tr("SENDING - WAIT A MOMENT", "WYSYŁANIE - CHWILĘ"), false);
+                Sfx("sfx-menu-error");
+                return;
+            }
+            char t[kMsgArg];
+            if (net::chat::core::Clean(text, std::strlen(text), t, sizeof t,
+                static_cast<int>(net::chat::core::kMaxChars)) <= 0) return;
+            net::chat::core::Censor(t);
+            size_t cap = kMsgArg - std::strlen(g_net.with) - 1;
+            size_t tl = std::strlen(t);
+            if (tl > cap) {
+                tl = cap;
+                while (tl > 0 && (static_cast<unsigned char>(t[tl]) & 0xC0) == 0x80) tl--;
+                t[tl] = 0;
+            }
+            std::snprintf(g_net.sendArg, sizeof g_net.sendArg, "%s\n%s", g_net.with, t);
+            g_net.sendPending = true;
+            if (g_net.nth >= social::kMaxThread) {
+                std::memmove(&g_net.thread[0], &g_net.thread[1],
+                    sizeof g_net.thread[0] * (social::kMaxThread - 1));
+                g_net.nth = social::kMaxThread - 1;
+            }
+            social::ThreadLine& line = g_net.thread[g_net.nth++];
+            line = social::ThreadLine{};
+            std::snprintf(line.text, sizeof line.text, "%s", t);
+            line.me = 1;
+            line.age = 0;
+            g_net.haveThread = true;
+            Sfx("sfx-select");
+            g_panel.dirty = true;
+            TO1_LOG("friendsui: message queued (%d bytes)\n", static_cast<int>(tl));
+        }
+
+        void MsgSendTyped()
+        {
+            if (g_panel.msgLen) MsgSend(g_panel.msgBuf);
+            // Enter sends and leaves the line open for the next one.
+            g_panel.msgBuf[0] = 0;
+            g_panel.msgLen = g_panel.msgCaret = g_panel.msgChars = 0;
+            g_panel.msgEditMs = Now();
+            g_panel.dirty = true;
+        }
+
+        void MsgTypingTick(uint64_t now)
+        {
+            bool send = false, cancel = false;
+            engine::text_input::Key key;
+            while (engine::text_input::Next(key)) {
+                if (key.vk == VK_RETURN) { send = true; break; }
+                if (key.vk == VK_ESCAPE) { cancel = true; break; }
+                switch (key.vk) {
+                case VK_BACK: MsgCut(MsgPrevCh(g_panel.msgCaret), g_panel.msgCaret); break;
+                case VK_DELETE: MsgCut(g_panel.msgCaret, MsgNextCh(g_panel.msgCaret)); break;
+                case VK_LEFT: g_panel.msgCaret = MsgPrevCh(g_panel.msgCaret); g_panel.msgEditMs = now; break;
+                case VK_RIGHT: g_panel.msgCaret = MsgNextCh(g_panel.msgCaret); g_panel.msgEditMs = now; break;
+                case VK_HOME: g_panel.msgCaret = 0; g_panel.msgEditMs = now; break;
+                case VK_END: g_panel.msgCaret = g_panel.msgLen; g_panel.msgEditMs = now; break;
+                default:
+                    if (!KeyDown(VK_CONTROL) && key.ch >= 0x20) MsgPut(key.ch);
+                    break;
+                }
+            }
+            if (KeyDown(VK_CONTROL) && KeyEdge('V')) MsgPaste();
+            if (cancel) MsgTypingStop();
+            else if (send) MsgSendTyped();
+        }
+
+        void MsgHoldForBack()
+        {
+            g_msgHeld = MsgHeld{};
+            g_msgHeld.valid = true;
+            g_msgHeld.typing = g_panel.msgTyping;
+            for (int c = 0; c < 3; c++) {
+                g_msgHeld.foc[c] = g_panel.foc[c];
+                g_msgHeld.off[c] = g_panel.off[c];
+            }
+            g_msgHeld.col = g_panel.col;
+            g_msgHeld.caret = g_panel.msgCaret;
+            g_msgHeld.chars = g_panel.msgChars;
+            g_msgHeld.qf = g_net.qf;
+            g_msgHeld.len = g_panel.msgLen;
+            g_msgHeld.typMs = g_panel.msgEditMs;
+            std::snprintf(g_msgHeld.with, sizeof g_msgHeld.with, "%s", g_net.with);
+            std::snprintf(g_msgHeld.wname, sizeof g_msgHeld.wname, "%s", g_net.wname);
+            std::snprintf(g_msgHeld.buf, sizeof g_msgHeld.buf, "%s", g_panel.msgBuf);
+        }
+
+        void MsgRestoreAfterBack()
+        {
+            if (!g_msgHeld.valid) return;
+            g_panel.col = g_msgHeld.col;
+            for (int c = 0; c < 3; c++) {
+                g_panel.foc[c] = g_msgHeld.foc[c];
+                g_panel.off[c] = g_msgHeld.off[c];
+            }
+            std::snprintf(g_net.with, sizeof g_net.with, "%s", g_msgHeld.with);
+            std::snprintf(g_net.wname, sizeof g_net.wname, "%s", g_msgHeld.wname);
+            std::snprintf(g_panel.msgBuf, sizeof g_panel.msgBuf, "%s", g_msgHeld.buf);
+            g_panel.msgLen = g_msgHeld.len;
+            g_panel.msgCaret = g_msgHeld.caret;
+            g_panel.msgChars = g_msgHeld.chars;
+            g_panel.msgEditMs = g_msgHeld.typMs;
+            g_net.qf = g_msgHeld.qf;
+            if (g_msgHeld.typing && g_net.with[0]
+                && engine::text_input::Begin(engine::text_input::Owner::Friends)) {
+                g_panel.msgTyping = true;
+            } else {
+                g_panel.msgTyping = false;
+            }
+            g_msgHeld.valid = false;
+            g_panel.backFrame = 0;
+            g_panel.dirty = true;
+            TO1_LOG("friendsui: page up again (message text kept, %d characters, caret %d)\n",
+                g_panel.msgLen, g_panel.msgCaret);
+        }
+
+        void MsgPick(int idx)
+        {
+            if (idx < 0 || idx >= g_msgN) return;
+            const MsgEntry& e = g_msgEntries[idx];
+            if (!std::strcmp(g_net.with, e.id)) return;
+            if (g_panel.msgTyping && g_panel.msgLen) MsgTypingStop();
+            std::snprintf(g_net.with, sizeof g_net.with, "%s", e.id);
+            std::snprintf(g_net.wname, sizeof g_net.wname, "%s", e.name);
+            g_net.nth = 0;
+            g_net.haveThread = false;
+            g_net.fetch = true;
+            g_net.selMs = Now();
+            g_msgHeld.valid = false;
+            g_panel.dirty = true;
+        }
+
+        void MsgOpenId(const char* id)
+        {
+            MsgListBuild();
+            const int i = MsgFind(id);
+            if (i < 0) return;
+            g_panel.col = 2;
+            g_panel.foc[2] = i;
+            MsgWindow(g_msgN);
+            MsgPick(i);
+            g_panel.dirty = true;
+            Sfx("sfx-select");
+        }
+
+        void MsgField(uint64_t now)
+        {
+            float my = 0.0f;
+            if (!MsgShown(&my)) return;
+            char b[kMsgArg + 96];
+            if (g_panel.msgTyping) {
+                const bool caret = now - g_panel.msgEditMs < 450
+                    || ((now - g_panel.msgEditMs) / 530) % 2 == 0;
+                const unsigned g = caret ? 0xD9 : 0x26;
+                std::snprintf(b, sizeof b, "%.*s<font color=\"#%02X%02X%02X\">|</font>%s",
+                    g_panel.msgCaret, g_panel.msgBuf, g, g, g,
+                    g_panel.msgBuf + g_panel.msgCaret);
+            } else if (g_net.with[0]) {
+                std::snprintf(b, sizeof b, "<font color=\"#8C8C8C\">%s</font>",
+                    Tr("ENTER OR CLICK TO TYPE A MESSAGE", "ENTER LUB KLIKNIJ, ABY NAPISAĆ"));
+            } else b[0] = 0;
+            Fit("anim-group.msg.mF.mFTx", b, kMsgPw - 340.0f, kMsgFpt);
+            char count[32];
+            std::snprintf(count, sizeof count, "%d / %d", g_panel.msgChars,
+                static_cast<int>(net::chat::core::kMaxChars));
+            UiText("anim-group.msg.mF.mFCnt", g_panel.msgTyping ? count : "");
+        }
+
+        void MsgFill()
+        {
+            float my = 0.0f;
+            if (!engine::widget::Page("anim-group.msg")) return;
+            const bool on = MsgShown(&my);
+            UiVisible("anim-group.msg", on);
+            if (!on) return;
+            const uint64_t group = engine::widget::Page("anim-group.msg");
+            engine::widget::Pivot(group, kMsgX, my);
+
+            const int n = MsgListBuild();
+            if (g_net.with[0]) {
+                const int i = MsgFind(g_net.with);
+                if (i >= 0) g_panel.foc[2] = i;
+            }
+            MsgWindow(n);
+            char a[240], p[128], b[600];
+            const int un = UnreadTotal();
+            if (un > 0)
+                std::snprintf(a, sizeof a, Tr("%d NEW  |  FRIENDS ONLY", "NOWE: %d  |  TYLKO ZNAJOMI"), un);
+            else
+                std::snprintf(a, sizeof a, "%s", Tr("FRIENDS ONLY", "TYLKO ZNAJOMI"));
+            std::snprintf(b, sizeof b, "%s  |  %s", Tr("MESSAGES", "WIADOMOŚCI"), a);
+            Fit("anim-group.msg.msSec", b, kMsgW, 36.0f);
+
+            for (int i = 0; i < kMsgRows; i++) {
+                const int idx = g_panel.off[2] + i;
+                std::snprintf(p, sizeof p, "anim-group.msg.mR%d", i);
+                UiVisible(p, idx < n);
+                if (idx >= n) continue;
+                const MsgEntry& e = g_msgEntries[idx];
+                const bool open = g_net.with[0] && !std::strcmp(e.id, g_net.with);
+                const bool hov = g_hvCol == 2 && g_hvRow == i;
+                char nm[80], tx[200];
+                net::chat::core::Clean(e.name, std::strlen(e.name), nm, sizeof nm, 24);
+                net::chat::core::Clean(e.text, std::strlen(e.text), tx, sizeof tx, 60);
+                std::snprintf(p, sizeof p, "anim-group.msg.mR%d.mRNm%d", i, i);
+                Fit(p, nm, kMsgTw - 120.0f, 36.0f);
+                if (tx[0])
+                    std::snprintf(b, sizeof b, "%s%s", e.me ? Tr("YOU: ", "TY: ") : "", tx);
+                else
+                    social::StatusWord(e.status, b, sizeof b);
+                std::snprintf(p, sizeof p, "anim-group.msg.mR%d.mRLt%d", i, i);
+                Fit(p, b, kMsgTw - 56.0f, 24.0f);
+                const bool ub = e.unread > 0 && !open;
+                std::snprintf(p, sizeof p, "anim-group.msg.mR%d.mRUb%d", i, i);
+                UiVisible(p, ub);
+                std::snprintf(p, sizeof p, "anim-group.msg.mR%d.mRUt%d", i, i);
+                UiVisible(p, ub);
+                if (ub) {
+                    char c[8];
+                    std::snprintf(c, sizeof c, "%d", e.unread > 9 ? 9 : e.unread);
+                    UiText(p, c);
+                }
+                std::snprintf(p, sizeof p, "anim-group.msg.mR%d.mREd%d", i, i);
+                UiVisible(p, open);
+                std::snprintf(p, sizeof p, "anim-group.msg.mR%d.mRFill%d", i, i);
+                UiVisible(p, open || hov);
+            }
+            const int more = n - (g_panel.off[2] + kMsgRows);
+            if (more > 0)
+                std::snprintf(a, sizeof a, Tr("+ %d MORE", "+ JESZCZE %d"), more);
+            else a[0] = 0;
+            UiText("anim-group.msg.mMore", a);
+
+            const char* empty = !n
+                ? Tr("NO FRIENDS YET - ADD ONE ON THE RIGHT", "NIE MASZ JESZCZE ZNAJOMYCH - DODAJ KOGOŚ PO PRAWEJ")
+                : !g_net.with[0] ? Tr("PICK A CHAT ON THE LEFT", "WYBIERZ ROZMOWĘ PO LEWEJ")
+                : !g_net.haveThread ? Tr("LOADING", "WCZYTYWANIE")
+                : !g_net.nth ? Tr("NO MESSAGES YET - SAY HI", "BRAK WIADOMOŚCI - NAPISZ COŚ") : "";
+            Fit("anim-group.msg.mTh.mThE", empty, kMsgPw - 80.0f, 33.0f);
+            const int start = g_net.nth > social::kMaxThread ? g_net.nth - social::kMaxThread : 0;
+            const int shown = g_net.nth - start;
+            char who[80];
+            net::chat::core::Clean(g_net.wname, std::strlen(g_net.wname), who, sizeof who, 24);
+            const char* roleHex = social::RankRoleHex(net::rank_badge::RoleOf(g_net.wname));
+            if (!roleHex) roleHex = "#B4B4B4";
+            for (int k = 0; k < social::kMaxThread; k++) {
+                char np[96], tp[96];
+                std::snprintf(np, sizeof np, "anim-group.msg.mTh.mThN%d", k);
+                std::snprintf(tp, sizeof tp, "anim-group.msg.mTh.mThT%d", k);
+                if (!g_net.with[0] || k >= shown ||
+                    start + k < 0 || start + k >= social::kMaxThread) {
+                    UiText(np, "");
+                    UiText(tp, "");
+                    continue;
+                }
+                const social::ThreadLine& l = g_net.thread[start + k];
+                char ag[32], tx[300];
+                MsgAge(l.age, ag, sizeof ag);
+                const int full = net::chat::core::Clean(l.text, std::strlen(l.text),
+                    tx, sizeof tx - 4, 127);
+                if (full > 130) std::strcat(tx, "...");
+                std::snprintf(b, sizeof b, "<font color=\"%s\">%s</font>   %s",
+                    l.me ? "#D9D86A" : roleHex,
+                    l.me ? Tr("YOU", "TY") : who, ag);
+                Fit(np, b, kMsgPw - 80.0f, 24.0f);
+                Fit(tp, tx, kMsgPw - 80.0f, 33.0f);
+            }
+
+            std::snprintf(a, sizeof a, "%s", engine::menu_input::PadMode()
+                ? Tr("QUICK REPLY  -  LEFT / RIGHT, ACTION SENDS", "SZYBKA ODPOWIEDŹ  -  LEWO / PRAWO, AKCJA WYSYŁA")
+                : Tr("QUICK REPLY  -  1 - 4", "SZYBKA ODPOWIEDŹ  -  1 - 4"));
+            Fit("anim-group.msg.mQL", g_net.with[0] ? a : "", kMsgPw, 24.0f);
+            float nat[kQuickN], sum = 0.0f;
+            for (int k = 0; k < kQuickN; k++) {
+                nat[k] = engine::widget::TextWidth(Quick(k, true), 1.0f) * kMsgQpt + 32.0f;
+                sum += nat[k];
+            }
+            const float extra = (kMsgPw - kMsgQGap * (kQuickN - 1) - sum) / kQuickN;
+            float x = kMsgPx;
+            for (int k = 0; k < kQuickN; k++) {
+                char bd[64];
+                std::snprintf(bd, sizeof bd, "anim-group.msg.mQ%d", k);
+                std::snprintf(p, sizeof p, "%sBg", bd);
+                UiVisible(p, g_net.with[0] != 0 && g_net.qf != k);
+                std::snprintf(p, sizeof p, "%sTx", bd);
+                UiVisible(p, g_net.with[0] != 0 && g_net.qf != k);
+                std::snprintf(p, sizeof p, "%sFBg", bd);
+                UiVisible(p, g_net.with[0] != 0 && g_net.qf == k);
+                std::snprintf(p, sizeof p, "%sFTx", bd);
+                UiVisible(p, g_net.with[0] != 0 && g_net.qf == k);
+                const float w = k == kQuickN - 1 ? kMsgPx + kMsgPw - x : nat[k] + extra;
+                g_qx[k] = x;
+                g_qw[k] = w > 0.0f ? w : 0.0f;
+                std::snprintf(p, sizeof p, "%sTx", bd);
+                Fit(p, Quick(k, true), w - 8.0f, kMsgQpt);
+                std::snprintf(p, sizeof p, "%sFTx", bd);
+                Fit(p, Quick(k, true), w - 8.0f, kMsgQpt);
+                x += w + kMsgQGap;
+            }
+
+            UiVisible("anim-group.msg.mF", g_net.with[0] != 0);
+            UiVisible("anim-group.msg.mF.mFUl", g_panel.msgTyping);
+            UiText("anim-group.msg.mF.mFKey", g_panel.msgTyping
+                ? Tr("ENTER SENDS", "ENTER WYSYŁA") : "");
+            MsgField(Now());
+        }
+
+        void MsgInput(bool sel, bool up, bool down, bool left, bool right,
+            int wheel, bool click, bool act)
+        {
+            const int n = MsgListBuild();
+            int foc = g_panel.foc[2];
+            bool moved = false;
+            if (click && g_hvCol == 2 && g_hvRow >= 0) {
+                foc = g_panel.off[2] + g_hvRow;
+                g_panel.col = 2;
+                moved = true;
+            }
+            if (up && n) { foc = (foc + n - 1) % n; moved = true; }
+            if (down && n) { foc = (foc + 1) % n; moved = true; }
+            if (wheel && n) { foc -= wheel; moved = true; }
+            if (moved && n) {
+                if (foc < 0) foc = 0;
+                if (foc >= n) foc = n - 1;
+                g_panel.foc[2] = foc;
+                MsgWindow(n);
+                MsgPick(foc);
+                Sfx("sfx-cycle");
+                g_panel.dirty = true;
+            }
+            if (left) { g_net.qf = (g_net.qf + kQuickN - 1) % kQuickN; Sfx("sfx-cycle"); g_panel.dirty = true; }
+            if (right) { g_net.qf = (g_net.qf + 1) % kQuickN; Sfx("sfx-cycle"); g_panel.dirty = true; }
+            int q = -1;
+            for (int k = 0; k < kQuickN; k++)
+                if (KeyEdge('1' + k) || KeyEdge(VK_NUMPAD1 + k)) q = k;
+            if (click && g_hvMsgQ >= 0) q = g_hvMsgQ;
+            if (act && q < 0) q = g_net.qf;
+            if (q >= 0 && g_net.with[0]) {
+                g_net.qf = q;
+                MsgSend(Quick(q, false));
+            }
+            if ((sel || (click && g_hvMsgField)) && g_net.with[0]) MsgTypingStart();
+            else if (sel && !g_net.with[0] && n) MsgPick(foc);
+            else if (sel) Sfx("sfx-menu-error");
+        }
+
+        // Tab / Q / E / LB / RB cycle PARTY (if any) -> FRIENDS -> MESSAGES (if any).
+        int LeftN();
+        int ColStep(int dir)
+        {
+            for (int k = 0; k < 3; k++) {
+                const int c = (g_panel.col + 3 + dir) % 3;
+                g_panel.col = c;
+                if (c == 1 || (c == 0 && LeftN() > 0) || (c == 2 && MsgAvail())) return c;
+            }
+            g_panel.col = 1;
+            return 1;
         }
 
         // ---- panel ------------------------------------------------------------------
@@ -803,7 +1496,7 @@ namespace net::friends13 {
 
         void SetRow(int col, int i, bool vis, int tone, const char* name,
             const char* st, const char* tag, const char* ac, bool foc, bool hov,
-            bool playerRow = true)
+            bool playerRow = true, bool mine = false)
         {
             char g[96], p[160], rp[160];
             std::snprintf(g, sizeof g, "anim-group.%s.%cRow%d", col ? "rt" : "lf",
@@ -814,13 +1507,17 @@ namespace net::friends13 {
                 std::snprintf(p, sizeof p, "%s.%cBd%d_%d", g, col ? 'r' : 'l', k, i);
                 UiVisible(p, k == tone);
             }
-            // rank badge (ext FrSetRow): a PLAYER row shows the 0xBF badge and its
-            // name moves right by the reserved width; an action row ("ADD A FRIEND"
-            // ...) keeps the plain layout (no rank-0 fallback). rRk/rRn leaves come
-            // from rank_badge_widgets.py; absent widgets make every write inert.
+            // rank badge (ext FrSetRow / rkb_draw_me): a PLAYER row shows the 0xBF
+            // badge and its name moves right by the reserved width; our own row uses
+            // the native clan 0xE1 role instead of the 0xBF lookup. An action row
+            // ("ADD A FRIEND" ...) keeps the plain layout (no rank-0 fallback).
+            // rRk/rRn leaves come from rank_badge_widgets.py; absent widgets are inert.
             RowPath(p, sizeof p, col, i, "Rk");
             RowPath(rp, sizeof rp, col, i, "Rn");
-            const bool hasBadge = ::net::rank_badge::DrawBadge(p, rp, name, playerRow);
+            const bool hasBadge = mine
+                ? ::net::rank_badge::DrawBadgeRole(p, rp, name, playerRow,
+                    ::net::clan::OwnRole())
+                : ::net::rank_badge::DrawBadge(p, rp, name, playerRow);
             RowPath(p, sizeof p, col, i, "Nm");
             engine::widget::Pivot(engine::widget::Page(p),
                 kNamePivotX + (hasBadge ? kRankRes46 : 0.0f), kNamePivotY);
@@ -859,12 +1556,33 @@ namespace net::friends13 {
         {
             g_hvCol = g_hvRow = -1;
             g_hvBack = g_hvSel = g_hvAct = false;
+            g_hvMsgQ = -1;
+            g_hvMsgField = false;
             if (!engine::flag::Absent("t2r-no-mouse-nav.txt")) return;
             float cx = 0.0f, cy = 0.0f;
             if (!engine::window::CursorCanvas(&cx, &cy)) return;
+            float my = 0.0f;
+            bool msgUp = false;
+            if (MsgShown(&my)) {
+                msgUp = true;
+                const float lx = cx - kMsgX, ly = cy - my;
+                for (int i = 0; i < kMsgRows && g_panel.off[2] + i < g_msgN; i++)
+                    if (lx >= 0.0f && lx <= kMsgTw
+                        && ly >= kMsgTy + kMsgTdy * i
+                        && ly <= kMsgTy + kMsgTdy * i + kMsgTh)
+                        g_hvCol = 2, g_hvRow = i;
+                if (g_net.with[0])
+                    for (int k = 0; k < kQuickN; k++)
+                        if (g_qw[k] > 0.0f && lx >= g_qx[k] && lx <= g_qx[k] + g_qw[k]
+                            && ly >= kMsgQy && ly <= kMsgQy + kMsgQh)
+                            g_hvMsgQ = k;
+                if (g_net.with[0] && lx >= kMsgPx && lx <= kMsgPx + kMsgPw
+                    && ly >= kMsgFy && ly <= kMsgFy + kMsgFh)
+                    g_hvMsgField = true;
+            }
             constexpr int kLY[kLeftRows] = { 540, 710, 880, 1050, 1260, 1410 };
             constexpr int kLH[kLeftRows] = { 150, 150, 150, 150, 130, 130 };
-            if (cx >= 300.0f && cx <= 1700.0f)
+            if (!msgUp && cx >= 300.0f && cx <= 1700.0f)
                 for (int i = 0; i < ln && i < kLeftRows; i++)
                     if (cy >= kLY[i] && cy <= kLY[i] + kLH[i])
                         g_hvCol = 0, g_hvRow = i;
@@ -881,6 +1599,52 @@ namespace net::friends13 {
 
         Action RowPrimary(int col, const Row* rows, int nr);
         Action RowSecondary(int col, const Row* rows, int nr);
+
+        // The ext's status-line key hints. They switch with the active editor /
+        // column and with pad mode; a widget missing from the GUI pak stays inert.
+        void KeyHints()
+        {
+            const bool pad = engine::menu_input::PadMode();
+            const char* s;
+            if (g_panel.msgTyping || g_panel.typing)
+                s = Tr("ENTER SEND     ESC STOP TYPING     CTRL+V PASTE     LEFT / RIGHT / HOME / END MOVE     BACKSPACE / DELETE ERASE",
+                    "ENTER WYŚLIJ     ESC KONIEC PISANIA     CTRL+V WKLEJ     STRZAŁKI / HOME / END PRZESUWAJĄ     BACKSPACE / DELETE KASUJE");
+            else if (g_panel.col == 2 && MsgAvail())
+                s = pad
+                    ? Tr("STICK / D-PAD  PICK A CHAT     LEFT / RIGHT  QUICK REPLY     THE PROMPTS BELOW DO IT     BUMPERS  SWITCH LIST     BACK  CLOSE",
+                        "GAŁKA / KRZYŻAK WYBIERZ ROZMOWĘ     LEWO / PRAWO SZYBKA ODPOWIEDŹ     PRZYCISKI NA DOLE WYKONUJĄ     ZDERZAKI ZMIEŃ LISTĘ     WSTECZ ZAMKNIJ")
+                    : Tr("CLICK OR W / S PICK A CHAT     ENTER TYPE     1 - 4 QUICK REPLY     TAB SWITCH LIST     P OR ESC CLOSE",
+                        "KLIKNIJ LUB W / S WYBIERZ ROZMOWĘ     ENTER PISZ     1 - 4 SZYBKA ODPOWIEDŹ     TAB ZMIEŃ LISTĘ     P LUB ESC ZAMKNIJ");
+            else
+                s = pad
+                    ? Tr("STICK / D-PAD  SELECT     THE PROMPTS BELOW DO IT     BUMPERS  SWITCH LIST     BACK  CLOSE",
+                        "GAŁKA / KRZYŻAK ZAZNACZ     PRZYCISKI NA DOLE WYKONUJĄ     ZDERZAKI ZMIEŃ LISTĘ     WSTECZ ZAMKNIJ")
+                    : Tr("CLICK OR W / S SELECT     ENTER OR THE PROMPT BELOW DOES IT     X SECOND ACTION     M MESSAGE     R READY     L LEAVE PARTY     TAB SWITCH LIST     P OR ESC CLOSE",
+                        "KLIKNIJ LUB W / S ZAZNACZ     ENTER LUB PRZYCISK NA DOLE WYKONUJE     X DRUGA AKCJA     M WIADOMOŚĆ     R GOTOWY     L OPUŚĆ GRUPĘ     TAB ZMIEŃ LISTĘ     P LUB ESC ZAMKNIJ");
+            Fit("anim-group.keyTx", s, 3500.0f, 24.0f);
+        }
+
+        // Footer prompts: MESSAGES sends a picked quick reply instead of
+        // reusing a friend row's action (ext fr_screen's col == 2 branch).
+        void FooterPrompts(const Row* rows, int nr)
+        {
+            char ql[96];
+            std::snprintf(ql, sizeof ql, Tr("SEND \"%s\"", "WYŚLIJ \"%s\""), Quick(g_net.qf, true));
+            const bool pad = engine::menu_input::PadMode();
+            if (g_panel.col == 2 && MsgAvail()) {
+                const char* sel = g_panel.msgTyping ? Tr("SEND", "WYŚLIJ")
+                    : pad ? ql : Tr("TYPE A MESSAGE", "NAPISZ WIADOMOŚĆ");
+                Fit("anim-group.pSelTx", sel, 900.0f, 33.0f);
+                Fit("anim-group.pActTx", pad ? Tr("ACTION", "AKCJA") : ql, 900.0f, 33.0f);
+                Fit("anim-group.pSwTx", Tr("SWITCH LIST", "ZMIEŃ LISTĘ"), 900.0f, 33.0f);
+                return;
+            }
+            const char* pri = social::ActionLabel(&g_state, RowPrimary(g_panel.col, rows, nr));
+            const char* sec = social::ActionLabel(&g_state, RowSecondary(g_panel.col, rows, nr));
+            Fit("anim-group.pSelTx", pri[0] ? pri : Tr("SELECT", "WYBIERZ"), 900.0f, 33.0f);
+            Fit("anim-group.pActTx", sec[0] ? sec : Tr("ACTION", "AKCJA"), 900.0f, 33.0f);
+            Fit("anim-group.pSwTx", Tr("SWITCH LIST", "ZMIEŃ LISTĘ"), 900.0f, 33.0f);
+        }
 
         void Fill()
         {
@@ -934,7 +1698,8 @@ namespace net::friends13 {
                         m.ready ? Tr("READY  ", "GOTOWY  ") : "", word);
                     SetRow(0, i, true, social::Tone(social::Presence(m.status)), a, c,
                         i == 0 && g_state.hasParty ? Tr("PARTY", "GRUPA") : "",
-                        social::ActionLabel(&g_state, pri), foc, g_hvCol == 0 && g_hvRow == i);
+                        social::ActionLabel(&g_state, pri), foc, g_hvCol == 0 && g_hvRow == i,
+                        true, m.me != 0);
                 } else if (i == g_state.nm) {
                     SetRow(0, i, true, 0, Tr("READY UP", "GOTOWY"), "", "",
                         social::ActionLabel(&g_state, pri), foc,
@@ -979,10 +1744,11 @@ namespace net::friends13 {
                 SetRow(1, k, true, tone, name, st, tag, d, foc,
                     g_hvCol == 1 && g_hvRow == k, playerRow);
             }
+            MsgFill();
             if (Now() < g_net.msgUntil) Fit("anim-group.msgTx", g_net.msg, 1700.0f, 33.0f);
             else UiText("anim-group.msgTx", "");
-            Fit("anim-group.pSelTx", social::ActionLabel(&g_state, RowPrimary(g_panel.col, rows, nr)), 900.0f, 33.0f);
-            Fit("anim-group.pActTx", social::ActionLabel(&g_state, RowSecondary(g_panel.col, rows, nr)), 900.0f, 33.0f);
+            KeyHints();
+            FooterPrompts(rows, nr);
         }
 
         Action RowPrimary(int col, const Row* rows, int nr)
@@ -1009,16 +1775,38 @@ namespace net::friends13 {
 
         void Enter()
         {
+            const bool restoring = g_msgHeld.valid;
+            const bool fromPause = g_fromPause;
+            g_fromPause = false;
+            if (g_panel.msgTyping)
+                engine::text_input::End(engine::text_input::Owner::Friends);
             g_panel = PanelState{};
             g_panel.up = true;
             g_panel.enterMs = Now();
+            g_panel.col = g_state.hasParty ? 0 : 1;
+            if (fromPause && UnreadTotal() > 0 && MsgAvail()) g_panel.col = 2;
+            if (g_panel.col == 2 && MsgAvail()) {
+                MsgListBuild();
+                MsgWindow(g_msgN);
+                if (!g_net.with[0] && g_msgN > 0) MsgPick(0);
+            }
+            g_net.fetch = g_net.with[0] != 0;
+            g_net.selMs = 0;
+            g_net.nextPoll = 0;          // opening the page asks at once
+            g_net.msgUntil = 0;
+            g_hvMsgQ = -1;
+            g_hvMsgField = false;
+            for (int k = 0; k < kQuickN; k++) g_qx[k] = g_qw[k] = 0.0f;
             g_hSel = g_hUp = g_hDown = g_hLeft = g_hRight = false;
             g_hBack = g_hPrev = g_hNext = g_hAct = false;
             g_repUp = g_repDown = 0;
+            if (restoring) MsgRestoreAfterBack();
             Sfx("sfx-open");
         }
         void Close()
         {
+            MsgTypingStop();
+            g_msgHeld.valid = false;
             g_panel.closing = true;
             g_panel.closeMs = Now();
         }
@@ -1119,7 +1907,8 @@ namespace net::friends13 {
         }
         void TypingStart()
         {
-            engine::text_input::Begin(engine::text_input::Owner::Friends);
+            if (g_panel.msgTyping) return;   // the MESSAGES editor holds the one gate
+            if (!engine::text_input::Begin(engine::text_input::Owner::Friends)) return;
             g_panel.typing = true;
             g_panel.blen = g_panel.caret = 0;
             g_panel.buf[0] = 0;
@@ -1228,33 +2017,76 @@ namespace net::friends13 {
                 selEdge = upEdge = downEdge = leftEdge = rightEdge = 0;
                 prev = next = act = false;
             }
-            if (esc || (click && g_hvBack)) { Close(); return; }
-            if (back) g_panel.backFrame = engine::frame::Count() ? engine::frame::Count() : 1;
-            if (g_panel.backFrame && engine::frame::Count() >= g_panel.backFrame + 6) {
-                g_panel.backFrame = 0;
-                Close();
-                return;
+            if (g_panel.msgTyping) {
+                MsgTypingTick(now);                // Enter sends; Escape stops the line
+                MsgField(now);
+                if (click && g_hvSel) MsgSendTyped();
+                else if (click && g_hvMsgQ >= 0) {
+                    g_net.qf = g_hvMsgQ;
+                    MsgSend(Quick(g_net.qf, false));
+                } else if (click && !g_hvMsgField && !g_hvBack) MsgTypingStop();
+                esc = back = false;
+                if (!g_hvBack) click = false;
+                selEdge = upEdge = downEdge = leftEdge = rightEdge = 0;
+                prev = next = act = false;
             }
-            if (KeyEdge('P')) { Close(); return; }
+            if (esc || (click && g_hvBack)) { Close(); return; }
+            if (back) {
+                g_panel.backFrame = engine::frame::Count() ? engine::frame::Count() : 1;
+                if (g_panel.msgTyping) MsgHoldForBack();
+            }
+            if (g_panel.backFrame && engine::frame::Count() >= g_panel.backFrame + 6) {
+                if (g_msgHeld.valid) {
+                    // The engine popped and re-pushed the page: Enter() restored the
+                    // text; do not close. Without a re-push the held state is inert.
+                    g_panel.backFrame = 0;
+                    g_msgHeld.valid = false;
+                } else {
+                    Close();
+                    return;
+                }
+            }
+            if (KeyEdge('P') && !g_panel.msgTyping) { Close(); return; }
 
+            if (KeyEdge('W')) upEdge = true;
+            if (KeyEdge('S')) downEdge = true;
             bool x = KeyEdge('X') || KeyEdge(VK_DELETE);
             bool r = KeyEdge('R'), l = KeyEdge('L');
+            bool m = KeyEdge('M');
             bool sw = KeyEdge(VK_TAB) || KeyEdge('Q') || KeyEdge('E');
-            if (!g_net.have) { selEdge = upEdge = downEdge = x = r = l = 0; }
+            if (!g_net.have) { selEdge = upEdge = downEdge = x = r = l = m = 0; }
             if (selEdge && g_clickFrame && engine::frame::Count() - g_clickFrame <= 8)
                 selEdge = false;                   // the engine's select rode on the click
-            int col = g_panel.col, n = col ? nr : ln, foc = g_panel.foc[col];
+            int col = g_panel.col;
+            int n = col == 2 ? MsgListBuild() : (col ? nr : ln);
+            int foc = g_panel.foc[col];
+
+            if (col == 2 || (click && (g_hvCol == 2 || g_hvMsgQ >= 0 || g_hvMsgField))) {
+                // MESSAGES owns W/S/stick, 1-4, pad left/right + ACTION and the chips.
+                if (col != 2 && click) g_panel.col = 2;
+                MsgInput(selEdge, upEdge, downEdge, leftEdge, rightEdge, 0, click, act || x);
+                PageAlpha(1.0f);
+                Fill();
+                return;
+            }
             if (upEdge && n) { foc = (foc + n - 1) % n; Sfx("sfx-cycle"); }
             if (downEdge && n) { foc = (foc + 1) % n; Sfx("sfx-cycle"); }
             if (sw || prev || next || leftEdge || rightEdge) {
-                if (ln) { col = !col; g_panel.col = col; n = col ? nr : ln; foc = g_panel.foc[col]; Sfx("sfx-cycle"); }
+                col = ColStep((prev || leftEdge) ? -1 : 1);
+                g_panel.col = col;
+                n = col == 2 ? MsgListBuild() : (col ? nr : ln);
+                foc = g_panel.foc[col];
+                Sfx("sfx-cycle");
+                if (col == 2 && !g_net.with[0] && n) MsgPick(0);
             }
             bool clkRow = false;
             if (click && g_hvRow >= 0) {
-                const int ci = g_hvCol, ri = g_hvCol ? g_panel.off[1] + g_hvRow : g_hvRow;
+                const int ci = g_hvCol;
+                const int ri = ci == 2 ? g_panel.off[2] + g_hvRow
+                    : ci ? g_panel.off[1] + g_hvRow : g_hvRow;
                 col = ci; g_panel.col = col;       // hovered row becomes the focus
                 foc = ri;
-                n = col ? nr : ln;
+                n = col == 2 ? MsgListBuild() : (col ? nr : ln);
                 Sfx("sfx-cycle");
                 clkRow = true;
             }
@@ -1263,10 +2095,18 @@ namespace net::friends13 {
             if (foc < 0) foc = 0;
             if (n && foc >= n) foc = n - 1;
             g_panel.foc[col] = foc;
+            if (col == 2) {
+                MsgInput(selEdge, false, false, false, false, 0, false, false);
+                PageAlpha(1.0f);
+                Fill();
+                return;
+            }
             Action pri = Action::None, sec = Action::None;
             social::RowActions(&g_state, col, foc, rows, nr, pri, sec);
             if (r) { Action ap, as; social::RowActions(&g_state, 0, 0, rows, nr, ap, as); Do(ap, 0, 0, rows, nr); }
             if (l) { Action ap, as; social::RowActions(&g_state, 0, g_state.nm + 1, rows, nr, ap, as); Do(ap, 0, g_state.nm + 1, rows, nr); }
+            if (m && col == 1 && foc >= 0 && foc < nr && rows[foc].kind == RowKind::Friend)
+                MsgOpenId(g_state.friends[rows[foc].idx].id);
             if (selEdge) Do(pri, col, foc, rows, nr);
             if (x || act) Do(sec, col, foc, rows, nr);
             PageAlpha(1.0f);
@@ -1480,7 +2320,7 @@ namespace net::friends13 {
         {
             if (top != PageId("main-menu") && top != PageId("find-match-menu")) return;
             if (!g_net.have) { UiText("anim-group.friendsBtn.badge", ""); return; }
-            const int badge = social::Badge(&g_state);
+            const int badge = UnreadTotal();   // requests + invites + unread messages
             char b[32];
             std::snprintf(b, sizeof b, "%d", badge);
             UiText("anim-group.friendsBtn.badge", badge > 0 ? b : "");
@@ -1522,6 +2362,11 @@ namespace net::friends13 {
             if (g_panel.up) {
                 g_panel.up = false;
                 g_panel.typing = false;
+                if (g_panel.msgTyping)
+                    engine::text_input::End(engine::text_input::Owner::Friends);
+                g_panel.msgTyping = false;
+                // g_msgHeld stays valid for one frame: the engine re-pushes the
+                // page on Backspace and Enter() restores the typed message.
             }
             if (menuVisible) {
                 if (top == pMain || top == PageId("find-match-menu")) ButtonDecorations(top);
@@ -1544,19 +2389,34 @@ namespace net::friends13 {
 
     void OpenFromPause()
     {
-        if (!FeatureEnabled() || g_panel.up) return;
-        g_openAt = Now();
-        TO1_LOG("friendsui: P on the ESC menu - pushing to1/friends13\n");
+        static uint64_t last = 0;
+        const uint64_t now = Now();
+        if (!FeatureEnabled() || g_panel.up
+            || engine::widget::TopPage() == PageId("friends13")
+            || now - last < 800) return;
+        last = now;
+        g_openAt = now;
+        g_fromPause = true;      // consumed by Enter(): unread opens column 2
+        g_net.nextPoll = 0;
+        TO1_LOG("friendsui: P on the ESC menu - pushing to1/friends13 over the match\n");
         PushPage("to1/friends13");
     }
 
-    int UnreadTotal() { return g_net.have ? social::Badge(&g_state) : 0; }
+    int UnreadTotal()
+    {
+        const int u = g_net.have ? social::UnreadTotal(&g_state) : 0;
+        const int h = net::notice::HeldFriendMessages() - g_net.heldAtParse;
+        return u + (h > 0 ? h : 0);
+    }
 
     bool Toast(const char* text, float secs)
     {
         if (!FeatureEnabled() || !ToastCardEnabled()) return false;
         if (!MenuVisible()) return false;
-        FtPush(kToastInfo, "", "", text ? text : "", secs > 0.0f ? secs : 5.0f, 0);
+        const bool msg = IsMessageLine(text);
+        const float life = secs >= 2.0f && secs < 60.0f ? secs : 6.0f;
+        FtPush(kToastInfo, "", "", text ? text : "", life, msg ? 0 : 1800);
+        if (msg) g_net.nextPoll = 0;   // a private message wants the state (and unread) now
         return true;
     }
     void NoteSeen(const char* text)
@@ -1582,6 +2442,13 @@ namespace net::friends13 {
         g_panel = PanelState{};
         g_toast = ToastState{};
         g_queueN = 0;
+        for (MsgEntry& e : g_msgEntries) e = MsgEntry{};
+        g_msgN = 0;
+        g_msgHeld = MsgHeld{};
+        g_fromPause = false;
+        g_hvMsgQ = -1;
+        g_hvMsgField = false;
+        for (int k = 0; k < kQuickN; k++) g_qx[k] = g_qw[k] = 0.0f;
         g_busy.store(0);
         g_have.store(0);
         g_repLen.store(0);

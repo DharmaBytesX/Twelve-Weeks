@@ -68,6 +68,12 @@
 #include "net/ui/mfnr.hpp"
 #include "net/ui/pmunlock.hpp"
 #include "backpack.hpp"
+#include "net/match/containers.hpp"
+#include "net/match/dragon2013.hpp"
+#include "net/match/expbow2013.hpp"
+#include "net/match/explosives2013.hpp"
+#include "net/match/flame2013.hpp"
+#include "net/match/flashlight.hpp"
 #include "net-timer.hpp"
 #include "alertsting.hpp"
 #include "stun-tone.hpp"
@@ -2382,6 +2388,39 @@ namespace net::replication {
             break;
         }
 
+        // ---- 2013 gameplay modules (ext-exact bytes, native sole owners) ------------------
+        // Each owner yields while t2r-ext.dll is loaded and validates its own body. These
+        // pins are shared with the ext transport, so no payload is coerced here.
+        case NEVT_CLOOT: {
+            net::match::containers::OnEvent(senderSlot, data, size);
+            break;
+        }
+
+        case NEVT_EXPBOW_BURST: {
+            net::match::expbow2013::OnEvent(senderSlot, data, size);
+            break;
+        }
+
+        case NEVT_FLAME: {
+            net::match::flame2013::OnEvent(senderSlot, data, size);
+            break;
+        }
+
+        case NEVT_BLASTRES: {
+            net::match::explosives2013::OnEvent(senderSlot, data, size);
+            break;
+        }
+
+        case NEVT_DRAGON: {
+            net::match::dragon2013::OnEvent(senderSlot, data, size);
+            break;
+        }
+
+        case NEVT_FLASH: {
+            net::match::flashlight::OnEvent(senderSlot, data, size);
+            break;
+        }
+
         default:
             break;
         }
@@ -2448,6 +2487,14 @@ namespace net::replication {
             net::match::joelmm::Reset();       // guarded Joel MM scan / cached pose slots
             net::match::mp_snow::Reset();      // guarded winter garment melt / apply state
             net::match::weather::Reset();      // host plan / ramp / bed / force file caches
+            // Clear burst queues / burn observers / peer light and flame state before the
+            // authoritative match clocks below; no owner reads a fresh clock at reset.
+            net::match::containers::Reset();      // seed / taken rolls / pickup entities
+            net::match::dragon2013::Reset();      // shooter burns / observer fx
+            net::match::expbow2013::Reset();      // arrow trackers / burst filters
+            net::match::explosives2013::Reset();  // blast queue / molotov fire fields
+            net::match::flame2013::Reset();       // own flame / peer flames / hit clocks
+            net::match::flashlight::Reset();      // local toggle / peers / puppets / patch latch
             net::gift::Reset();
             net::match::skill_sync::Reset();
             net::netsmooth::bridge::ResetAll();

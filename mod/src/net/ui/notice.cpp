@@ -458,6 +458,24 @@ namespace net::notice {
         Ask(now);
     }
 
+    int HeldFriendMessages()
+    {
+        // The held lines are already in the game's language (Render / kind 'p').
+        // Only the two message prefixes count as unread messages; a request or
+        // party line stays a request / party line after the match.
+        static const char* const kPrefix[] = {
+            "MESSAGE FROM ", "WIADOMOŚĆ OD "
+        };
+        int n = 0;
+        for (int q = 0; q < g_pqn; q++)
+            for (const char* prefix : kPrefix)
+                if (!strncmp(g_pq[q], prefix, strlen(prefix))) {
+                    n++;
+                    break;
+                }
+        return n;
+    }
+
     void Reset()
     {
         g_off = -1;

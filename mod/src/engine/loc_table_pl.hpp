@@ -1736,9 +1736,32 @@ inline constexpr LocEntry kPolishEntries[] = {
     { "<font color=\"#5dc0dc\">YOUR CLAN SURVIVED</font>", "<font color=\"#5dc0dc\">TWÓJ KLAN PRZETRWAŁ</font>" },
     { "<font color=\"#e04848\">YOUR CLAN IS GONE</font>", "<font color=\"#e04848\">TWÓJ KLAN PRZESTAŁ ISTNIEĆ</font>" },
     { "DAYS SURVIVED: %d (WEEK %d)\nMOST SURVIVORS: %d\nCLANS SURVIVED: %d   CLANS LOST: %d", "PRZETRWANE DNI: {1} (TYDZIEŃ {2})\nNAJWIĘCEJ OCALAŁYCH: {3}\nPRZETRWAŁE KLANY: {4}   UTRACONE KLANY: {5}" },
+
+    // friends13: messages screen, quick replies and refusal notes. Placeholders stay printf-style: call sites snprintf after Tr().
+    { "MESSAGES", "WIADOMOŚCI" },
+    { "FRIENDS ONLY", "TYLKO ZNAJOMI" },
+    { "%d NEW  |  FRIENDS ONLY", "NOWE: %d  |  TYLKO ZNAJOMI" },
+    { "GG", "GG" },
+    { "ONE MORE?", "JESZCZE JEDEN?" },
+    { "INVITE ME", "ZAPROŚ MNIE" },
+    { "REVIVE ME", "OŻYW MNIE" },
+    { "SEND", "WYŚLIJ" },
+    { "SEND \"%s\"", "WYŚLIJ \"%s\"" },
+    { "TYPE A MESSAGE", "NAPISZ WIADOMOŚĆ" },
+    { "QUICK REPLY  -  1 - 4", "SZYBKA ODPOWIEDŹ  -  1 - 4" },
+    { "QUICK REPLY  -  LEFT / RIGHT, ACTION SENDS", "SZYBKA ODPOWIEDŹ  -  LEWO / PRAWO, AKCJA WYSYŁA" },
+    { "PICK A CHAT ON THE LEFT", "WYBIERZ ROZMOWĘ PO LEWEJ" },
+    { "NO MESSAGES YET - SAY HI", "BRAK WIADOMOŚCI - NAPISZ COŚ" },
+    { "NO FRIENDS YET - ADD ONE ON THE RIGHT", "NIE MASZ JESZCZE ZNAJOMYCH - DODAJ KOGOŚ PO PRAWEJ" },
+    { "SENDING - WAIT A MOMENT", "WYSYŁANIE - CHWILĘ" },
+    { "TOO MANY MESSAGES - WAIT A MOMENT", "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ" },
+    { "YOU CAN ONLY MESSAGE FRIENDS", "WIADOMOŚCI MOŻNA PISAĆ TYLKO DO ZNAJOMYCH" },
+    { "MESSAGE NOT SENT - NO ANSWER FROM THE SERVER", "NIE WYSŁANO - SERWER NIE ODPOWIADA" },
+    { "ENTER SENDS", "ENTER WYSYŁA" },
+    { "MESSAGE FROM", "WIADOMOŚĆ OD" },
 };
 
-inline constexpr int kPolishEntryCount = 1724;
+inline constexpr int kPolishEntryCount = static_cast<int>(sizeof kPolishEntries / sizeof kPolishEntries[0]);
 
 inline constexpr LocProbe kPolishProbes[] = {
     { 0x0023d491ee35c696ULL, "CONTINUE", "KONTYNUUJ" },

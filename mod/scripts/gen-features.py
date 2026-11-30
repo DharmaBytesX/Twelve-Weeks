@@ -140,7 +140,28 @@ OVERLAP = {
     "skills": "gameplay/perks/*, net/match/skill-sync-core.hpp, net/match/skill-sync.{hpp,cpp}, net/gift/gift-core.hpp, net/protocol/net-protocol.hpp, loader/boot.cpp, net/game/net-replication.cpp, tests/skill_sync_core_test.cpp",
     "supplybox": "net/match/net-player.cpp",
     "medkits": "net/match/net-player.cpp", "itemspots": "net/match/net-player.cpp",
-    "containers": "net/match/net-player.cpp", "stockpickup": "net/match/net-player.cpp",
+    "containers": ("net/match/containers-core.hpp, net/match/containers.{hpp,cpp}, "
+                   "net/protocol/net-protocol.hpp, net/game/net-replication.cpp, "
+                   "loader/boot.cpp, tests/containers_core_test.cpp"),
+    "stockpickup": "net/match/net-player.cpp",
+    "dragon2013": ("net/match/dragon2013-core.hpp, net/match/dragon2013.{hpp,cpp}, "
+                   "net/match/hit-rel.cpp, net/protocol/net-protocol.hpp, "
+                   "net/game/net-replication.cpp, loader/boot.cpp, "
+                   "tests/dragon2013_core_test.cpp"),
+    "expbow2013": ("net/match/expbow2013-core.hpp, net/match/expbow2013.{hpp,cpp}, "
+                   "net/match/explosives2013.{hpp,cpp}, net/protocol/net-protocol.hpp, "
+                   "net/game/net-replication.cpp, loader/boot.cpp, "
+                   "tests/expbow2013_core_test.cpp"),
+    "explosives2013": ("net/match/explosives2013-core.hpp, net/match/explosives2013.{hpp,cpp}, "
+                       "net/match/expbow2013.hpp, net/protocol/net-protocol.hpp, "
+                       "net/game/net-replication.cpp, loader/boot.cpp, "
+                       "tests/explosives2013_core_test.cpp"),
+    "flame2013": ("net/match/flame2013-core.hpp, net/match/flame2013.{hpp,cpp}, "
+                  "net/protocol/net-protocol.hpp, net/game/net-replication.cpp, "
+                  "loader/boot.cpp, tests/flame2013_core_test.cpp"),
+    "flashlight": ("net/match/flashlight-core.hpp, net/match/flashlight.{hpp,cpp}, "
+                   "net/protocol/net-protocol.hpp, net/game/net-replication.cpp, "
+                   "loader/boot.cpp, tests/flashlight_core_test.cpp"),
     "gearup13": "gameplay/loadout/*", "loadseq": "menu/net-menu.cpp",
     "titlebg": "menu/net-menu.cpp", "netsmooth": "net/anim/*, net/game/net-replication.cpp",
     "netdirect": "net/game/net-replication.cpp", "paired": "net/anim/*",
@@ -378,6 +399,18 @@ STATUS = {
     # FEATURES.md for the honest gaps.
     "immersion": "completed", "joelmm": "completed",
     "mpsnow": "completed", "weather": "completed",
+    # The six 2013 gameplay modules are native sole owners with pure cores, standalone
+    # tests, ext-exact wire pins and boot / reset wiring. Containers needs an explicit
+    # RegisterMap because generated containers.h is absent (and is opt-in despite the
+    # stale ext header comment); flashlight is opt-in via t2r-flashlight-on.txt despite
+    # stale docs naming t2r-no-flashlight.txt. Dragon burn ticks enter through the native
+    # hit-rel SendHit seam, and expbow's Launcher bursts feed explosives' separate ring.
+    # Flashlight winmm / define / pool writes and flame's npc-fire hook fail closed on a
+    # prologue / object mismatch; absent widget / carrier assets stay inert. No toggle is
+    # written and every entry yields to t2r-ext.dll. Live A/B remains unavailable here.
+    "containers": "completed", "dragon2013": "completed",
+    "expbow2013": "completed", "explosives2013": "completed",
+    "flame2013": "completed", "flashlight": "completed",
 }
 
 # Curated notes for the logic / contract headers (the header table has no status column;

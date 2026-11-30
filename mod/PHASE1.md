@@ -566,28 +566,37 @@ is ext memory (static resolver covers exact IDs, `-supp`, missing rows).
 
 **In-game FRIENDS / PARTY panel (ported with honest gates).** `net/social/friends-state.*` is the
 pure JSON/state core (ext `friends13.h`): bounded 0xD9 reply parser, rows, badge, presence and
-actions. `net/social/friends13.*` is the feature: 0xD8/0xD9 async RPC + poll/action state machine,
-panel page / rows / text entry, friend-request + party-invite cards (plain toasts when the widget
-defs or `t2r-no-friend-toast.txt` opt out), P / pad button, lobby decorations, notice-c toast
-hooks, and the party ready / follow rule + search gate. The gate is wired into `net-gui2.cpp`
-just before `FindMatch` (a member's press toggles ready instead of searching) and into requeue
-(`IsMember()` / `NoteAutoPush()`). The 2013 rank badge is now native for these rows: `friends-state.*`
-holds the pure 0xBF table (name key / reply parser / lookup / rank13 helpers), `rank-badge.*` owns
-the async 0xBF poll and `RankUi` widget drawing (2.5 s after a miss, 12 s otherwise, only while a
-screen drew a badge in the last 15 s, 20 s retry after two unanswered tries) and `SetRow` reserves
-the 120-unit badge width; MATCH FOUND team tabs / names use `engine::lobby::RosterSorted` /
-`RosterName`. Build 191's role half is native too: the `:role` column / role-clamped table,
-`rkb_role_of` / role-tinted icon + `<font color=...>` weeks text, and a scoped `nrim_tick`
-(`net/social/name-rim.*`) for the lead-dev pink lobby-row rim. Click-to-nav is native as well:
-the ext's `FrScan` canvas boxes hit-test the rows and footer prompts through the native cursor
-canvas; a row click only moves the focus (the engine's mouse-sourced menu-select is dropped for
-8 frames, as in the ext), and the hovered row gets the `Fill`/`SetRow` highlight. The exact
-`menu-*` pad bindings and the card's per-widget keyframes (`frToast` leaves, 260/220 ms slide +
-fade, root pivot) are native. Honest gates: the engine / winmm text writes for the SEARCHING
-rows still go through the ext's pinned settext hook (the `g_srchTab` / `g_srchName` mirror only
-observes the mod's own writes plus the read-only roster), lobby object writes, the scoreboard's
-pink rim (no scoreboard settext note in the mod) and the own-badge clan 0xE1 role stay in the ext;
-widget writes are inert when the defs are absent.
+actions, now including the `recent` / `unread` / `chat` message tail, the message censor pass and
+unread-aware badge (`tests/friends_state_core_test.cpp`). `net/social/friends13.*` is the feature:
+0xD8/0xD9 async RPC + poll/action state machine, panel page / rows / text entry, friend-request +
+party-invite cards (plain toasts when the widget defs or `t2r-no-friend-toast.txt` opt out),
+P / pad button, lobby decorations, notice-c toast hooks, and the party ready / follow rule +
+search gate. Private messages are native too: sub 13 `S_MSG` and sub 14 `S_CHAT` follow the ext's
+reply -> action -> send -> thread -> pending/fetch/poll order with a 60 KB reply cap, a 200 ms
+fetch delay, no dead-server latch, a bounded MESSAGES column (recent conversations first), a
+12-line role-coloured thread, quick replies, key / pad prompts and a held-message unread count.
+The message editor shares the one `engine::text_input::Begin(Owner::Friends)` gate with the
+ADD-name field; no second keyboard or settext hook is installed. `OpenFromPause()` has the ext's
+800 ms dedupe and opens straight to MESSAGES when unread exists. The gate is wired into
+`net-gui2.cpp` just before `FindMatch` (a member's press toggles ready instead of searching) and
+into requeue (`IsMember()` / `NoteAutoPush()`). The 2013 rank badge is now native for these rows:
+`friends-state.*` holds the pure 0xBF table (name key / reply parser / lookup / rank13 helpers),
+`rank-badge.*` owns the async 0xBF poll and `RankUi` widget drawing (2.5 s after a miss, 12 s
+otherwise, only while a screen drew a badge in the last 15 s, 20 s retry after two unanswered
+tries) and `SetRow` reserves the 120-unit badge width; MATCH FOUND team tabs / names use
+`engine::lobby::RosterSorted` / `RosterName`. Build 191's role half is native too: the `:role`
+column / role-clamped table, `rkb_role_of` / role-tinted icon + `<font color=...>` weeks text, a
+scoped `nrim_tick` (`net/social/name-rim.*`) for the lead-dev pink lobby-row rim, and the own-badge
+clan 0xE1 role through `DrawBadgeRole`. Click-to-nav is native as well: the ext's `FrScan` canvas
+boxes hit-test the rows, MESSAGES tiles, chips and footer prompts through the native cursor canvas;
+a row click only moves the focus (the engine's mouse-sourced menu-select is dropped for 8 frames,
+as in the ext), and the hovered row gets the `Fill`/`SetRow` highlight. The exact `menu-*` pad
+bindings and the card's per-widget keyframes (`frToast` leaves, 260/220 ms slide + fade, root
+pivot) are native. Honest gates: the engine / winmm text writes for the SEARCHING rows still go
+through the ext's pinned settext hook (the `g_srchTab` / `g_srchName` mirror only observes the
+mod's own writes plus the read-only roster) and lobby object writes stay ext-owned. MESSAGES
+visuals depend on the generated `friends13_widgets.py` defs: absent in this pak, every
+`anim-group.msg.*` write stays inert. No live A/B of the new panel or toasts is available locally.
 
 **Gap.** No binary / RE notes are available locally to verify the call-site scan or the pinned
 RVA prologues against the actual `tlou-ii.exe`; this needs a live build to confirm. The dev-bot
@@ -877,7 +886,7 @@ has one row per file; the mechanism-level split is:
 - **Audio (§4):** `vintage` (with `vintage_bolt_built.h`), `voxchar`, plus the new private cue tables
   `ach_chime` / `choose_vox` / `choose_music` / `revive_nr` / `sendoff_pcm`.
 - **Gameplay / net:** `achieve` (daemon 0xA9 report / 0xAA table, `ach_live.h`), `privlobby`
-  (0xF8/0xF9, `pm_*` rules), `dragon2013` (`MSG_DRAGON 0xB7`), `bodyshield` (pure rules in
+  (0xF8/0xF9, `pm_*` rules), `dragon2013` (`MSG_DRAGON 0xB7`, now native via `net/match/dragon2013.*` with burn ticks entering through `hit-rel.cpp`), `bodyshield` (pure rules in
   `bodyshield.h`, escape QTE / mash meter on the pad API), `levelcull` / `ldcwatch` / `netdiag`
   (diagnostics).
 - **Deleted dead layer:** `t2r-engine.c/.h/-symbols.def` — no publisher existed, main uses
@@ -983,7 +992,8 @@ mechanism-level split is:
   stance-aware `backpack.c` (now native via `net/match/backpack-core.hpp` + `backpack.*`, with
   stance-keyed track rows and gated `bp_track.h` seeds), instant Scavenger II+ satchel booking in
   `itemspots.c`, Launcher
-  blast / stun handling in `expbow2013.c` / `explosives2013.c`, lockbox stage toasts + PCM stingers
+  blast / stun handling in `expbow2013.c` / `explosives2013.c` (now native with separate
+   Launcher / Bow rings and the byte-exact 0x7B / 0x93 wires), lockbox stage toasts + PCM stingers
   in `interrogation.c` (`lb_sting.h`) and the marker ring rule in `interrogation_hud.c`,
   `netdiag.c`'s internet-check redirect, packet-loss text in `kicknote.c`, the `CZ_SUP_MAX` 512 /
   sender-name outfit cache in `customize_compose.c`, and `requeue.c`'s persistent lobby plus
@@ -1040,6 +1050,8 @@ cores (`kick_note_core_test`, `launch_notice_core_test`, `kill_feed_core_test`,
 - **Scoreboard team bands (`sbteam.c`)** — `net/ui/sbteam.cpp/.hpp` + `net/ui/sbteam-core.hpp` show `sbBlue` / `sbRed` in place of the two stock bands on both the ESC and end-of-match scoreboards. The ext's 474-unit physical block swap is now applied natively: `net-gui2.cpp::RefreshScoreboard()` fills by roster team (Seraphites 0 / WLF 1) and `SbtMove` reads back each block member's pivot before writing the absolute place on a change, new page instance, or 2 s cadence, so our team still ends on top and the place-coloured bands stay fixed. No settext hook (the widget observer remains search-rows'), and `t2r-no-sbteam.txt` is only read. An old GUI pak without the bands keeps the stock band colours; the pivot swap still applies.
 
 Like the previous four, all three yield while the legacy `t2r-ext.dll` is loaded, are ticked from `boot.cpp` / the HUD draw block, and reset from `net-replication.cpp::ResetRuntime()`. Widget JSON for the colour bands still lives in `tools/features/*_widgets.py` outside the repo, so those writes remain inert until a GUI pak carries them; the pivot sweep uses the stock team-block widgets. There is no local game build or newer daemon for a live A/B. Standalone C++17 tests pass for all five pure cores (`prompt_anim_core_test`, `prompt_producer_core_test`, `prompt_label_core_test`, `radar_box_core_test`, `sbteam_core_test`).
+
+**2013 gameplay modules.** `containers.c`, `dragon2013.c`, `expbow2013.c`, `explosives2013.c`, `flame2013.c` and `flashlight.c` now have native sole owners in `net/match/` with pure `*-core.hpp` rules, standalone C++17 tests, ext-exact peer pins (`0x66` / `0xB7` / `0x7B` / `0x93` / `0x90` / `0xAB`), dispatch in `net-replication.cpp`, Session ticks in `boot::FrameTick()` and reset in `ResetRuntime()`. All six yield while `t2r-ext.dll` is loaded and write no ext sidecar. Container loot is opt-in via `t2r-container-loot.txt` and stays inert until `RegisterMap()` supplies the generated `containers.h` geometry; flashlight is off unless `t2r-flashlight-on.txt` exists (the stale `t2r-no-flashlight.txt` note is not authoritative). Dragon burn ticks enter through the native `hit-rel.cpp::SendHit` seam instead of ext-internal `hr_send_hit`; expbow's Launcher bursts call `explosives2013::QueueLauncher()` so the Bow and Launcher rings never mix. Flame's npc-fire guard resolves the function through `DcManager::Lookup(SID("npc-fire-weapon"))->val[SCRIPT_FUNC_INDEX]`, checks a committed executable region and a short canonical x64 prologue, then uses only `safetyhook::create_inline` to swallow the engine replay for matched flamethrower / Launcher puppets unless the read-only crash-test sidecar is present (capped logs, throttled lookup retries, `EngineFireSeen()` observation cleared on reset); flashlight's winmm / define / pool seams use the guarded patch helper. All fail closed on any object or byte mismatch. Missing carrier assets, puppet containers and generated data stay inert rather than guessed. Pure rules pass all six standalone tests; hook ABI, pixels, audio and live damage parity remain unverified without a game build.
 
 **Already-ported rows with new work** (FEATURES.md per-row notes): `afk`, `padinject`, `backpack`,
 `friends13`, `kicknote`, `customize_compose`, `interrogation`, `interrogation_hud`, `itemspots`,
