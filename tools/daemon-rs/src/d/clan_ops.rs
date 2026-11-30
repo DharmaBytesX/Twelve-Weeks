@@ -269,11 +269,20 @@ pub fn clan13_op(pl: &[u8]) -> Option<Vec<u8>> {
     let seen_id = if pl.len() >= 70 { crate::util::le(pl, 66, 4) as i64 } else { 0 };
     let seen_day = if pl.len() >= 72 { crate::util::le(pl, 70, 2) as i64 } else { 0 };
     let big = pl.len() >= 73 && pl[72] & 1 != 0; // PT92+ clients read 64 KB; older ones a 24 KB buffer (a bigger reply is dropped whole)
-    let r = db::with_write(|c| {
+    let who = token.to_lowercase();
+    let ro = db::db_read_snapshot(|c| {
         let tid = clan_key_r(c, &token)?;
-        clan_story::ensure_roster(c, &tid, true); // a clan with no story yet gets its roster from the counts (additive, no feed row)
-        Ok(clan_ingame::build(c, &tid, lang, section, seen_id, seen_day, Some(&token.to_lowercase())))
-    });
+        Ok(clan_story::roster_settled(c, &tid).then(|| clan_ingame::build(c, &tid, lang, section, seen_id, seen_day, Some(&who))))
+    })
+    .flatten();
+    let r = match ro {
+        Some(t) => Ok(t),
+        None => db::with_write(|c| {
+            let tid = clan_key_r(c, &token)?;
+            clan_story::ensure_roster(c, &tid, true); // a clan with no story yet gets its roster from the counts (additive, no feed row)
+            Ok(clan_ingame::build(c, &tid, lang, section, seen_id, seen_day, Some(&who)))
+        }),
+    };
     let text = match r {
         Ok(Ok(t)) => t,
         Ok(Err(e)) | Err(db::DbErr::Sql(rusqlite::Error::InvalidParameterName(e))) => {

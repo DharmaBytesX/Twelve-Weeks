@@ -1164,7 +1164,7 @@ pub type LbRow = (String, String, i64, i64, i64, i64);
 // py: daemon.py:1323 leaderboard
 pub fn leaderboard(top: usize) -> db::DbResult<Vec<LbRow>> {
     // one row per player: the Steam account when known (every install / token of one player adds up), else the token id
-    let rows: Vec<(String, Option<String>, i64, i64, i64, i64)> = db::with_write(|c| {
+    let rows: Vec<(String, Option<String>, i64, i64, i64, i64)> = db::db_read(|c| {
         let mut st = c.prepare(
             "SELECT MAX(last_seen),token,name,SUM(kills) k,SUM(deaths),SUM(wins) w,SUM(matches) - SUM(draws) FROM players \
              WHERE length(token) = 64 AND (matches > 0 OR token LIKE '54324e3a%') \
@@ -1513,11 +1513,13 @@ pub fn elo_update(players: &[String], winner: i64, skip: &HashSet<String>, mid: 
 
 // py: daemon.py:1521 elo_of_tokens
 pub fn elo_of_tokens(tokens: &[String], records: Option<&HashMap<String, (i64, i64, i64)>>) -> IndexMap<String, i64> {
-    let mut out: IndexMap<String, i64> = IndexMap::new();
-    let r = db::with_write(|c| {
+    let out: std::cell::RefCell<IndexMap<String, i64>> = std::cell::RefCell::new(IndexMap::new());
+    let r = db::db_read(|c| {
+        let mut out = out.borrow_mut();
+        out.clear();
         for t in tokens {
             let rec = records.and_then(|r| r.get(t)).copied();
-            let e = elo_get(c, t, rec).map_err(|m| db::DbErr::Sql(rusqlite::Error::InvalidParameterName(m)))?.1;
+            let e = elo_get(c, t, rec).map_err(rusqlite::Error::InvalidParameterName)?.1;
             let m = match rec {
                 Some((a, b, d)) => a + b + d,
                 None => c
@@ -1534,7 +1536,7 @@ pub fn elo_of_tokens(tokens: &[String], records: Option<&HashMap<String, (i64, i
     if let Err(ex) = r {
         dlog!("ELO read failed", ex);
     }
-    out
+    out.into_inner()
 }
 
 // py: daemon.py:1534 record_result
