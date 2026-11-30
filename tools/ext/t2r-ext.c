@@ -836,6 +836,7 @@ static uint8_t *g_s8_peers, *g_s8_pa;           // the relocated peer table / PA
 static uint8_t *g_s8_stats;                     // the relocated stats rows (kills, deaths, parts: 12 bytes each), descriptor v2 with N > 8 (NULL: ctx+0x2b98, in place)
 static int g_s8_dll_n;                          // the slot count N the DLL's descriptor states (v1 = 8); g_engine_peers is that, capped by T2R_MAX_PEERS
 static uint8_t *g_s8_ss;                        // the relocated slotState table (dead, respawnGrace, grantCooldown) x 12 bytes (NULL: ctx+0x2bc8, slots 0..3 only)
+static uint32_t g_s8_features;
 static void s8_init(void) {                     // find the .t2r8 section (tools/features/slots8.py) and read its table descriptor
     const uint8_t *b = (const uint8_t *)g_winmm;
     uint32_t nt = *(const uint32_t *)(b + 0x3c);
@@ -852,6 +853,7 @@ static void s8_init(void) {                     // find the .t2r8 section (tools
         { uint64_t ssv = *(const uint64_t *)(d + 32); g_s8_ss = ssv >= 0x180000000ULL ? (uint8_t *)((uintptr_t)g_winmm + (ssv - 0x180000000ULL)) : NULL; }   // descriptor: magic, version, peers, pa, players, slotstate (0 = an older winmm patch without the table: no garbage pointer)
         g_s8_dll_n = dver >= 2 ? (int)*(const uint32_t *)(d + 40) : 8;
         if (dver >= 2) { uint64_t stv = *(const uint64_t *)(d + 48); g_s8_stats = stv >= 0x180000000ULL ? (uint8_t *)((uintptr_t)g_winmm + (stv - 0x180000000ULL)) : NULL; }
+        if (dver >= 2 && *(const uint32_t *)(d + 56) == 0x46523254u) g_s8_features = *(const uint32_t *)(d + 60);
         g_engine_peers = g_s8_dll_n < T2R_MAX_PEERS ? g_s8_dll_n : T2R_MAX_PEERS;      // an ext built for fewer slots than the DLL holds treats the extra ones as "no peer"
         return;
     }
