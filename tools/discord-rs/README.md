@@ -57,21 +57,21 @@ The binary is `target/x86_64-unknown-linux-musl/release/twelveweeks-bot` (about 
 
 ## Deploy on fra
 
-The bot folder is `/home/kellie/twelveweeks-bot`, the unit `twelveweeks-bot.service`, the user `kellie`.
+The bot folder is `/home/t2r/twelveweeks-bot`, the unit `twelveweeks-bot.service`, the user `kellie`.
 
 1. Copy the binary next to the Python files:
 
    ```
    scp target/x86_64-unknown-linux-musl/release/twelveweeks-bot <ssh-user>@play.twelve-weeks.com:/tmp/
    ssh <ssh-user>@play.twelve-weeks.com
-   sudo install -o kellie -g kellie -m 755 /tmp/twelveweeks-bot /home/kellie/twelveweeks-bot/twelveweeks-bot
+   sudo install -o t2r -g t2r -m 755 /tmp/twelveweeks-bot /home/t2r/twelveweeks-bot/twelveweeks-bot
    ```
 
 2. Back up the state files (the bot rewrites some of them):
 
    ```
-   cd /home/kellie/twelveweeks-bot
-   sudo -u kellie tar czf /home/kellie/twelveweeks-bot-state-$(date +%Y%m%d-%H%M).tgz \
+   cd /home/t2r/twelveweeks-bot
+   sudo -u t2r tar czf /home/t2r/twelveweeks-bot-state-$(date +%Y%m%d-%H%M).tgz \
      channels.json bug_desk.json live_channels.json report_codes.json $(ls known_issues.json 2>/dev/null)
    ```
 
@@ -79,7 +79,7 @@ The bot folder is `/home/kellie/twelveweeks-bot`, the unit `twelveweeks-bot.serv
 
    ```
    sudo mkdir -p /etc/systemd/system/twelveweeks-bot.service.d
-   printf '[Service]\nExecStart=\nExecStart=/home/kellie/twelveweeks-bot/twelveweeks-bot run\n' | \
+   printf '[Service]\nExecStart=\nExecStart=/home/t2r/twelveweeks-bot/twelveweeks-bot run\n' | \
      sudo tee /etc/systemd/system/twelveweeks-bot.service.d/rust.conf
    sudo systemctl daemon-reload
    sudo systemctl restart twelveweeks-bot
@@ -89,7 +89,7 @@ The bot folder is `/home/kellie/twelveweeks-bot`, the unit `twelveweeks-bot.serv
 
    ```
    systemctl status twelveweeks-bot --no-pager
-   tail -f /home/kellie/twelveweeks-bot/bot.out      # "logged in as Twelve Weeks#5416 (run)"
+   tail -f /home/t2r/twelveweeks-bot/bot.out      # "logged in as Twelve Weeks#5416 (run)"
    ```
 
    In Discord: click a faction button, run `/report` in a staff channel, look at the LIVE PLAYERS names.

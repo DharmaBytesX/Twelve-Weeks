@@ -52,10 +52,10 @@ Today `t2r-files.service` (port 7002, Caddy proxies 443 to it) forwards everythi
    ```sh
    scp target/x86_64-unknown-linux-musl/release/t2r-files <ssh-user>@play.twelve-weeks.com:/tmp/t2r-files.new
    ssh <ssh-user>@play.twelve-weeks.com
-   cd /home/kellie/t2r-live
+   cd /home/t2r/t2r-live
    sudo cp -p bin/t2r-files bin/t2r-files.old
-   sudo install -o kellie -g kellie -m 755 /tmp/t2r-files.new bin/t2r-files.new
-   sudo -u kellie bin/t2r-files.new --listen 127.0.0.1:7012 --data update-data --db data/t2r.db --status-file /tmp/t2r-check/t2r-status.json --reports '' &
+   sudo install -o t2r -g t2r -m 755 /tmp/t2r-files.new bin/t2r-files.new
+   sudo -u t2r bin/t2r-files.new --listen 127.0.0.1:7012 --data update-data --db data/t2r.db --status-file /tmp/t2r-check/t2r-status.json --reports '' &
    curl -s 127.0.0.1:7012/manifest.json | head -c 300; curl -s 127.0.0.1:7012/news.json | head -c 100; kill %1
    ```
 
@@ -71,12 +71,12 @@ Today `t2r-files.service` (port 7002, Caddy proxies 443 to it) forwards everythi
 
    [Service]
    Type=simple
-   User=kellie
-   WorkingDirectory=/home/kellie/t2r-live
+   User=t2r
+   WorkingDirectory=/home/t2r/t2r-live
    Environment=T2R_REPORTS_MIN_FREE_GB=3
-   ExecStart=/home/kellie/t2r-live/bin/t2r-files --listen 0.0.0.0:7002 --data /home/kellie/t2r-live/update-data --db /home/kellie/t2r-live/data/t2r.db --status-file /home/kellie/t2r-live/data/t2r-status.json --daemon-log-dir /home/kellie/t2r-live/host186 --max-conns 1500
-   StandardOutput=append:/home/kellie/t2r-live/files.out
-   StandardError=append:/home/kellie/t2r-live/files.out
+   ExecStart=/home/t2r/t2r-live/bin/t2r-files --listen 0.0.0.0:7002 --data /home/t2r/t2r-live/update-data --db /home/t2r/t2r-live/data/t2r.db --status-file /home/t2r/t2r-live/data/t2r-status.json --daemon-log-dir /home/t2r/t2r-live/host186 --max-conns 1500
+   StandardOutput=append:/home/t2r/t2r-live/files.out
+   StandardError=append:/home/t2r/t2r-live/files.out
    Restart=always
    RestartSec=2
    LimitNOFILE=65536
@@ -90,7 +90,7 @@ Today `t2r-files.service` (port 7002, Caddy proxies 443 to it) forwards everythi
 3. Switch over (a second or two without the update server):
 
    ```sh
-   sudo mv /home/kellie/t2r-live/bin/t2r-files.new /home/kellie/t2r-live/bin/t2r-files
+   sudo mv /home/t2r/t2r-live/bin/t2r-files.new /home/t2r/t2r-live/bin/t2r-files
    sudo systemctl daemon-reload
    sudo systemctl restart t2r-files
    sudo systemctl stop t2r-update && sudo systemctl disable t2r-update
@@ -99,14 +99,14 @@ Today `t2r-files.service` (port 7002, Caddy proxies 443 to it) forwards everythi
 4. Check:
 
    ```sh
-   tail -3 /home/kellie/t2r-live/files.out
+   tail -3 /home/t2r/t2r-live/files.out
    curl -s https://play.twelve-weeks.com/status.json | head -c 200
    curl -s 'https://play.twelve-weeks.com/manifest.json?channel=stable' | grep -o '"url":"[^"]*' | head -2    # https:// links
-   cat /home/kellie/t2r-live/data/t2r-launchers.json                                                        # "open" > 0 after a minute
+   cat /home/t2r/t2r-live/data/t2r-launchers.json                                                        # "open" > 0 after a minute
    ps -o rss,cmd -C t2r-files
    ```
 
-Rollback: `sudo cp /etc/systemd/system/t2r-files.service.bak-rs /etc/systemd/system/t2r-files.service && sudo cp -p /home/kellie/t2r-live/bin/t2r-files.old /home/kellie/t2r-live/bin/t2r-files && sudo systemctl daemon-reload && sudo systemctl enable --now t2r-update && sudo systemctl restart t2r-files`.
+Rollback: `sudo cp /etc/systemd/system/t2r-files.service.bak-rs /etc/systemd/system/t2r-files.service && sudo cp -p /home/t2r/t2r-live/bin/t2r-files.old /home/t2r/t2r-live/bin/t2r-files && sudo systemctl daemon-reload && sudo systemctl enable --now t2r-update && sudo systemctl restart t2r-files`.
 
 ## TEST instance
 

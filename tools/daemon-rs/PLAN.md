@@ -2,7 +2,7 @@
 
 Goal: replace `daemon.py` (9,380 lines deployed) and the modules it imports (about 26,000 more lines, 56 `clan_*` modules among them) with one static Rust binary. The aim is less CPU and RAM on fra (1 vCPU, 961 MB, shared with the update server, web site, admin site, Discord bot and cloudflared).
 
-The deployed copy on fra (`/home/kellie/t2r-live/host186`, build `cz1117u`) is the reference, not `tools/daemon.py`. The two differ by about 1,000 lines of `daemon.py`, and `anticheat.py` is missing from the repo. The TEST daemon (`/home/kellie/t2r-test/host-dbfix`) differs again in `daemon.py`, `clan.py`, `clan_supply.py`, `hostmig.py` and `social.py`.
+The deployed copy (`/home/t2r/t2r-live/host186`, build `cz1117u`) is the reference, not `tools/daemon.py`. The two differ by about 1,000 lines of `daemon.py`, and `anticheat.py` is missing from the repo. The TEST daemon (`/home/t2r/t2r-test/host-dbfix`) differs again in `daemon.py`, `clan.py`, `clan_supply.py`, `hostmig.py` and `social.py`.
 
 ## 1. Measurements on fra (2026-11-23, about 62 players online, 4 matches)
 
