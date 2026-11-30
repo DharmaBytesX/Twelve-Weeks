@@ -1326,7 +1326,15 @@ static int cd_cur_style(void) {
     uint64_t none = 0, hasw = dc_call(SID_HAS_MELEE_WEAPON, 0, &none);
     if (hasw == ~0ULL) return -2;
     if (hasw & 0xff) {
-        if (was_up_g) return -2;                                  // an upgraded melee keeps its one-shot (upg13_start / cd_upg_start), never a contextual takedown
+        // An upgraded melee keeps its own one-shot (upg13_start / cd_upg_start) only while one is armed (g_upgrade_armed > 0, the
+        // t2r-upg-oneshot.txt rule). By default the upgrade arms none (it is 1 hit less to down), and this gate then refused every
+        // finisher with an upgraded weapon: each lethal blow was a plain down hit and the victim just dropped. Without an armed
+        // one-shot the upgraded weapon takes the same finishers as the plain one. t2r-upg-no-finisher-old.txt: the old gate.
+        if (was_up_g) {
+            static int upold = -1; static uint64_t upchk;
+            if (upold < 0 || g_frame - upchk > 120) { upchk = g_frame ? g_frame : 1; upold = GetFileAttributesA("t2r-upg-no-finisher-old.txt") != INVALID_FILE_ATTRIBUTES; }
+            if (upold || g_upgrade_armed > 0) return -2;
+        }
         static int off = -1; static uint64_t chk;
         if (off < 0 || g_frame - chk > 120) { chk = g_frame ? g_frame : 1; off = GetFileAttributesA("t2r-cd-no-weapon-takedowns.txt") != INVALID_FILE_ATTRIBUTES; }
         if (off) return -2;
