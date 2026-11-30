@@ -156,6 +156,112 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
     // the match goes: its matchd closes it, the flag is gone
     MM.lock.lock().forget_locked("m1");
     check!(wait_for(3.0, || ops("close").iter().any(|v| v["sid"] == json!(sid))) && !DED.is_dedicated(&players), "forget: {op: close} to the region, the flag is gone");
+    // Simple lobby launch (T2R_MM_SIMPLE): a full lobby starts at once on the region; a short one after MM_SIMPLE_WAIT_S; a member
+    // over the limit leaves the lobby; a party of 4 stays whole and is carried by its searching lead
+    {
+        let caps = |t: &str, ms: u16| {
+            let mut p = vec![1u8, 1, 0];
+            p.extend_from_slice(&ms.to_le_bytes());
+            p.push(0);
+            DED.caps_report(t, &p);
+        };
+        let sim: Vec<String> = (0..10).map(|i| tok(&format!("Sim{}", i))).collect();
+        {
+            let mut w = WORLD.lock();
+            w.online = sim.clone();
+            w.lim = 190;
+            for (i, t) in sim.iter().enumerate() {
+                w.names.insert(t.clone(), format!("Sim{}", i));
+                for u in &sim {
+                    if u != t {
+                        w.pings.insert((t.clone(), u.clone()), 40);
+                    }
+                }
+            }
+        }
+        for t in &sim {
+            PARTIES.leave(t);
+            caps(t, 50);
+        }
+        for m in &sim[1..4] {
+            PARTIES.invite_token(&sim[0], m);
+            let _ = PARTIES.accept_token(m, &sim[0]);
+        }
+        let reset = |who: &[String]| {
+            *MM.lock.lock() = MMState::new();
+            let now = clock::now();
+            let mut g = MM.lock.lock();
+            for t in who {
+                g.queue.insert(t.clone(), now - 10.0);
+                g.seen.insert(t.clone(), now);
+                g.settle.insert(t.clone(), now - 1.0);
+            }
+        };
+        let _ = crate::log::take_captured();
+        // full: the lead and 4 solos search, the 3 mates are carried
+        let mut who = vec![sim[0].clone()];
+        who.extend(sim[4..].iter().cloned());
+        reset(&who);
+        let f = MM.try_form();
+        let lg = crate::log::take_captured().join("\n");
+        check!(
+            f.as_ref().is_some_and(|(_, p)| p.len() == 8) && f.as_ref().is_some_and(|(_, p)| DED.is_dedicated(p)) && lg.contains("MM-SIMPLE: lobby") && lg.contains("full"),
+            "simple: a full lobby (lead + 3 carried mates + 4 solos) starts at once, dedicated",
+        );
+        if let Some((mid, _)) = &f {
+            MM.lock.lock().forget_locked(mid);
+        }
+        // short: 5 players wait until MM_SIMPLE_WAIT_S without a new player, then start
+        reset(&sim[4..9].to_vec());
+        let f = MM.try_form();
+        check!(f.is_none(), "simple: a lobby of 5 does not start right away");
+        {
+            let mut g = MM.lock.lock();
+            let lids: Vec<String> = g.book.lobbies.keys().cloned().collect();
+            for l in lids {
+                if let Some(lb) = g.book.lobbies.get_mut(&l) {
+                    lb.last_join -= *MM_SIMPLE_WAIT_S + 1.0;
+                }
+            }
+        }
+        let f = MM.try_form();
+        let lg = crate::log::take_captured().join("\n");
+        let ok5 = f.as_ref().is_some_and(|(_, p)| p.len() == 5) && lg.contains("waited");
+        if !ok5 {
+            let _ = writeln!(out, "     formed {:?} log: {}", f.as_ref().map(|x| x.1.len()), lg.replace('\n', "\n     log: "));
+        }
+        check!(ok5, "simple: after MM_SIMPLE_WAIT_S quiet the lobby of 5 starts");
+        if let Some((mid, _)) = &f {
+            MM.lock.lock().forget_locked(mid);
+        }
+        // far: one solo over the limit never shares the others' lobby (the book's placement keeps him out, or MM-SIMPLE removes him);
+        // the other 7 do not start (not full)
+        if let Some(lim) = dedicated_limit_ms() {
+            caps(&sim[7], (lim + 50) as u16);
+            reset(&sim[0..8].to_vec());
+            let f = MM.try_form();
+            let lg = crate::log::take_captured().join("\n");
+            let apart = {
+                let g = MM.lock.lock();
+                g.book.lobby_of(&sim[7]).map(|s| s.to_string()) != g.book.lobby_of(&sim[0]).map(|s| s.to_string())
+            };
+            if !(f.is_none() && apart) {
+                let _ = writeln!(out, "     lim {} formed {:?} apart {} log: {}", lim, f.as_ref().map(|x| x.1.len()), apart, lg.replace('\n', "\n     log: "));
+            }
+            check!(f.is_none() && apart, "simple: a member over the limit to the region is not in the others' lobby, no start");
+            caps(&sim[7], 50);
+        }
+        // a lead that cancelled (search page leave): the party stays queued but is not carried, no start
+        reset(&who);
+        MM.dequeue_search(&sim[0]);
+        let f = MM.try_form();
+        check!(f.is_none(), "simple: a cancelled lead's party does not start");
+        for t in &sim {
+            PARTIES.leave(t);
+        }
+        *MM.lock.lock() = MMState::new();
+        let _ = crate::log::take_captured();
+    }
     DED.stop_links();
     WORLD_ON.store(false, std::sync::atomic::Ordering::Relaxed);
     let _ = writeln!(out, "{} checks, {} FAIL(s)", n, fails);

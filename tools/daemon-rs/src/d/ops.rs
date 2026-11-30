@@ -371,6 +371,24 @@ pub fn requeue_status_text(token: &str) -> String {
     }
 }
 
+/// Waiting countdown: " sw=<s> swn=<n>" while this player's searching-page lobby
+/// has MIN_PLAYERS+ but is not full: the seconds until it starts anyway (MM_SIMPLE_WAIT_S since its last new player) and its size.
+pub fn simple_wait_text(token: &str) -> String {
+    if !*MM_SIMPLE || !book_on() {
+        return String::new();
+    }
+    let now = clock::now();
+    let g = MM.lock.lock();
+    let Some(lid) = g.book.lobby_of(token) else { return String::new() };
+    let Some(lb) = g.book.get(lid) else { return String::new() };
+    let n = lb.members.len() as i64;
+    if n < *MIN_PLAYERS || n >= *MAX_PLAYERS {
+        return String::new();
+    }
+    let left = (*MM_SIMPLE_WAIT_S - (now - lb.last_join)).max(0.0).ceil() as i64;
+    format!(" sw={} swn={}", left, n)
+}
+
 /// `len(CLAN_CLOSING) > 4000: drop the oldest 1000`
 fn trim_closing(m: &mut IndexMap<String, (f64, Option<String>)>) {
     if m.len() > 4000 {
@@ -446,7 +464,8 @@ pub fn modeq_op(pl: &[u8]) -> Option<Vec<u8>> {
         }
     }
     let rqs = requeue_status_text(&token); // 11-12: the client's auto search + WAITING FOR PLAYERS... (ext requeue.c)
-    let txt = modeq::ModeQ::reply(&q, MODEQ.get(&token, PARTIES.leader(&token).as_deref()), modeq::forced(), Some(fresh.len() as i64 + playing)) + &mm + &rqs;
+    let sws = simple_wait_text(&token); // WAITING FOR MORE PLAYERS... m:ss (ext requeue.c)
+    let txt = modeq::ModeQ::reply(&q, MODEQ.get(&token, PARTIES.leader(&token).as_deref()), modeq::forced(), Some(fresh.len() as i64 + playing)) + &mm + &rqs + &sws;
     Some(msg(modeq::OP_REPLY, txt.as_bytes()))
 }
 

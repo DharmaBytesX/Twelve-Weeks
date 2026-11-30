@@ -102,6 +102,13 @@ fn throttle(last: &mut f64, now: f64, every: f64) -> bool {
     }
 }
 
+/// what `simple_launch` decided for one lobby
+enum SimpleGo {
+    Launch((String, Vec<String>)),
+    Wait,
+    Fallback(&'static str),
+}
+
 /// `PARTIES.leader(t)` as the borrowed form the helpers take
 fn leader_of(t: &str) -> Option<String> {
     PARTIES.leader(t)
@@ -581,6 +588,105 @@ impl MMState {
         }
     }
 
+    /// Book a formed match: team order, queue times, dedicated region flag, requeue tickets, the match table. Shared by the simple lobby
+    /// launch and `form_pick`.
+    fn create_match(&mut self, players_in: &[String], ded: Option<std::sync::Arc<Region>>, grp_mode: Option<&str>, grp_p1: bool, lob: &[String], lob_keep: i64) -> (String, Vec<String>) {
+        let players = team_order_d(players_in, ded.is_some());
+        let mid = rnd::token_hex("daemon:_form_pick", 4);
+        let mut qt = IndexMap::new();
+        for t in &players {
+            qt.insert(t.clone(), self.queue.get(t).copied().unwrap_or(0.0));
+        }
+        self.qtime.insert(mid.clone(), qt);
+        for t in &players {
+            self.queue.shift_remove(t);
+        }
+        if let Some(ded) = &ded {
+            // the per-match flag: the region's match server is a hub outside the seats, slot = index as ever
+            DED.assign(match_sid(&players), ded);
+            dlog!("MATCH dedicated", mid, "region", ded.name, format!("sid {:08x}", match_sid(&players)));
+        } else {
+            DED.unflag(match_sid(&players)); // (the same lineup that played dedicated before hashes to the same sid)
+        }
+        let gs: HashSet<String> = if *REQUEUE { self.rq.formed(&mid, &players) } else { HashSet::new() };
+        for t in &players {
+            self.rq.drop(t);
+        }
+        self.matches.insert(mid.clone(), players.clone());
+        self.formed.insert(mid.clone(), clock::now());
+        self.hold_since = 0.0;
+        if !lob.is_empty() || !gs.is_empty() {
+            let mut gsv: Vec<String> = gs.iter().cloned().collect();
+            gsv.sort();
+            let back: Vec<String> = players.iter().filter(|t| !lob.contains(*t)).cloned().collect();
+            dlog!("LOBBY: next match", mid, "of the lobby of match(es)", py::list_str(&gsv), "members", tags(lob), "| backfill", tags(&back),
+                "| seats kept for", lob_keep, "still on the post-match screens");
+        }
+        MODEQ.formed(&mid, grp_mode);
+        if p1_pref_on() {
+            let mut m = MATCH_P1.lock();
+            m.insert(mid.clone(), grp_p1);
+            while m.len() > 256 {
+                m.shift_remove_index(0);
+            }
+        }
+        dlog!("MATCH formed", mid, tags(&players), grp_mode.unwrap_or_default(), if grp_p1 { "(PART I MAPS: ALWAYS)" } else { "" });
+        (mid, players)
+    }
+
+    /// Simple lobby launch (T2R_MM_SIMPLE, default on: "once 8/8, or after a wait, start the match"). A lobby on the
+    /// searching page starts when every member is online and still searching, and it is full (MAX_PLAYERS) or has MIN_PLAYERS+ and no new
+    /// player for MM_SIMPLE_WAIT_S. It goes to the dedicated region every member reaches within the ping limit (parties stay whole);
+    /// members over the limit leave the lobby, the rest stay. No not-ready / party / queue holds. A lobby this cannot place (mixed modes or
+    /// Part I groups, a region preference split, no capability reports, no region at all) goes the old way (`Fallback`).
+    fn simple_launch(&mut self, lb: &Lobby, now: f64, online: &HashSet<String>) -> SimpleGo {
+        let mem = &lb.members;
+        let size = *MAX_PLAYERS as usize;
+        if mem.iter().any(|t| !online.contains(t) || !self.queue.contains_key(t) || self.in_match_locked(t)) {
+            return SimpleGo::Wait;
+        }
+        let full = mem.len() >= size;
+        let quiet = now - lb.last_join;
+        if !full && !((mem.len() as i64) >= *MIN_PLAYERS && quiet >= *MM_SIMPLE_WAIT_S) {
+            return SimpleGo::Wait;
+        }
+        let (g, grp_mode) = MODEQ.group(mem, &leader_of);
+        if g.len() != mem.len() {
+            return SimpleGo::Fallback("modes");
+        }
+        let grp_p1 = if p1_pref_on() {
+            let (g, f) = map_packs::group_p1(mem, &|t| p1_always(t, PARTIES.leader(t).as_deref()), &|t| p1_owner(t, PARTIES.leader(t).as_deref()));
+            if g.len() != mem.len() {
+                return SimpleGo::Fallback("Part I maps");
+            }
+            f
+        } else {
+            false
+        };
+        if region_lock_filter(mem).len() != mem.len() {
+            return SimpleGo::Fallback("region preference");
+        }
+        let lim = dedicated_limit_ms();
+        let Some((reg, kept, far)) = DED.plan(mem, lim, Some(&|t: &str| PARTIES.members(t))) else {
+            return SimpleGo::Fallback("no dedicated region");
+        };
+        if !far.is_empty() {
+            let lim_s = lim.map(|l| l.to_string()).unwrap_or_else(|| "None".to_string());
+            let s: Vec<String> = far.iter().map(|t| format!("{} {} ms", tag(t), oi(DED.rtt(t, &reg)))).collect();
+            dlog!("MM-SIMPLE: lobby", lb.lid, "region", reg.name, format!("- over {} ms, out of the lobby:", lim_s), s.join(", "), "| kept", tags(&kept));
+            for t in &far {
+                self.book.remove(t, &format!("over {} ms to the match server region", lim_s), Some(now), lobbybook::BACKOUT_BLOCK_S);
+            }
+            return SimpleGo::Wait;
+        }
+        let players = social::pick_units(mem, &PARTIES, size as i64);
+        if players.len() != mem.len() {
+            return SimpleGo::Fallback("parties do not fit");
+        }
+        dlog!("MM-SIMPLE: lobby", lb.lid, if full { "full" } else { "waited" }, format!("({} players, quiet {} s)", mem.len(), fmt0(quiet)), "- start on", reg.name);
+        SimpleGo::Launch(self.create_match(&players, Some(reg), grp_mode.as_deref(), grp_p1, &[], 0))
+    }
+
     fn book_form(&mut self, ready: &[String], held: &IndexMap<String, Vec<String>>, now: f64, online: &HashSet<String>) -> Formed {
         {
             let (matches, started, ended) = (&self.matches, &self.started, &self.ended);
@@ -689,6 +795,20 @@ impl MMState {
             let mem = lb.members.clone();
             if mem.is_empty() || !lb.away.is_empty() || lb.hold || now < lb.wait_until {
                 continue;
+            }
+            if *MM_SIMPLE {
+                match self.simple_launch(&lb, now, online) {
+                    SimpleGo::Launch((mid, players)) => {
+                        self.book.launched(&lb.lid, &mid);
+                        return Some((mid, players));
+                    }
+                    SimpleGo::Wait => continue,
+                    SimpleGo::Fallback(why) => {
+                        if throttle(self.carry_log.entry(format!("~fb {}", lb.lid)).or_insert(0.0), now, 60.0) {
+                            dlog!("MM-SIMPLE: lobby", lb.lid, "-> old formation path:", why, tags(&mem));
+                        }
+                    }
+                }
             }
             let nr: Vec<String> = mem.iter().filter(|t| !rset.contains(*t)).cloned().collect();
             if !nr.is_empty() {
@@ -1108,47 +1228,7 @@ impl MMState {
                 players.pop();
             }
             let ded = dplan.as_ref().map(|p| p.0.clone());
-            let players = team_order_d(&players, ded.is_some());
-            let mid = rnd::token_hex("daemon:_form_pick", 4);
-            let mut qt = IndexMap::new();
-            for t in &players {
-                qt.insert(t.clone(), self.queue.get(t).copied().unwrap_or(0.0));
-            }
-            self.qtime.insert(mid.clone(), qt);
-            for t in &players {
-                self.queue.shift_remove(t);
-            }
-            if let Some(ded) = &ded {
-                // the per-match flag: the region's match server is a hub outside the seats, slot = index as ever
-                DED.assign(match_sid(&players), ded);
-                dlog!("MATCH dedicated", mid, "region", ded.name, format!("sid {:08x}", match_sid(&players)));
-            } else {
-                DED.unflag(match_sid(&players)); // (the same lineup that played dedicated before hashes to the same sid)
-            }
-            let gs: HashSet<String> = if *REQUEUE { self.rq.formed(&mid, &players) } else { HashSet::new() };
-            for t in &players {
-                self.rq.drop(t);
-            }
-            self.matches.insert(mid.clone(), players.clone());
-            self.formed.insert(mid.clone(), clock::now());
-            self.hold_since = 0.0;
-            if !lob.is_empty() || !gs.is_empty() {
-                let mut gsv: Vec<String> = gs.iter().cloned().collect();
-                gsv.sort();
-                let back: Vec<String> = players.iter().filter(|t| !lob.contains(*t)).cloned().collect();
-                dlog!("LOBBY: next match", mid, "of the lobby of match(es)", py::list_str(&gsv), "members", tags(&lob), "| backfill", tags(&back),
-                    "| seats kept for", lob_keep, "still on the post-match screens");
-            }
-            MODEQ.formed(&mid, grp_mode.as_deref());
-            if p1_pref_on() {
-                let mut m = MATCH_P1.lock();
-                m.insert(mid.clone(), grp_p1);
-                while m.len() > 256 {
-                    m.shift_remove_index(0);
-                }
-            }
-            dlog!("MATCH formed", mid, tags(&players), grp_mode.clone().unwrap_or_default(), if grp_p1 { "(PART I MAPS: ALWAYS)" } else { "" });
-            return Some((mid, players));
+            return Some(self.create_match(&players, ded, grp_mode.as_deref(), grp_p1, &lob, lob_keep));
         }
         if throttle(&mut self.wait_logged, now, 20.0) {
             let fr = fill_rule();
