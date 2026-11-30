@@ -65,6 +65,7 @@ pub struct MMState {
     pub late_prog: HashMap<String, (String, f64, i64)>,
     /// (lobby, missing mates) -> last log time (R-5ZCJ wait line)
     pub party_split_log: HashMap<(String, Vec<String>), f64>,
+    pub carry_log: HashMap<String, f64>,
     // the getattr(self, '_x_logged', 0.0) throttles
     pub qhold_logged: f64,
     pub pwait_logged: f64,
@@ -245,6 +246,7 @@ impl MMState {
             late_mult: HashMap::new(),
             late_prog: HashMap::new(),
             party_split_log: HashMap::new(),
+            carry_log: HashMap::new(),
             qhold_logged: 0.0,
             pwait_logged: 0.0,
             pwait_out_logged: 0.0,
@@ -543,6 +545,42 @@ impl MMState {
     }
 
     // py: daemon.py:5077 _book_form
+    /// Party carry (T2R_PARTY_CARRY, default on): a searching party lead searches for the whole party. Every online mate that is not
+    /// in a match is put in the queue (at the lead's queue time, no settle wait) and counts as fresh as long as the lead does, so the
+    /// "every member must be searching" gate and a lobby's "every member ready" check see the party as one.
+    fn party_carry(&mut self, online: &HashSet<String>, now: f64) {
+        if self.carry_log.len() > 5000 {
+            self.carry_log.clear();
+        }
+        let leads: Vec<String> = self.queue.keys().filter(|t| PARTIES.is_leader(t)).cloned().collect();
+        for l in leads {
+            let lseen = self.seen.get(&l).copied().unwrap_or(0.0);
+            if now - lseen > *QUEUE_FRESH || !online.contains(&l) {
+                continue;
+            }
+            let since = self.queue.get(&l).copied().unwrap_or(now);
+            for m in PARTIES.members(&l) {
+                if m == l || !online.contains(&m) || self.in_match_locked(&m) {
+                    continue;
+                }
+                if !self.queue.contains_key(&m) {
+                    self.queue.insert(m.clone(), since);
+                    self.settle.insert(m.clone(), now);
+                    if throttle(self.carry_log.entry(m.clone()).or_insert(0.0), now, 30.0) {
+                        dlog!("PARTY-CARRY:", tag(&m), "queued with party lead", tag(&l));
+                    }
+                }
+                let ms = self.seen.get(&m).copied().unwrap_or(0.0);
+                if lseen > ms {
+                    self.seen.insert(m.clone(), lseen);
+                }
+                if self.settle.get(&m).copied().unwrap_or(0.0) > now {
+                    self.settle.insert(m.clone(), now);
+                }
+            }
+        }
+    }
+
     fn book_form(&mut self, ready: &[String], held: &IndexMap<String, Vec<String>>, now: f64, online: &HashSet<String>) -> Formed {
         {
             let (matches, started, ended) = (&self.matches, &self.started, &self.ended);
@@ -1227,6 +1265,9 @@ impl MatchMaker {
         let online: HashSet<String> = PRES_TOKENS().into_iter().collect();
         let mut gd = self.lock.lock();
         let g = &mut *gd;
+        if *PARTY_CARRY {
+            g.party_carry(&online, now);
+        }
         let gone: Vec<String> = g.queue.keys().filter(|t| now - g.seen.get(*t).copied().unwrap_or(0.0) >= Self::QUEUE_TTL || !online.contains(*t)).cloned().collect();
         for t in &gone {
             dlog!("QUEUE drop (no matchmaking poll / offline)", tag(t));
@@ -1473,6 +1514,32 @@ impl MatchMaker {
     }
 
     // py: daemon.py:5660 dequeue
+    /// The searching page's own leave (op 0x02). With T2R_PARTY_CARRY a party member stays queued (see below); every other caller
+    /// (admin kick, crashed player) uses `dequeue`.
+    pub fn dequeue_search(&self, token: &str) -> bool {
+        let online: HashSet<String> = if *PARTY_CARRY { PRES_TOKENS().into_iter().collect() } else { HashSet::new() };
+        {
+            let mut g = self.lock.lock();
+            // Party carry: a party member whose game leaves the searching page (0x02) stays in the queue and in its lobby (seen: the
+            // 4-party's games, the lead's too, dropped out every 20-60 s and re-entered, so all four never searched at once and the lobby
+            // re-shuffled). A mate stays as fresh as its searching lead; a lead that really stopped goes stale (not ready after QUEUE_FRESH,
+            // out after QUEUE_TTL) unless it searches again.
+            if *PARTY_CARRY && g.queue.contains_key(token) && PARTIES.members(token).len() > 1 {
+                if online.contains(token) {
+                    let now = clock::now();
+                    // not ready from now on (a lead that really cancelled never starts a match), but kept in the queue and its lobby for
+                    // QUEUE_TTL; a mate is made fresh again by its searching lead (party_carry), a lead by its own next search poll
+                    g.seen.insert(token.to_string(), now - *QUEUE_FRESH - 0.001);
+                    if throttle(g.carry_log.entry(token.to_string()).or_insert(0.0), now, 30.0) {
+                        dlog!("PARTY-CARRY:", tag(token), "left the searching page - kept in the search (party)");
+                    }
+                    return false;
+                }
+            }
+        }
+        self.dequeue(token)
+    }
+
     pub fn dequeue(&self, token: &str) -> bool {
         let mut g = self.lock.lock();
         let since = g.queue.shift_remove(token);

@@ -33,7 +33,7 @@ cfg_f!(KEEPALIVE_TTL = "T2R_UNUSED_KEEPALIVE_TTL", 15.0; FILL_WAIT = "T2R_FILL_W
 // (the `T2R_UNUSED_*` names above: daemon.py:150 KEEPALIVE_TTL = 15.0 and :201 REQUEUE_CAP_S = 60.0 are plain constants there; the env name no
 // deployment sets keeps them at the Python values)
 cfg_on!(JIP_HOST_CAP = "T2R_JIP_HOST_CAP"; WAVE_RESPAWN = "T2R_WAVE_RESPAWN"; REQUEUE = "T2R_REQUEUE"; LOBBY_KEEP = "T2R_LOBBY_KEEP";
-    LOBBY_BOOK = "T2R_LOBBY_BOOK"; MM_REGION_ON = "T2R_MM_REGION"; MM_PING_GATE = "T2R_MM_PING_GATE";);
+    LOBBY_BOOK = "T2R_LOBBY_BOOK"; MM_REGION_ON = "T2R_MM_REGION"; MM_PING_GATE = "T2R_MM_PING_GATE"; PARTY_CARRY = "T2R_PARTY_CARRY";);
 pub static JIP: LazyLock<bool> = LazyLock::new(|| crate::env_is1("T2R_JIP", true));
 pub static ENGINE_SLOTS: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_ENGINE_SLOTS", 8i64));
 pub static MATCH_SIZE: LazyLock<i64> = LazyLock::new(|| std::cmp::min(crate::env_parse("T2R_MATCH_SIZE", 8i64), *ENGINE_SLOTS));
