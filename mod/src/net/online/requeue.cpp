@@ -556,6 +556,14 @@ namespace net::requeue {
         return !Off() && (g_rq.lobby.back + g_rq.lobby.post > 0);
     }
 
+    void LobbyCounts(int& leftSeconds, int& backMembers, int& postMembers)
+    {
+        const bool held = TicketHeld();
+        leftSeconds = held ? g_rq.lobby.left : 0;
+        backMembers = held ? g_rq.lobby.back : 0;
+        postMembers = held ? g_rq.lobby.post : 0;
+    }
+
     void Reset()
     {
         ++g_rq.gen;                              // a reply from the old match is dropped

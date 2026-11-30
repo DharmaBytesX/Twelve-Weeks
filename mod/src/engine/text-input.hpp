@@ -3,22 +3,32 @@
 #include <cstddef>
 #include <cstdint>
 
-// One shared, hook-free keyboard sampler for every native text field (chat, the
-// FRIENDS add-name line). The ext's gearup13.c owns the process-wide WH_KEYBOARD_LL
-// hook and a raw-input thunk while a line is typed; adding a native hook would be a
-// second unmanaged keyboard hook, so this module deliberately uses only polled Win32
-// state plus ToUnicode while the game is focused. It also owns the one "a text field
-// is active" gate, so two panels cannot both claim the keyboard.
+// One shared keyboard sampler for every native text field (chat, the FRIENDS
+// add-name and MESSAGES lines, and the GEAR UP loadout name box). It owns the
+// one "a text field is active" gate, so two panels cannot both claim the keyboard.
+//
+// When t2r-ext is absent, Install() adds the gearup13.c pair: a dedicated-thread
+// WH_KEYBOARD_LL hook (with to-unicode layout translation, eaten-key up tracking
+// and a 500 ms poll watchdog / 1500 ms thread stop) plus a gate on the game's
+// GetRawInputData import for systems where the low-level hook never sees a key.
+// While no field is active both pass everything through, and when neither could
+// be installed the sampler falls back to polled Win32 state + ToUnicode, exactly
+// as before. The ext's own hook stays authoritative while the ext is loaded.
 //
 // BeginFrame() is called once from boot::FrameTick, before any panel Tick(). Panels
 // then read Down/Edge and drain Next() for printable characters.
 
 namespace engine::text_input {
 
+    // Install once after NetTick() has settled ExtLoaded() (the caller gates it).
+    // Idempotent: the low-level hook thread itself is started lazily by Begin().
+    void Install();
+
     enum class Owner : uint8_t {
-        None   = 0,
-        Chat   = 1,
+        None    = 0,
+        Chat    = 1,
         Friends = 2,
+        GearUp  = 3,
     };
 
     struct Key {

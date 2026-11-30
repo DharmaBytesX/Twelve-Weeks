@@ -1,6 +1,10 @@
 // Native mirror of tools/ext/t2r-ext.c SrchNameWrite / g_srchTab / g_srchName.
+// The rewrite now runs from the native raw settext hook (or from the mod's own
+// SetText fallback when that hook cannot be installed), so it sees winmm's
+// SEARCHING-row writes instead of only the mod's.
 
 #include "search-rows.hpp"
+#include "search-rows-core.hpp"
 
 #include "engine/frame.hpp"
 #include "engine/lobby.hpp"
@@ -13,8 +17,9 @@ namespace net::social::search_rows {
 
     namespace {
 
+        namespace core = net::social::search_rows::core;
+
         constexpr int    kRows    = 8;
-        constexpr size_t kNameCap = 48;   // ext g_srchName[8][48]
         constexpr int    kPending = 128;  // ext namerim's pending-write ring size
         constexpr uint64_t kResolveFrames = 120;
 
@@ -25,50 +30,26 @@ namespace net::social::search_rows {
         uint64_t g_handle[kRows]{};
         uint64_t g_resolvedAt = 0;
         int      g_tab[kRows]{};
-        char     g_name[kRows][kNameCap]{};
+        int      g_lobby[kRows]{};
+        char     g_name[kRows][core::kNameCap]{};
+        bool     g_lobbyUi = false;
 
-        bool Installed()
+        thread_local char g_rewrite[core::kTextCap];
+
+        void Observe(uint64_t widget, const char** text, void* user);
+
+        int ObserverId()
         {
-            static bool installed = false;
-            if (!installed) {
-                installed = true;
-                engine::widget::SetTextObserver(&Note, nullptr);
-            }
-            return true;
+            static int id = 0;
+            if (!id)
+                id = engine::widget::AddTextObserver(&Observe, nullptr, 0);
+            return id;
         }
 
         bool OnSearchPage()
         {
             return engine::widget::TopPage()
                 == engine::widget::PageId("find-match-menu");
-        }
-
-        // ext SrchNameWrite: cut " [T1]" / " [T2]" and " (party ... not searching)"
-        // off the shown name and remember the relative team in the tab byte.
-        void Parse(int row, const char* text)
-        {
-            const char* mk = std::strstr(text, " [T");
-            const char* ns = std::strstr(text, "not searching");
-            int tab = 0;
-            char out[kNameCap];
-            if (mk && mk[3] >= '1' && mk[3] <= '2' && mk[4] == ']') {
-                tab = mk[3] == '1' ? 1 : 2;
-                std::snprintf(out, sizeof out, "%.*s%s",
-                    static_cast<int>(mk - text), text, mk + 5);
-            } else if (ns) {
-                const char* pp = std::strstr(text, " (party");
-                if (pp && pp < ns)
-                    std::snprintf(out, sizeof out, "%.*s",
-                        static_cast<int>(pp - text), text);
-                else
-                    std::snprintf(out, sizeof out, "%s", text);
-                tab = 3;
-            } else {
-                std::snprintf(out, sizeof out, "%s", text);
-            }
-            out[kNameCap - 1] = 0;
-            std::memcpy(g_name[row], out, sizeof g_name[row]);
-            g_tab[row] = tab;
         }
 
         // ext's MATCH FOUND branch: row r shows the r-th player of the our-team-first
@@ -100,16 +81,54 @@ namespace net::social::search_rows {
             return buf;
         }
 
-        void Store(int row, const char* text)
-        {
-            char buf[96];
-            text = MatchFoundName(row, text, buf, sizeof buf);
-            Parse(row, text);
-        }
-
         // ext SrchNameWrite's handle lookup: re-resolve the 8 name widgets (the page
         // rebuilds rows) and replay the newest pending write for any handle that moved.
-        // No SetText is called here, so it is safe from inside the text observer.
+        void Resolve();
+
+        void Process(uint64_t widget, const char* text, bool allowRewrite,
+            const char** out)
+        {
+            if (!widget || !text)
+                return;
+            if (!OnSearchPage()) {
+                for (int r = 0; r < kRows; ++r) {
+                    g_handle[r] = 0;
+                    g_tab[r] = 0;
+                    g_lobby[r] = 0;
+                    g_name[r][0] = 0;
+                }
+                g_resolvedAt = 0;
+                return;
+            }
+
+            int row = -1;
+            for (int r = 0; r < kRows; ++r)
+                if (g_handle[r] == widget) { row = r; break; }
+            if (row < 0) {
+                // A row's text can be written before the page's handles are known:
+                // keep the newest write like the ext's settext hook does.
+                Pending& p = g_pending[g_pi++ % kPending];
+                p.w = widget;
+                std::snprintf(p.text, sizeof p.text, "%s", text);
+                // ext: re-resolve on a [T marker write, throttled to 30 frames.
+                if (!g_handle[0] || std::strstr(text, " [T")
+                    || engine::frame::Count() - g_resolvedAt >= kResolveFrames)
+                    Resolve();
+                return;
+            }
+
+            char roster[core::kTextCap];
+            text = MatchFoundName(row, text, roster, sizeof roster);
+            const core::Rewrite rw = core::RewriteName(text, g_lobbyUi);
+            g_tab[row] = rw.tab;
+            g_lobby[row] = rw.lobby;
+            std::snprintf(g_name[row], sizeof g_name[row], "%s", rw.text);
+            if (allowRewrite && out) {
+                std::snprintf(g_rewrite, sizeof g_rewrite, "%s", rw.text);
+                *out = g_rewrite;
+            }
+        }
+
         void Resolve()
         {
             for (int r = 0; r < kRows; ++r) {
@@ -125,48 +144,34 @@ namespace net::social::search_rows {
                     continue;
                 for (int r = 0; r < kRows; ++r)
                     if (g_handle[r] == p.w) {
-                        Store(r, p.text);
+                        Process(p.w, p.text, false, nullptr);
                         break;
                     }
             }
         }
 
-    } // namespace
-
-    void Note(uint64_t widget, const char* text, void*)
-    {
-        if (!widget || !text)
-            return;
-        for (int r = 0; r < kRows; ++r)
-            if (g_handle[r] == widget) {
-                Store(r, text);
+        void Observe(uint64_t widget, const char** text, void*)
+        {
+            if (!text || !*text)
                 return;
-            }
-        // A row's text can be written before the page's handles are known: keep the
-        // newest write like the ext's settext hook does for rebuilt rows.
-        Pending& p = g_pending[g_pi++ % kPending];
-        p.w = widget;
-        std::snprintf(p.text, sizeof p.text, "%s", text);
-        // ext: re-resolve on a [T marker write, throttled to 30 frames (the search
-        // page rebuilds rows while the markers are being written).
-        if (!g_handle[0] || std::strstr(text, " [T")
-            || engine::frame::Count() - g_resolvedAt >= kResolveFrames)
-            Resolve();
-    }
+            Process(widget, *text, true, text);
+        }
+
+    } // namespace
 
     void Tick()
     {
-        Installed();
+        ObserverId();
         if (!OnSearchPage()) {
             for (int r = 0; r < kRows; ++r) {
                 g_handle[r] = 0;
                 g_tab[r] = 0;
+                g_lobby[r] = 0;
                 g_name[r][0] = 0;
             }
             g_resolvedAt = 0;
             return;
         }
-
         const uint64_t frame = engine::frame::Count();
         if (!g_handle[0] || frame - g_resolvedAt >= kResolveFrames)
             Resolve();
@@ -177,21 +182,28 @@ namespace net::social::search_rows {
         for (int r = 0; r < kRows; ++r) {
             g_handle[r] = 0;
             g_tab[r] = 0;
+            g_lobby[r] = 0;
             g_name[r][0] = 0;
         }
         std::memset(g_pending, 0, sizeof g_pending);
         g_pi = 0;
         g_resolvedAt = 0;
+        g_lobbyUi = false;
     }
 
-    int Tab(int row)
-    {
-        return row >= 0 && row < kRows ? g_tab[row] : 0;
-    }
+    int Tab(int row) { return row >= 0 && row < kRows ? g_tab[row] : 0; }
 
     const char* Name(int row)
     {
         return row >= 0 && row < kRows ? g_name[row] : "";
     }
+
+    int LobbyStatus(int row)
+    {
+        return row >= 0 && row < kRows ? g_lobby[row] : 0;
+    }
+
+    void SetLobbyUi(bool on) { g_lobbyUi = on; }
+    bool LobbyUi() { return g_lobbyUi; }
 
 } // namespace net::social::search_rows

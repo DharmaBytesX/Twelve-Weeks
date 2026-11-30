@@ -16,10 +16,12 @@
 #include "net/match/downed-state.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/match/net-player.hpp"
+#include "net/match/skill-sync-core.hpp"
 #include "net/online/net-session.hpp"
 #include "net/protocol/net-protocol.hpp"
 #include "net/ui/notify.hpp"
 #include "net/ui/net-gui2.hpp"
+#include "net/ui/gearup13.hpp"
 #include "net/ui/prompt-anim.hpp"
 #include "net/ui/prompt-producer.hpp"
 #include "sid/sid.hpp"
@@ -198,6 +200,13 @@ namespace net::gift {
             if (at && now - at < 2000)
                 return level;
             at = now ? now : 1;
+
+            // The native GEAR UP owner owns the active loadout's fourth skill
+            // when t2r-ext.dll is absent; it is not in winmm's three skill
+            // slots, so the saved JSON alone can be stale.
+            if (net::ui::gearup13::Enabled())
+                return level = net::ui::gearup13::LocalSkillLevel(
+                    static_cast<int>(net::match::skill_sync::core::kCrafter));
 
             FILE* f = engine::exe_side::Open("t2r-loadout-launcher.json", "rb");
             if (!f)

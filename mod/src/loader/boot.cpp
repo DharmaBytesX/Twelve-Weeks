@@ -32,6 +32,7 @@
 #include "net/ui/kill-feed-icons.hpp"
 #include "net/ui/prompt-anim.hpp"
 #include "net/ui/nrui.hpp"
+#include "net/ui/settext-hook.hpp"
 #include "net/ui/mfnr.hpp"
 #include "net/ui/pmunlock.hpp"
 #include "net/ui/sbteam.hpp"
@@ -100,6 +101,7 @@
 #include "net/social/clanperk.hpp"
 #include "net/online/clan-state.hpp"
 #include "net/ui/postmatch-screens.hpp"
+#include "net/ui/gearup13.hpp"
 #include "net/ui/achieve.hpp"
 #include "net/ui/choose.hpp"
 #include "net/ui/customize.hpp"
@@ -276,7 +278,7 @@ namespace boot {
 		{
 			engine::frame::Tick();    // g_frame / g_t60 clock (ported from tools/ext/t2r-ext.c)
 			const uint64_t now = ::GetTickCount64();
-			engine::text_input::BeginFrame();  // one hook-free keyboard sampler for chat + friends
+			engine::text_input::BeginFrame();  // one shared keyboard sampler for chat + friends
 			engine::menu_input::BeginFrame(now);  // one hook-free menu sampler (kick / launch notices)
 			return now;
 		}
@@ -324,6 +326,8 @@ namespace boot {
 			// Hook installs that need the settled ExtLoaded() answer go AFTER NetTick:
 			// UpdateMenu ticks t2r-ext inside it, so PreNet is one frame too early here.
 			// Each owner is idempotent and yields completely when the ext is loaded.
+			engine::text_input::Install();   // second keyboard hook + raw-input gate when ext absent
+			net::ui::settext_hook::Install(); // menu / HUD settext twins when ext absent
 			engine::clipfx::Install();       // FireEffect watch (Tick calls this too; first frame only)
 			engine::down_cam::Install();     // new write-capable render-camera filter
 			net::match::death_react::Install(); // Health::ApplyDamage watch (opcode 0x72)
@@ -409,6 +413,7 @@ namespace boot {
 			net::ui::customize::Tick(now);   // CUSTOMIZE page owner (shared profile, atomic save + NEVT_CUSTOM_LOOK)
 			net::ui::customize::challenges::Tick(now); // CUSTOMIZE CHALLENGES page owner (shared save/net/sfx)
 			net::ui::customize::compose::Tick(now); // 0x59 outfit cache + composed look2 registry (yields to ext)
+			net::ui::gearup13::Tick(now); // 2013 GEAR UP page owner (list / edit / names / lobby writes; yields to ext)
 			net::ui::mfnr::Tick(now); // match flow: map vote / boosters / engine LOADING screen
 			menu::sendoff::Tick(now);  // menu send-off: shared horn t=0, birds, fades and clips
 			menu::titlebg::Tick(now);  // title background: Hillcrest camera, FOV and boot cover

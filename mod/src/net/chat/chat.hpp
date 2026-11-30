@@ -12,8 +12,10 @@
 // through net::daemon::Rpc with a chat-sized 420-byte argument (friends13 keeps its own
 // 100-byte arg cap; there is no shared reply registry to widen).
 //
-// Typing uses engine::text_input: one shared, hook-free keyboard sampler and one typing
-// gate. No second WH_KEYBOARD_LL hook and no second settext hook are installed here.
+// Typing uses engine::text_input: one shared keyboard source and one typing gate.
+// Its native WH_KEYBOARD_LL / raw-input pair and the menu / HUD settext hooks are
+// owned by engine::text_input and net::ui::settext_hook, installed only when
+// t2r-ext is absent; chat itself installs neither.
 
 namespace net::chat {
 

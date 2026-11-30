@@ -43,8 +43,8 @@ namespace net::gui2 {
     bool ScoreboardShowing();
 
     // Read-only mirror of the eight scoreboard name texts this module writes
-    // (slot = team * 4 + row). The lead-dev name rim reads it; no second text
-    // hook is installed. "" when no name has been written for that slot.
+    // (slot = team * 4 + row). The lead-dev name rim reads it; no scoreboard-
+    // specific text hook is installed. "" when no name has been written.
     const char* ScoreboardRowName(int slot);
     bool        ScoreboardNamesUp();   // ESC / end-of-match scoreboard is up
 
@@ -94,9 +94,9 @@ namespace net::gui2 {
     // AFK count.
     bool         BackpackOpen();
 
-    // ext g_gu13Up: the in-match GEAR UP page is the top HUD page. Like BackpackOpen() this
-    // only names the page -- the gearup13 feature itself (list / edit views, widgets) is
-    // unported. A menu that is part of play, so it freezes the AFK count.
+    // ext g_gu13Up: the in-match GEAR UP page is the top HUD page. net/ui/gearup13.cpp
+    // owns that page natively when the ext is absent; this only names it. A menu that
+    // is part of play, so it freezes the AFK count.
     bool         GearUpOpen();
 
     void SetDeathBannerKiller(const char* killerName, const char* weaponName);

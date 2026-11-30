@@ -48,6 +48,10 @@ namespace net::requeue {
     // not enough. Counts zero when the search is released or the ticket times out.
     bool TicketHeld();
 
+    // The exact 0xBD lobby numbers behind TicketHeld(), shared with the native
+    // settext hook / friends13 lobby header. Zero while no ticket is held.
+    void LobbyCounts(int& leftSeconds, int& backMembers, int& postMembers);
+
     // Session / match reset: drop the armed ticket and any answer in flight.
     void Reset();
 

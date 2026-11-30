@@ -29,6 +29,7 @@
 #include "gameplay/loadout/purchase.hpp"
 #include "net/social/friends13.hpp"
 #include "net/ui/postmatch-screens.hpp"
+#include "net/ui/gearup13.hpp"
 #include "net/ui/notify.hpp"
 #include "net/online/steam-status.hpp"
 #include "net/online/clan-state.hpp"
@@ -877,9 +878,62 @@ namespace {
             == TO1_HUD("scoreboard");
     }
 
+    // ext t2r-ext.c feature_match_loadout: CHANGE LOADOUT is opened from the
+    // in-match pause menu's menuList.changeLoadout button, or from F1 (which
+    // opens the pause menu first). The list sits above it with the pause items
+    // hidden, so the radar / HUD stay out of its way.
+    const char* const kPauseItems[] = {
+        "anim-group.title", "anim-group.menuList", "anim-group.scoreBanner",
+        "anim-group.pauseTimer", "anim-group.pauseMission", "anim-group.cardBlur",
+        "anim-group.cardBg", "anim-group.cardLineTop", "anim-group.cardLineBottom",
+        "anim-group.scoreboard", "anim-group.footerLine", "anim-group.buttonLegend",
+        "anim-group.pzScore", "anim-group.pzRules", "anim-group.pzLight",
+        "anim-group.pzFoot", "anim-group.pzClockLabel", "anim-group.pzChat",
+        "anim-group.pzPBadge",
+    };
+    static bool s_pauseItemsHidden = false;
+
+    static void pauseItemsVisible(bool on)
+    {
+        for (const char* rel : kPauseItems)
+            setVis(node(rel), on);
+        s_pauseItemsHidden = !on;
+    }
+
     void updatePauseMenu()
     {
         const bool pauseOpen = MENU2::IS_PAGE_ON_STACK(MenuStack::hudMenuStack, SID("to1/pause-menu"));
+        const bool gearUp = net::ui::gearup13::Enabled() && net::match::liveness::Live();
+
+        if (gearUp && net::ui::gearup13::Active()) {
+            // The 2013 list owns input while it is up; do not let the joypad
+            // pause command toggle the menu behind it.
+            return;
+        }
+        if (s_pauseItemsHidden && (!gearUp || !pauseOpen)) {
+            // Paths resolve in the page on top; restore while the pause menu
+            // is top again (or once the match ends).
+            if (pauseOpen || !gearUp) pauseItemsVisible(true);
+        }
+
+        if (gearUp) {
+            const bool f1 = engine::window::KeyDown(VK_F1);
+            static bool f1Held = false;
+            const bool changeClick = pauseOpen && pressed(SID("menu-select"))
+                && selectTarget(node("anim-group.menuList.changeLoadout"));
+            if ((f1 && !f1Held) || changeClick) {
+                f1Held = f1;
+                if (!pauseOpen)
+                    MENU2::PUSH_PAGE(MenuStack::hudMenuStack, "to1/pause-menu");
+                // The button's English text is in the widget file, like the
+                // other pause buttons: re-assert it when a locale table is up.
+                setTxt(node("anim-group.menuList.changeLoadout.label0"), "CHANGE LOADOUT");
+                pauseItemsVisible(false);
+                net::ui::gearup13::OpenMatchChange();
+                return;
+            }
+            f1Held = f1;
+        }
 
         if (pauseOpen && pressed(SID("menu-select")) &&
             selectTarget(node("anim-group.menuList.leaveGame")))
@@ -1017,7 +1071,7 @@ namespace net::gui2 {
     {
         // ext gearup13.c: g_gu13Up is set when TopPage() == Gu13PageId(), where
         // PageId("gearup13") hashes "canvas.hudRoot.hudMenuStack.to1/gearup13" -- TO1_HUD.
-        // Only the page name is needed here; the gearup13 feature stays unported.
+        // The page itself is owned by net/ui/gearup13.cpp when t2r-ext is absent.
         return MENU2::GET_TOP_PAGE_IN_STACK(MenuStack::hudMenuStack) == TO1_HUD("gearup13");
     }
 
@@ -2114,24 +2168,29 @@ namespace net::gui2 {
             resetLobbyHold();
         }
 
-        // ext gearup13.c g_loState edges: opening the GEAR UP list is LO_LIST (or
-        // LO_MATCH mid-match), a picker/editor is LO_EDIT, and leaving them is
-        // LO_NONE. postmatch::Tick samples the stack as a fallback; the explicit
-        // open / edit / applied edges cover what a page name alone cannot tell.
-        const bool gearPage = top == TO1_HUD("gearup13") || top == TO1_HUD("loadout-menu")
-            || top == TO1_HUD("picker-skill") || top == TO1_HUD("picker-primary")
-            || top == TO1_HUD("picker-secondary") || top == TO1_HUD("picker-purchase");
-        if (gearPage && !s_gearWasOpen)
-            net::ui::postmatch::NoteLoadoutOpen(net::match::liveness::Live());
-        else if (!gearPage && s_gearWasOpen)
-            net::ui::postmatch::NoteLoadoutClose();
-        s_gearWasOpen = gearPage;
+        // The 2013 owner replaces the whole loadout / picker flow when the ext is
+        // absent. It drives the same pages from tick::Session and owns the
+        // post-match LO_* edges, so the stock writers must stand down here.
+        if (!net::ui::gearup13::Enabled()) {
+            // ext gearup13.c g_loState edges: opening the GEAR UP list is LO_LIST (or
+            // LO_MATCH mid-match), a picker/editor is LO_EDIT, and leaving them is
+            // LO_NONE. postmatch::Tick samples the stack as a fallback; the explicit
+            // open / edit / applied edges cover what a page name alone cannot tell.
+            const bool gearPage = top == TO1_HUD("gearup13") || top == TO1_HUD("loadout-menu")
+                || top == TO1_HUD("picker-skill") || top == TO1_HUD("picker-primary")
+                || top == TO1_HUD("picker-secondary") || top == TO1_HUD("picker-purchase");
+            if (gearPage && !s_gearWasOpen)
+                net::ui::postmatch::NoteLoadoutOpen(net::match::liveness::Live());
+            else if (!gearPage && s_gearWasOpen)
+                net::ui::postmatch::NoteLoadoutClose();
+            s_gearWasOpen = gearPage;
 
-        if (top == TO1_HUD("picker-primary"))        { if (entered) net::ui::postmatch::NoteLoadoutEdit(); picker(gameplay::weapons::Slot::Primary, entered); }
-        else if (top == TO1_HUD("picker-secondary")) { if (entered) net::ui::postmatch::NoteLoadoutEdit(); picker(gameplay::weapons::Slot::Secondary, entered); }
-        else if (top == TO1_HUD("picker-purchase"))  { if (entered) net::ui::postmatch::NoteLoadoutEdit(); picker(gameplay::weapons::Slot::Purchasable, entered); }
-        else if (top == TO1_HUD("picker-skill"))     { if (entered) net::ui::postmatch::NoteLoadoutEdit(); skillPicker(entered); }
-        else if (top == TO1_HUD("loadout-menu"))     loadoutMenu(entered);
+            if (top == TO1_HUD("picker-primary"))        { if (entered) net::ui::postmatch::NoteLoadoutEdit(); picker(gameplay::weapons::Slot::Primary, entered); }
+            else if (top == TO1_HUD("picker-secondary")) { if (entered) net::ui::postmatch::NoteLoadoutEdit(); picker(gameplay::weapons::Slot::Secondary, entered); }
+            else if (top == TO1_HUD("picker-purchase"))  { if (entered) net::ui::postmatch::NoteLoadoutEdit(); picker(gameplay::weapons::Slot::Purchasable, entered); }
+            else if (top == TO1_HUD("picker-skill"))     { if (entered) net::ui::postmatch::NoteLoadoutEdit(); skillPicker(entered); }
+            else if (top == TO1_HUD("loadout-menu"))     loadoutMenu(entered);
+        }
         else if (top == TO1_HUD("map-select"))       mapSelect(entered);
         else if (top == TO1_HUD("credits"))          creditsPage(entered);
         else if (top == TO1_HUD("main-menu"))        mainMenu(entered);

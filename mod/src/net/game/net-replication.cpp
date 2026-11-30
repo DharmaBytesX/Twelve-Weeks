@@ -12,6 +12,7 @@
 #include "net/ui/prompt-producer.hpp"
 #include "net/ui/radar-box.hpp"
 #include "net/ui/sbteam.hpp"
+#include "net/ui/settext-hook.hpp"
 #include "net/ui/kick-note.hpp"
 #include "net/ui/launch-notice.hpp"
 #include "menu/loadseq.hpp"
@@ -57,6 +58,7 @@
 #include "net/social/clanperk.hpp"
 #include "net/online/clan-state.hpp"
 #include "net/ui/postmatch-screens.hpp"
+#include "net/ui/gearup13.hpp"
 #include "net/ui/achieve.hpp"
 #include "net/ui/choose.hpp"
 #include "net/ui/customize.hpp"
@@ -2465,6 +2467,7 @@ namespace net::replication {
         static void SessionOwners()
         {
             net::social::search_rows::Reset();
+            net::ui::settext_hook::Reset();
             net::rank_badge::Reset();
             net::name_rim::Reset();
             net::match::kick::Reset();
@@ -2505,6 +2508,7 @@ namespace net::replication {
             net::clan::end::Reset();
             net::clan::perk::Reset();
             net::ui::postmatch::Reset();
+            net::ui::gearup13::Reset();      // GEAR UP page state / pending mid-match loadout
             net::ui::achieve::Reset();
             net::ui::pmunlock::Reset();     // match-start unlock grid / UNLOCKS stage
             net::ui::choose::Reset();

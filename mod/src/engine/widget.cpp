@@ -11,6 +11,7 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -109,7 +110,7 @@ namespace engine::widget {
 
         // The handle is the hash of the full path, so a found one stays valid: cache it.
         const uint64_t w = DC::Call<"gui2-build-widget-path">(
-            SID("canvas.hudRoot"), rel, 0, 0, 0, 0, 0, 0, 0);
+            SID("canvas.hudRoot"), MEMORY::ALLOC_STRING(rel), 0, 0, 0, 0, 0, 0, 0);
         if (w == kInvalid)
             return 0;
         if (w && rl < sizeof g_hudCache[0].rel && g_hudCacheN < 24) {
@@ -225,23 +226,90 @@ namespace engine::widget {
     }
 
     namespace {
-        TextWriteObserver g_textObserver = nullptr;
-        void*             g_textObserverUser = nullptr;
+
+        struct ObserverEntry {
+            int          id = 0;
+            int          priority = 0;
+            TextObserver fn = nullptr;
+            void*        user = nullptr;
+        };
+
+        constexpr int kObserverCap = 16;
+        ObserverEntry g_observers[kObserverCap];
+        int           g_observerN = 0;
+        int           g_nextObserverId = 1;
+        std::atomic_flag g_textLock = ATOMIC_FLAG_INIT;
+
+        thread_local int  g_dispatchDepth = 0;
+        thread_local bool g_ownEngineWrite = false;
+
+        // Ext order is meaningful (the SEARCHING rewrite must run before the
+        // localisation / header swaps), so insert by priority and keep insertion
+        // order inside one priority.
+        void Dispatch(uint64_t w, const char** text)
+        {
+            if (!w || !text || !*text || g_dispatchDepth > 0)
+                return;
+            while (g_textLock.test_and_set(std::memory_order_acquire))
+                ::YieldProcessor();
+            g_dispatchDepth = 1;
+            const int n = g_observerN;
+            for (int i = 0; i < n && *text; ++i) {
+                TextObserver fn = g_observers[i].fn;
+                if (fn)
+                    fn(w, text, g_observers[i].user);
+            }
+            g_dispatchDepth = 0;
+            g_textLock.clear(std::memory_order_release);
+        }
+
+    } // namespace
+
+    int AddTextObserver(TextObserver fn, void* user, int priority)
+    {
+        if (!fn || g_observerN >= kObserverCap)
+            return 0;
+        const int id = g_nextObserverId++;
+        int at = g_observerN;
+        for (int i = 0; i < g_observerN; ++i)
+            if (g_observers[i].priority > priority) { at = i; break; }
+        for (int i = g_observerN; i > at; --i)
+            g_observers[i] = g_observers[i - 1];
+        g_observers[at] = ObserverEntry{ id, priority, fn, user };
+        ++g_observerN;
+        return id;
     }
 
-    void SetTextObserver(TextWriteObserver fn, void* user)
+    void RemoveTextObserver(int id)
     {
-        g_textObserver = fn;
-        g_textObserverUser = user;
+        for (int i = 0; i < g_observerN; ++i) {
+            if (g_observers[i].id != id)
+                continue;
+            for (int k = i; k + 1 < g_observerN; ++k)
+                g_observers[k] = g_observers[k + 1];
+            g_observers[--g_observerN] = ObserverEntry{};
+            return;
+        }
+    }
+
+    void NotifyRawText(uint64_t widget, const char** text)
+    {
+        if (g_ownEngineWrite)
+            return;
+        Dispatch(widget, text);
     }
 
     void SetText(uint64_t w, const char* text)
     {
         if (!w)
             return;
-        if (g_textObserver)
-            g_textObserver(w, text ? text : "", g_textObserverUser);
-        GUI2::SET_WIDGET_TEXT(w, text ? text : "");
+        const char* value = text ? text : "";
+        Dispatch(w, &value);
+        // The raw setter hook sees this GUI2 call too. Tag it so the hook does not
+        // dispatch the same write to every observer a second time.
+        g_ownEngineWrite = true;
+        GUI2::SET_WIDGET_TEXT(w, value);
+        g_ownEngineWrite = false;
     }
 
     void SetImage(uint64_t w, const char* path)

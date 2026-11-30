@@ -49,11 +49,21 @@ namespace engine::widget {
     void SetText(uint64_t w, const char* text);
     void SetImage(uint64_t w, const char* path);
 
-    // A read-only observer for text writes made through this module (the mod's own
-    // writes; engine / winmm writes still go through the ext's settext hook while it
-    // is the bridge). One observer at a time; nullptr unregisters.
-    using TextWriteObserver = void (*)(uint64_t widget, const char* text, void* user);
-    void SetTextObserver(TextWriteObserver fn, void* user);
+    // Text-write observers. A consumer may rewrite `*text` (that is how the
+    // SEARCHING rows cut the daemon's [T1]/[T2] markers, and how the lobby header
+    // replaces winmm's per-frame "n / 8"); lower priorities run first. Observers
+    // are called exactly once for each write: SetText() calls them itself until a
+    // native raw setter hook is installed, after which the hook calls them for
+    // every write, including the engine's / winmm's. Re-entrant writes from a
+    // consumer are never re-observed.
+    using TextObserver = void (*)(uint64_t widget, const char** text, void* user);
+    int  AddTextObserver(TextObserver fn, void* user = nullptr, int priority = 0);
+    void RemoveTextObserver(int id);
+
+    // Called by net::ui::settext_hook for a foreign (raw setter) write. Writes
+    // made through SetText() are tagged as ours and ignored here, so a consumer
+    // is never called twice for the same write.
+    void NotifyRawText(uint64_t widget, const char** text);
 
     // ---- mouse navigation (ext UiRectSs / UiMouseOver / UiOverViewport) ---------------
     // The ext's "widget escape bounds": the engine's own hover answer is often too

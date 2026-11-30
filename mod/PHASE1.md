@@ -45,7 +45,7 @@ ext gate was flipped and no wire opcode was renumbered.
 | 11 | Tabbed page frame / composed outfits (build 191) | `nrui.c` (`nr_style.py`), `customize_compose.c` (`MSG_CUSTOM_LOOK`, `cz_body_*`) | **partial** — the CUSTOMIZE owners drive the nrui frame/prompts on generated `anim-group.*` paths and reserve `NEVT_CUSTOM_LOOK` 0x59 with its fixed 18-byte body; no composed `look2` consumer | needs §3 widgets, the composer/mannequin seam and `mod/widgets/`; no cutover |
 | 12 | Built-header guard (build 191) | `build_ext.py check_built_headers()`, `__has_include("vintage_bolt_built.h")`, `T2R_EXT_NO_BUILT_H=1` | **partial** — `T2R_DATA_*` compile gates and stub strategy exist | wire a mod build-time presence check for generated headers |
 | 13 | Remote-puppet playout (netsmooth) | `netsmooth.c`: msg 5/7 pairing, jitter buffer, adaptive delay + playout clock, lerp/slerp + extrapolation, error correction, 10 s `net stats:`; winmm apply/alpha/compose hooks + pinned VAs | **ported (live apply)** — `net/game/net-smooth.*` pure core + `net-smooth-bridge.*` native clock/stats; feeds in `net-session.cpp`, locator cutover in `net-replication.cpp` with an unprimed fallback | ext fixed-VA patches / winmm hooks / send cap / relay dedup / host-bw / root-vec4 / anim-clock advisory have no native equivalent; no live game A/B yet |
-| 14 | Chat / friend messages (build 199–201) | `chat.c` + pure `chat.h` (`MSG_CHAT 0xC7`, typed-key catcher), `friends13.c` MESSAGES tab (`0xD8` sub `14` `S_CHAT`, subs `15..19` for chat, `S_PSAY` / `S_PCHAT`), `padact.h` activity for AFK | **ported** — `net/chat/chat-core.hpp` (UTF-8 clean, slur filter, 0xC7 v1/v2 packet build / parse, party reply reader) + `tests/chat_core_test.cpp`; `net/chat/chat.cpp` (four stores, editor, 0/150/450 ms peer resend, 420-byte 0xD8 chat subs 14..19, HUD / ESC / MP panels via `engine::widget`); `engine/text-input.hpp/.cpp` is the one shared hook-free sampler + typing gate (friends13 shares it); `engine/pad-act.hpp` feeds the existing `net/match/afk.cpp` Tick; the LOBBY tab reads requeue's persistent-lobby latch (`TicketHeld()`, the 0xBD `rqb` / `rqp` counters) and own-name colour reads the 0xE1 clan `ro` (`OwnRole()`), others the 0xBF table | chat widget definitions are not in this repo, so panel writes stay inert until a GUI pak carries `chat_widgets.py`; no live A/B; no second AFK path, no settext / keyboard hook and no ext toggle / wire change |
+| 14 | Chat / friend messages (build 199–201) | `chat.c` + pure `chat.h` (`MSG_CHAT 0xC7`, typed-key catcher), `friends13.c` MESSAGES tab (`0xD8` sub `14` `S_CHAT`, subs `15..19` for chat, `S_PSAY` / `S_PCHAT`), `padact.h` activity for AFK | **ported** — `net/chat/chat-core.hpp` (UTF-8 clean, slur filter, 0xC7 v1/v2 packet build / parse, party reply reader) + `tests/chat_core_test.cpp`; `net/chat/chat.cpp` (four stores, editor, 0/150/450 ms peer resend, 420-byte 0xD8 chat subs 14..19, HUD / ESC / MP panels via `engine::widget`); `engine/text-input.hpp/.cpp` is the one shared sampler + typing gate (native keyboard hook / raw-input pair when ext is absent, friends13 shares it); `engine/pad-act.hpp` feeds the existing `net/match/afk.cpp` Tick; the LOBBY tab reads requeue's persistent-lobby latch (`TicketHeld()`, the 0xBD `rqb` / `rqp` counters) and own-name colour reads the 0xE1 clan `ro` (`OwnRole()`), others the 0xBF table | chat widget definitions are not in this repo, so panel writes stay inert until a GUI pak carries `chat_widgets.py`; no live A/B; no second AFK path, no chat-specific settext / keyboard hook (the shared native pair installs only without ext) and no ext toggle / wire change |
 
 ---
 
@@ -361,8 +361,8 @@ dodge-input rule.
 **AFK watchdog (ported).** `net/match/afk.*` mirrors every gate in ext `afk.c`:
 live match / match over, downed / dead (`player-status` reads the native downed core), the
 15-frame `character-is-dead?` poll, and the three in-play menus — backpack, GEAR UP page
-(`gui2::GearUpOpen()` checks the `to1/gearup13` top page only, so gearup13 itself stays
-unported) and the player menu. `Tick()` / `Draw()` are wired in the frame and HUD paths and
+(`gui2::GearUpOpen()` checks the `to1/gearup13` top page, now driven natively by
+`net/ui/gearup13.*` when the ext is absent) and the player menu. `Tick()` / `Draw()` are wired in the frame and HUD paths and
 `Reset()` runs on session reset. The 0xE3 trailer writer (`ReqTail`) reaches the daemon
 through the JIP report below, and the test-server no-AFK flag (`g_srvTestFlags & 0x40`)
 arrives through `net::daemon::TestFlags()`. The virtual pad's injection counters
@@ -411,7 +411,8 @@ single call into it. The ext's `g_pm.pending` / `g_ev.pending` decisions and pre
 native via `net/online/clan-state.*` (the 0xE0/0xE1/0xE2/0xE4 RPC, `EventWanted` / `PmReady` and
 the report retry); the 2013 CLAN page data (0xB6 ask / 0xB7 reply) is native via
 `net/social/clan-page-*`; GEAR UP's `g_loState` transitions are native via `postmatch::NoteLoadout*`
-and `NoteCountdownChoose`; and both `g_mmBack` producers (party gate and Steam helper not
+and `NoteCountdownChoose`, and the `to1/gearup13` page itself is now owned by
+`net/ui/gearup13.*` (single page, list + edit views); and both `g_mmBack` producers (party gate and Steam helper not
 connected) are native via `net-gui2.cpp` / `net/online/steam-status.*`; requeue's own Steam-only
 settle gate (ext `g_steamOnly && !SteamConnected()`) is native too. The mod now owns the
 `to1/clan13x` scoreboard and the `to1/clan-postmatch` / `to1/clan-event` page lifecycle (push /
@@ -478,6 +479,10 @@ input / pop lifecycle of three of their pages:
   `-primary` / `-secondary` / `-purchase`), the observable equivalent of ext `g_loState != LO_NONE`.
   `NoteLoadoutOpen` / `-Edit` / `-Applied` / `-Close` and `NoteCountdownChoose` now drive the
   native `g_loState` (phase 2 / countdown 100..130, back to LO_NONE on countdown end or Esc).
+  With the ext absent, `net/ui/gearup13.*` replaces the stock loadout / picker flow with the
+  single 2013 page (list + edit), owns the name box via `engine::text_input::Owner::GearUp`,
+  saves the ext's loadout / name / skill sidecars, and restores the current loadout on a
+  mid-match pick until the next spawn; `net-gui2` stands down for those pages.
 - **g_mmBack** — a refused FIND MATCH holds the settle for three frames (ext `MmreqHook`), then
   the latch clears. Both producers are native: `net-gui2.cpp`'s party-gate branch and the Steam
   helper-not-connected branch (`net/online/steam-status.*`'s 1 s-cached
@@ -561,8 +566,10 @@ fields `+0x2c44..+0x2c54` through `engine::lobby::*`. Producers: `NoteDeath`/`No
 `net::anim::paired` + `gameplay::melee2013`, shiv sting timing from `net::audio::shivsting`.
 `to1/death-banner` is hidden via `net-gui2::SetDeathBannerSuppressed()` (separate latch). Ext is
 still loaded/ticked first with no toggle/wire change; native is authoritative last writer.
-Remaining gates: private PCM sting data not compiled in by default; dynamic GEAR UP runtime table
-is ext memory (static resolver covers exact IDs, `-supp`, missing rows).
+Remaining gates: private PCM sting data not compiled in by default; the death resolver's static
+weapon table omits dynamic GEAR UP runtime rows (exact IDs, `-supp`, missing rows are covered).
+GEAR UP's own page now reads those rows natively through VirtualQuery-checked live-table reads
+with a static fallback (`net/ui/gearup13.*`).
 
 **In-game FRIENDS / PARTY panel (ported with honest gates).** `net/social/friends-state.*` is the
 pure JSON/state core (ext `friends13.h`): bounded 0xD9 reply parser, rows, badge, presence and
@@ -576,7 +583,7 @@ reply -> action -> send -> thread -> pending/fetch/poll order with a 60 KB reply
 fetch delay, no dead-server latch, a bounded MESSAGES column (recent conversations first), a
 12-line role-coloured thread, quick replies, key / pad prompts and a held-message unread count.
 The message editor shares the one `engine::text_input::Begin(Owner::Friends)` gate with the
-ADD-name field; no second keyboard or settext hook is installed. `OpenFromPause()` has the ext's
+ADD-name field; chat installs no keyboard or settext hook of its own (the shared native pair only exists without ext). `OpenFromPause()` has the ext's
 800 ms dedupe and opens straight to MESSAGES when unread exists. The gate is wired into
 `net-gui2.cpp` just before `FindMatch` (a member's press toggles ready instead of searching) and
 into requeue (`IsMember()` / `NoteAutoPush()`). The 2013 rank badge is now native for these rows:
@@ -592,11 +599,30 @@ boxes hit-test the rows, MESSAGES tiles, chips and footer prompts through the na
 a row click only moves the focus (the engine's mouse-sourced menu-select is dropped for 8 frames,
 as in the ext), and the hovered row gets the `Fill`/`SetRow` highlight. The exact `menu-*` pad
 bindings and the card's per-widget keyframes (`frToast` leaves, 260/220 ms slide + fade, root
-pivot) are native. Honest gates: the engine / winmm text writes for the SEARCHING rows still go
-through the ext's pinned settext hook (the `g_srchTab` / `g_srchName` mirror only observes the
-mod's own writes plus the read-only roster) and lobby object writes stay ext-owned. MESSAGES
+pivot) are native. Honest gates: the ext's pinned settext / keyboard hooks stay authoritative while it is loaded;
+without it `net/ui/settext-hook.*` rewrites winmm's raw menu writes with the SEARCHING observer
+first (`g_srchTab` / `g_srchName` / `g_srchLob` from `net/social/search-rows.*`) and
+`engine::text_input` owns the one keyboard hook / raw-input gate. The full friends13 lobby
+rows / tabs / names / rank badges / open seats / header / party marks are native (pure mappings
+in `net/social/lobby-rows-core.hpp`), while lobby object writes remain in `engine::lobby`. MESSAGES
 visuals depend on the generated `friends13_widgets.py` defs: absent in this pak, every
 `anim-group.msg.*` write stays inert. No live A/B of the new panel or toasts is available locally.
+
+**Shared settext / keyboard owners (ported hooks).** `net/ui/settext-hook.*` installs the ext's
+two settext twins only when ext is absent: exact 12-/13-byte prologue and executable-region checks
+at RVAs `0x64450` / `0xDE90`, SafetyHookInline detours with recursion guards, SEARCHING observer
+first, then `0 LP` / requeue / lobby-header swaps and the locale pass. The HUD hook honours
+`t2r-no-hud-settext-twin.txt`; the ext's hidden-twin banner swap stays with the scoreboard owner.
+`engine/text-input.*` installs the gearup13 pair (dedicated-thread `WH_KEYBOARD_LL` with
+`ToUnicodeEx`, bounded pending ring, eaten-key up tracking, 500 ms watchdog / 1500 ms stop and a
+`GetRawInputData` IAT gate), falling back to the polled sampler when neither can be installed;
+the native GEAR UP name box takes the single keyboard owner as `Owner::GearUp` and consumes its
+paste / key ring while editing.
+Both installs run after `NetTick()` settles `boot::ExtLoaded()` in `boot::FrameTick()`, and reset
+with the session owners. Pure rules live in `net/ui/settext-core.hpp`,
+`net/social/search-rows-core.hpp` and `net/social/lobby-rows-core.hpp` with standalone tests
+(`settext_core_test`, `search_rows_core_test`, `lobby_rows_core_test`); hook ABI and pixels remain
+unverified without a game build.
 
 **Gap.** No binary / RE notes are available locally to verify the call-site scan or the pinned
 RVA prologues against the actual `tlou-ii.exe`; this needs a live build to confirm. The dev-bot
@@ -1047,7 +1073,7 @@ cores (`kick_note_core_test`, `launch_notice_core_test`, `kill_feed_core_test`,
 
 - **SP key prompt animation (`prompt_anim.c`)** — `net/ui/prompt-anim.cpp/.hpp` owns the two self-drawn prompt slots through `net/ui/prompt-anim-core.hpp`: 0.12 s key grow, grey-to-white letter, 0.1 s fade-out, 1.5x contracting wait ring, 0.18 s mash flash, clockwise hold fill and the ext's two-frame slot lifetime. Drawing uses the mod's own `DebugDrawCommon` text path; the E/Y letter and mash edge come from the already-shared `engine::window` / `engine::pad` samplers, so there is no winmm hook, VA detour or second keyboard hook. `prompt_anim::Show()` is now fed by `net/ui/prompt-producer.cpp/.hpp`, which reads only native state: slot 0 follows the live melee-dodge window (`gameplay::melee_dodge::Window` / `WindowEnd`, anchored on the peer puppet via `prompt_anim::Project()`) with the ext's capped elapsed-share fill — the native core has no separate lead-in, so the ring contracts onto the key as the dodge deadline arrives; slot 1 follows the nearest openable supply box inside the 1.5 m interact reach and stays behind the existing `t2r-wp-selfdraw.txt` opt-in because the engine's own interactable prompt is still the default. The four dedicated label writers are now ported in `net/ui/prompt-label-core.hpp`: pullout's `...wait` / `ESCAPE!` / `Too early` / `Too late` (600 ms lead, 400 ms window, 1200 ms linger), duel-pin's ring / `ESCAPE!` / 150 ms `Too late` (fed by the live melee-exchange defender window through the same dodge window), gift's `Give gift` / `Can't carry more` with the ext's 1.5 x 1.2 m reach and cached LOS, and revive's idle / 0..1 hold from the ported `RvProg`. `prompt_anim::PressEdge()` reuses the one shared pad / key edge for early-press burn; the regular slot falls back to slot 0 when `t2r-wp-selfdraw.txt` is absent because there is no engine-widget writer here. Pullout facts now arrive from the native family-5 bridge (`NotePullout`), gift / stock-room facts from the native gift bridge (`NoteGiftCarried` / `SetGiftPeerRoom`), and revive from the native downed bridge's `RvProg`; each feed still yields while t2r-ext.dll is loaded, so no state is guessed. No new hook, detour, wire opcode or toggle. `t2r-prompt-anim-old.txt` keeps old texts; both sidecar files are read-only.
 - **Radar supply boxes (`radar_box.c`)** — `net/ui/radar-box.cpp/.hpp` + `net/ui/radar-box-core.hpp` drive 12 pooled `t2rRbx*` crates, optional `t2rRbxU/D` floor arrows and 60 `t2rRbxA/G` rim arcs from the mod's own `DrawRadar()` centres (`kill-feed.cpp` still feeds `FeedBlip()` and now draws its own glyph disc / box dot alongside the crates). The ext's 3x pivot, 60-unit clamp, page-with-hud-root fallback (including its 300-frame race window) and fade rule are preserved; no blip detour or winmm disc VA patch is used. Box floor state is now native: a port of `tools/ext/nrbox.c`'s `NrboxFloorUpdate` (2.0 m to enter another floor, 1.85 m to leave, from box Y minus our feet Y), keyed by box SID so the distance-sorted box list cannot mix states. `t2rRbxU/D` show the grey above/below crate and pinned boxes choose the white (`t2rRbxA`) or grey (`t2rRbxG`) rim-arc bank from that floor; the read-only `t2r-old-radar-box.txt`, `t2r-radar-box-race-old.txt` and `t2r-no-box-floor.txt` opt-outs are honoured and no toggle is flipped.
-- **Scoreboard team bands (`sbteam.c`)** — `net/ui/sbteam.cpp/.hpp` + `net/ui/sbteam-core.hpp` show `sbBlue` / `sbRed` in place of the two stock bands on both the ESC and end-of-match scoreboards. The ext's 474-unit physical block swap is now applied natively: `net-gui2.cpp::RefreshScoreboard()` fills by roster team (Seraphites 0 / WLF 1) and `SbtMove` reads back each block member's pivot before writing the absolute place on a change, new page instance, or 2 s cadence, so our team still ends on top and the place-coloured bands stay fixed. No settext hook (the widget observer remains search-rows'), and `t2r-no-sbteam.txt` is only read. An old GUI pak without the bands keeps the stock band colours; the pivot swap still applies.
+- **Scoreboard team bands (`sbteam.c`)** — `net/ui/sbteam.cpp/.hpp` + `net/ui/sbteam-core.hpp` show `sbBlue` / `sbRed` in place of the two stock bands on both the ESC and end-of-match scoreboards. The ext's 474-unit physical block swap is now applied natively: `net-gui2.cpp::RefreshScoreboard()` fills by roster team (Seraphites 0 / WLF 1) and `SbtMove` reads back each block member's pivot before writing the absolute place on a change, new page instance, or 2 s cadence, so our team still ends on top and the place-coloured bands stay fixed. No sbteam-specific settext hook (the shared setter dispatcher serves search-rows' observer), and `t2r-no-sbteam.txt` is only read. An old GUI pak without the bands keeps the stock band colours; the pivot swap still applies.
 
 Like the previous four, all three yield while the legacy `t2r-ext.dll` is loaded, are ticked from `boot.cpp` / the HUD draw block, and reset from `net-replication.cpp::ResetRuntime()`. Widget JSON for the colour bands still lives in `tools/features/*_widgets.py` outside the repo, so those writes remain inert until a GUI pak carries them; the pivot sweep uses the stock team-block widgets. There is no local game build or newer daemon for a live A/B. Standalone C++17 tests pass for all five pure cores (`prompt_anim_core_test`, `prompt_producer_core_test`, `prompt_label_core_test`, `radar_box_core_test`, `sbteam_core_test`).
 
@@ -1171,7 +1197,7 @@ which is the Phase-2 cutover pattern in miniature.
 | `mod/src/net/ui/prompt-label-core.hpp` | **new** — pure label state machines for pullout / duel-pin / gift / revive (ext `prompt_anim.c` writers); header-only for the standalone test |
 | `mod/src/net/ui/prompt-producer-core.hpp` + `prompt-producer.hpp`/`.cpp` | **new** — native `prompt_anim::Show()` producers: dodge / exchange windows, pullout / pin / gift / revive labels and supply-box interact, fed by the native bridges; no new hook or sampler |
 | `mod/src/net/gift/gift-core.hpp` | **new** — pure gift rules (ext `gift.c`): fixed 3/3/3/4 caps, room mask and staleness, giver / receiver reach, pending and rate timing, plus `CraftCounter` (every 3rd craft-menu quantity edge earns a gift, one skip for a received box); header-only for the standalone test |
-| `mod/src/net/gift/gift.hpp` + `.cpp` | **new** — native gift owner: exact 0x53/0x56/0x57 wire, stock broadcast, give / ACK with real inventory calls and LOS / reach gates, flat +100 parts, prompt feeds; `PollCraft()` calls `NoteCrafted` on every craft-menu quantity edge with the cadence from the launcher's saved active loadout (Crafter III = every 2nd, II / unknown = every 3rd; ext-written `t2r-loadout.json` is only a stale fallback) and `NoteGiftKind` on a rising gift-item 0 -> 1 edge; no strict skill gate and no zero-delta craft detection; yields while the ext is loaded |
+| `mod/src/net/gift/gift.hpp` + `.cpp` | **new** — native gift owner: exact 0x53/0x56/0x57 wire, stock broadcast, give / ACK with real inventory calls and LOS / reach gates, flat +100 parts, prompt feeds; `PollCraft()` calls `NoteCrafted` on every craft-menu quantity edge with the Crafter cadence from `gearup13::LocalSkillLevel(SK_CRAFTER)` while that native owner is active (Crafter III = every 2nd, II / unknown = every 3rd), falling back to the launcher's saved active loadout (ext-written `t2r-loadout.json` is only a stale fallback), and `NoteGiftKind` on a rising gift-item 0 -> 1 edge; no strict skill gate and no zero-delta craft detection; yields while the ext is loaded |
 | `mod/tests/melee_pullout_core_test.cpp` | **new** — standalone C++17 harness for the pull-out wire / window / press / geometry / damage / SP camera / pair-pose rules; no game headers |
 | `mod/tests/prompt_label_core_test.cpp` + `prompt_producer_core_test.cpp` | **new** — standalone C++17 harnesses for the prompt label / producer cores; no game headers |
 | `mod/tests/gift_core_test.cpp` | **new** — standalone C++17 harness for the gift caps / mask / staleness / reach / craft-counter rules; no game headers |
@@ -1185,7 +1211,15 @@ which is the Phase-2 cutover pattern in miniature.
 | `mod/src/gameplay/mv3/{types.hpp,sim.cpp,net-core.hpp,net-core.cpp}` | **new** — melee-v3 contract + generated table + deterministic sim + engine-free rollback / wire core (ext `mv3.h` / `mv3_moves.h` / `mv3_sim.c` / `mv3_net_core.h`); names pinned to the shared contract |
 | `mod/src/net/social/friends-state.hpp` + `.cpp` | **new** — pure 0xD9 JSON state / rows / actions core (ext `friends13.h`) + rank-table core (ext `rankbadge.c` / `rank13.h`: name key, bounded 0xBF reply parse, lookup / placeholder, symbol / weeks / icon path) |
 | `mod/src/net/social/rank-badge.hpp` + `.cpp` | **new** — async 0xBF rank-table poll + `RankUi` widget drawing (ext `rankbadge.c`), consumed by friends13 rows; no ext cutover |
-| `mod/src/net/social/friends13.hpp` + `.cpp` | **new** — in-game FRIENDS / PARTY panel, toasts, buttons, party gate + search gate (ext `friends13.c`), rank badge row reservation + MATCH FOUND roster tabs / names |
+| `mod/src/net/social/friends13.hpp` + `.cpp` | **new** — in-game FRIENDS / PARTY panel, toasts, buttons, party gate + search gate (ext `friends13.c`), rank badge row reservation + full native lobby rows / tabs / names / open seats / header / party marks |
+| `mod/src/net/social/search-rows.hpp` + `.cpp`, `search-rows-core.hpp` | **new** — ordered hook-time SEARCHING rewrite (`[T1]` / `[T2]` / `not searching`, lobby suffixes, blank seats) and read-only row mirror |
+| `mod/src/net/social/lobby-rows-core.hpp` | **new** — pure lobby tab / ready / status mappings shared with the native friends13 writer |
+| `mod/src/net/ui/settext-hook.hpp` + `.cpp`, `settext-core.hpp` | **new** — native menu / HUD setter twins (exact prologue gate, ext-ordered observers, `0 LP` / requeue / lobby-header swaps, locale pass; HUD honours `t2r-no-hud-settext-twin.txt`) |
+| `mod/src/net/ui/gearup13-core.hpp` | **new** — pure ext `gearup13.c` rules: 7 slots / 9 option rows / 13 LP, list index and created-slot positions, option build / equality / suppression variants, skill encode / spend, deny mapping, UTF-8 name clean / editor, ease / fit / fade caps, plus 0.6-scale text fit / ellipsis, description scale, the reduced 2013 stat table, ammo-icon selection and launcher-file rev parse / supersession rules; standalone C++17 harness in `mod/tests/gearup13_core_test.cpp` |
+| `mod/src/net/ui/gearup13.hpp` + `.cpp` | **new** — native 2013 GEAR UP owner: one tick-driven `to1/gearup13` page (adopt / push, list + edit views, hover / click / wheel / keyboard input, prompts, fills / fades / detail panels), 12 custom loadouts + 8 classes with `T2RLO8` / `MORE` (saved header fields preserved on rewrite), `t2r-loadout-names.txt` and `T2RSK1` sidecars, 32-skill data table, guarded live-weapon-table reads with static fallback, guarded lobby writes at `+0x2c58` / `+0x2c70` / `+0x2c78..+0x2c88`, mid-match pending restore, `Owner::GearUp` name box, fourth-skill storage exposed through `LocalSkillRows()` / `LocalSkillLevel()`, native `lj_user_edit` applied-rev guard on equips / skills / reset / create / rename / picks (a pending launcher file counts as applied, without a persistent `t2r-loadout.json` rewrite), `CHOOSE` / `CHANGE LOADOUT` equip-only stages, ext-faithful list preview tween, grey non-focused rows, dynamic option chip width, LP-denial left-values and the full detail panel; yields while the ext is loaded or `t2r-no-gearup13.txt` is present |
+| `mod/src/loader/boot.cpp`, `mod/src/net/game/net-replication.cpp`, `mod/src/net/ui/net-gui2.cpp`, `mod/src/net/ui/net-gui2.hpp`, `mod/src/engine/text-input.hpp` | **modified** — GEAR UP tick before `nrui::Tick()` / requeue, session reset, stock loadout / picker handlers stand down while the native owner is enabled, `GearUpOpen()` comment now names the native page, menu-back / F1 rename producers, and `Owner::GearUp = 3` for the shared keyboard seam |
+| `mod/src/net/match/skill-sync.cpp`, `mod/src/net/gift/gift.cpp` | **modified** — consume the native GEAR UP owner's four skill rows (including the fourth row saved outside winmm's lobby object) for MSG_SK_SYNC 0x50 and the Crafter gift cadence, with the launcher JSON fallback kept only while that owner is inactive; both keep the ext-yield gate |
+| `mod/src/net/ui/gearup13-core.hpp`, `mod/src/net/ui/gearup13.cpp`, `mod/tests/gearup13_core_test.cpp` | **modified** — port the `lj_user_edit` half of `loadjson.c`: lazy applied-rev load reads `launcher_rev` from `t2r-loadout.json` (spaced and cut-file tolerant), native GEAR UP edits read `rev` from `t2r-loadout-launcher.json` and advance the applied rev so a pending launcher file cannot overwrite a newer in-game edit; yields while the ext is loaded and fails closed without either JSON. Full `lj_import` / `lj_export`, named-row migration and the persistent `t2r-loadout.json` rewrite stay unported |
 | `mod/src/engine/locale.hpp` + `.cpp` | **new** — table-driven localisation (ext `loc.c`): language registry keyed by code, English -> per-language lookup with exact / template / plural / capture / rich-text rules, diacritic-folded raw draws, `T2R_LANG` / `t2r-lang.txt` selection re-read every 2 s, `SetOverride` / `Reset` test seams; call sites use `Tr(en[, pl])` / `Translate` / `TranslateDraw` |
 | `mod/src/engine/loc_table_pl.hpp` | **new** — generated Polish translation table + probe ids (ext `loc_pl.h`), one row in the registry; adding another language is a new generated header + registry row, no call-site changes |
 | `mod/src/engine/widget.hpp` + `.cpp` | extend — mouse navigation (ext `UiRectSs` / `UiMouseOver` / `UiOverViewport`): transform-rect "escape bounds" hover fallback, prologue-checked pinned RVA, `t2r-no-mouse-nav.txt` opt-out |

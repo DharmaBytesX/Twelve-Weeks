@@ -11,6 +11,7 @@
 #include "net/match/net-player.hpp"
 #include "net/online/net-session.hpp"
 #include "net/protocol/net-protocol.hpp"
+#include "net/ui/gearup13.hpp"
 
 #include <windows.h>
 
@@ -40,6 +41,14 @@ namespace net::match::skill_sync {
             if (g_rowsAt && now - g_rowsAt < core::kCacheMs)
                 return;
             g_rowsAt = now ? now : 1;
+            // With the ext absent the GEAR UP owner is the authority for the
+            // four rows (including the fourth skill kept outside winmm's lobby
+            // object). Let it publish them instead of reading a possibly stale
+            // launcher file it cannot import in this build.
+            if (net::ui::gearup13::Enabled()) {
+                net::ui::gearup13::LocalSkillRows(g_id, g_lv);
+                return;
+            }
             FILE* f = engine::exe_side::Open("t2r-loadout-launcher.json", "rb");
             if (!f)
                 f = engine::exe_side::Open("t2r-loadout.json", "rb");

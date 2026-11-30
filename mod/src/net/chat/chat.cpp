@@ -2,9 +2,10 @@
 // LOBBY line stores, their editor and the HUD / ESC / FIND MATCH panels.
 //
 // The ext-module seams this deliberately does NOT duplicate:
-//   - no WH_KEYBOARD_LL / raw-input thunk: text_input.cpp is the one hook-free sampler
-//     and the one typing gate (friends13 shares it);
-//   - no settext hook: every widget write goes through engine::widget;
+//   - no WH_KEYBOARD_LL / raw-input thunk of its own: text_input.cpp owns the one
+//     source and typing gate, and installs its native pair only without t2r-ext;
+//   - no settext hook of its own: every widget write goes through engine::widget,
+//     and net::ui::settext_hook owns the native menu / HUD twins when ext absent;
 //   - no second AFK / pad path, no ext toggle gate (only the ext's t2r-no-chat.txt
 //     opt-out is read, through engine::flag);
 //   - no winmm / net-smooth / send-gate / root-vec4 patch;

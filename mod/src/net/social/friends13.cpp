@@ -23,13 +23,19 @@
 #include "net-gui2.hpp"
 #include "net-matchmaking.hpp"
 #include "chat/chat-core.hpp"
+#include "loader/boot.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/online/clan-state.hpp"
+#include "net/online/requeue.hpp"
+#include "net/ui/settext-core.hpp"
+#include "net/ui/settext-hook.hpp"
 #include "notify.hpp"
 #include "notice.hpp"
 #include "friends-state.hpp"
+#include "lobby-rows-core.hpp"
 #include "rank-badge.hpp"
 #include "search-rows.hpp"
+#include "search-rows-core.hpp"
 
 #include <atomic>
 #include <cmath>
@@ -44,6 +50,9 @@ namespace net::friends13 {
         using social::Row;
         using social::RowKind;
         using social::State;
+        namespace lcore = net::social::lobby_rows::core;
+        namespace scrcore = net::social::search_rows::core;
+        namespace search_rows = net::social::search_rows;
 
         constexpr int    kLeftRows = 6;
         constexpr int    kRightRows = 7;
@@ -175,6 +184,28 @@ namespace net::friends13 {
             bool back = false, prev = false, next = false, act = false;
         };
 
+        // ext fr_lobby_* dedup state: the engine / winmm rewrites the lobby rows
+        // every frame while searching, so a repeated write can make a text stop
+        // drawing. Top changes and a session reset force one fresh pass.
+        struct LobbyDecorState {
+            uint64_t top = 0;
+            int      shown = 0;
+            char     count[24]{};
+            char     name[lcore::kRows][48]{};
+            lcore::Tab    tab[lcore::kRows]{};
+            bool          party[lcore::kRows]{};
+            bool          leader[lcore::kRows]{};
+            lcore::Ready  ready[lcore::kRows]{};
+            lcore::Status status[lcore::kRows]{};
+            bool          seat[lcore::kRows]{};
+            char          header[net::ui::settext::core::kTextCap]{};
+            char          rankName[lcore::kRows][48]{};
+            bool          rankMe[lcore::kRows]{};
+            int           rankRole = 0;
+            uint64_t      rankAt = 0;
+            bool          forced = true;
+        };
+
         State          g_state;
         NetState       g_net;
         PanelState     g_panel;
@@ -214,6 +245,7 @@ namespace net::friends13 {
         struct RecentLine { char text[300]{}; uint64_t at = 0; };
         RecentLine     g_recent[8];
         int            g_recentN = 0;
+        LobbyDecorState g_lobbyDecor;
 
         // ---- helpers ----------------------------------------------------------------
         const char* Tr(const char* en, const char* pl) { return social::Tr(en, pl); }
@@ -316,7 +348,7 @@ namespace net::friends13 {
         {
             for (int i = 0; i < 256; i++) {
                 g_keyPrev[i] = g_keyCur[i];
-                g_keyCur[i] = engine::text_input::Down(i);   // one shared hook-free sampler
+                g_keyCur[i] = engine::text_input::Down(i);   // one shared sampler (native hooks when ext absent)
             }
         }
         bool KeyDown(int vk) { return g_keyCur[vk & 0xff]; }
@@ -1010,7 +1042,7 @@ namespace net::friends13 {
         }
 
         // The message editor: same Owner::Friends gate as the ADD-name field. All
-        // moves stay on UTF-8 boundaries; no second keyboard hook is installed.
+        // moves stay on UTF-8 boundaries; no editor-specific keyboard hook exists.
         bool MsgAllowed(uint32_t cp)
         {
             if (!net::chat::core::Drawable(cp)) return false;
@@ -2150,11 +2182,10 @@ namespace net::friends13 {
         }
 
         // The daemon snapshot gives us the party state, ready bits and the leader's
-        // search flag, so the follow rule itself is native; kPartyStatus (ext's raw
-        // session byte) is mapped onto net::matchmaking::State. MATCH FOUND team tabs
-        // / names now come from engine::lobby (RosterSorted / RosterName) in
-        // LobbyDecorations. Only the SEARCHERS' table stays gated: mod has no producer
-        // for the daemon's relative [T1]/[T2] markers (ext g_srchTab / g_srchName).
+        // search flag, so the follow rule itself is native; PartyStatus() maps the
+        // ext's raw session byte onto net::matchmaking::State for that rule. The
+        // lobby decorations below use the raw engine byte directly, exactly like
+        // fr_lobby_*, and read the SEARCHING rows from the shared settext mirror.
         int PartyStatus()
         {
             const auto st = net::matchmaking::GetState();
@@ -2217,85 +2248,384 @@ namespace net::friends13 {
             TO1_LOG("friendsui: the leader searches and we are ready - search page pushed (the party queues together)\n");
         }
 
-        void LobbyDecorations(uint64_t top)
+        void LobbyPath(char* out, size_t cap, int row, const char* leaf)
         {
-            // ext FrLobbyTabs / FrLobbyNames / FrLobbyPartyRows. The MATCH FOUND
-            // roster is derivable from engine::lobby (RosterSorted / RosterName):
-            // row 0 = us (blue), rows 1.. = our team first (blue), the enemy after
-            // (red). The SEARCHING rows' [T1]/[T2] / "not searching" markers come
-            // from the read-only g_srchTab / g_srchName mirror (search-rows.*),
-            // observed on the mod's own text writes -- no competing settext hook.
-            static const char* const kTab[5] =
-                { "", "tabGrey", "tabGreen", "tabBlue", "tabRed" };
-            int idx[engine::lobby::kRosterMax], en[engine::lobby::kRosterMax];
-            int found = -1;
-            if (PartyStatus() >= 3 && top != PageId("main-menu")
-                && engine::lobby::Ready())
-                found = engine::lobby::RosterSorted(idx, en);
-            if (found >= 0) {
-                for (int r = 0; r < 8; r++) {
-                    const int tab = r == 0 ? 3 : (r - 1 < found ? (en[r - 1] ? 4 : 3) : 0);
-                    for (int k = 1; k <= 4; k++) {
+            std::snprintf(out, cap,
+                "anim-group.lobbyPanel.lobbyList.Player%d.%s", row, leaf);
+        }
+
+        void CopyRowName(char* dst, size_t cap, const char* src)
+        {
+            if (!src) { dst[0] = 0; return; }
+            std::snprintf(dst, cap, "%s", src);
+        }
+
+        bool SameRowName(const char* a, const char* b)
+        {
+            return a && b && _stricmp(a, b) == 0;
+        }
+
+        // ext fr_lobby_party_rows: before FIND MATCH the lobby lists our party
+        // mates in rows 1.. and the header reads "n / 8". Searching / matched
+        // rows belong to winmm, so a disappearing party only clears them on a
+        // menu state (and never blinks out a live search).
+        void LobbyPartyRows(int st, bool force)
+        {
+            const bool want = g_net.have && g_state.hasParty
+                && st >= 0 && st <= 2 && MenuVisible();
+            if (!want) {
+                if (g_lobbyDecor.shown && st >= 0 && st <= 2) {
+                    for (int r = 1; r <= g_lobbyDecor.shown; r++) {
                         char p[112];
-                        std::snprintf(p, sizeof p, "anim-group.lobbyPanel.lobbyList.Player%d.%s", r, kTab[k]);
-                        UiVisible(p, tab == k);
+                        LobbyPath(p, sizeof p, r, "nameLabel");
+                        UiText(p, "");
+                        g_lobbyDecor.name[r][0] = 0;
                     }
-                    char p[112];
-                    std::snprintf(p, sizeof p, "anim-group.lobbyPanel.lobbyList.Player%d.partyBar", r);
-                    UiVisible(p, false);
-                    std::snprintf(p, sizeof p, "anim-group.lobbyPanel.lobbyList.Player%d.pmReady", r);
-                    UiVisible(p, false);
-                    if (r > 0 && r - 1 < found) {   // row 0's name stays the engine's (us)
-                        char nm[49];
-                        if (engine::lobby::RosterName(idx[r - 1], nm, sizeof nm) && nm[0]) {
-                            std::snprintf(p, sizeof p, "anim-group.lobbyPanel.lobbyList.Player%d.nameLabel", r);
-                            UiText(p, nm);
-                        }
+                    if (std::strcmp(g_lobbyDecor.count, "1 / 8")) {
+                        UiText("anim-group.lobbyPanel.lobbyCount", "1 / 8");
+                        std::snprintf(g_lobbyDecor.count, sizeof g_lobbyDecor.count, "1 / 8");
                     }
                 }
+                g_lobbyDecor.shown = 0;
                 return;
             }
-            bool haveSearch = false;
-            for (int r = 0; r < 8; r++)
-                if (net::social::search_rows::Tab(r) || net::social::search_rows::Name(r)[0])
-                    haveSearch = true;
-            if (haveSearch && found < 0
-                && (top == PageId("main-menu") || top == PageId("find-match-menu"))) {
-                // SEARCHING rows (ext fr_lobby_tabs / fr_lobby_names): 1 = [T1]
-                // our team (blue), 2 = [T2] enemy (red), 3 = party mate not
-                // searching (grey). Row names are the captured shown names.
-                // With no captured write (the engine owns those text writes while
-                // the ext's pinned settext hook is the bridge) the engine's own
-                // rows are left untouched -- an honest gate, not a wrong tab.
-                for (int r = 0; r < 8; r++) {
-                    const int s = net::social::search_rows::Tab(r);
-                    const int tab = s == 1 ? 3 : s == 2 ? 4 : s == 3 ? 1 : 0;
-                    for (int k = 1; k <= 4; k++) {
-                        char p[112];
-                        std::snprintf(p, sizeof p,
-                            "anim-group.lobbyPanel.lobbyList.Player%d.%s", r, kTab[k]);
-                        UiVisible(p, tab == k);
+
+            int r = 1;
+            for (int i = 0; i < g_state.nm && r < lcore::kRows; i++) {
+                if (g_state.m[i].me || !g_state.m[i].name[0]) continue;
+                const int row = r++;
+                char p[112];
+                LobbyPath(p, sizeof p, row, "nameLabel");
+                if (force || std::strcmp(g_lobbyDecor.name[row], g_state.m[i].name))
+                    UiText(p, g_state.m[i].name);
+                CopyRowName(g_lobbyDecor.name[row], sizeof g_lobbyDecor.name[row],
+                    g_state.m[i].name);
+            }
+            for (int k = r; k <= g_lobbyDecor.shown; k++) {
+                char p[112];
+                LobbyPath(p, sizeof p, k, "nameLabel");
+                UiText(p, "");
+                g_lobbyDecor.name[k][0] = 0;
+            }
+            char count[24];
+            std::snprintf(count, sizeof count, "%d / 8", r);
+            if (force || std::strcmp(count, g_lobbyDecor.count)) {
+                UiText("anim-group.lobbyPanel.lobbyCount", count);
+                CopyRowName(g_lobbyDecor.count, sizeof g_lobbyDecor.count, count);
+            }
+            g_lobbyDecor.shown = r - 1;
+        }
+
+        void WriteLobbyTabs(const lcore::Tab tabs[lcore::kRows], bool force)
+        {
+            static const char* const kLeaf[5] =
+                { "", "tabGrey", "tabGreen", "tabBlue", "tabRed" };
+            for (int r = 0; r < lcore::kRows; r++) {
+                if (!force && g_lobbyDecor.tab[r] == tabs[r]) continue;
+                for (int k = 1; k <= 4; k++) {
+                    char p[112];
+                    LobbyPath(p, sizeof p, r, kLeaf[k]);
+                    UiVisible(p, tabs[r] == static_cast<lcore::Tab>(k));
+                }
+                g_lobbyDecor.tab[r] = tabs[r];
+            }
+        }
+
+        void LobbyTabs(int st, uint64_t top, int found, const bool enemy[],
+            bool lobby, bool force)
+        {
+            lcore::Tab tabs[lcore::kRows]{};
+            if (found >= 0) {
+                for (int r = 0; r < lcore::kRows; r++)
+                    tabs[r] = lcore::MatchTab(r, enemy, found);
+            } else if (lobby) {
+                // ext's empty branch: a persistent lobby owns the rows, so no
+                // relative team tabs are drawn over its READY / OPEN statuses.
+            } else if (st >= 3 && top == PageId("find-match-menu")) {
+                for (int r = 1; r < lcore::kRows; r++)
+                    tabs[r] = lcore::SearchTab(r, search_rows::Tab(r), false);
+            } else if (g_net.have && g_state.hasParty && g_state.nm >= 2) {
+                tabs[0] = lcore::PartyTab(0, ReadyState() != 0, g_state.meLeader != 0,
+                    nullptr, 0);
+                if (st <= 2) {
+                    int mateReady[social::kMaxMembers]{};
+                    int n = 0;
+                    for (int i = 0; i < g_state.nm && n < social::kMaxMembers; i++) {
+                        if (g_state.m[i].me || !g_state.m[i].name[0]) continue;
+                        mateReady[n++] = g_state.m[i].ready;
                     }
-                    const char* nm = net::social::search_rows::Name(r);
-                    if (nm && nm[0]) {
-                        char p[112];
-                        std::snprintf(p, sizeof p,
-                            "anim-group.lobbyPanel.lobbyList.Player%d.nameLabel", r);
-                        UiText(p, nm);
+                    for (int r = 1; r < lcore::kRows; r++)
+                        tabs[r] = lcore::PartyTab(r, false, false, mateReady, n);
+                }
+            }
+            WriteLobbyTabs(tabs, force);
+        }
+
+        // ext fr_lobby_names: only a MATCH FOUND roster rewrites the name labels;
+        // the engine owns them while searching (the settext hook cuts the daemon's
+        // [T1] / [T2] suffixes from that same write).
+        void LobbyNames(int found, const int idx[], bool force)
+        {
+            if (found <= 0) return;
+            for (int k = 0; k < found; k++) {
+                char nm[49];
+                if (!engine::lobby::RosterName(idx[k], nm, sizeof nm) || !nm[0]) continue;
+                const int row = k + 1;
+                char p[112];
+                LobbyPath(p, sizeof p, row, "nameLabel");
+                if (force || std::strcmp(g_lobbyDecor.name[row], nm))
+                    UiText(p, nm);
+                CopyRowName(g_lobbyDecor.name[row], sizeof g_lobbyDecor.name[row], nm);
+            }
+        }
+
+        void LobbyRanks(int used, const char names[lcore::kRows][48],
+            const bool me[lcore::kRows], uint64_t now, bool force)
+        {
+            const int ownRole = net::clan::OwnRole();
+            bool same = !force && now - g_lobbyDecor.rankAt < 1000
+                && ownRole == g_lobbyDecor.rankRole;
+            for (int r = 0; r < lcore::kRows && same; r++)
+                if (me[r] != g_lobbyDecor.rankMe[r]
+                    || std::strcmp(names[r], g_lobbyDecor.rankName[r]))
+                    same = false;
+            if (same) return;
+
+            for (int r = 0; r < lcore::kRows; r++) {
+                char base[112], icon[128], num[128];
+                std::snprintf(base, sizeof base,
+                    "anim-group.lobbyPanel.lobbyList.Player%d", r);
+                std::snprintf(icon, sizeof icon, "%s.rkIcon", base);
+                std::snprintf(num, sizeof num, "%s.rkNum", base);
+                if (r >= used)
+                    net::rank_badge::DrawBadgeRole(icon, num, "", false, 0);
+                else if (me[r])
+                    net::rank_badge::DrawMe(icon, num, 0, 0, ownRole);
+                else
+                    net::rank_badge::DrawBadge(icon, num, names[r], true);
+                CopyRowName(g_lobbyDecor.rankName[r], sizeof g_lobbyDecor.rankName[r],
+                    names[r]);
+                g_lobbyDecor.rankMe[r] = me[r];
+            }
+            g_lobbyDecor.rankRole = ownRole;
+            g_lobbyDecor.rankAt = now;
+        }
+
+        const char* LobbyStatusText(lcore::Status st, char* out, size_t cap)
+        {
+            switch (st) {
+            case lcore::Status::Ready:
+                std::snprintf(out, cap, "<font color=\"#B4B6BA\">%s</font>",
+                    Tr("READY", "GOTOWY"));
+                break;
+            case lcore::Status::InSummary:
+                std::snprintf(out, cap, "<font color=\"#6E7074\">%s</font>",
+                    Tr("IN SUMMARY", "W PODSUMOWANIU"));
+                break;
+            case lcore::Status::New:
+                std::snprintf(out, cap, "<font color=\"#8FB88A\">%s</font>",
+                    Tr("NEW", "NOWY"));
+                break;
+            case lcore::Status::Open:
+                std::snprintf(out, cap, "<font color=\"#5A5C60\">%s</font>",
+                    Tr("OPEN", "WOLNE"));
+                break;
+            default:
+                out[0] = 0;
+                break;
+            }
+            return out;
+        }
+
+        void LobbyHeader(bool lobby, int left, bool force)
+        {
+            char header[net::ui::settext::core::kTextCap]{};
+            if (lobby) {
+                char label[64];
+                if (left > 0)
+                    std::snprintf(label, sizeof label, "%s",
+                        Tr("NEXT MATCH IN", "NASTĘPNY MECZ ZA"));
+                else
+                    std::snprintf(label, sizeof label, "%s", Tr("STARTING", "START"));
+                net::ui::settext::core::LobbyHeader(header, sizeof header, label, left);
+            }
+            if (!force && !std::strcmp(header, g_lobbyDecor.header)) return;
+            CopyRowName(g_lobbyDecor.header, sizeof g_lobbyDecor.header, header);
+            if (!lobby) {
+                net::ui::settext_hook::ClearLobbyCount();
+                return;                         // winmm's "n / 8" shows again
+            }
+            const uint64_t w = engine::widget::Page("anim-group.lobbyPanel.lobbyCount");
+            net::ui::settext_hook::SetLobbyCount(w, header);
+            // A direct write covers a game build where the raw setter hook could
+            // not be installed. When it is installed this same write is tagged as
+            // ours and the hook swaps it to the identical header exactly once.
+            UiText("anim-group.lobbyPanel.lobbyCount", header);
+        }
+
+        void LobbyMarks(int st, int found, bool lobby, int left,
+            const char names[lcore::kRows][48], const bool me[lcore::kRows],
+            int used, bool force)
+        {
+            bool party[lcore::kRows]{}, leader[lcore::kRows]{};
+            lcore::Ready ready[lcore::kRows]{};
+            const bool inParty = g_net.have && g_state.hasParty && g_state.nm >= 2;
+            if (inParty) {
+                for (int r = 0; r < used && r < lcore::kRows; r++) {
+                    const social::Member* m = nullptr;
+                    if (me[r]) {
+                        for (int i = 0; i < g_state.nm; i++)
+                            if (g_state.m[i].me) { m = &g_state.m[i]; break; }
+                    } else if (names[r][0]) {
+                        for (int i = 0; i < g_state.nm && !m; i++)
+                            if (!g_state.m[i].me && g_state.m[i].name[0]
+                                && SameRowName(g_state.m[i].name, names[r]))
+                                m = &g_state.m[i];
+                    }
+                    if (!m) continue;
+                    party[r] = true;
+                    leader[r] = m->leader != 0;
+                    const bool idle = st <= 2 || search_rows::Tab(r) == 3;
+                    ready[r] = lcore::PartyReady(found >= 0, idle,
+                        m->leader != 0, m->ready != 0);
+                }
+            }
+
+            lcore::Status status[lcore::kRows]{};
+            bool seat[lcore::kRows]{};
+            for (int r = 0; r < lcore::kRows; r++) {
+                seat[r] = lobby && r > 0
+                    && scrcore::SeatText(search_rows::Name(r));
+                status[r] = lobby
+                    ? lcore::LobbyStatus(r, search_rows::LobbyStatus(r), seat[r])
+                    : lcore::Status::None;
+                if (lobby) ready[r] = lcore::Ready::None; // lbSt replaces the tag
+            }
+
+            for (int r = 1; r < lcore::kRows; r++) {
+                const bool had = g_lobbyDecor.seat[r];
+                if (!force && seat[r] == had) continue;
+                if (!lobby && !seat[r] && !had) continue; // ext fr_lobby_open_seats early-out
+                char p[112];
+                LobbyPath(p, sizeof p, r, "spinner");
+                UiAlpha(p, seat[r] ? 0.0f : 1.0f);
+                g_lobbyDecor.seat[r] = seat[r];
+            }
+
+            LobbyHeader(lobby, left, force);
+
+            for (int r = 0; r < lcore::kRows; r++) {
+                if (!force && status[r] == g_lobbyDecor.status[r]) continue;
+                char p[112], t[160];
+                LobbyPath(p, sizeof p, r, "lbSt");
+                UiVisible(p, status[r] != lcore::Status::None);
+                if (status[r] != lcore::Status::None)
+                    UiText(p, LobbyStatusText(status[r], t, sizeof t));
+                g_lobbyDecor.status[r] = status[r];
+            }
+
+            for (int r = 0; r < lcore::kRows; r++) {
+                if (!force && party[r] == g_lobbyDecor.party[r]
+                    && leader[r] == g_lobbyDecor.leader[r]
+                    && ready[r] == g_lobbyDecor.ready[r])
+                    continue;
+                char p[112];
+                LobbyPath(p, sizeof p, r, "partyBar");
+                UiVisible(p, party[r]);
+                LobbyPath(p, sizeof p, r, "pmRole");
+                UiVisible(p, party[r] && !lobby);
+                if (party[r])
+                    UiText(p, leader[r] ? Tr("PARTY LEAD", "LIDER GRUPY")
+                                        : Tr("PARTY", "GRUPA"));
+                LobbyPath(p, sizeof p, r, "pmReady");
+                UiVisible(p, ready[r] == lcore::Ready::Ready);
+                if (ready[r] == lcore::Ready::Ready)
+                    UiText(p, Tr("READY", "GOTOWY"));
+                LobbyPath(p, sizeof p, r, "pmNot");
+                UiVisible(p, ready[r] == lcore::Ready::NotReady
+                    || ready[r] == lcore::Ready::InSummary);
+                if (ready[r] == lcore::Ready::NotReady)
+                    UiText(p, Tr("NOT READY", "NIEGOTOWY"));
+                else if (ready[r] == lcore::Ready::InSummary)
+                    UiText(p, Tr("IN SUMMARY", "W PODSUMOWANIU"));
+                g_lobbyDecor.party[r] = party[r];
+                g_lobbyDecor.leader[r] = leader[r];
+                g_lobbyDecor.ready[r] = ready[r];
+            }
+        }
+
+        // Full native twin of ext fr_button_tick's lobby writers. The ext is
+        // authoritative while loaded; without it the raw engine session byte,
+        // the read-only roster and the shared SEARCHING text mirror drive every
+        // row. Missing widgets stay inert (UiText / UiVisible resolve to 0).
+        void LobbyDecorations(uint64_t top)
+        {
+            if (boot::ExtLoaded()) return;
+            const uint64_t pMain = PageId("main-menu");
+            const uint64_t pFm = PageId("find-match-menu");
+            if (top != pMain && top != pFm) return;
+
+            const int st = engine::lobby::PartyStatus();
+            if (st < 0) {
+                g_lobbyDecor = LobbyDecorState{};
+                g_lobbyDecor.top = top;
+                search_rows::SetLobbyUi(false);
+                net::ui::settext_hook::ClearLobbyCount();
+                return;
+            }
+            const bool force = g_lobbyDecor.top != top;
+            if (force) {
+                g_lobbyDecor = LobbyDecorState{};
+                g_lobbyDecor.top = top;
+            }
+
+            int left = 0, back = 0, post = 0;
+            net::requeue::LobbyCounts(left, back, post);
+            const bool lobby = st == 3 && top == pFm && back + post > 0;
+            search_rows::SetLobbyUi(lobby);
+
+            int idx[engine::lobby::kRosterMax]{};
+            int en[engine::lobby::kRosterMax]{};
+            int found = -1;
+            if (st >= 3 && top != pMain && engine::lobby::Ready())
+                found = engine::lobby::RosterSorted(idx, en);
+            const bool enemy[engine::lobby::kRosterMax] = {
+                en[0] != 0, en[1] != 0, en[2] != 0, en[3] != 0,
+                en[4] != 0, en[5] != 0, en[6] != 0, en[7] != 0
+            };
+
+            char names[lcore::kRows][48]{};
+            bool me[lcore::kRows]{};
+            int used = 0;
+            if (found >= 0) {
+                used = found + 1;
+                me[0] = true;
+                for (int k = 0; k < found; k++)
+                    engine::lobby::RosterName(idx[k], names[k + 1],
+                        sizeof names[0]);
+            } else if (st >= 3 && top == pFm) {
+                used = lcore::kRows;
+                me[0] = true;
+                for (int r = 1; r < lcore::kRows; r++)
+                    CopyRowName(names[r], sizeof names[r], search_rows::Name(r));
+            } else {
+                used = 1;
+                me[0] = true;
+                if (g_net.have && g_state.hasParty && st <= 2) {
+                    for (int i = 0; i < g_state.nm && used < lcore::kRows; i++) {
+                        if (g_state.m[i].me || !g_state.m[i].name[0]) continue;
+                        CopyRowName(names[used], sizeof names[used],
+                            g_state.m[i].name);
+                        ++used;
                     }
                 }
             }
-            if (top == PageId("main-menu") || top == PageId("find-match-menu")) {
-                if (g_net.have && g_state.hasParty) {
-                    for (int i = 0; i < social::kMaxMembers; i++) {
-                        char p[112];
-                        std::snprintf(p, sizeof p, "anim-group.lobbyPanel.lobbyList.Player%d.partyBar", i);
-                        UiVisible(p, i < g_state.nm);
-                        std::snprintf(p, sizeof p, "anim-group.lobbyPanel.lobbyList.Player%d.pmReady", i);
-                        UiVisible(p, i < g_state.nm && g_state.m[i].ready);
-                    }
-                }
-            }
+
+            LobbyPartyRows(st, force);
+            LobbyNames(found, idx, force);
+            LobbyTabs(st, top, found, enemy, lobby, force);
+            LobbyRanks(used, names, me, Now(), force);
+            LobbyMarks(st, found, lobby, left, names, me, used, force);
         }
 
         void ButtonTick(uint64_t now)
@@ -2354,6 +2684,10 @@ namespace net::friends13 {
         const uint64_t pMain = PageId("main-menu");
         const bool panel = top == PageId("friends13");
         const bool menuVisible = MenuVisible();
+        if (!menuVisible) {
+            search_rows::SetLobbyUi(false);
+            net::ui::settext_hook::ClearLobbyCount();
+        }
 
         NetTick(now, panel, menuVisible);
         FtTick(now, panel, menuVisible);
@@ -2449,6 +2783,9 @@ namespace net::friends13 {
         g_hvMsgQ = -1;
         g_hvMsgField = false;
         for (int k = 0; k < kQuickN; k++) g_qx[k] = g_qw[k] = 0.0f;
+        g_lobbyDecor = LobbyDecorState{};
+        search_rows::SetLobbyUi(false);
+        net::ui::settext_hook::ClearLobbyCount();
         g_busy.store(0);
         g_have.store(0);
         g_repLen.store(0);

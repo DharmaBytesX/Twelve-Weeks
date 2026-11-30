@@ -22,20 +22,24 @@
 // Ported here: the exact menu-* pad bindings (edge / repeat split), the frToast card's
 // per-widget keyframes (260 ms slide-in from +170, 220 ms slide-out to +70, alpha in
 // 1/32 steps, root pivot at FT_X + qx*0.5), the rank badge's build-191 role path via
-// rank-badge.*, and the MATCH FOUND lobby rows / SEARCHING tabs via engine.lobby.* and
-// net::social::search_rows.* (g_srchTab / g_srchName mirror, raw kPartyStatus read).
+// rank-badge.*, and the full MATCH FOUND / SEARCHING / party lobby rows, tabs, ranks,
+// open seats, header and party marks via engine.lobby.*, net::social::search_rows.*
+// (g_srchTab / g_srchName / g_srchLob mirror, raw kPartyStatus read) and the shared
+// native settext hook when t2r-ext is absent.
 //
-// Honest gates: engine / winmm text writes for the SEARCHING rows still pass through
-// the ext's pinned settext hook (no second hook); the mirror only observes writes made
-// through engine::widget::SetText plus the read-only roster. Lobby object writes stay
-// ext-owned, the scoreboard's pink rim is owned by net/social/name-rim.cpp, and the
-// own-badge clan 0xE1 role is now native here (DrawBadgeRole). MESSAGES visuals depend
+// Honest gates: the ext's pinned settext / keyboard hooks stay authoritative while
+// it is loaded; without it net::ui::settext_hook rewrites every raw gui2 text write
+// and engine::text_input owns the one keyboard hook / raw-input gate. SEARCHING rows
+// are cut at hook time, MATCH FOUND names come from the read-only roster, and the
+// lobby object writes already owned by engine::lobby are left there. The scoreboard's
+// pink rim is owned by net/social/name-rim.cpp and the own-badge clan 0xE1 role is
+// native here (DrawBadgeRole). MESSAGES visuals depend
 // on the anim-group.msg widget defs of friends13_widgets.py: absent in this pak, every
 // widget path resolves through engine::widget and stays inert. The party / search state
 // itself is fully native (parsed from the daemon) and drives requeue + the search gate.
 //
 // The MESSAGES editor shares the one engine::text_input::Begin(Owner::Friends) gate
-// with the ADD-name field (never both at once, no second keyboard hook). Its typed
+// with the ADD-name field (never both at once). Its typed
 // text / caret are carried across a Backspace page re-push through the existing
 // g_panel.backFrame path when the engine re-pushes the page; if the engine does not
 // re-push, the held text is dropped instead of closing the page (documented limit).
