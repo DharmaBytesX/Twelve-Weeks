@@ -185,7 +185,7 @@ impl MMState {
                     why_not.push(format!("{}: {} ms to the host, over the {} ms ping limit (it would be removed)", mid, pms, lim));
                     continue;
                 }
-                if jip_ping_unknown(token, &mid, &host, now) {
+                if !ded && jip_ping_unknown(token, &mid, &host, now) {
                     why_not.push(format!("{}: ping to the host {} not measured yet (waits for it)", mid, tag(&host)));
                     continue;
                 }
@@ -212,7 +212,7 @@ impl MMState {
                     why_not.push(format!("{}: party mate {} {} ms to the host, over the {} ms ping limit (the party stays together)", mid, tag(m), b, lim));
                     continue;
                 }
-                if let Some(m) = mates.iter().find(|m| self.queue.contains_key(*m) && !pl.contains(*m) && jip_ping_unknown(m, &mid, &host, now)) {
+                if let Some(m) = mates.iter().find(|m| !ded && self.queue.contains_key(*m) && !pl.contains(*m) && jip_ping_unknown(m, &mid, &host, now)) {
                     why_not.push(format!("{}: party mate {} ping to the host not measured yet (waits for it)", mid, tag(m)));
                     continue;
                 }
@@ -273,7 +273,7 @@ impl MMState {
                 }
             }
             let key = key_of(&pl);
-            if *RELAY_MATCH_MAX > 0 && !back && match_p2p_get(&key) == Some(false) && has_helper(token) && active.len() as i64 + need > *RELAY_MATCH_MAX {
+            if *RELAY_MATCH_MAX > 0 && !back && !ded && match_p2p_get(&key) == Some(false) && has_helper(token) && active.len() as i64 + need > *RELAY_MATCH_MAX {
                 why_not.push(format!(
                     "{}: server-relay match with {} players (limit {} for players with a Steam helper: they play Steam P2P)",
                     mid,
