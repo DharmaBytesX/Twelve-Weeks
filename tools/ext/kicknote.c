@@ -85,6 +85,44 @@ static int kn_note(const char *title, const char *msg) {
     xlog("kick notice: note \"%s\" -> due (substate %d)", title, (int)match_substate());
     return 1;
 }
+// The page (notice_widgets.py kick_layout) keeps 3 text lines for knMsg (LINE 76 units each, then 64 to the button). A message that wraps to a 4th
+// line ran into the CLOSE button. Lines are estimated by a greedy
+// word wrap of the shown text (translated, tags removed) at KN_LINE_CH characters;
+// a 37-character line fits and a 41 one does not, so 36 errs toward one line too many (a little more room, never an overlap). 4 lines: the text moves up 20 and the button down 36
+// (gaps 36 / 44 / 44 to the rule, the button and the box edge). 5+: also scaled down to 4 lines' height, centred again.
+#define KN_LINE_CH 36
+#define KN_MSG_X 112.0f      // kick_layout: PAD, msg y, button x / y, inner width
+#define KN_MSG_Y 280.0f
+#define KN_BTN_X 500.0f
+#define KN_BTN_Y 572.0f
+#define KN_INNER 1416.0f
+static int kn_lines(const char *s) {
+    char t[512]; size_t k = 0;
+    for (const char *p = s; *p && k + 1 < sizeof t; p++) {
+        if (*p == '<') { while (*p && *p != '>') p++; if (!*p) break; continue; }
+        t[k++] = *p;
+    }
+    t[k] = 0;
+    int lines = 1, col = 0;
+    for (char *w = strtok(t, " "); w; w = strtok(NULL, " ")) {
+        int n = 0;
+        for (const unsigned char *c = (const unsigned char *)w; *c; c++) if ((*c & 0xC0) != 0x80) n++;
+        if (col && col + 1 + n > KN_LINE_CH) { lines++; col = n; }
+        else col += (col ? 1 : 0) + n;
+    }
+    return lines;
+}
+static void kn_fit(void) {
+    const char *tr = loc_tr(g_kn.msg);
+    int n = kn_lines(tr ? tr : g_kn.msg);
+    float s = n > 4 ? 4.0f / (float)n : 1.0f;
+    float dy = n >= 4 ? -20.0f : 0.0f;
+    uint64_t m = ui_w("anim-group.knBox.knMsg"), b = ui_w("anim-group.knBox.knBtn");
+    w_scale(m, s, s);
+    w_pivot(m, KN_MSG_X + KN_INNER * (1.0f - s) * 0.5f, KN_MSG_Y + dy);
+    w_pivot(b, KN_BTN_X, KN_BTN_Y + (n >= 4 ? 36.0f : 0.0f));
+    static int nl; if (LOGCAP(nl, 6)) xlog("kick notice: text ~%d line(s) - text %+.0f, button %+.0f, scale %.2f", n, dy, n >= 4 ? 36.0f : 0.0f, s);
+}
 static void kn_page(int entered) {
     static uint64_t t0, out_at; static int h_sel, h_back, gone, hov_last, refill;
     static float a_grp, a_dim, a_btn;
@@ -100,6 +138,7 @@ static void kn_page(int entered) {
         ui_text("anim-group.knBox.knMsg", g_kn.msg);
         ui_text("anim-group.knBox.knBtn.knBtnTx", "CLOSE");
         ui_text("anim-group.knHint.knHintTx", "CLOSE");
+        kn_fit();
     }
     if (gone) { w_alpha(ui_w("anim-group"), 0.0f); w_alpha(ui_w("knDimG"), 0.0f); return; }
     int sel = menu_edge(0x6695c5b7921bb5ddULL /* menu-select */, &h_sel);
