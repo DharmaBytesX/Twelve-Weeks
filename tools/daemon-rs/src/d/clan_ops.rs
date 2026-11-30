@@ -29,37 +29,51 @@ pub fn meta_op(op: u8, pl: &[u8]) -> DbR<Option<Vec<u8>>> {
         return Ok(None);
     }
     let sid_hint = if op == 0xE8 && pl.len() >= 72 { hint_short(pl) } else { 0 }; // optional steamid of the launcher's Steam account (read only)
-    let text = db::with_write(|c| {
-        let tid = if sid_hint != 0 { clan_read_key(c, &token, sid_hint)? } else { clan_key_r(c, &token)? };
-        if op == 0xEE {
-            if pl.len() < 65 {
+    let ro = if op == 0xE8 {
+        db::db_read_snapshot(|c| {
+            let tid = if sid_hint != 0 { clan_read_key(c, &token, sid_hint)? } else { clan_key_r(c, &token)? };
+            let pick = BOOST_PICK.lock().get(&token).copied().unwrap_or(0);
+            let act = BOOST_ACTIVE.lock().get(&token).copied().unwrap_or(0);
+            cl::meta_text_noroll(c, &tid, pick, act)
+        })
+        .flatten()
+    } else {
+        None
+    };
+    let text = match ro {
+        Some(t) => Some(t),
+        None => db::with_write(|c| {
+            let tid = if sid_hint != 0 { clan_read_key(c, &token, sid_hint)? } else { clan_key_r(c, &token)? };
+            if op == 0xEE {
+                if pl.len() < 65 {
+                    return Ok(None);
+                }
+                let mut bid = pl[64] as i64;
+                if bid != 0 && cl::booster_counts(c, &tid)?.get(&bid).copied().unwrap_or(0) <= 0 {
+                    bid = 0; // not owned: Nothing
+                }
+                if bid != 0 {
+                    BOOST_PICK.lock().insert(token.clone(), bid);
+                } else {
+                    BOOST_PICK.lock().remove(&token);
+                }
+                let name = cl::BOOSTERS.iter().find(|(i, _)| *i == bid).map(|(_, n)| n.clone()).unwrap_or_else(|| "nothing".to_string());
+                dlog!("BOOSTER pick", tag(&token), name);
+            } else if op == 0xEF {
+                if pl.len() < 65 {
+                    return Ok(None);
+                }
+                let (_, ok) = cl::mission_choose(c, &tid, pl[64] as i64)?;
+                let name = cl::mission(pl[64] as i64).map(|m| m.name.clone()).unwrap_or_else(|| "?".to_string());
+                dlog!("MISSION choose", tag(&token), name, if ok { "ok" } else { "refused" });
+            } else if op != 0xE8 {
                 return Ok(None);
             }
-            let mut bid = pl[64] as i64;
-            if bid != 0 && cl::booster_counts(c, &tid)?.get(&bid).copied().unwrap_or(0) <= 0 {
-                bid = 0; // not owned: Nothing
-            }
-            if bid != 0 {
-                BOOST_PICK.lock().insert(token.clone(), bid);
-            } else {
-                BOOST_PICK.lock().remove(&token);
-            }
-            let name = cl::BOOSTERS.iter().find(|(i, _)| *i == bid).map(|(_, n)| n.clone()).unwrap_or_else(|| "nothing".to_string());
-            dlog!("BOOSTER pick", tag(&token), name);
-        } else if op == 0xEF {
-            if pl.len() < 65 {
-                return Ok(None);
-            }
-            let (_, ok) = cl::mission_choose(c, &tid, pl[64] as i64)?;
-            let name = cl::mission(pl[64] as i64).map(|m| m.name.clone()).unwrap_or_else(|| "?".to_string());
-            dlog!("MISSION choose", tag(&token), name, if ok { "ok" } else { "refused" });
-        } else if op != 0xE8 {
-            return Ok(None);
-        }
-        let pick = BOOST_PICK.lock().get(&token).copied().unwrap_or(0);
-        let act = BOOST_ACTIVE.lock().get(&token).copied().unwrap_or(0);
-        Ok(Some(cl::meta_text(c, &tid, pick, act)?))
-    })?;
+            let pick = BOOST_PICK.lock().get(&token).copied().unwrap_or(0);
+            let act = BOOST_ACTIVE.lock().get(&token).copied().unwrap_or(0);
+            Ok(Some(cl::meta_text(c, &tid, pick, act)?))
+        })?,
+    };
     let Some(mut text) = text else { return Ok(None) };
     text.push_str(&format!(" mf={}", flow_extra_secs())); // seconds after CHOOSE LOADOUT before the level start (ext timer)
     if boost_keep_now(&token) {
@@ -348,7 +362,7 @@ pub fn names_op(op: u8, pl: &[u8]) -> DbR<Option<Vec<u8>>> {
             PRES.touch(&token, if gn.is_empty() { "PLAYER" } else { &gn });
         }
     }
-    let (cn, ct) = db::with_write(|c| Ok(names::load(c, &tid)?))?;
+    let (cn, ct) = db::db_read(|c| Ok(names::load(c, &tid)?))?;
     Ok(Some(msg(0xD1, names::state_text(&cn, &ct, err.as_deref()).as_bytes())))
 }
 

@@ -475,12 +475,10 @@ impl Dedicated {
         tokens.iter().all(|t| g.caps.get(t).is_some_and(|c| c.0 & CAP_DEDICATED != 0 && now - c.2 < CAPS_FRESH_S))
     }
 
-    /// dedicated servers are enabled and no player-hosted match is formed (T2R_DEDICATED_ONLY)
     pub fn only(&self) -> bool {
         self.enabled() && *DED_ONLY
     }
 
-    /// the `tokens` a dedicated match cannot take in mode 1 (no fresh capability report), each with its party mates among `tokens`
     pub fn caps_missing(&self, tokens: &[String], units_fn: Option<&dyn Fn(&str) -> Vec<String>>) -> Vec<String> {
         let mut out: HashSet<String> = tokens.iter().filter(|t| !self.caps_ok(std::slice::from_ref(*t))).cloned().collect();
         if let Some(uf) = units_fn {
