@@ -8,7 +8,7 @@
  * @returns {Promise<void>}
  */
 async function doPlay() {
-  if (banState.banned) {
+  if (banState.banned && !sp) {
     toast(banText(), false, T('YOU ARE BANNED'));
     return;
   }

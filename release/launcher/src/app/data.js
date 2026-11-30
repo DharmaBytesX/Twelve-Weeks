@@ -289,6 +289,7 @@ function renderButtons() {
   });
   t.textContent = T(view.label);
   b.disabled = view.disabled;
+  if (typeof renderBanSp === 'function') renderBanSp(view);
 }
 /**
  * Show the progress overlay for a long-running operation.

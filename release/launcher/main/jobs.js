@@ -378,7 +378,8 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
   }
 
   async function runPlaySp() {
-    if (ban) ban.assertNotBanned();
+    // no ban gate: single player is the plain game without the mod, our server is never contacted, so a ban from Twelve Weeks
+    // does not take The Last of Us Part II away (the ban screen offers SWITCH TO SP / PLAY SINGLEPLAYER)
     if (process.env.F2_SHOT || process.env.F2_NO_GAME)
       throw new Error('Play is disabled in test / screenshot mode.');
     if (config.writesBlocked())
@@ -412,6 +413,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
       );
     if (!game.isGameDir(config.values.game_dir))
       throw new Error('Game folder not set. Open Settings > Game.');
+    if (ban && to === 'mp') ban.assertNotBanned(); // a banned player may leave multiplayer, not come back to it
     return withJob('sp', async () => {
       let result;
       //  : a tlou-ii.exe without a window made every SWITCH answer "the game is running" (14 times in one log) while
