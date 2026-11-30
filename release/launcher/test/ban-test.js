@@ -55,16 +55,18 @@ function fakeRenderer() {
         toggle: (c, on) => (on === undefined ? !el._c.delete(c) && el._c.add(c) : on ? el._c.add(c) : el._c.delete(c)),
         contains: (c) => el._c.has(c),
       },
+      dataset: {},
       appendChild: (c) => {
         el.children.push(c);
         c.parent = el;
       },
+      append: (...cs) => cs.forEach((c) => el.appendChild(c)),
       remove: () => {
         if (el.parent) el.parent.children = el.parent.children.filter((x) => x !== el);
       },
       querySelector: (sel) => {
         const c = sel.slice(1);
-        return el.children.find((x) => x._c.has(c) || x.className === c) || null;
+        return el.children.find((x) => x._c.has(c) || String(x.className).split(' ').includes(c)) || null;
       },
       blur() {},
     };
@@ -86,6 +88,11 @@ function fakeRenderer() {
     getElementById: (id) => (id === 'loading' ? overlay : mk()),
     createElement: () => mk(),
     addEventListener: (ev, fn) => (listeners[ev] = fn),
+    querySelector: (sel) => {
+      if (sel !== '#loading .ld-sp-btn') return null;
+      const box = overlay.querySelector('.ld-sp');
+      return box ? box.querySelector('.ld-sp-btn') : null;
+    },
   };
   const logs = [];
   let ban = { ok: true, banned: false, reason: '' };
@@ -98,7 +105,13 @@ function fakeRenderer() {
     console,
   };
   vm.createContext(ctx);
-  vm.runInContext([read('src/app/core.js'), read('src/app/ban.js')].join(String.fromCharCode(10)) + '\nthis.applyBan = applyBan; this.banText = banText; this.getState = () => banState; this.startBanWatch = startBanWatch;', ctx);
+  // the launcher's own globals that the single-player button reads (data.js / play.js in the real page)
+  const appGlobals = [
+    'let sp = false, steamDown = false; state = { gameOk: true };', // busy / gs / state are core.js globals
+    'function playButtonView(v) { return v.sp ? { label: "PLAY SINGLEPLAYER", disabled: false } : { label: "PLAY", disabled: false }; }',
+    'function doPlay() {}',
+  ].join(String.fromCharCode(10));
+  vm.runInContext([read('src/app/core.js'), appGlobals, read('src/app/ban.js')].join(String.fromCharCode(10)) + '\nthis.applyBan = applyBan; this.banText = banText; this.getState = () => banState; this.startBanWatch = startBanWatch; this.renderBanSp = renderBanSp; this.setApp = (o) => { if ("sp" in o) sp = o.sp; if ("busy" in o) busy = o.busy; };', ctx);
   return { ctx, overlay, title, sub, body, listeners, logs, setBan: (b) => (ban = b) };
 }
 
@@ -201,11 +214,35 @@ function fakeRenderer() {
     assert.ok(!r.body.classList.contains('banned'));
   });
 
+  await T('ban screen: SWITCH TO SP button with the single-player note, PLAY SINGLEPLAYER once in SP mode, gone when the ban is lifted', async () => {
+    const r = fakeRenderer();
+    r.ctx.applyBan({ banned: true, reason: 'x' });
+    const box = r.overlay.querySelector('.ld-sp');
+    assert.ok(box, 'single-player box on the ban screen');
+    assert.match(box.querySelector('.ld-sp-note').textContent, /Twelve Weeks only.*single player/);
+    const btn = box.querySelector('.ld-sp-btn');
+    assert.strictEqual(btn.textContent, 'SWITCH TO SP');
+    assert.ok(!btn.disabled);
+    r.ctx.setApp({ busy: 'sp' });
+    r.ctx.renderBanSp();
+    assert.strictEqual(btn.textContent, 'PLEASE WAIT');
+    assert.ok(btn.disabled);
+    r.ctx.setApp({ busy: false, sp: true });
+    r.ctx.renderBanSp();
+    assert.strictEqual(btn.textContent, 'PLAY SINGLEPLAYER');
+    assert.ok(!btn.disabled);
+    r.ctx.applyBan({ banned: false });
+    assert.strictEqual(r.overlay.querySelector('.ld-sp'), null);
+  });
+
   await T('wiring: Play refused in the renderer and in the main process, Discord hidden and guarded, ban.css + ban.js loaded', async () => {
-    assert.match(read('src/app/play.js'), /async function doPlay\(\) \{\s+if \(banState\.banned\)/);
+    assert.match(read('src/app/play.js'), /async function doPlay\(\) \{\s+if \(banState\.banned && !sp\)/);
     const jobs = read('main/jobs.js');
-    for (const fn of ['runPlay(opts = {})', 'runPlaySp()', 'runUpdate({ full = false } = {})'])
+    for (const fn of ['runPlay(opts = {})', 'runUpdate({ full = false } = {})'])
       assert.ok(jobs.includes(`async function ${fn} {\n    if (ban) ban.assertNotBanned();`), fn);
+    // single player is the plain game: never gated by the ban; a banned player may switch to SP but not back to MP
+    assert.ok(!jobs.includes('async function runPlaySp() {\n    if (ban) ban.assertNotBanned();'), 'runPlaySp is not gated');
+    assert.ok(jobs.includes("if (ban && to === 'mp') ban.assertNotBanned();"), 'switching back to MP is gated');
     assert.match(read('src/app/ui.js'), /\$\('discord'\)\.addEventListener\('click', \(\) => \{\s+if \(banState\.banned\) return;/);
     assert.match(read('src/ban.css'), /body\.banned #discord[^{]*\{ display: none !important/);
     const html = read('src/index.html');

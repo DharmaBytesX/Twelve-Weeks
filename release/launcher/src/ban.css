@@ -6,3 +6,10 @@
 #loading.ld-ban .ld-reason:empty { display: none; }
 body.banned #titlebar { z-index: 70; }
 body.banned #discord, body.banned #steamadd { display: none !important; }
+/* the single-player way out: note + one button under the reason; toasts and the progress line stay above the ban screen */
+#loading.ld-ban .ld-sp { margin-top: 34px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+#loading.ld-ban .ld-sp-note { font-size: 13px; font-weight: 500; letter-spacing: .06em; color: var(--dim); max-width: 520px; line-height: 1.5; }
+#loading.ld-ban .ld-sp-btn { min-width: 240px; padding: 11px 26px; font-size: 13px; color: #fff; cursor: pointer; }
+#loading.ld-ban .ld-sp-btn:disabled { opacity: .5; cursor: default; }
+body.banned #alert { z-index: 65; }
+body.banned #prog { z-index: 65; }

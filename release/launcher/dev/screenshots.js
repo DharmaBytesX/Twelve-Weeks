@@ -718,6 +718,15 @@ async function scenarioBan(ctx) {
   await js(`applyBan({ banned: true, reason: 'Cheating (aimbot)' })`);
   await wait(500);
   await snap('ban-reason');
+  // the single-player way out: SWITCH TO SP when idle (the shot mode's fake download is cleared), then PLAY SINGLEPLAYER
+  // in SP mode (UI only here, nothing is moved). The ban poll asks the main process every 4 s: for these two pictures put a
+  // stored ban (ban.json) in the test profile first, or the poll lifts the screen.
+  await js(`busy = null; gs = { s: 'idle', misses: 0 }; steamDown = false; hideProgress(); renderButtons()`);
+  await wait(400);
+  await snap('ban-switch');
+  await js(`setSp(true)`);
+  await wait(400);
+  await snap('ban-sp');
 }
 
 /**
