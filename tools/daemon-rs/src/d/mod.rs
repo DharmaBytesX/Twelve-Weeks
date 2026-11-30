@@ -1,0 +1,66 @@
+//! daemon.py, split by area. Every section file starts with `use super::*;` and every public item is re-exported here, so the
+//! sections call each other by the Python names (as the one Python namespace did).
+#![allow(unused_imports)]
+pub use crate::{dlog, evt};
+// KP: the private hooks (identity / hardware / bans / install check / anti-cheat): crate::private = private/ (feature "private") or the neutral src/privstub.rs
+// (the hook functions themselves come through ext_k5, which can swap in the K5 selftest's stand-ins)
+pub use crate::private::{ac_tick, ident_backfill, MidArg, AC, HWID_HEX, S_ORPHAN};
+pub mod db;
+pub mod conn;
+pub use conn::*;
+pub mod ext_k4;
+pub use ext_k4::*;
+pub mod ext_k1;
+pub use ext_k1::*;
+pub mod ext_k2;
+pub use ext_k2::*;
+pub mod clan;
+pub use clan::*;
+pub mod clan_ops;
+pub use clan_ops::*;
+pub mod ext_k3;
+pub use ext_k3::*;
+pub mod ext_k6;
+pub use ext_k6::*;
+pub mod ext_k5;
+pub use ext_k5::*;
+pub mod base;
+pub use base::*;
+pub mod ops;
+pub use ops::*;
+pub mod mmlock;
+pub use mmlock::*;
+pub mod mm;
+pub use mm::*;
+pub mod teams;
+pub use teams::*;
+pub mod jip;
+pub use jip::*;
+pub mod restore;
+pub use restore::*;
+pub mod batch;
+pub use batch::*;
+pub mod texts;
+pub mod sess;
+pub use sess::*;
+pub mod maps;
+pub use maps::*;
+pub mod flow;
+pub use flow::*;
+pub mod ping;
+pub use ping::*;
+pub mod loop_;
+pub use loop_::*;
+pub mod admin;
+pub use admin::*;
+pub mod k6_selftest;
+pub mod dedicated;
+pub use dedicated::*;
+pub mod delta2;
+pub use delta2::*;
+pub mod k4_selftest;
+pub mod ded_selftest;
+pub mod k1_selftest;
+pub mod k2_selftest;
+pub mod k3_selftest;
+pub mod k5_selftest;
