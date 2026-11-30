@@ -60771,11 +60771,14 @@ static void srch_name_write(uint64_t w, const char **tp) {
 }
 static volatile int g_rq_waiting;        // requeue.c: our search waits for the other players of the last match (still on their post-match screens)
 static volatile int g_rq_left, g_rq_back, g_rq_post;   // requeue.c (persistent lobby): s until the next match forms anyway, members back, members on the screens
+static volatile int g_sw_left = -1;     // requeue.c (lobby launch): s until our lobby starts without more players (daemon " sw=<s>"), -1 = no countdown
 static void settext_hook(uint64_t w, const char *t) {
     if (w && t && !IsBadReadPtr(t, 1)) { srch_name_write(w, &t); rkb_note(w, t); lbnr_note(w, t); sbt_note(w, t); nrim_note(w, t); }
     if (w && g_lobby_ui && w == g_lobby_cnt_w && g_lobby_head[0]) t = g_lobby_head;      // (lobby panel) NEXT MATCH IN m:ss over winmm's "n / 8"
     int rq_sw = 0;
     if (g_rq_waiting && t && !IsBadReadPtr(t, 17) && !strcmp(t, "FINDING MATCH...")) { t = "WAITING FOR PLAYERS..."; rq_sw = 1; }    // (requeue text; PL row in loc_pl.h)
+    int sw_sw = 0;      // (the lobby starts at 8/8 or after the quiet time; PL row in loc_pl.h)
+    if (!rq_sw && g_sw_left >= 0 && t && !IsBadReadPtr(t, 17) && !strcmp(t, "FINDING MATCH...")) { t = "WAITING FOR MORE PLAYERS..."; sw_sw = 1; }
     if (!g_ui_own && !g_settext_in && w && (w == g_pm_w[0] || w == g_pm_w[1])) g_pm_foreign = 1;      // (pause mission lines: refilled by pause_mission_tick)
     if (!g_ui_own && w) ui_wc_forget(g_ui_tc, w);      // a write that is not ui_text's: the widget no longer shows our last string
     {   // dev trace (a gear up option name appeared for a moment, then was cleared): file t2r-gu-trace.txt next to the exe = log every
@@ -60801,6 +60804,12 @@ static void settext_hook(uint64_t w, const char *t) {
         if (l > 0) snprintf(rqb, sizeof rqb, "%s   %d/%d   %d:%02d", t, g_rq_back, g_rq_back + g_rq_post, l / 60, l % 60);
         else snprintf(rqb, sizeof rqb, "%s   %d/%d", t, g_rq_back, g_rq_back + g_rq_post);
         t = rqb;
+    }
+    if (sw_sw && t) {
+        static char swb[160];
+        int l = g_sw_left;
+        snprintf(swb, sizeof swb, "%s   %d:%02d", t, l / 60, l % 60);
+        t = swb;
     }
     if (!g_settext_in && w) {
         // ---- score banner (hud): one writer, on change only

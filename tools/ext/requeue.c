@@ -16,6 +16,11 @@
 //      screens) = the status label reads WAITING FOR PLAYERS... instead of winmm's FINDING MATCH... (settext_hook swaps the text, PL row in loc_pl.h).
 // Cancelling the search (back on the search page) works as before: winmm sends 0x02, the daemon drops the ticket, the next poll clears the text.
 // Off: t2r-no-requeue.txt next to the exe (no flag 0x20, no auto search, no text swap).
+// 4. (lobby launch) the daemon starts a
+//    lobby at 8/8 at once, or with 4+ players after T2R_MM_SIMPLE_WAIT_S without a new one; its 0xBD reply then carries " sw=<s> swn=<n>" (s until that
+//    start). On the search page (any search, ticket or not) the same poll runs every RQ_SW_POLL_MS; the status label reads WAITING FOR MORE PLAYERS... m:ss,
+//    counted down locally between polls (settext_hook, g_sw_left). An old daemon sends no sw key: FINDING MATCH... as before.
+#define RQ_SW_POLL_MS 2000
 #define RQ_ARM_MS 300000                 // = the daemon's T2R_REQUEUE_TICKET_S default (tools/requeue.py ticket_s)
 // (the persistent lobby now comes right after the post-match summary: 3-4 seconds of the plain MP menu there were confusing and FIND MATCH
 // pressed in that gap could break the search) the MP menu showed for 1.5 s of settle plus the ticket check's round trip.
@@ -29,6 +34,8 @@ static struct {
     uint64_t armed, end_at, menu_since, asked_at, poll_at, chk, ans_t, pre_at;
     int off, ans_rq, ans_w, asked, pushed, ans_s, ans_b, ans_p;
 } g_rq = {.off = -1, .ans_rq = -1};
+static int g_sw_ans = -1, g_sw_n;            // the last reply's sw= / swn= (-1 = no countdown)
+static uint64_t g_sw_t, g_sw_poll;
 static volatile LONG g_rqp_busy, g_rqp_have;
 static uint8_t g_rqp_req[66];
 static char g_rqp_rep[160];
@@ -83,8 +90,11 @@ static void rqp_parse(const char *t, int *rq, int *w) {      // "... rq=<0|1> rq
     int v, n;
     *rq = 0; *w = 0;
     g_rq.ans_s = g_rq.ans_b = g_rq.ans_p = 0;
+    g_sw_ans = -1; g_sw_n = 0;
     while (sscanf(t, " %15[^= ]=%d%n", k, &v, &n) == 2) {
-        if (!strcmp(k, "rq")) *rq = v;
+        if (!strcmp(k, "sw")) g_sw_ans = v;              // s until our lobby starts without more players
+        else if (!strcmp(k, "swn")) g_sw_n = v;          // players in that lobby
+        else if (!strcmp(k, "rq")) *rq = v;
         else if (!strcmp(k, "rqw")) *w = v;
         else if (!strcmp(k, "rqs")) g_rq.ans_s = v;      // (persistent lobby) s until the next match forms anyway
         else if (!strcmp(k, "rqb")) g_rq.ans_b = v;      // members back (searching)
@@ -115,7 +125,7 @@ static void requeue_tick(void) {
     }
     int rq = -1, w = 0;
     if (g_rqp_have) {
-        if (g_rqp_have == 1) rqp_parse(g_rqp_rep, &rq, &w);
+        if (g_rqp_have == 1) { rqp_parse(g_rqp_rep, &rq, &w); g_sw_t = now; }
         InterlockedExchange(&g_rqp_have, 0);
         g_rq.ans_rq = rq; g_rq.ans_w = rq == 1 ? w : 0;
         g_rq.ans_t = now;
@@ -132,6 +142,28 @@ static void requeue_tick(void) {
     int onfm = !off && top == P_FM && st == 3 && sub != 6 && ((g_rq.pushed && now - g_rq.pushed < RQ_ARM_MS) || (g_rq.end_at && now - g_rq.end_at < RQ_ARM_MS));
     if (onfm && !g_rqp_busy && now >= g_rq.poll_at) { g_rq.poll_at = now + RQ_POLL_MS; rqp_ask(); }
     int wt = onfm && g_rq.ans_rq == 1 && g_rq.ans_w > 0;
+    // 4. the lobby-start countdown, any search on the search page (a requeue wait above keeps its own text)
+    int onsp = !off && top == P_FM && st == 3 && sub != 6;
+    if (onsp && !onfm && !g_rqp_busy && !g_rqp_have && now >= g_sw_poll && rqp_ask()) g_sw_poll = now + RQ_SW_POLL_MS;
+    {
+        int l = -1;
+        if (onsp && !wt && g_sw_ans >= 0 && now - g_sw_t < 3 * RQ_SW_POLL_MS + 2000) {      // (a stale answer: no countdown)
+            int64_t ms = (int64_t)g_sw_ans * 1000 - (int64_t)(now - g_sw_t);
+            l = ms > 0 ? (int)((ms + 999) / 1000) : 0;
+        }
+        if (l != g_sw_left) {
+            int was = g_sw_left;
+            g_sw_left = l;
+            if (top == P_FM && st == 3) rq_label_refresh();
+            if ((was < 0) != (l < 0)) {
+                static int nl;
+                if (nl++ < 40) {
+                    if (l >= 0) xlog("requeue: lobby of %d - starts without more players in %d s (WAITING FOR MORE PLAYERS...)", g_sw_n, l);
+                    else xlog("requeue: lobby countdown off (FINDING MATCH...)");
+                }
+            }
+        }
+    }
     // (persistent lobby) the label's lobby part: members back / members and the countdown, counted down locally between the 1.5 s polls
     {
         int l = 0, b = 0, p = 0;
