@@ -60717,6 +60717,7 @@ static int lobby_rows_sorted(const uint8_t *lo, int idx[8], int enemy[8]) {
 }
 static void rkb_note(uint64_t w, const char *t);      // rankbadge.c
 static void lbnr_note(uint64_t w, const char *t);     // lbnr.c: the leaderboard page's name widgets (own row)
+static const char *sbt_name_swap(uint64_t w, const char *t);   // sbteam.c: winmm's rewrite of a scoreboard block name -> the faction name we put there
 static void sbt_note(uint64_t w, const char *t);      // sbteam.c: the scoreboards' rows / team names / banner lives (team totals, own row, lives)
 static void nrim_note(uint64_t w, const char *t);     // namerim.c: the text each lobby row's name widget shows (the lead dev's pink rim copies it)
 static void srch_name_write(uint64_t w, const char **tp) {
@@ -60773,7 +60774,7 @@ static volatile int g_rq_waiting;        // requeue.c: our search waits for the 
 static volatile int g_rq_left, g_rq_back, g_rq_post;   // requeue.c (persistent lobby): s until the next match forms anyway, members back, members on the screens
 static volatile int g_sw_left = -1;     // requeue.c (lobby launch): s until our lobby starts without more players (daemon " sw=<s>"), -1 = no countdown
 static void settext_hook(uint64_t w, const char *t) {
-    if (w && t && !IsBadReadPtr(t, 1)) { srch_name_write(w, &t); rkb_note(w, t); lbnr_note(w, t); sbt_note(w, t); nrim_note(w, t); }
+    if (w && t && !IsBadReadPtr(t, 1)) { srch_name_write(w, &t); t = sbt_name_swap(w, t); rkb_note(w, t); lbnr_note(w, t); sbt_note(w, t); nrim_note(w, t); }
     if (w && g_lobby_ui && w == g_lobby_cnt_w && g_lobby_head[0]) t = g_lobby_head;      // (lobby panel) NEXT MATCH IN m:ss over winmm's "n / 8"
     int rq_sw = 0;
     if (g_rq_waiting && t && !IsBadReadPtr(t, 17) && !strcmp(t, "FINDING MATCH...")) { t = "WAITING FOR PLAYERS..."; rq_sw = 1; }    // (requeue text; PL row in loc_pl.h)
