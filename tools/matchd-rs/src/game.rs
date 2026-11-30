@@ -314,7 +314,7 @@ impl Match {
             fmt: W::Fmt::Full,
             bundle: std::env::var("T2R_MATCHD_BUNDLE").map(|v| v != "0").unwrap_or(true),
             thin: crate::thin::Thin::new(crate::thin::Cfg::from_env()),
-            bundle_win: std::env::var("T2R_MATCHD_BUNDLE_MS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0).clamp(0.0, 30.0) / 1000.0,
+            bundle_win: std::env::var("T2R_MATCHD_BUNDLE_MS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(16.0).clamp(0.0, 30.0) / 1000.0,
             picker: SpawnPicker::new(log.clone()),
             loot,
             log,
