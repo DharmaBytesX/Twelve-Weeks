@@ -7,6 +7,8 @@ pub mod game;
 pub mod json;
 pub mod log;
 pub mod loot;
+pub mod rec;
+pub mod replay;
 pub mod rng;
 pub mod server;
 pub mod spawns;

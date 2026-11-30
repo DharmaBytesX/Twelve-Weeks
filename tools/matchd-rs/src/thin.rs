@@ -117,6 +117,8 @@ pub fn forward(q: [f64; 4]) -> [f64; 3] {
 pub struct Frame {
     pub anim_key: bool,
     pub slow_full: bool,
+    /// a slow field sent as "same" (wire_s3 View::slow_same)
+    pub slow_same: bool,
     pub shots: bool,
     pub flags: u32,
 }

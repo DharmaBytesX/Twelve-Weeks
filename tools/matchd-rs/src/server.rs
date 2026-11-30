@@ -11,6 +11,8 @@
 //!                          {"op": "join", "sid", "slot", "name", "team"}       join in progress (see tools/matchd/server.py for the full spec)
 //!                          {"op": "intstate", "sid", "stages": [s0, s1], "progress": [p0, p1], "need": 5}   interrogation progress
 //!                          {"op": "ping", "t"} | {"op": "status"}
+//!                          {"op": "rec_keep", "sid", "gen"?} keep the match's recording (a player report: moved into <rec dir>/keep,
+//!                          never swept) | {"op": "rec_list"} the recordings on disk (rec.rs, T2R_MATCHD_REC_DIR)
 //!        matchd -> daemon: {"ev": "result", "sid", "gen", "winner", "info"} | {"ev": "closed", "sid", "gen", "why"} | {"ev": "pong", "t", "matches"}
 //!                          {"ev": "status", "matches": [...]}
 //!        Results wait for a daemon link (kept until one is connected and has read them).
@@ -68,6 +70,9 @@ pub struct Server {
     /// lines for the linked daemon(s) (drained by the socket layer)
     pub emit_q: Vec<String>,
     pub linked: bool,
+    /// match recordings (rec.rs): None = off (T2R_MATCHD_REC_DIR unset)
+    pub rec_cfg: Option<crate::rec::RecCfg>,
+    rec_sweep_at: f64,
 }
 
 impl Server {
@@ -94,6 +99,8 @@ impl Server {
             outbox: Vec::new(),
             emit_q: Vec::new(),
             linked: false,
+            rec_cfg: crate::rec::RecCfg::from_env(),
+            rec_sweep_at: 0.0,
         }
     }
 
@@ -159,6 +166,9 @@ impl Server {
                 }
                 self.addr_ts.insert((sid, src), now);
                 let m = self.matches.get_mut(&sid).unwrap();
+                if let Some(r) = m.rec.as_mut() {
+                    r.put(crate::rec::K_UP, src, now, &data[7..]);
+                }
                 m.on_packet(src, &data[7..], now);
                 self.drain_match(sid);
             }
@@ -234,6 +244,13 @@ impl Server {
     pub fn control(&mut self, req: &Json, now: f64) -> Option<Json> {
         let op = req.get("op").map(|o| o.as_string()).unwrap_or_default();
         let sid_of = |r: &Json| r.get("sid").and_then(|v| v.as_i64()).map(|v| v as u32);
+        if matches!(op.as_str(), "create" | "roster" | "end" | "join" | "intstate") {
+            if let Some(m) = sid_of(req).and_then(|s| self.matches.get_mut(&s)) {
+                if let Some(r) = m.rec.as_mut() {
+                    r.put(crate::rec::K_CTL, 0, now, req.dump().as_bytes());
+                }
+            }
+        }
         match op.as_str() {
             "create" => {
                 let Some(sid) = sid_of(req) else { return Some(err("create without sid")) };
@@ -282,8 +299,34 @@ impl Server {
                     state_hz: self.state_hz,
                 };
                 let spots = self.itemspots.get(&map_idx).cloned().unwrap_or_default();
-                let mrng = Rng::new(self.rng.next_u64());
-                let m = Match::new(sid, roster, cfg, spots, mrng, self.log.prefixed(format!("[{:08x}]", sid)));
+                let seed = self.rng.next_u64();
+                let mrng = Rng::new(seed);
+                let mut m = Match::new(sid, roster, cfg, spots, mrng, self.log.prefixed(format!("[{:08x}]", sid)));
+                if let Some(rc) = self.rec_cfg.as_ref() {
+                    match crate::rec::Recorder::create(rc, sid, gen, now) {
+                        Ok(mut r) => {
+                            let meta = Json::obj(vec![
+                                ("sid", Json::Int(sid as i64)),
+                                ("gen", Json::Int(gen)),
+                                ("map", Json::Int(m.map_idx)),
+                                ("mode", Json::str(&m.mode)),
+                                ("duration", Json::Num(m.duration)),
+                                ("lives", Json::Int(m.start_lives)),
+                                ("spawns", Json::Int(m.spawn_count as i64)),
+                                ("roster", req.get("roster").cloned().unwrap_or(Json::Null)),
+                                ("seed", Json::Str(format!("{:016x}", seed))),
+                                ("state_hz", Json::Num(self.state_hz)),
+                                ("unix", Json::Int(crate::rec::unix_now() as i64)),
+                                ("slots", Json::Int(crate::wire::MAX_SLOTS as i64)),
+                                ("matchd", Json::str(env!("CARGO_PKG_VERSION"))),
+                            ]);
+                            r.put(crate::rec::K_META, 0, now, meta.dump().as_bytes());
+                            self.log.line(&format!("[{:08x}] recording to {}", sid, r.path.display()));
+                            m.rec = Some(r);
+                        }
+                        Err(e) => self.log.line(&format!("[{:08x}] recording off: {}", sid, e)),
+                    }
+                }
                 self.log.line(&format!("[{:08x}] created: map {}, mode '{}', roster {}", sid, m.map_idx, m.mode, roster_line(&m.roster)));
                 self.matches.insert(sid, m);
                 self.gen.insert(sid, gen);
@@ -345,6 +388,60 @@ impl Server {
                 }
                 None
             }
+            "rec_keep" => {
+                let sid = sid_of(req).unwrap_or(0);
+                let gen = req.get("gen").and_then(|v| v.as_i64());
+                let mut what = "none";
+                if let Some(m) = self.matches.get_mut(&sid) {
+                    if gen.map_or(true, |g| self.gen.get(&sid).copied() == Some(g)) {
+                        if let Some(r) = m.rec.as_mut() {
+                            r.keep = true; // moved into keep/ when the match closes
+                            what = "live";
+                        }
+                    }
+                }
+                let mut kept = Vec::new();
+                if what == "none" {
+                    if let Some(rc) = self.rec_cfg.as_ref() {
+                        for p in crate::rec::find(&rc.dir, sid, gen) {
+                            if p.parent().and_then(|d| d.file_name()).map_or(false, |n| n == "keep") {
+                                kept.push(Json::Str(p.display().to_string()));
+                                continue;
+                            }
+                            let k = rc.dir.join("keep");
+                            let _ = std::fs::create_dir_all(&k);
+                            if let Some(n) = p.file_name() {
+                                let d = k.join(n);
+                                if std::fs::rename(&p, &d).is_ok() {
+                                    kept.push(Json::Str(d.display().to_string()));
+                                }
+                            }
+                        }
+                        if !kept.is_empty() {
+                            what = "file";
+                        }
+                    }
+                }
+                self.log.line(&format!("[{:08x}] rec_keep: {}", sid, what));
+                Some(Json::obj(vec![("ev", Json::str("rec_keep")), ("sid", Json::Int(sid as i64)), ("kept", Json::str(what)), ("files", Json::Arr(kept))]))
+            }
+            "rec_list" => {
+                let mut files = Vec::new();
+                if let Some(rc) = self.rec_cfg.as_ref() {
+                    for d in [rc.dir.clone(), rc.dir.join("keep")] {
+                        if let Ok(rd) = std::fs::read_dir(&d) {
+                            for e in rd.flatten() {
+                                let n = e.file_name().to_string_lossy().to_string();
+                                if n.ends_with(".t2rr") || n.ends_with(".t2rr.part") {
+                                    let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+                                    files.push(Json::obj(vec![("file", Json::Str(e.path().display().to_string())), ("bytes", Json::Int(len as i64))]));
+                                }
+                            }
+                        }
+                    }
+                }
+                Some(Json::obj(vec![("ev", Json::str("rec_list")), ("on", Json::Bool(self.rec_cfg.is_some())), ("files", Json::Arr(files))]))
+            }
             "ping" => Some(Json::obj(vec![("ev", Json::str("pong")), ("t", req.get("t").cloned().unwrap_or(Json::Null)), ("matches", Json::Int(self.matches.len() as i64))])),
             "status" => {
                 let c = &self.counters;
@@ -381,7 +478,13 @@ impl Server {
             m.flush_out();
         }
         self.drain_match(sid);
-        let m = self.matches.remove(&sid);
+        let mut m = self.matches.remove(&sid);
+        if let Some(r) = m.as_mut().and_then(|m| m.rec.as_mut()) {
+            match r.finish(why) {
+                Some(p) => self.log.line(&format!("[{:08x}] recording closed: {} ({} B)", sid, p.display(), r.bytes)),
+                None => self.log.line(&format!("[{:08x}] recording could not be closed", sid)),
+            }
+        }
         self.created.remove(&sid);
         let gen = self.gen.remove(&sid).unwrap_or(0);
         self.addr.retain(|k, _| k.0 != sid);
@@ -415,6 +518,15 @@ impl Server {
     }
 
     pub fn tick(&mut self, now: f64) {
+        if now >= self.rec_sweep_at {
+            self.rec_sweep_at = now + 60.0;
+            if let Some(rc) = self.rec_cfg.as_ref() {
+                let n = crate::rec::sweep(rc);
+                if n > 0 {
+                    self.log.line(&format!("recordings: {} old file(s) deleted", n));
+                }
+            }
+        }
         let sids: Vec<u32> = self.matches.keys().copied().collect();
         for sid in sids {
             let m = self.matches.get_mut(&sid).unwrap();

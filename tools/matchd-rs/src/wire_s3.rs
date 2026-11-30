@@ -152,6 +152,9 @@ pub struct View {
     pub flags: u32,
     /// weapon or melee id sent in full (a change, or the kSlowWindow refresh the receiver's "same" rule needs)
     pub slow_full: bool,
+    /// weapon or melee id sent as "same as before" (mode 1): this frame needs the receiver's earlier slow value (replay.rs waits
+    /// for a frame without it after a seek)
+    pub slow_same: bool,
     /// a shot count is carried
     pub shots: bool,
     /// the anim section is a keyframe (K or raw K): the deltas after it are encoded against it
@@ -215,11 +218,16 @@ pub fn parse(body: &[u8]) -> Option<Parsed> {
             bs.skip(64)?;
             view.slow_full = true;
         }
+        1 => view.slow_same = true,
         _ => {}
     }
-    if bs.get(2)? == 2 {
-        bs.skip(64)?;
-        view.slow_full = true;
+    match bs.get(2)? {
+        2 => {
+            bs.skip(64)?;
+            view.slow_full = true;
+        }
+        1 => view.slow_same = true,
+        _ => {}
     }
     match bs.get(2)? {
         1 => {

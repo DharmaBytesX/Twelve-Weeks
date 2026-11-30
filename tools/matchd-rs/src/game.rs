@@ -285,6 +285,10 @@ pub struct Match {
     pub out: Vec<(u8, Vec<u8>)>,
     /// (winner, info) results for the daemon; drained by the server.
     pub results: Vec<(i64, Json)>,
+    /// the match recording (rec.rs, T2R_MATCHD_REC_DIR), None when off
+    pub rec: Option<crate::rec::Recorder>,
+    /// replay hub only (replay.rs): the reviewer's slot and the playback switches; None on a live server
+    pub replay: Option<crate::replay::Hooks>,
 }
 
 pub struct MatchCfg {
@@ -342,6 +346,8 @@ impl Match {
             last_any: 0.0,
             out: Vec::new(),
             results: Vec::new(),
+            rec: None,
+            replay: None,
         }
     }
 
@@ -427,6 +433,14 @@ impl Match {
     pub fn broadcast_roster(&mut self) {
         let body = W::build_roster(0xFF, &self.roster_players());
         let pkt = self.pkt(W::ROSTER, W::SERVER_SLOT, 0, &body);
+        if let Some(r) = self.replay.as_ref() {
+            // replay: the reviewer only (none while seeking: the hub sends one when the seek is done)
+            if !r.quiet && self.peers.contains_key(&r.spectator) {
+                let sp = r.spectator;
+                self.send(sp, pkt);
+            }
+            return;
+        }
         let slots: Vec<u8> = self.peers.keys().copied().collect();
         for s in slots {
             self.send(s, pkt.clone());
@@ -436,11 +450,64 @@ impl Match {
     /// An event the SERVER authors (the host's SendEvent): sender byte 0, queued on each matching peer's channel and carried by the next
     /// State that goes to that peer. Target 0xFF = every player, else one player (slot 0 included).
     pub fn send_event(&mut self, etype: u8, data: &[u8], target: u8, now: f64) {
+        if let Some(r) = self.rec.as_mut() {
+            let mut d = Vec::with_capacity(2 + data.len());
+            d.push(etype);
+            d.push(target);
+            d.extend_from_slice(data);
+            r.put(crate::rec::K_SRV, 0, now, &d);
+        }
+        if let Some(r) = self.replay.as_ref() {
+            // replay: the recorded server events are played instead (inject_event); only the reviewer's own ping replies are ours
+            if !(etype == W::EV_PING && target == r.spectator) {
+                return;
+            }
+        }
         for (s, p) in self.peers.iter_mut() {
             if target == W::BROADCAST || target == *s {
                 p.chan.queue(etype, W::SERVER_SLOT, target, data, now);
             }
         }
+    }
+
+    /// replay: a recorded server event for the reviewer (sender byte 0, as the live server sent it). Target kept as recorded: the
+    /// reviewer's client takes broadcast events; a targeted one (seed replies, a joiner's clock) is re-targeted to the reviewer.
+    pub fn inject_event(&mut self, etype: u8, data: &[u8], target: u8, now: f64) {
+        let Some(r) = self.replay.as_mut() else { return };
+        let sp = r.spectator;
+        if r.quiet {
+            // seeking: only the newest of a lasting kind (clock, weather) is held, queued when the seek is done
+            if crate::replay::sticky_srv(etype) {
+                r.held_srv.insert(etype, (target, data.to_vec()));
+            }
+            return;
+        }
+        let t = if target == W::BROADCAST { target } else { sp };
+        if let Some(p) = self.peers.get_mut(&sp) {
+            p.chan.queue(etype, W::SERVER_SLOT, t, data, now);
+        }
+    }
+
+    /// replay: an event a recorded player sent, held while seeking (sticky kinds only), queued for the reviewer now
+    pub fn inject_player_event(&mut self, etype: u8, sender: u8, target: u8, data: &[u8], now: f64) {
+        let Some(sp) = self.replay.as_ref().map(|r| r.spectator) else { return };
+        if let Some(p) = self.peers.get_mut(&sp) {
+            p.chan.queue(etype, sender, target, data, now);
+        }
+    }
+
+    /// replay: take the reviewer's link out of this match (kept across a rebuild for a backward seek: its event ids go on)
+    pub fn take_peer(&mut self, slot: u8) -> Option<Peer> {
+        self.peers.remove(&slot)
+    }
+
+    pub fn put_peer(&mut self, p: Peer) {
+        self.peers.insert(p.slot, p);
+    }
+
+    /// replay: a recorded player whose packets stopped (the live server timed it out)
+    pub fn drop_slot(&mut self, slot: u8, why: &str) {
+        self.drop_peer(slot, why);
     }
 
     fn send_loot(&mut self, txs: Vec<Tx>, now: f64) {
@@ -490,7 +557,11 @@ impl Match {
     /// A peer that is owed a block (acks, events due) and got no State for CARRIER_S, or got none for KEEPALIVE_S, gets a carrier.
     /// `force` skips the CARRIER_S wait (match over: the last events go out at once).
     fn flush(&mut self, now: f64, force: bool) {
-        let slots: Vec<u8> = self.peers.keys().copied().collect();
+        let only = self.replay.as_ref().map(|r| r.spectator);
+        if self.replay.as_ref().is_some_and(|r| r.quiet) {
+            return;
+        }
+        let slots: Vec<u8> = self.peers.keys().copied().filter(|s| only.map_or(true, |o| o == *s)).collect();
         for s in slots {
             let p = &self.peers[&s];
             let idle = now - p.last_state_out;
@@ -517,7 +588,7 @@ impl Match {
         p.last_recv = now;
         match ptype {
             W::STATE => self.state(slot, seq, body, now),
-            W::ANIMCMD if self.fmt != W::Fmt::Netpack => {
+            W::ANIMCMD if self.fmt != W::Fmt::Netpack && !self.replay.as_ref().is_some_and(|r| r.spectator == slot) => {
                 // (72 carries the anim inside the State: no msg 7)
                 p.anim_tok = (p.anim_tok + (now - p.anim_t).max(0.0) * ANIM_BPS).min(ANIM_BURST);
                 p.anim_t = now;
@@ -648,6 +719,29 @@ impl Match {
         let s_pos = p.pos;
         let dead = sdead || p.hp <= 0.0;
         p.fwd_last = Some((carry.unwrap_or_else(|| fixed.clone()), seq));
+        if let Some(r) = self.replay.as_mut() {
+            // replay: every frame to the reviewer (no thinning), renumbered so its client always sees a newer sequence (seeks)
+            let Some(out_seq) = r.seq_out(slot, seq, frame.map_or(true, |f| !f.slow_same)) else {
+                // not sent (seeking, or waiting for a full frame after a seek): no carrier may repeat it
+                if let Some(p) = self.peers.get_mut(&slot) {
+                    p.fwd_last = None;
+                }
+                return;
+            };
+            if let Some(fl) = self.peers.get_mut(&slot).and_then(|p| p.fwd_last.as_mut()) {
+                fl.1 = out_seq; // a carrier repeats what the reviewer last got (a duplicate it drops, reading the block)
+            }
+            let sp = r.spectator;
+            if r.quiet || !self.peers.contains_key(&sp) {
+                return;
+            }
+            let q = self.peers.get_mut(&sp).unwrap();
+            let blk = q.chan.write_block(now);
+            q.last_state_out = now;
+            let body = fmt.with_block(&fixed, &blk);
+            self.send_state(sp, slot, out_seq, body, now);
+            return;
+        }
         let slots: Vec<u8> = self.peers.keys().copied().filter(|&s| s != slot).collect();
         for s in slots {
             let mut out_seq = seq;
@@ -671,10 +765,16 @@ impl Match {
     fn state(&mut self, slot: u8, seq: u32, body: &[u8], now: f64) {
         // one parse for everything (the 72 bitstream: position, health, fixed part, carrier copy, events)
         let Some(sp) = self.fmt.parts(body) else { return };
+        if self.replay.as_ref().is_some_and(|r| r.spectator == slot) {
+            // replay: the reviewer's own State goes nowhere and its events are dropped; its block's acks still clear our resends
+            let p = self.peers.get_mut(&slot).unwrap();
+            let _ = p.chan.read_block(&sp.events);
+            return;
+        }
         let (pos, hp) = (sp.pos, sp.hp);
         let frame = sp.view.map(|v| {
             self.thin.note(slot, seq, pos, v.cam, v.aiming);
-            crate::thin::Frame { anim_key: v.anim_key, slow_full: v.slow_full, shots: v.shots, flags: v.flags }
+            crate::thin::Frame { anim_key: v.anim_key, slow_full: v.slow_full, slow_same: v.slow_same, shots: v.shots, flags: v.flags }
         });
         let cap = self.state_hz > 0.0 && self.fmt == W::Fmt::Full;
         let p = self.peers.get_mut(&slot).unwrap();
@@ -728,6 +828,24 @@ impl Match {
             }
             if consume {
                 self.stats.consumed_t0 += 1;
+                continue;
+            }
+            if let Some(r) = self.replay.as_mut() {
+                // replay: the reviewer's client reads broadcast events only (it holds no recorded slot); while seeking only the
+                // newest sticky event per (sender, type) is held, queued when the seek is done
+                if target == W::BROADCAST && slot != r.spectator {
+                    if r.quiet {
+                        if crate::replay::sticky_player(etype) {
+                            r.held.insert((sender, etype), data.clone());
+                        }
+                    } else {
+                        let sp = r.spectator;
+                        if let Some(q) = self.peers.get_mut(&sp) {
+                            q.chan.queue(etype, sender, target, &data, now);
+                            self.stats.relayed_events += 1;
+                        }
+                    }
+                }
                 continue;
             }
             for (s, q) in self.peers.iter_mut() {
@@ -1195,7 +1313,9 @@ impl Match {
             Some(t) => (now - t).clamp(0.0, 0.5),
         };
         self.last_tick = Some(now);
-        let silent: Vec<u8> = self.peers.iter().filter(|(_, p)| now - p.last_recv > PEER_TIMEOUT_S).map(|(s, _)| *s).collect();
+        // (replay: recorded players leave by their recorded GOODBYE or the hub's drop_slot; only the reviewer can time out here)
+        let only = self.replay.as_ref().map(|r| r.spectator);
+        let silent: Vec<u8> = self.peers.iter().filter(|(s, p)| now - p.last_recv > PEER_TIMEOUT_S && only.map_or(true, |o| o == **s)).map(|(s, _)| *s).collect();
         for s in silent {
             self.drop_peer(s, &format!("silent {:.0} s", PEER_TIMEOUT_S));
         }
