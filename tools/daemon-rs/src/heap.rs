@@ -91,12 +91,13 @@ unsafe impl GlobalAlloc for Counting {
     }
 }
 
-/// Process start, before the threads: on glibc at most T2R_MALLOC_ARENAS (default 2) malloc arenas. musl's malloc kept freed memory
+/// Process start, before the threads: on glibc at most T2R_MALLOC_ARENAS (default 8; it was 2 until a profile of the live server showed ~800 connection
+/// threads spending ~30 % of their CPU in malloc / free on 2 shared arenas) malloc arenas. musl's malloc kept freed memory
 /// mapped (live 11-26: heap 68 MB, RSS 424 MB and climbing); glibc's can hand it back (trim).
 pub fn tune() {
     #[cfg(all(target_env = "gnu", not(feature = "mimalloc")))]
     {
-        let n: i32 = std::env::var("T2R_MALLOC_ARENAS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(2);
+        let n: i32 = std::env::var("T2R_MALLOC_ARENAS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(8);
         if n > 0 {
             unsafe { libc::mallopt(libc::M_ARENA_MAX, n) };
         }

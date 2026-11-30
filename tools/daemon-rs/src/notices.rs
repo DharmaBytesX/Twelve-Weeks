@@ -85,7 +85,15 @@ fn pmax(a: f64, b: f64) -> f64 {
 impl Notices {
     // py: notices.py:42 Notices.__init__ (now=time.time)
     pub fn new() -> Notices {
-        Notices::with_clock(Box::new(crate::clock::now))
+        let n = Notices::with_clock(Box::new(crate::clock::now));
+        // The game shows each notice id once per game session, and the counter started at 0 on every daemon start: after a restart
+        // the first notices reused ids that running games had already shown (the restart notice itself = id 1), so those games stayed silent.
+        // The live daemon starts from a number that grows with the wall clock (one step per 10 s, below social NOTE_BASE 1000000, wraps after
+        // ~100 days). T2R_NOTICE_SEQ0=1 = start from 0 (the self-test suites compare against Python, which starts from 0).
+        if std::env::var("T2R_NOTICE_SEQ0").ok().as_deref() != Some("1") {
+            n.inner.lock().seq = ((crate::clock::now() / 10.0) as i64).rem_euclid(900_000);
+        }
+        n
     }
 
     pub fn with_clock(now: Box<dyn Fn() -> f64 + Send + Sync>) -> Notices {

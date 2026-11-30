@@ -97,6 +97,7 @@ pub const PRESENCE_TTL: f64 = 60.0;
 pub const SEEN_WRITE_S: f64 = 30.0;
 /// T2R_SOCIAL_RO=0 = every state poll takes the write lock again (as before)
 pub static SOCIAL_RO: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("T2R_SOCIAL_RO").map(|v| v.trim() != "0").unwrap_or(true));
+pub static SOCIAL_STATE_RO: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("T2R_SOCIAL_STATE_RO").map(|v| v.trim() != "0").unwrap_or(true));
 pub const INVITE_TTL: f64 = 300.0;
 pub const FRIEND_MAX: i64 = 100;
 pub const REQUEST_MAX: i64 = 30;
@@ -2369,13 +2370,49 @@ impl Social {
                 res.insert("ok".into(), json!(0));
                 res.insert("err".into(), json!(e));
             }
-            for (k, v) in self.state(c, token, &me, lang)? {
-                res.insert(k, v);
+            if !*SOCIAL_STATE_RO {
+                for (k, v) in self.state(c, token, &me, lang)? {
+                    res.insert(k, v);
+                }
             }
             res.insert("mute".into(), json!(self.mute_left(&me)));
             self.clog_flush(Some(c), true);
             Ok(())
         });
+        // The reply's state (friends, party, invites, messages: SELECTs only) is read after the writes are committed, on the read-only
+        // connection without the write lock; it was built inside the write transaction and made the social ops the top DBLOCK holder
+        // (teams.rs with_db, ~33 % of the held time). On a read error the state is read under the write lock as before.
+        // T2R_SOCIAL_STATE_RO=0 = the old order (state inside the write transaction).
+        let r = match r {
+            Ok(()) if *SOCIAL_STATE_RO => {
+                let me = self.acct(token);
+                let mut st: Vec<(String, Value)> = Vec::new();
+                let ro = self.h.with_db_ro(&mut |c| {
+                    st = self.state(c, token, &me, lang)?;
+                    Ok(())
+                });
+                let rr = match ro {
+                    Ok(()) => Ok(()),
+                    Err(ex) if is_exc(&ex) => Err(ex),
+                    Err(_) => self.h.with_db(&mut |c| {
+                        st = self.state(c, token, &me, lang)?;
+                        Ok(())
+                    }),
+                };
+                if rr.is_ok() {
+                    // (same key order as before: the state keys go before "mute")
+                    let mute = res.remove("mute");
+                    for (k, v) in st {
+                        res.insert(k, v);
+                    }
+                    if let Some(m) = mute {
+                        res.insert("mute".into(), m);
+                    }
+                }
+                rr
+            }
+            other => other,
+        };
         match r {
             Ok(()) => Some(Value::Object(res)),
             Err(ex) if is_exc(&ex) => None,
