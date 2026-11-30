@@ -6,7 +6,7 @@
 // character, fading in and out over 1.2 s (Notice in app.js), endlessly, never the same line twice in a row.
 // Sources, in this order: (1) the game daemon's clan feed over the client protocol (op 0xB4 -> 0xB5, main process lib/daemon.js; works without the update server),
 // (2) /clanfeed.json of the update server when it answers, (3) 2013-style ticker lines made locally from the clan numbers (src/ticker.js, the pools of
-// tools/clan_story_data.py), so the lane never goes quiet. Lines seen are kept in history() for the CAMP journal.
+// tools/clan_story_data.py), so the lane never goes quiet. Lines seen are kept in history for the CAMP journal.
 /**
  * Clan-feed ticker and notification controller.
  */
@@ -74,7 +74,7 @@ const Feed = (() => {
     if (hist.length > 60) hist.length = 60;
     if (unseen.length > 12) unseen = unseen.slice(-12);
   }
-  // The same wall-clock schedule as the game (t2r-ext feed_tick FEED_SLOT_S /
+  //  ("launcher clan messages still clearly not synced to in-game"): the same wall-clock schedule as the game (t2r-ext feed_tick FEED_SLOT_S /
   // FEED_LINE_S): the daemon / server batch is a pure function of (clan, 60 s slot, language); line i shows during seconds [i * 20, i * 20 + 20) of the slot.
   const SLOT_S = 60,
     LINE_S = 20,
@@ -91,8 +91,7 @@ const Feed = (() => {
     try {
       const r = await f2.clanFeed(0, lang);
       const f = r.ok && r.feed && r.feed.ok ? r.feed : null;
-      if (f && f.chron && f.chron.status && typeof ClanStatus !== 'undefined')
-        ClanStatus.offer(f.chron.status, f.feed); // clan member status updates: the corner notification (once per update)
+      if (f && f.chron && f.chron.status && typeof ClanStatus !== 'undefined') ClanStatus.offer(f.chron.status, f.feed);   // clan member status updates: the corner notification (once per update)
       // (the CAMP journal looked random - a whole batch went into the history when fetched, unshown lines included; now a line enters it when shown)
       if (f && f.hasClan && (f.source === 'daemon' || f.source === 'server')) {
         batch = { slot, lines: f.feed || [] };
@@ -156,7 +155,7 @@ const Feed = (() => {
       pick = (fresh.length ? fresh : tpl)[
         Math.floor(rng() * (fresh.length ? fresh.length : tpl.length))
       ];
-    // rare inside joke: ~1 in 70 sick lines, same rate as the server feed (clan_story_data.TICKER_RARE_CHANCE); the line itself is P.rare
+    // rare inside joke : ~1 in 70 sick lines, same rate as the server feed (clan_story_data.TICKER_RARE_CHANCE); the line itself is P.rare
     const text = fill(p.s === 's' && rng() < 0.015 ? P.rare : pick);
     return {
       id: 'tk:' + text,

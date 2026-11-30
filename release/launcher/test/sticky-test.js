@@ -1,5 +1,5 @@
 'use strict';
-// node test/sticky-test.js : the launcher keeps the last good update / server answer over short failures, shows a real outage
+// node test/sticky-test.js : the launcher keeps the last good update / server answer over short failures , shows a real outage
 const assert = require('assert');
 const { makeSticky } = require('../lib/sticky');
 let t = 0; const now = () => t;

@@ -27,7 +27,7 @@ async function psGameProcs(plat = ctx.plat, ldeps = ctx.deps) {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      "Get-Process tlou-ii -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $_.Id, [int]($_.MainWindowHandle -ne 0) }",
+      "Get-Process tlou-ii, tlou-ii-l -ErrorAction SilentlyContinue | ForEach-Object { '{0} {1}' -f $_.Id, [int]($_.MainWindowHandle -ne 0) }",
     ],
     { low: true },
   );
@@ -71,7 +71,7 @@ async function killSteamHelpers(plat = ctx.plat, extra = ctx.extra || {}) {
   ]);
 }
 
-// true while our Steam helper (t2r-steam.exe) runs (Windows; Linux keeps its own pid file, see linux.stopHelper). tests: testHooks.helper
+// true while a Steam helper (t2r-steam.exe) runs (Windows; Linux keeps its own pid file, see linux.stopHelper). tests: testHooks.helper
 /**
  * Check whether the Steam helper is running.
  * @returns {boolean}
@@ -96,12 +96,12 @@ async function helperRunning() {
 // (exe started by Steam instead of the launcher, a different exe, winmm.dll taken from System32 instead of the game folder, an antivirus block).
 // Read-only. -> [{ pid, exe, cmd, ppid, parent, parentExe, winmm }] (winmm '' = no winmm.dll in the process, '?' = modules not readable).
 const PROC_DETAILS_PS = [
-  'Get-CimInstance Win32_Process -Filter "Name like \'tlou-ii%\'" | ForEach-Object {',
+  "Get-CimInstance Win32_Process -Filter \"Name like 'tlou-ii%'\" | ForEach-Object {",
   '  $p = $_;',
   '  $par = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $p.ParentProcessId) -ErrorAction SilentlyContinue;',
   "  $w = '?';",
   "  try { $m = (Get-Process -Id $p.ProcessId -ErrorAction Stop).Modules | Where-Object { $_.ModuleName -eq 'winmm.dll' } | Select-Object -First 1; $w = if ($m) { $m.FileName } else { '' } } catch {}",
-  '  @($p.ProcessId, $p.ExecutablePath, $p.CommandLine, $p.ParentProcessId, $par.Name, $par.ExecutablePath, $w) -join [char]9',
+  "  @($p.ProcessId, $p.ExecutablePath, $p.CommandLine, $p.ParentProcessId, $par.Name, $par.ExecutablePath, $w) -join [char]9",
   '}',
 ].join(' ');
 /**
@@ -135,13 +135,9 @@ async function gameProcDetails() {
   if (testHooks.procDetails) return testHooks.procDetails();
   if (ctx.plat === 'linux') return [];
   try {
-    const r = await run(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-Command', PROC_DETAILS_PS],
-      {
-        low: true,
-      },
-    );
+    const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', PROC_DETAILS_PS], {
+      low: true,
+    });
     return parseProcDetails(r.stdout);
   } catch {
     return [];

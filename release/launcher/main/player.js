@@ -46,8 +46,7 @@ function createPlayer({ config, runtime, mode, log }) {
       const recent = [];
       const rest = [];
       let match;
-      while ((match = re.exec(text)))
-        (/"MostRecent"\s+"1"/.test(match[2]) ? recent : rest).push(match[1]);
+      while ((match = re.exec(text))) (/"MostRecent"\s+"1"/.test(match[2]) ? recent : rest).push(match[1]);
       return [...recent, ...rest].slice(0, 4);
     } catch {
       return [];

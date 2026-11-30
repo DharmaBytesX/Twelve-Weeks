@@ -59,10 +59,7 @@ async function hashBlocks(file, bs, signal) {
  * @returns {Promise<number>}
  */
 async function fetchRange(url, fh, a, b, { headers, signal, onBytes }) {
-  const res = await request(url, {
-    headers: { ...(headers || {}), Range: `bytes=${a}-${b - 1}` },
-    timeout: 20000,
-  });
+  const res = await request(url, { headers: { ...(headers || {}), Range: `bytes=${a}-${b - 1}` }, timeout: 20000 });
   if (res.statusCode !== 206) {
     res.resume();
     throw new Error(`HTTP ${res.statusCode} for a block range`);
@@ -75,10 +72,7 @@ async function fetchRange(url, fh, a, b, { headers, signal, onBytes }) {
       if (failed) return;
       failed = true;
       res.destroy();
-      chain.then(
-        () => reject(e),
-        () => reject(e),
-      );
+      chain.then(() => reject(e), () => reject(e));
     };
     const abort = () => fail(new Error('cancelled'));
     if (signal) signal.addEventListener('abort', abort, { once: true });
@@ -155,8 +149,7 @@ async function downloadBlocks(f, part, { oldPath, onBytes, signal, headers, log 
             const j = oh[i] === want[i] ? i : where.get(want[i]);
             if (j === undefined) continue;
             const { bytesRead } = await src.read(buf, 0, blen(i), j * bs);
-            if (bytesRead !== blen(i) || blockHash(buf.subarray(0, bytesRead)) !== want[i])
-              continue;
+            if (bytesRead !== blen(i) || blockHash(buf.subarray(0, bytesRead)) !== want[i]) continue;
             await fh.write(buf, 0, bytesRead, i * bs);
             have[i] = true;
             copied += bytesRead;
@@ -171,7 +164,7 @@ async function downloadBlocks(f, part, { oldPath, onBytes, signal, headers, log 
     for (let round = 0; round < ROUNDS && have.includes(false); round++) {
       if (round) await sleep(Math.min(tunables.netBackoffMs * round, 8000));
       const ranges = [];
-      for (let i = 0; i < n;) {
+      for (let i = 0; i < n; ) {
         if (have[i]) {
           i++;
           continue;
@@ -208,13 +201,9 @@ async function downloadBlocks(f, part, { oldPath, onBytes, signal, headers, log 
         }
       };
       await Promise.all(Array.from({ length: Math.min(PARALLEL, ranges.length) }, run));
-      if (lastErr && log)
-        log(`block download: ${lastErr.message} (round ${round + 1}, retrying the missing blocks)`);
+      if (lastErr && log) log(`block download: ${lastErr.message} (round ${round + 1}, retrying the missing blocks)`);
     }
-    if (have.includes(false))
-      throw new Error(
-        `${have.filter((x) => !x).length} block(s) of ${f.path} could not be downloaded`,
-      );
+    if (have.includes(false)) throw new Error(`${have.filter((x) => !x).length} block(s) of ${f.path} could not be downloaded`);
   } finally {
     await fh.close();
   }

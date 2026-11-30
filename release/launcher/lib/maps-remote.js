@@ -20,7 +20,7 @@ const MAX_BYTES = 6 * 1024 ** 3;
 
 /**
  * Fetch and validate the Part I file list from the update server. Since the public release the server only lists it for Steam
- * accounts that played before the public release: the launcher sends this PC's Steam ids, anyone else gets 404 (NOT_AVAILABLE).
+ * accounts that played before 2026- 03:00: the launcher sends this PC's Steam ids, anyone else gets 404 (NOT_AVAILABLE).
  * @param {string} host update server base url
  * @param {string[]} [sids] this PC's Steam ids (main/player.js readSteamIds)
  * @returns {Promise<{pack: string, ver: number, total: number, files: {path: string, sha256: string, size: number, url: string}[]}>}

@@ -45,6 +45,32 @@ function explainError(e, where) {
   return out;
 }
 
+//  : the big client files come from GitHub Releases, our own addresses answered fine in the same reports' network
+// checks, and the player only saw "unable to verify the first certificate" / "connection lost". Name the address that failed.
+const isGithubHost = (h) => /(^|\.)github(usercontent)?\.com$/i.test(String(h || ''));
+/**
+ * Plain text for a failed download from GitHub (certificate not accepted, or no answer); any other error comes back unchanged.
+ * @param {unknown} e
+ * @returns {unknown}
+ */
+function explainGithub(e) {
+  if (!e || e.t2rExplained || !isGithubHost(e.t2rHost)) return e;
+  const msg = String((e.code || '') + ' ' + (e.message || ''));
+  let text = null;
+  if (/UNABLE_TO_VERIFY|CERT_|SELF_SIGNED|DEPTH_ZERO|UNABLE_TO_GET_ISSUER|certificate/i.test(msg))
+    text =
+      'Windows does not accept the secure connection to github.com (certificate error), where the big update files are stored. An antivirus "web shield" / HTTPS scanning, a VPN or proxy, or a wrong date and time on this PC usually causes it. Turn that off for the launcher (or fix the clock) and press Update again.';
+  else if (/timeout|ECONN|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|EPIPE|socket hang up|aborted|stalled/i.test(msg))
+    text =
+      'github.com, where the big update files are stored, does not answer from your network (the Twelve Weeks update server itself does). Some networks block or slow GitHub downloads: try another network or a VPN, then press Update again; the download continues where it stopped.';
+  if (!text) return e;
+  const out = new Error(text);
+  out.cause = e;
+  out.code = e.code;
+  out.t2rExplained = true;
+  return out;
+}
+
 // Free bytes on the drive of `dir` (null = unknown). fs.statfsSync needs Node 18.15+ (Electron 33 ships Node 20).
 /**
  * Return free bytes for the volume containing a path.
@@ -86,4 +112,4 @@ function ensureSpace(dir, needed, what = 'the update') {
   }
 }
 
-module.exports = { explainError, freeBytes, ensureSpace };
+module.exports = { explainError, explainGithub, freeBytes, ensureSpace };

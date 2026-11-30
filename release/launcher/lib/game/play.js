@@ -14,29 +14,19 @@ const health = require('../health');
 const { run, exists, readTrim, noProgress } = require('./util');
 const { ctx, testHooks, startedPids } = require('./state');
 const { cleanName, nameToken } = require('./identity');
-const { isGameDir, exeBuild, STEAM_APP_ID, EXE_TIMESTAMP, EXE_IMAGE_SIZE } = require('./discovery');
+const { isGameDir, exeBuild, gameStore, chooseGameExe, STEAM_APP_ID, EXE_TIMESTAMP, EXE_IMAGE_SIZE, EXE_L_TIMESTAMP, EXE_L_IMAGE_SIZE } = require('./discovery');
 const { setDllTarget, verifyWinmm } = require('./dll');
 const { resolveServer, probeServer } = require('./server');
-const {
-  installMod,
-  syncFeatureFlags,
-  modCurrent,
-  missingModFiles,
-  writeToken,
-  listFiles,
-} = require('./install');
-const {
-  psGameProcs,
-  gameProcDetails,
-  killProc,
-  killSteamHelpers,
-  spTopUp,
-} = require('./processes');
+const { startRelay, LINK_URL } = require('./wslink');
+const { installMod, syncFeatureFlags, modCurrent, missingModFiles, writeToken, listFiles } = require('./install');
+const { psGameProcs, gameProcDetails, killProc, killSteamHelpers, spTopUp } = require('./processes');
 const { quarantineForeignFiles } = require('./quarantine');
 const {
   steamGate,
   STEAM_MSG,
+  STEAM_LOGIN_MSG,
   steamRunning,
+  steamLoggedIn,
   startSteamHelper,
   playerName,
   startFailure,
@@ -63,6 +53,8 @@ async function playSingleplayer(opts) {
       `tlou-ii.exe was not found in ${cfg.game_dir} (moved, renamed, or removed by an antivirus). Pick the game folder again in Settings > Game, or verify the game files in Steam.`,
     );
   if ((await psGameProcs()).length) throw new Error('The game is already running. Close it first.');
+  // the same exe MP starts: tlou-ii-l.exe on a CPU without AVX2 (Steam's own launcher does the same)
+  ctx.exe = plat === 'win32' ? await chooseGameExe(cfg.game_dir, cfg, { plat }) : null;
   const progress = opts.progress || noProgress;
   // base-mod leftovers of an install that is already in SP mode are parked first (no game process runs here: checked just above)
   try {
@@ -92,7 +84,7 @@ async function playSingleplayer(opts) {
     w;
   try {
     if (plat === 'win32') {
-      const exe = path.join(cfg.game_dir, 'tlou-ii.exe');
+      const exe = path.join(cfg.game_dir, ctx.exe.name);
       if (!testHooks.spawn)
         await run('reg', [
           'add',
@@ -105,7 +97,7 @@ async function playSingleplayer(opts) {
           '0',
           '/f',
         ]); // same as MP
-      opts.log(`Starting the plain game (single player): ${exe}`);
+      opts.log(`Starting the plain game (single player): ${exe} (${ctx.exe.why})`);
       const spawnedAt = Date.now();
       await spawnGameExe(cfg);
       w = await awaitGameStart(opts, progress, opts.log, null, spawnedAt);
@@ -124,9 +116,7 @@ async function playSingleplayer(opts) {
     }
     if (w.windowUp) opts.log(`Game window up after ${Math.round(w.waitedMs / 1000)} s.`);
     else if (w.exited)
-      throw new Error(
-        health.NEXT_STEPS.replace('press Play again', 'press PLAY SINGLEPLAYER again'),
-      );
+      throw new Error(health.NEXT_STEPS.replace('press Play again', 'press PLAY SINGLEPLAYER again'));
     else
       opts.log(
         `No game window after ${Math.round(w.waitedMs / 1000)} s - still waiting in the background (is Steam asking for a login or an update?).`,
@@ -144,8 +134,8 @@ const STEAM_STARTING_LABEL =
 const STEAM_STARTING_LOG =
   'The game process is alive but shows no window yet. Steam is probably running a first-start step (install script, cloud sync, EULA): if a Steam window or dialog is open, finish it - the launcher keeps waiting.';
 // The mod's ext (t2r-ext.dll) opens t2r-ext.log in the game folder at its first game tick: a write after `sinceMs` = "mod loaded and the
-// game runs". t2r-ext-boot.txt does not count: it is written from DllMain, before the game has done anything.
-// After the first MP session a player's game started as plain single player five times in a row (window up, no t2r-ext-boot.txt line, no
+// game runs". t2r-ext-boot.txt does not count: it is written from DllMain, before the game has done anything .
+//  : after the first MP session a player's game started as plain single player five times in a row (window up, no t2r-ext-boot.txt line, no
 // ext log) and the launcher said nothing. A game window does not prove the mod loaded: watch the boot trail / ext log for a while after the start and,
 // when nothing was written, log WHICH mod files the game folder holds (so a report shows the cause) and say so. Never ends or restarts anything.
 function modFilesSnapshot(gameDir) {
@@ -158,17 +148,7 @@ function modFilesSnapshot(gameDir) {
       out.push(`${n} MISSING`);
     }
   };
-  for (const n of [
-    'winmm.dll',
-    't2r-ext.dll',
-    't2r-version.txt',
-    'modloader.asi',
-    'mods',
-    'tlou-ii-mp.psarc',
-    'winmm.dll.t2r-original',
-    'version.dll',
-    'Factions2-disabled',
-  ])
+  for (const n of ['winmm.dll', 't2r-ext.dll', 't2r-version.txt', 'modloader.asi', 'mods', 'tlou-ii-mp.psarc', 'winmm.dll.t2r-original', 'version.dll', 'Factions2-disabled'])
     one(n);
   return out.join(', ');
 }
@@ -180,13 +160,13 @@ function modBootedSince(gameDir, sinceMs) {
   }
   return false;
 }
-// Several reports: the game this launcher started closed right away, Steam started the game again by itself,
+// Reports : the game this launcher started closed right away, Steam started the game again by itself,
 // and that copy showed the plain single-player menu with every mod file in place - until the player fully restarted Steam. All three had
 // used ADD TO STEAM (which restarts Steam) before. The warning now also logs which process runs (exe, command line, parent, the winmm.dll it
 // loaded) and, through onMissing, tells the player what to do: a game Steam started by itself -> exit Steam completely and start it again.
 /**
  * Describe the running game processes in one log line each.
- * @param {Array<object>} list from gameProcDetails()
+ * @param {Array<object>} list from gameProcDetails
  * @returns {string[]}
  */
 function describeGameProcs(list) {
@@ -195,22 +175,14 @@ function describeGameProcs(list) {
       `game process: pid ${p.pid} (${startedPids.has(p.pid) ? 'started by this launcher' : 'NOT started by this launcher'}) exe ${p.exe || '?'} | command line ${p.cmd || '?'} | parent ${p.parent || '?'} (pid ${p.ppid}${p.parentExe ? ', ' + p.parentExe : ''}) | winmm.dll ${p.winmm === '?' ? 'not readable' : p.winmm || 'NOT LOADED'}`,
   );
 }
-function watchModLoad({
-  gameDir,
-  spawnedAt,
-  log,
-  relaunched = false,
-  onMissing = null,
-  waitMs = 90000,
-  pollMs = 3000,
-}) {
+function watchModLoad({ gameDir, spawnedAt, log, relaunched = false, onMissing = null, waitMs = 90000, pollMs = 3000 }) {
   const t0 = Date.now();
   const tick = async () => {
     try {
       if (modBootedSince(gameDir, spawnedAt - 2000)) return;
       if (Date.now() - t0 < waitMs) return void setTimeout(tick, pollMs).unref();
       log(
-        `WARNING: the game is running but the mod did not load (no t2r-ext-boot.txt / t2r-ext.log write ${Math.round(waitMs / 1000)} s after the start) - it is probably showing the plain single-player menu. Game folder: ${modFilesSnapshot(gameDir)}. Press REPAIR INSTALL in Settings > Files, then Play again.`,
+        `WARNING: the game is running but the mod did not load (no t2r-ext-boot.txt / t2r-ext.log write ${Math.round(waitMs / 1000)} s after the start) - it is probably showing the plain single-player menu. Game folder: ${modFilesSnapshot(gameDir)}. Press Verify / Repair in Settings > Files, then Play again.`,
       );
       const procs = await gameProcDetails();
       for (const l of describeGameProcs(procs)) log(l);
@@ -241,7 +213,7 @@ function modLoadedSince(gameDir, sinceMs) {
 }
 
 // After the game exe was spawned: wait for its window or for the mod to load. A Steam-licensed exe started directly exits and Steam starts it again
-//. A restarted process that stays alive without a window is NOT a startup crash (first-launch step after a Steam verify):
+// (DeSyncc). A restarted process that stays alive without a window is NOT a startup crash (first-launch step after a Steam verify):
 // it is waited for up to opts.steamWaitMs (5 min) with a clear status. Only a process that exits without the mod ever loading is a failure.
 // -> { windowUp, exited, waitedMs, modLoaded? }
 /**
@@ -339,7 +311,7 @@ function classifyWindowPoll({
   return { seen: nextSeen, gone: nextGone };
 }
 
-// Wait for the window of the game this launcher just started. procs() -> [{id, window}] (injectable for tests). Never ends a process.
+// Wait for the window of the game this launcher just started. procs -> [{id, window}] (injectable for tests). Never ends a process.
 // Resolves { windowUp, exited, waitedMs }. exited: no tlou-ii process at all for `goneAfter` polls in a row after the first 10 s.
 /**
  * Poll processes until the game window appears, exits or times out.
@@ -464,10 +436,10 @@ async function prepareClientFiles({ clientDir, cfg, log, progress, opts, extra }
       .catch(() => ({ pending: true, complete: false }));
     if (rec.pending && !rec.complete)
       throw new Error(
-        'The last update did not finish (the client files are half old, half new). Press UPDATE CLIENT (or REPAIR INSTALL) in Settings > Files, then play again.',
+        'The last update did not finish (the client files are half old, half new). Press Update client (or Verify / Repair), then play again.',
       );
   }
-  if (opts.reinstall || !modCurrent(clientDir, cfg)) {
+  if (opts.reinstall || !modCurrent(clientDir, cfg, extra && extra.exeVariant)) {
     log('Installing mod files into the game folder ...');
     await installMod(clientDir, cfg, log, progress, opts.onChild, extra);
     log('Mod files updated.');
@@ -565,7 +537,7 @@ async function startPlayHelper({
         done: 0,
         total: 0,
       });
-      steamName = await startSteamHelper(clientDir, cfg, `${ip}:${port}`, log);
+      steamName = await startSteamHelper(clientDir, cfg, `${ip}:${port}`, log, { gameExe: ctx.exe && ctx.exe.name });
       if (!steamName && !(await steamRunning()))
         log(
           'Steam does not seem to be running. Start Steam first (the game needs it for matchmaking with friends); continuing without the Steam helper.',
@@ -672,6 +644,45 @@ async function verifyPlayServer({
       : `Server reachable, same build (${version}).`,
   );
   return probe;
+}
+
+// Cloudflare game link : a network that opens TCP to our host and then drops every byte (DPI) never gets an
+// answer to the version probe. The launcher then tries the same probe through a local relay over Cloudflare (lib/game/wslink.js);
+// when that answers, the game, the mod and the Steam helper are pointed at the relay (127.0.0.1:<relay port>) for this session.
+// The relay lives in the launcher: closing the launcher during a match ends the link. Official server only.
+let gameRelay = null;
+async function chooseGameLink({ ip, port, cfg, clientDir, log, progress, opts }) {
+  if (gameRelay) {
+    gameRelay.close();
+    gameRelay = null;
+  }
+  const direct = { ip, port, via: 'direct' };
+  if (opts.skipCheck || cfg.server_target === 'test' || (process.env.F2_SERVER && !process.env.F2_LINK_WS) || process.env.F2_NO_LINK_WS) return direct;
+  const version = readTrim(path.join(clientDir, 'version.txt'));
+  const p = await probeServer(ip, port, '', version, 6000);
+  if (p.versionOk !== null) return direct; // the server answered the probe directly (right build or not: verifyPlayServer says which)
+  log(
+    p.reachable
+      ? 'The game server accepted the connection but sent nothing back (your network may block it) - trying the Cloudflare game link.'
+      : 'The game server could not be reached directly - trying the Cloudflare game link.',
+  );
+  progress({ phase: 'play-check', label: 'Trying the Cloudflare game link', unit: 'none', done: 0, total: 0 });
+  let relay;
+  try {
+    relay = await startRelay(process.env.F2_LINK_WS || LINK_URL, log);
+  } catch (e) {
+    log(`The Cloudflare game link could not start (${e.message}).`);
+    return direct;
+  }
+  const q = await probeServer('127.0.0.1', relay.port, '', version, 10000);
+  if (q.versionOk !== null) {
+    gameRelay = relay;
+    log('Playing through the Cloudflare game link (keep the launcher open while you play).');
+    return { ip: '127.0.0.1', port: relay.port, via: 'cloudflare' };
+  }
+  relay.close();
+  log('The Cloudflare game link did not answer either.');
+  return direct;
 }
 
 /**
@@ -881,18 +892,36 @@ async function play(opts) {
     );
   if (lx && !opts.userData)
     throw new Error('Internal error: no data folder for the Linux Steam helper.');
-  const eb = exeBuild(cfg.game_dir);
+  // which exe: tlou-ii-l.exe on a CPU without AVX2 (the mod has an address set for it), else tlou-ii.exe. Linux starts the game
+  // through Steam, which picks the exe itself: the launcher installs the tlou-ii.exe pair there as before.
+  ctx.exe = lx ? { name: 'tlou-ii.exe', variant: 'steam', why: 'Linux (Steam starts the game)' } : await chooseGameExe(cfg.game_dir, cfg, { plat });
+  extra.exeVariant = ctx.exe.variant;
+  log(`game exe: ${ctx.exe.name} (${ctx.exe.why})`);
+  const exeName = ctx.exe.name;
+  const eb = exeBuild(cfg.game_dir, exeName);
+  const [wantTs, wantSize] = ctx.exe.variant === 'l' ? [EXE_L_TIMESTAMP, EXE_L_IMAGE_SIZE] : [EXE_TIMESTAMP, EXE_IMAGE_SIZE];
+  const store = lx ? 'steam' : gameStore(cfg.game_dir);
+  // the store and the exe build go into every Play log (and so into bug reports): an Epic player's first report gives the Epic build stamp
+  log(
+    `game store: ${store}, ${exeName} ${eb.ts ? `timestamp ${eb.ts.toString(16)} size ${eb.size.toString(16)}` : 'not a readable PE'}${eb.known ? ' (the supported build)' : ''}`,
+  );
   if (eb.known === false) {
     log(
-      `tlou-ii.exe build differs: timestamp ${eb.ts.toString(16)} size ${eb.size.toString(16)} (expected ${EXE_TIMESTAMP.toString(16)} ${EXE_IMAGE_SIZE.toString(16)})`,
+      `${exeName} build differs: timestamp ${eb.ts.toString(16)} size ${eb.size.toString(16)} (expected ${wantTs.toString(16)} ${wantSize.toString(16)})`,
     );
+    // Epic: its tlou-ii.exe is another build of the game (every address the mod patches is for the Steam exe). Steam's advice (verify in Steam)
+    // does not apply there, so the player is asked for one bug report instead: it carries the build stamp above.
+    if (store === 'epic' && !opts.skipCheck)
+      throw new Error(
+        'Twelve Weeks does not run on this Epic Games version of the game yet: its tlou-ii.exe is a different build from the Steam one the mod is made for. Please press REPORT A BUG once and send it: it tells us your Epic build so we can add it.',
+      );
     if (!opts.skipCheck)
       throw new Error(
-        'Your tlou-ii.exe is not the version this mod is built for (1.6.10721, the current Steam build). In Steam: right-click the game > Properties > Installed Files > Verify integrity of game files, do not use a modified tlou-ii.exe, then try again. (Tick "skip server check" to start anyway; the game will probably crash.)',
+        `Your ${exeName} is not the version this mod is built for (1.6.10721, the current Steam build). In Steam: right-click the game > Properties > Installed Files > Verify integrity of game files, do not use a modified ${exeName}, then try again. (Tick "skip server check" to start anyway; the game will probably crash.)`,
       );
   }
   await handleLeftoverProcesses(opts, log, progress);
-  // other mods' archives / loaders make winmm log in with a substitute token: the server then refuses every search
+  // other mods' archives / loaders make winmm log in with a substitute token: the server then refuses every search 
   progress({
     phase: 'play-check',
     label: 'Checking the game files',
@@ -900,7 +929,15 @@ async function play(opts) {
     done: 0,
     total: 0,
   });
-  quarantineForeignFiles(cfg.game_dir, log, { skipCheck: opts.skipCheck });
+  const qr = quarantineForeignFiles(cfg.game_dir, log, { skipCheck: opts.skipCheck });
+  if (qr && qr.reshade && qr.reshade.length)
+    progress({
+      phase: 'play-check',
+      label: 'ReShade moved out of the game folder: it is not allowed in Twelve Weeks',
+      unit: 'none',
+      done: 0,
+      total: 0,
+    });
 
   const dll = path.join(cfg.game_dir, 'winmm.dll');
   await prepareClientFiles({ clientDir, cfg, log, progress, opts, extra });
@@ -912,9 +949,8 @@ async function play(opts) {
     total: 0,
   });
   const resolved = await resolveServer(server);
-  if (resolved.viaKnownIp)
-    log(`server: ${server} - ${resolved.lookupError}; using the server's own IP ${resolved.ip}`);
-  const { ip, port } = resolved;
+  if (resolved.viaKnownIp) log(`server: ${server} - ${resolved.lookupError}; using the server's own IP ${resolved.ip}`);
+  const { ip, port } = await chooseGameLink({ ...resolved, cfg, clientDir, log, progress, opts });
   if (lx) prepareLinuxPrefix(cfg.game_dir, ldeps, log);
   const { helper, steamName } = await startPlayHelper({
     lx,
@@ -928,6 +964,11 @@ async function play(opts) {
     log,
     progress,
   });
+  //  no Steam name and Steam has no account logged in = the game would start as a new identity (Windows user name, no Steam id, no clan)
+  if (!lx && !steamName && (await steamLoggedIn()) === false && (await steamRunning())) {
+    log('Steam is running but no account is logged in (ActiveUser 0) - not starting the game.');
+    throw new Error(STEAM_LOGIN_MSG);
+  }
   const { pn, version } = preparePlayerState({
     cfg,
     plat,
@@ -1005,26 +1046,25 @@ async function play(opts) {
 }
 
 // Start tlou-ii.exe from the game folder directly - the same exe and the same way for MP and PLAY SINGLEPLAYER (SP must not go
-// through steam://: it opens what MP opens, only without the mod files). Records the pid as ours. Resolves once the process is spawned.
+// through steam://, it opens what MP opens, only without the mod files). Records the pid as ours. Resolves once the process is spawned.
 /**
  * Spawn the game executable for the configured client.
  * @param {object} cfg
  * @returns {import('child_process').ChildProcess}
  */
-// (players saw "Steam SDK failed to initialize ... relaunch from the Steam Library" after starting the launcher
+//  (davidblackmoon + one more player: "Steam SDK failed to initialize ... relaunch from the Steam Library" after starting the launcher
 // through our "Add to Steam" shortcut, and from then on also from the launcher itself): Steam starts a non-Steam shortcut with its own SteamAppId /
 // SteamGameId (the shortcut's id) and overlay variables in the environment. The launcher keeps that environment and every tlou-ii.exe it starts
 // inherited it, so the game's SteamAPI_Init asked for the shortcut's app id instead of TLOU2's. The game gets the environment of a plain start.
-const STEAM_ENV =
-  /^(SteamAppId|SteamGameId|SteamOverlayGameId|SteamClientLaunch|SteamEnv|SteamNoOverlayUIDrawing|SteamStreamingSession|SteamTenfoot|SteamCompatAppId|STEAM_COMPAT_.*|EnableConfiguratorSupport|SDL_GAMECONTROLLER_IGNORE_DEVICES|SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD)$/i;
+const STEAM_ENV = /^(SteamAppId|SteamGameId|SteamOverlayGameId|SteamClientLaunch|SteamEnv|SteamNoOverlayUIDrawing|SteamStreamingSession|SteamTenfoot|SteamCompatAppId|STEAM_COMPAT_.*|EnableConfiguratorSupport|SDL_GAMECONTROLLER_IGNORE_DEVICES|SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD)$/i;
 function gameEnv(env) {
   const out = {};
   for (const k of Object.keys(env || {})) if (!STEAM_ENV.test(k)) out[k] = env[k];
   return out;
 }
 
-function spawnGameExe(cfg) {
-  const exe = path.join(cfg.game_dir, 'tlou-ii.exe');
+function spawnGameExe(cfg, name = (ctx.exe && ctx.exe.name) || 'tlou-ii.exe') {
+  const exe = path.join(cfg.game_dir, name);
   if (testHooks.spawn) return testHooks.spawn(exe, cfg.game_dir); // tests only
   return new Promise((resolve, reject) => {
     const c = spawn(exe, [], {
@@ -1038,9 +1078,9 @@ function spawnGameExe(cfg) {
       reject(
         new Error(
           e.code === 'ENOENT'
-            ? `tlou-ii.exe disappeared from ${cfg.game_dir} just before it was started (moved, or removed by an antivirus). Pick the game folder again in Settings > Game.`
+            ? `${name} disappeared from ${cfg.game_dir} just before it was started (moved, or removed by an antivirus). Pick the game folder again in Settings > Game.`
             : e.code === 'UNKNOWN' || /1223|EACCES|EPERM/.test(String(e.code || e.message))
-              ? 'Windows stopped tlou-ii.exe from starting (an administrator / security prompt was closed). Untick "Run this program as an administrator" in tlou-ii.exe > Properties > Compatibility.'
+              ? `Windows stopped ${name} from starting (an administrator / security prompt was closed). Untick "Run this program as an administrator" in ${name} > Properties > Compatibility.`
               : e.message,
         ),
       ),
@@ -1053,6 +1093,7 @@ function spawnGameExe(cfg) {
 }
 
 module.exports = {
+  _chooseGameLink: chooseGameLink,
   playSingleplayer,
   modLoadedSince,
   modFilesSnapshot,

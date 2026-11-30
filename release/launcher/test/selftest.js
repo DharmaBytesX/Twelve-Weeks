@@ -18,9 +18,7 @@ game.testHooks.steam = async () => ({ stdout: 'yes', err: null });   // hermetic
     const m = [0, au.slice(k, au.indexOf(']', k))];
     const names = m[1].match(/'([^']+)'/g).map((x) => x.slice(1, -1));
     assert.strictEqual(names.length, 3, th);
-    // assets/ is not in the public repository: check the files only where it is present
-    const music = path.join(__dirname, '..', 'assets', 'music');
-    if (fs.existsSync(music)) for (const n of names) assert.ok(fs.existsSync(path.join(music, n + '.ogg')), n);
+    for (const n of names) assert.ok(fs.existsSync(path.join(__dirname, '..', 'assets', 'music', n + '.ogg')), n);
   }
   // token format matches T2R-Play.ps1: "T2N:" + name + 0x00 + padding + 12-byte id
   const id = '0123456789abcdef01234567';
@@ -70,7 +68,11 @@ game.testHooks.steam = async () => ({ stdout: 'yes', err: null });   // hermetic
   assert.strictEqual(game.modCurrent(cd, { game_dir: gd2 }), false);
   fs.writeFileSync(path.join(gd2, 't2r-ext.dll'), Buffer.alloc(1000));
   assert.deepStrictEqual(game.missingModFiles(cd, gd2), []);
+  assert.strictEqual(game.modCurrent(cd, { game_dir: gd2 }), false);   // no install stamp (an install before 0.1.57): install once more
+  game.writeInstallStamp(cd, gd2);
   assert.strictEqual(game.modCurrent(cd, { game_dir: gd2 }), true);
+  fs.writeFileSync(path.join(cd, 't2r-ext.dll'), Buffer.alloc(1000, 1)); fs.utimesSync(path.join(cd, 't2r-ext.dll'), new Date(), new Date(Date.now() + 5000));
+  assert.strictEqual(game.modCurrent(cd, { game_dir: gd2 }), false);   // same version.txt, same size, a new t2r-ext.dll in the client: copy it
   for (const d of [gd, cd, gd2]) fs.rmSync(d, { recursive: true, force: true });
 
   assert.deepStrictEqual(game.parseServer('tcp://abc.joinmc.link:1234/'), { host: 'abc.joinmc.link', port: 1234 });
@@ -175,7 +177,7 @@ game.testHooks.steam = async () => ({ stdout: 'yes', err: null });   // hermetic
     assert.strictEqual(wg.exited, true);                           // no process at all for 6 polls after 10 s
     t = 0; const wt = await game.waitForGameWindow({ procs: async () => [{ id: 9, window: false }], now: () => t, sleep: async (ms) => { t += ms; }, pollMs: 1500, timeoutMs: 180000 });
     assert.deepStrictEqual([wt.windowUp, wt.exited], [false, false]);
-    // Steam-restart grace (goneAfter Infinity): the game process is gone for 30 s, then Steam's restarted copy shows a window = windowUp; never 'exited'
+    //  Steam-restart grace (goneAfter Infinity): the game process is gone for 30 s, then Steam's restarted copy shows a window = windowUp; never 'exited'
     t = 0; const wr = await game.waitForGameWindow({ procs: async () => (t >= 30000 ? [{ id: 5, window: true }] : []), now: () => t, sleep: async (ms) => { t += ms; }, pollMs: 1500, timeoutMs: 60000, goneAfter: Infinity });
     assert.deepStrictEqual([wr.windowUp, wr.exited], [true, false]);
     t = 0; const wn = await game.waitForGameWindow({ procs: async () => [], now: () => t, sleep: async (ms) => { t += ms; }, pollMs: 1500, timeoutMs: 60000, goneAfter: Infinity });

@@ -47,10 +47,10 @@ replaces the portable exe; its first run installs). The old portable exe keeps w
 ```
 cd release/launcher
 npm install
-npm start                  # dev run
-npm test                   # node test/selftest.js: token, winmm patch, updater (resume, verify, repair) vs the mock server
-npm run dist               # dist/TwelveWeeks-Launcher-<version>.exe (portable)
-node test/mock-server.js 15390 [client-folder]   # fake update server (serves a real client folder if given)
+npm start # dev run
+npm test # node test/selftest.js: token, winmm patch, updater (resume, verify, repair) vs the mock server
+npm run dist # dist/TwelveWeeks-Launcher-<version>.exe (portable)
+node test/mock-server.js 15390 [client-folder] # fake update server (serves a real client folder if given)
 node scripts/gen-assets.js # regenerate placeholder sounds + icon
 ```
 
@@ -75,7 +75,7 @@ log, `t2r-play.log`, a generated `system.txt`; scrubs tokens; zips (own writer, 
   - HOPEFUL (guitar): `hope-01-jackson` = the ride's four guitar phrases (`698_g83_new_jackson_ride_a/c/e/g_phrase*_intro_guitar_down*`); `hope-02-walk` = `640_snap_jackson_walk_loop`. Chunks are trimmed of their silent head / tail before chaining.
 - Icons `assets/icons/*.png`: exactly the icon each GEAR UP row uses (`tools/ext/t2r-ext.c` weapon tables, `death_ui.c` icon table): the mod's rendered icons (`re/modfs_feat/gtex1/streaming/t2r/icons`, 1080p size: colt, m14, burst-rifle, frontier, tac-shotgun, shorty, cz75, el-diablo, double-barrel, milsniper, machete + the `*-supp` quiet variants), the game's own HUD icons read from `actor97/gui2-textures-common.pak` with `tools/models/ndpak.py` (revolver, bow, crossbow, hunting pistol, specter, pump shotgun, assault rifle, vepr-scp, the empty-slot crossed circle `blocked.png` = `none.png`) and `re/icons` (glock, mpx5, remington-bolt-scp).
 - Backgrounds `assets/bg/*.jpg` (1920x1080, desaturated grade, 130-420 KB each): TLOU2's own stills from `core.psarc gtex1/streaming/menus/`: the Extras art gallery (`art-gallery/act2/16-forward-base` = the WLF stadium, `20-save-lev` and `21-abby-fights-militia` = Haven and the burning island, `03-seattle-arrival` / `12-flooded-city` = Seattle), the chapter-select renders (`chapters/24,26,39`) and the encounter-select renders (`encounters/e03,e38,e45,e46,e48,e50`). Extracted read-only with `tools/dsar_list.py` (`open_files` / `extract`), trimmed of their letterbox bars, cropped to 16:9, graded. Nothing from the player's recordings. Sets in `src/scenes.js` (captions EN + PL in `scripts/i18n-table.py`): WLF 9, Seraphites 10, neutral 6; no image is shared between sets.
-- These assets are not part of the public repository.
+- These are Naughty Dog / Sony assets taken from the user's own copy; fine for the mod's closed test, to be reviewed before any public release.
 
 ## Swapping assets
 

@@ -21,7 +21,9 @@ const Loadout = (() => {
     onMode = () => {},
     hi = { kind: 'custom', i: 0 },
     row = 0,
-    hiItem = null;
+    hiItem = null,
+    draft = null, // the name being typed (RENAME), null = not renaming
+    creating = false; // the name field belongs to a CREATE LOADOUT that is not saved yet (Esc removes it again)
   let syncState = ''; // 'synced' | 'pending' | 'waiting' | 'nogame' | 'error'
 
   // keep each column's scroll position across re-renders (picking LOUD/QUIET on a row low in the list jumped back to the top);
@@ -43,7 +45,7 @@ const Loadout = (() => {
     const wasSel = new Set([...document.querySelectorAll(SEL)].map(selSig)); // rows already highlighted before this render: no highlight animation for them
     let out;
     if (view === 'edit') {
-      out = V.editHtml({ st, hi, row, hiItem, syncState });
+      out = V.editHtml({ st, hi, row, hiItem, syncState, draft });
     } else {
       out = V.listHtml({ st, hi, syncState });
     }
@@ -81,6 +83,41 @@ const Loadout = (() => {
         el.scrollTop = prev[i];
     });
     lastKey = key;
+    const inp = $('lo-name-in');
+    if (inp) {
+      inp.focus();
+      if (creating) inp.select(); // (the default name is selected: typing replaces it)
+      else inp.setSelectionRange(inp.value.length, inp.value.length);
+    }
+  }
+
+  // RENAME : the title becomes a text field; Enter / leaving the field saves, Esc cancels. Only the title is swapped back
+  // (a full render here would replace the button the player is clicking on).
+  function endRename(save) {
+    if (draft == null) return;
+    const shown = T('CUSTOM LOADOUT {n}', { n: hi.i + 1 }); // (the default label in the player's language: kept as it is = the default)
+    const v = save ? (draft.trim() === shown ? '' : M.cleanName(draft, hi.i)) : null;
+    draft = null;
+    if (creating) {
+      creating = false;
+      if (v == null) {
+        // Esc on a new loadout: it is not made
+        st.custom.splice(hi.i, 1);
+        view = 'list';
+        hi = { ...st.active };
+        return render();
+      }
+      st.custom[hi.i].name = v;
+      onSave(st);
+    } else if (v != null && v !== M.customName(st, hi.i)) {
+      st.custom[hi.i].name = v;
+      onSave(st);
+    }
+    const t = document.querySelector('#lo-body .lo-title');
+    if (t) {
+      t.outerHTML = V.titleHtml(st, hi, null);
+      L10N.tree($('lo-body').querySelector('.lo-head'));
+    }
   }
 
   // Page changes (list <-> edit) are private to this module: notify the presence
@@ -98,6 +135,14 @@ const Loadout = (() => {
     render();
     const body = $('lo-body');
     body.addEventListener('keydown', (e) => {
+      if (e.target.id === 'lo-name-in') {
+        if (e.key === 'Enter' || e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+          endRename(e.key === 'Enter');
+        }
+        return;
+      }
       const o = e.target.closest && e.target.closest('.orow');
       if (o && (e.key === 'Enter' || e.key === ' ')) {
         e.preventDefault();
@@ -107,8 +152,34 @@ const Loadout = (() => {
         if (again) again.focus();
       }
     });
+    body.addEventListener('mousedown', (e) => {
+      if (draft != null && e.target.closest('#lo-rename')) e.preventDefault(); // (keeps the field focused: the click then saves)
+    });
+    body.addEventListener('input', (e) => {
+      if (e.target.id === 'lo-name-in') draft = e.target.value;
+    });
+    body.addEventListener('focusout', (e) => {
+      if (e.target.id === 'lo-name-in') endRename(true);
+    });
     body.addEventListener('click', (e) => {
       const t = e.target;
+      if (t.closest('#lo-name-in')) return;
+      if (t.closest('#lo-rename')) {
+        if (draft != null) return endRename(true);
+        draft = M.customName(st, hi.i);
+        return render();
+      }
+      if (t.closest('#lo-create')) {
+        if (st.custom.length >= M.CUSTOM_MAX) return;
+        st.custom.push({ ...M.blank(), name: '' });
+        hi = { kind: 'custom', i: st.custom.length - 1 };
+        view = 'edit';
+        row = 0;
+        hiItem = null;
+        creating = true;
+        draft = T('CUSTOM LOADOUT {n}', { n: hi.i + 1 });
+        return render();
+      }
       const lr = t.closest('.lrow');
       if (lr) {
         hi = { kind: lr.dataset.kind, i: +lr.dataset.i };
@@ -125,11 +196,13 @@ const Loadout = (() => {
         return setView('edit');
       }
       if (t.closest('#lo-back')) {
+        endRename(true);
+        view = 'list';
         hi = { kind: 'custom', i: hi.i };
         return setView('list');
       }
       if (t.closest('#lo-reset')) {
-        st.custom[hi.i] = M.blank();
+        st.custom[hi.i] = { ...M.blank(), name: M.customName(st, hi.i) }; // (the name is not gear: it stays)
         onSave(st);
         return render();
       }
@@ -234,6 +307,7 @@ const Loadout = (() => {
   // the game's own loadouts replace the cache (its file is the truth); the open page stays where it is
   function adopt(n) {
     if (!st || !n) return;
+    if (creating) return; // (a new loadout being named: the game's copy has it once it is saved)
     st.custom = n.custom;
     st.active = n.active;
     if (hi.kind === 'custom' && hi.i >= st.custom.length) hi = { ...st.active };
@@ -245,6 +319,7 @@ const Loadout = (() => {
     adopt,
     get: () => st,
     reset() {
+      endRename(true);
       view = 'list';
       if (st) render();
       onMode(view); // re-entering GEAR UP always lands on the list page

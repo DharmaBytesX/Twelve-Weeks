@@ -2,8 +2,8 @@
 // node test/clan-preview.js <fixture.js> <out dir> [seconds] [--shot]
 // Headless render of the REAL launcher page (src/index.html, no Electron, no game, CPU only: msedge --headless --disable-gpu) with a stubbed preload API that
 // serves a fixture (test/clan-fixture.py): opens the CLAN tab and records the screen with the DevTools screencast, plus the sound cues Snd.fx logged
-// (?fxlog=1), so a clip of the open animation with its audio can be put together (test/clan-preview-mux.py).  Writes <out>/frames/NNNNN.jpg, frames.json
-// (wall-clock time of each frame), cues.json (sound cues relative to the click).  --shot: one still PNG per scroll position instead (clan-<n>.png).
+// (?fxlog=1), so a clip of the open animation with its audio can be put together (test/clan-preview-mux.py). Writes <out>/frames/NNNNN.jpg, frames.json
+// (wall-clock time of each frame), cues.json (sound cues relative to the click). --shot: one still PNG per scroll position instead (clan-<n>.png).
 const fs = require('fs'), path = require('path'), { spawn } = require('child_process');
 const [fixture, out, secArg] = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const SHOT = process.argv.includes('--shot'), SECS = Number(secArg) || 7, PORT = 9300 + Math.floor(Math.random() * 400);
@@ -11,7 +11,7 @@ const EDGE = process.env.T2R_EDGE || 'C:/Program Files (x86)/Microsoft/Edge/Appl
 const src = path.join(__dirname, '..', 'src', 'index.html').replace(/\\/g, '/');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // HS=1: mockup-only heads (portraits are not approved, nothing is copied into the launcher): the page's portrait <img> are pointed at the tmp renders as data: URLs
-const HS_DIR = 'work/portraits4/out/photo';
+const HS_DIR = process.env.T2R_PORTRAITS || path.join(__dirname, 'portraits');
 const hsMap = {};
 if (process.env.HS) for (const w of ['wlf', 'ser']) for (const e of ['neutral', 'happy', 'sad', 'dead']) hsMap[w + '_' + e] = 'data:image/png;base64,' + fs.readFileSync(`${HS_DIR}/${w}_${e}_256.png`).toString('base64');
 const hsStub = process.env.HS ? `(() => { const C = {}, M = ${JSON.stringify(hsMap)}, X = { happy: 'happy', neutral: 'neutral', sad: 'sad', scared: 'sad', hurt: 'sad', dead: 'dead', sick: 'neutral', hungry: 'neutral' };
@@ -71,7 +71,7 @@ async function main() {
       await sleep(6000);
       const h = await ev(`(() => { const c = document.getElementById('clan-body'); return c.scrollHeight - c.clientHeight; })()`);
       let offs = process.env.OFFS ? process.env.OFFS.split(',').map(Number) : null;
-      if (process.env.SEL) offs = await ev(`${JSON.stringify(process.env.SEL.split(','))}.map((s) => { const c = document.getElementById('clan-body'), el = document.querySelector(s); return el ? Math.max(0, el.offsetTop - c.offsetTop - 24) : 0; })`);   // SEL=.mor,.jsec: scroll each selector to the top   // OFFS=1300,2400: shoot exactly these scroll positions
+      if (process.env.SEL) offs = await ev(`${JSON.stringify(process.env.SEL.split(','))}.map((s) => { const c = document.getElementById('clan-body'), el = document.querySelector(s); return el ? Math.max(0, el.offsetTop - c.offsetTop - 24) : 0; })`);   // SEL=.mor,.jsec: scroll each selector to the top // OFFS=1300,2400: shoot exactly these scroll positions
       const stops = offs ? offs.length : Math.max(1, Math.ceil(h / 560) + 1);
       for (let k = 0; k < stops; k++) {
         await ev(`document.getElementById('clan-body').scrollTop = ${Math.min(h, offs ? offs[k] : k * 560)}`); await sleep(Number(process.env.SETTLE) || 500);
@@ -106,7 +106,7 @@ async function main() {
       // scenario: the header sequence plays, then scroll down to the raids (their entrance waits below the fold), open the second raid, scroll to the journal
       const scrollTo = (sel, ms) => ev(`new Promise((res) => { const c = document.getElementById('clan-body'), el = document.querySelector('${sel}'), from = c.scrollTop, to = Math.max(0, el.offsetTop - c.offsetTop - 16), t0 = performance.now();
         const iv = setInterval(() => { const k = Math.min(1, (performance.now() - t0) / ${ms}), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2; c.scrollTop = from + (to - from) * e; if (k >= 1) { clearInterval(iv); res(); } }, 16); })`);
-      // calm tour: hold on the STATUS UPDATES until all four cards finished (stagger + ~1 s to read), then the survivors, the journal (second entry opened) with holds
+      // calm tour : hold on the STATUS UPDATES until all four cards finished (stagger + ~1 s to read), then the survivors, the journal (second entry opened) with holds
       await sleep(7600); await scrollTo('.roster', 1800);
       await sleep(3800); await scrollTo('.jsec', 1800);
       await sleep(3200); await ev(`(() => { const j = document.querySelectorAll('.jlay .jrn'); if (j[1]) j[1].click(); })()`);

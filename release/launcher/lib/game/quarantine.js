@@ -1,7 +1,7 @@
 /**
  * @file Play-time check of the game folder: moves files that are not part of a clean install + Twelve Weeks out of the way.
  *
- * Why: the mod's winmm.dll checks every archive the game mounts from build/pc/main. An archive it does not
+ * Why : the mod's winmm.dll checks every archive the game mounts from build/pc/main. An archive it does not
  * know, or a known one of another size, marks the install as modified; winmm then logs in with a substitute token and the
  * server refuses every search ("never finds a match"). Other mods' loaders (dxgi.dll, dinput8.dll, *.asi ...) also load
  * into the game next to the mod.
@@ -9,9 +9,12 @@
  * On every Play (game closed):
  * - build/pc/main: every .psarc that is not a known game archive moves to <game>/twelve-weeks-moved/build/pc/main/...
  * - game folder: every *.asi, and every .dll with a DLL-proxy name (the names other loaders use), moves to
- *   <game>/twelve-weeks-moved/... (never winmm.dll, t2r-*.dll, a .dll of the clean install, or OptiScaler,
+ *   <game>/twelve-weeks-moved/... (never winmm.dll, t2r-*.dll, a .dll of the clean install, or OptiScaler: 
  *   the upscaler stays under any of its proxy names).
  * - A known archive of another size cannot be fixed by moving: Play stops and asks for a Steam file check.
+ * - ReShade: a .dll right in the game folder whose version text names
+ *   ReShade and its author (crosire) moves too, under ANY name (also next to OptiScaler, which can load ReShade64.dll).
+ *   The ext's scan (private) and the server refuse a ReShade that is injected from elsewhere.
  * Nothing is deleted. Files keep their relative path below the moved folder, so the player can put them back.
  */
 'use strict';
@@ -123,13 +126,34 @@ function isOptiScaler(file) {
   }
 }
 
+const U16 = (t) => Buffer.from(t, 'utf16le');
+const RESHADE_U16 = U16('ReShade');
+const CROSIRE_U16 = U16('crosire');
+/**
+ * True when a DLL is ReShade: its version resource (UTF-16) names the product and the author. OptiScaler mentions ReShade in its
+ * own text but never as crosire's product, so it is not caught by this.
+ * @param {string} file
+ * @returns {boolean}
+ */
+function isReShade(file) {
+  try {
+    const st = fs.statSync(file);
+    if (st.size > 64 << 20) return false;
+    const b = fs.readFileSync(file);
+    return b.includes(RESHADE_U16) && b.includes(CROSIRE_U16);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Find what does not belong in the game folder.
  * @param {string} gameDir
- * @returns {{move: string[], badSize: {rel: string, size: number, want: number}[]}} paths relative to gameDir, forward slashes
+ * @returns {{move: string[], badSize: {rel: string, size: number, want: number}[], reshade: string[]}} paths relative to gameDir, forward slashes
  */
 function scan(gameDir) {
   const move = [];
+  const reshade = [];
   const badSize = [];
   const data = path.join(gameDir, DATA_DIR);
   for (const rel of walk(data)) {
@@ -154,14 +178,18 @@ function scan(gameDir) {
     if (!e.isFile()) continue;
     const n = e.name.toLowerCase();
     const full = path.join(gameDir, e.name);
-    const loader =
-      n.endsWith('.asi') || (n.endsWith('.dll') && PROXY_DLLS.has(n) && !ROOT_DLLS.includes(n));
+    if (n.endsWith('.dll') && !ROOT_DLLS.includes(n) && n !== 'winmm.dll' && !n.startsWith('t2r-') && isReShade(full)) {
+      move.push(e.name);
+      reshade.push(e.name);
+      continue;
+    }
+    const loader = n.endsWith('.asi') || (n.endsWith('.dll') && PROXY_DLLS.has(n) && !ROOT_DLLS.includes(n));
     if (!loader) continue;
     if (n === 'version.dll' && isSandboxDll(full)) continue;
     if (isOptiScaler(full)) continue;
     move.push(e.name);
   }
-  return { move, badSize };
+  return { move, badSize, reshade };
 }
 
 /**
@@ -185,7 +213,7 @@ function destFor(gameDir, rel) {
  * @returns {{moved: string[], badSize: object[]}}
  */
 function quarantineForeignFiles(gameDir, log, opts = {}) {
-  const { move, badSize } = scan(gameDir);
+  const { move, badSize, reshade } = scan(gameDir);
   const moved = [];
   const failed = [];
   for (const rel of move) {
@@ -201,6 +229,9 @@ function quarantineForeignFiles(gameDir, log, opts = {}) {
       log(`Could not move ${rel} (${e.code || e.message}).`);
     }
   }
+  const reshadeMoved = reshade.filter((r) => moved.includes(r));
+  if (reshadeMoved.length)
+    log(`ReShade (${reshadeMoved.join(', ')}) moved to ${MOVED_DIR}: ReShade is not allowed in Twelve Weeks. For single player you can put it back by hand.`);
   if (moved.length)
     log(
       `${moved.length} file(s) from other mods moved to ${path.join(gameDir, MOVED_DIR)}. Twelve Weeks does not run with other mods installed.`,
@@ -209,7 +240,7 @@ function quarantineForeignFiles(gameDir, log, opts = {}) {
     log(
       `Game file ${b.rel} differs from a clean install (${b.size < 0 ? 'unreadable' : b.size + ' B'}, clean ${b.want} B).`,
     );
-  if (opts.skipCheck) return { moved, badSize };
+  if (opts.skipCheck) return { moved, badSize, reshade: reshadeMoved };
   if (failed.length)
     throw new Error(
       `Could not move ${failed.join(', ')} out of the game folder (in use or no permission). Close other programs that use the game folder, then press Play again. Twelve Weeks cannot find matches while files from other mods are in the game folder.`,
@@ -218,7 +249,58 @@ function quarantineForeignFiles(gameDir, log, opts = {}) {
     throw new Error(
       `These game files differ from a clean install: ${shortList(badSize.map((b) => b.rel))}. With changed game files the server refuses every match search. In Steam: right-click The Last of Us Part II > Properties > Installed Files > Verify integrity of game files, then press Play again.`,
     );
-  return { moved, badSize };
+  return { moved, badSize, reshade: reshadeMoved };
+}
+
+/**
+ * Single player: put back what Play moved to twelve-weeks-moved (other mods' loaders, *.asi, psarc files, ReShade), each file to the
+ * path it came from. Never overwrites: a name that exists again stays where it is, and the numbered copies (name.1, name.2) stay in
+ * the moved folder. Empty folders under it are removed. Play moves them out again on its next run, so MP is unaffected.
+ *  : "Twelve Weeks permanently disables any winmm loader file ... forcing a reinstall/reinsert".
+ * @param {string} gameDir
+ * @param {Function} [log]
+ * @returns {string[]} the relative paths put back
+ */
+function restoreMoved(gameDir, log = () => {}) {
+  const root = path.join(gameDir, MOVED_DIR);
+  const back = [];
+  const walk = (dir, rel) => {
+    let names = [];
+    try {
+      names = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of names) {
+      const r = rel ? rel + '/' + e.name : e.name;
+      const from = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        walk(from, r);
+        try {
+          fs.rmdirSync(from); // only when empty
+        } catch {}
+        continue;
+      }
+      if (/\.\d+$/.test(e.name)) continue; // an older copy of the same name
+      const to = path.join(gameDir, ...r.split('/'));
+      if (fs.existsSync(to)) continue;
+      try {
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.renameSync(from, to);
+        back.push(r);
+      } catch (err) {
+        log(`Could not put ${r} back (${err.code || err.message}).`);
+      }
+    }
+  };
+  if (!fs.existsSync(root)) return back;
+  walk(root, '');
+  try {
+    fs.rmdirSync(root);
+  } catch {}
+  if (back.length)
+    log(`${back.length} file(s) of other mods put back from ${MOVED_DIR} for single player (${shortList(back)}).`);
+  return back;
 }
 
 /**
@@ -237,4 +319,4 @@ function shortList(rels) {
   return [...dirs].map(([d, n]) => `${d} (${n})`).join(', ');
 }
 
-module.exports = { quarantineForeignFiles, scan, pathHash, shortList, MOVED_DIR, PROXY_DLLS };
+module.exports = { quarantineForeignFiles, restoreMoved, scan, pathHash, shortList, isReShade, MOVED_DIR, PROXY_DLLS };

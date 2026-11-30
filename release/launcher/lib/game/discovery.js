@@ -11,6 +11,11 @@ const { run, exists } = require('./util');
 const STEAM_APP_ID = '2531310';
 const EXE_TIMESTAMP = 0x687df976;
 const EXE_IMAGE_SIZE = 0x9a68000;
+// tlou-ii-l.exe: the same game version built without AVX2 / BMI2 (AVX1 only), shipped by Steam next to tlou-ii.exe; Steam starts it on a CPU
+// without AVX2. The mod has a second address set for it (tools/ext/exe_l): winmm.dll / t2r-ext.dll patched by t2r-exe-l/*.patch.
+const EXE_L = 'tlou-ii-l.exe';
+const EXE_L_TIMESTAMP = 0x687dfaa4;
+const EXE_L_IMAGE_SIZE = 0x9aa0000;
 
 /**
  * Return the platform Steam root used by the launcher.
@@ -69,6 +74,7 @@ async function findGameDirs() {
       }
     }
   }
+  for (const e of epicInstalls()) add(e.dir); // Epic Games Store installs (any drive, any folder name)
   const drives = [];
   for (let c = 67; c <= 90; c++) {
     const d = String.fromCharCode(c) + ':\\';
@@ -96,6 +102,59 @@ async function findGameDirs() {
   return found;
 }
 
+// ---- Epic Games Store. The Epic launcher keeps one JSON manifest per install in
+// %ProgramData%\Epic\EpicGamesLauncher\Data\Manifests\*.item ({DisplayName, InstallLocation, AppName, LaunchExecutable, ...}) and writes a
+// .egstore folder into every game folder it installs. Steam is still needed for the Steam helper (match traffic, the player's name).
+/**
+ * Return the Epic launcher's manifest folder.
+ * @param {object} [env]
+ * @returns {string}
+ */
+const epicManifestDir = (env = process.env) =>
+  path.join(env.ProgramData || env.PROGRAMDATA || 'C:\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests');
+/**
+ * Read the Epic installs of the game (manifests whose LaunchExecutable is tlou-ii.exe, or whose folder has it).
+ * @param {string} [dir] manifest folder
+ * @returns {{dir: string, appName: string, version: string}[]}
+ */
+function epicInstalls(dir = epicManifestDir()) {
+  const out = [];
+  let names = [];
+  try {
+    names = fs.readdirSync(dir).filter((n) => /\.item$/i.test(n));
+  } catch {
+    return out;
+  }
+  for (const n of names) {
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8'));
+      const loc = m && m.InstallLocation ? path.normalize(String(m.InstallLocation)) : '';
+      if (!loc) continue;
+      const exe = /(^|[\/])tlou-ii\.exe$/i.test(String(m.LaunchExecutable || ''));
+      if (exe || exists(path.join(loc, 'tlou-ii.exe')))
+        out.push({ dir: loc, appName: String(m.AppName || ''), version: String(m.AppVersionString || '') });
+    } catch {
+      /* a half-written or foreign manifest */
+    }
+  }
+  return out;
+}
+/**
+ * Tell which store a game folder comes from.
+ * @param {string} gameDir
+ * @param {string} [manifestDir]
+ * @returns {'epic'|'steam'|'unknown'}
+ */
+function gameStore(gameDir, manifestDir) {
+  if (!gameDir) return 'unknown';
+  if (exists(path.join(gameDir, '.egstore'))) return 'epic';
+  const me = path.resolve(gameDir).toLowerCase();
+  if (epicInstalls(manifestDir).some((e) => path.resolve(e.dir).toLowerCase() === me)) return 'epic';
+  if (/[\/]steamapps[\/]common[\/]/i.test(path.resolve(gameDir) + path.sep) || exists(path.join(gameDir, 'steam_api64.dll')))
+    return 'steam';
+  return 'unknown';
+}
+
 /**
  * Check whether a directory contains the expected game executable.
  * @param {string} d
@@ -104,16 +163,17 @@ async function findGameDirs() {
 const isGameDir = (d) => !!d && exists(path.join(d, 'tlou-ii.exe'));
 
 // Every hard-coded address of winmm.dll / t2r-ext.dll is for tlou-ii.exe 1.6.10721 (PE timestamp + image size, same constants as
-// tools/ext/t2r_shared.h). t2r-ext.c has no guard of its own: on another build (a Steam update) it patches the wrong bytes and the game crashes
-// or misbehaves with no message. known: true / false, or null when the exe is not a readable PE (a test stub): never blocks then.
+// tools/ext/t2r_shared.h). Older t2r-ext.c builds had no guard of their own: on another build (a Steam update) they patched the wrong bytes and
+// the game crashed or misbehaved with no message (the ext checks the stamp and stays off). name: tlou-ii.exe or tlou-ii-l.exe. known: true / false, or null when the exe is not a readable PE (a test stub): never blocks then.
 /**
  * Read the executable build stamp.
  * @param {string} gameDir
  * @returns {string|number|null}
  */
-function exeBuild(gameDir) {
+function exeBuild(gameDir, name = 'tlou-ii.exe') {
+  const want = name === EXE_L ? [EXE_L_TIMESTAMP, EXE_L_IMAGE_SIZE] : [EXE_TIMESTAMP, EXE_IMAGE_SIZE];
   try {
-    const fd = fs.openSync(path.join(gameDir, 'tlou-ii.exe'), 'r');
+    const fd = fs.openSync(path.join(gameDir, name), 'r');
     try {
       const b = Buffer.alloc(4096);
       fs.readSync(fd, b, 0, 4096, 0);
@@ -123,7 +183,7 @@ function exeBuild(gameDir) {
       const ts = b.readUInt32LE(nt + 8),
         size = b.readUInt32LE(nt + 24 + 56);
       return {
-        known: ts === EXE_TIMESTAMP && size === EXE_IMAGE_SIZE,
+        known: ts === want[0] && size === want[1],
         ts,
         size,
       };
@@ -135,13 +195,66 @@ function exeBuild(gameDir) {
   }
 }
 
+// Does the CPU have AVX2? tlou-ii.exe needs it (BMI2 / FMA / AVX2 code); without it the game stops at once with an illegal instruction.
+// Windows: IsProcessorFeaturePresent(PF_AVX2_INSTRUCTIONS_AVAILABLE = 40). A Windows 10 older than 20H1 does not know feature 40 and says no
+// for every CPU: the launcher then picks tlou-ii-l.exe, which runs on AVX2 CPUs too (only the AVX1 subset). Linux: the cpu flags.
+// true / false; null = could not be read (the launcher keeps tlou-ii.exe then, as before). Read once per launcher run.
+let avx2Cache;
+async function cpuHasAvx2(plat = process.platform) {
+  if (avx2Cache !== undefined) return avx2Cache;
+  let v = null;
+  try {
+    if (plat === 'linux') {
+      const t = fs.readFileSync('/proc/cpuinfo', 'utf8');
+      const m = /^flags\s*:(.*)$/m.exec(t);
+      if (m) v = m[1].split(/\s+/).includes('avx2');
+    } else {
+      const ps =
+        "Add-Type -Namespace T2R -Name Cpu -MemberDefinition '[DllImport(\"kernel32.dll\")] public static extern bool IsProcessorFeaturePresent(uint f);';" +
+        "'{0} {1}' -f [int][T2R.Cpu]::IsProcessorFeaturePresent(40), [int][T2R.Cpu]::IsProcessorFeaturePresent(39)";
+      const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { low: true });
+      const m = /([01]) ([01])/.exec(r.stdout || '');
+      if (m) v = m[1] === '1';
+    }
+  } catch {}
+  avx2Cache = v;
+  return v;
+}
+
+/**
+ * Which game exe this PC starts: tlou-ii-l.exe when the CPU has no AVX2 (or the player picked it), else tlou-ii.exe.
+ * cfg.game_exe: 'auto' (default) | 'tlou-ii.exe' | 'tlou-ii-l.exe'.
+ * @param {string} gameDir
+ * @param {object} cfg
+ * @param {{avx2?: boolean|null, plat?: string}} [o]
+ * @returns {Promise<{name: string, variant: 'steam'|'l', why: string}>}
+ */
+async function chooseGameExe(gameDir, cfg = {}, o = {}) {
+  const pick = String(cfg.game_exe || 'auto').toLowerCase();
+  const hasL = exists(path.join(gameDir, EXE_L));
+  if (pick === EXE_L) return { name: EXE_L, variant: 'l', why: 'picked in the settings' };
+  if (pick === 'tlou-ii.exe') return { name: 'tlou-ii.exe', variant: 'steam', why: 'picked in the settings' };
+  const avx2 = 'avx2' in o ? o.avx2 : await cpuHasAvx2(o.plat);
+  if (avx2 === false && hasL) return { name: EXE_L, variant: 'l', why: 'this CPU has no AVX2' };
+  if (avx2 === false) return { name: 'tlou-ii.exe', variant: 'steam', why: `this CPU has no AVX2, but ${EXE_L} is not in the game folder` };
+  return { name: 'tlou-ii.exe', variant: 'steam', why: avx2 ? 'this CPU has AVX2' : 'the CPU features could not be read' };
+}
+
 module.exports = {
   STEAM_APP_ID,
   EXE_TIMESTAMP,
   EXE_IMAGE_SIZE,
+  EXE_L,
+  EXE_L_TIMESTAMP,
+  EXE_L_IMAGE_SIZE,
+  cpuHasAvx2,
+  chooseGameExe,
   steamPath,
   parseLibraryFolders,
   findGameDirs,
   isGameDir,
   exeBuild,
+  epicManifestDir,
+  epicInstalls,
+  gameStore,
 };

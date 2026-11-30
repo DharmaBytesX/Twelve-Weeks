@@ -15,7 +15,7 @@ const rpt = require('../lib/report');
   fs.writeFileSync(path.join(game, 'tlou-ii-mp.json'), JSON.stringify({ token }));       // must never be listed
   fs.writeFileSync(path.join(game, 'crash.mdmp'), Buffer.alloc(3 * 1024 * 1024, 7));
   fs.mkdirSync(path.join(tmp, 'docs', 'The Last of Us Part II'), { recursive: true }); const old = path.join(tmp, 'docs', 'The Last of Us Part II', 'old.mdmp'); fs.writeFileSync(old, Buffer.alloc(1000, 1)); fs.utimesSync(old, new Date(Date.now() - 30 * 86400000), new Date(Date.now() - 30 * 86400000));
-  const sdir = path.join(tmp, 'steamtmp'); fs.mkdirSync(sdir);   // the Steam helper's logs: current + previous run
+  const sdir = path.join(tmp, 'steamtmp'); fs.mkdirSync(sdir);   // the Steam helper's logs : current + previous run
   fs.writeFileSync(path.join(sdir, 't2r-steam.log'), `peer slot 1: state 3 ping 205 ms in 0 pkt/s token ${token}\n`); fs.writeFileSync(path.join(sdir, 't2r-steam.prev.log'), 'old run\n');
   const list = rpt.collect({ gameDir: game, clientDir: '', launcherLog: '', docsDir: path.join(tmp, 'docs'), olderDumps: false, steamLogDir: sdir });
   const names = list.map((f) => f.name);
@@ -64,7 +64,7 @@ const rpt = require('../lib/report');
         b.writeBigUInt64LE(BigInt(Math.round((Date.now() - ageMs + 11644473600000) * 1e4)), 24); b.writeUInt32LE(0xC0000005, 32); b.write(build, 96, 'latin1'); return b; };
       const g3 = path.join(tmp, 'game3'); fs.mkdirSync(g3);
       fs.writeFileSync(path.join(g3, 't2r-ext.log'), 't2r-ext loaded, pid 5151, winmm base 0x1000, build Oct  9 2026 12:34:56 (release)\nplaying\n');
-      fs.writeFileSync(path.join(g3, 't2r-crash-5151-1.bin'), bin(5151, 'Oct  9 2026 12:34:56 (release)', 60000));   // __DATE__ pads the day: "Oct  9"
+      fs.writeFileSync(path.join(g3, 't2r-crash-5151-1.bin'), bin(5151, 'Oct  9 2026 12:34:56 (release)', 60000));   // __DATE__ pads the day: "Oct 9"
       fs.writeFileSync(path.join(g3, 't2r-crash-777-1.bin'), bin(777, 'Oct  9 2026 12:34:56 (release)', 60000));    // another process
       fs.writeFileSync(path.join(g3, 't2r-crash-5151-2.bin'), bin(5151, 'Oct  8 2026 01:02:03 (release)', 60000));   // same pid, other build
       fs.writeFileSync(path.join(g3, 't2r-crash-9999-1.bin'), Buffer.from('not a crash file'));

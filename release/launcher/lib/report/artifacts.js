@@ -62,7 +62,7 @@ const newest = (dir, re, n) => {
   }
 };
 
-// ---- which crash dump belongs to the logs being sent (reports used to carry a stale dump, or dumps of sessions days old)
+// ---- which crash dump belongs to the logs being sent (five reports carried the same dump, others dumps of sessions days old)
 // minidump header + stream directory only (never the 250 MB body): MiscInfo (type 15: size, flags, ProcessId @8, ProcessCreateTime @12 as time_t) and
 // ModuleList (type 4: t2r-ext.dll's TimeDateStamp = the ext build that was loaded).
 /**
@@ -177,7 +177,7 @@ function binInfo(file) {
   }
   return out;
 }
-// the ext log's load line: "t2r-ext loaded, pid 1234, winmm base ..., build Oct 19 2026 12:00:00 (release)" (pid only in later builds)
+// the ext log's load line: "t2r-ext loaded, pid 1234, winmm base ..., build Oct 19 2026 12:00:00 (release)" (pid only in builds from on)
 /**
  * Extract session identity information from a game log.
  * @param {string} file

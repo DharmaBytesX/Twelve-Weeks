@@ -25,8 +25,7 @@ const RAW = 0,
  */
 function parseHeader(b) {
   if (b.length < HDR || b.toString('latin1', 0, 4) !== MAGIC) throw new Error('not a patch file');
-  if (b.readUInt32LE(4) !== 1)
-    throw new Error(`patch version ${b.readUInt32LE(4)} is not supported`);
+  if (b.readUInt32LE(4) !== 1) throw new Error(`patch version ${b.readUInt32LE(4)} is not supported`);
   const u = (o) => {
     const v = b.readBigUInt64LE(o);
     if (v > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('patch header value out of range');
@@ -77,8 +76,7 @@ async function applyPatch(oldPath, patchPath, out, { signal, onBytes, expectFrom
     if (expectTo && h.to !== expectTo) throw new Error('patch is for another target file');
     const psize = (await pf.stat()).size;
     sf = await fsp.open(oldPath, 'r');
-    if ((await sf.stat()).size !== h.srcSize)
-      throw new Error('installed file has another size than the patch expects');
+    if ((await sf.stat()).size !== h.srcSize) throw new Error('installed file has another size than the patch expects');
     of = await fsp.open(out, 'w');
     let pp = HDR,
       dpos = 0;
@@ -94,11 +92,10 @@ async function applyPatch(oldPath, patchPath, out, { signal, onBytes, expectFrom
       const kind = ob.readUInt32LE(0);
       const len = Number(ob.readBigUInt64LE(8));
       pp += 16;
-      if (!Number.isSafeInteger(len) || len <= 0 || dpos + len > h.dstSize)
-        throw new Error('bad patch op');
+      if (!Number.isSafeInteger(len) || len <= 0 || dpos + len > h.dstSize) throw new Error('bad patch op');
       if (kind === RAW) {
         if (pp + len > psize) throw new Error('patch file truncated');
-        for (let done = 0; done < len;) {
+        for (let done = 0; done < len; ) {
           const n = Math.min(eng.chunk, len - done);
           const { bytesRead } = await pf.read(eng.buf, 0, n, pp + done);
           if (bytesRead !== n) throw new Error('patch file truncated');
@@ -112,7 +109,7 @@ async function applyPatch(oldPath, patchPath, out, { signal, onBytes, expectFrom
         const src = Number(ob.readBigUInt64LE(16));
         pp += 8;
         if (!Number.isSafeInteger(src) || src + len > h.srcSize) throw new Error('bad patch op');
-        for (let done = 0; done < len;) {
+        for (let done = 0; done < len; ) {
           const s = src + done,
             d = dpos + done;
           let n = Math.min(eng.chunk, len - done);
@@ -128,20 +125,13 @@ async function applyPatch(oldPath, patchPath, out, { signal, onBytes, expectFrom
         }
       } else if (kind === RAWZ) {
         // a zlib-compressed literal piece (make_patch.py: at most 4 MiB, only when it saves space)
-        if (len > eng.chunk || (await pf.read(ob, 16, 8, pp)).bytesRead !== 8)
-          throw new Error('bad patch op');
+        if (len > eng.chunk || (await pf.read(ob, 16, 8, pp)).bytesRead !== 8) throw new Error('bad patch op');
         const zlen = Number(ob.readBigUInt64LE(16));
         pp += 8;
-        if (
-          !Number.isSafeInteger(zlen) ||
-          zlen <= 0 ||
-          zlen > len + (len >> 6) + 1024 ||
-          pp + zlen > psize
-        )
+        if (!Number.isSafeInteger(zlen) || zlen <= 0 || zlen > len + (len >> 6) + 1024 || pp + zlen > psize)
           throw new Error(`bad compressed piece in the patch (${zlen} bytes for ${len})`);
         const zb = Buffer.allocUnsafe(zlen);
-        if ((await pf.read(zb, 0, zlen, pp)).bytesRead !== zlen)
-          throw new Error('patch file truncated');
+        if ((await pf.read(zb, 0, zlen, pp)).bytesRead !== zlen) throw new Error('patch file truncated');
         const raw = zlib.inflateSync(zb, { maxOutputLength: len });
         if (raw.length !== len) throw new Error('bad compressed piece in the patch');
         await of.write(raw, 0, len, dpos);
@@ -185,15 +175,7 @@ async function readPatchHeader(patchPath) {
 function cleanPatches(f) {
   const hex = (s) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
   const ps = Array.isArray(f.patches)
-    ? f.patches.filter(
-        (p) =>
-          p &&
-          hex(p.from) &&
-          hex(p.sha256) &&
-          Number.isSafeInteger(p.size) &&
-          p.size > 0 &&
-          p.size < f.size,
-      )
+    ? f.patches.filter((p) => p && hex(p.from) && hex(p.sha256) && Number.isSafeInteger(p.size) && p.size > 0 && p.size < f.size)
     : [];
   if (ps.length) f.patches = ps.map((p) => ({ from: p.from, sha256: p.sha256, size: p.size }));
   else delete f.patches;

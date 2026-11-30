@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('f2', {
   playSp: call('play:sp'),
   spStatus: call('sp:status'),
   spSwitch: call('sp:switch'),
+  uninstall: call('mod:uninstall'),
   reinstall: call('game:reinstall'),
   gameRunning: call('game:running'),
   steam: call('steam:status'),

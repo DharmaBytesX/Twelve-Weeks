@@ -56,31 +56,17 @@ const Snd = (() => {
       if (e.target.matches('input[type=checkbox]')) play('toggle');
     });
   }
-  // No Return UI stingers for the clan screen (assets/sounds/cl-*.ogg, tools/rip_clan_ui_audio.py; re/clan-ui-motion.md): decoded on first use, same gates as play().
+  // No Return UI stingers for the clan screen (assets/sounds/cl-*.ogg, tools/rip_clan_ui_audio.py; re/clan-ui-motion.md): decoded on first use, same gates as play.
   // The preview harness reads Snd.log (?fxlog=1) to lay the same cues over its captured frames.
-  const fpool = {},
-    log = [],
-    LOGGING = /[?&]fxlog=1/.test(location.search);
+  const fpool = {}, log = [], LOGGING = /[?&]fxlog=1/.test(location.search);
   function fx(n, g) {
     if (LOGGING) log.push({ t: Date.now(), n, g });
     if (MUTED || !enabled || volume <= 0 || document.body.classList.contains('game-on')) return;
     const a = fpool[n] || (fpool[n] = new Audio(`../assets/sounds/${n}.ogg`));
-    const c = a.cloneNode();
-    c.volume = Math.min(1, volume * (g == null ? 0.5 : g));
+    const c = a.cloneNode(); c.volume = Math.min(1, volume * (g == null ? 0.5 : g));
     c.play().catch(() => {});
   }
-  return {
-    play,
-    fx,
-    log,
-    bind,
-    setVolume: (v) => {
-      volume = v / 100;
-    },
-    setEnabled: (b) => {
-      enabled = b;
-    },
-  };
+  return { play, fx, log, bind, setVolume: (v) => { volume = v / 100; }, setEnabled: (b) => { enabled = b; } };
 })();
 
 // Ambient menu music: assets/music/*.ogg (see README). Plays the tracks in turn with a cross-fade, ducks lightly while
@@ -176,7 +162,7 @@ const Mus = (() => {
     files = sets[t];
     idx = 0; // the running track plays out, the following ones come from the new set
     const force = now || performance.now() < forceUntil;
-    forceUntil = 0; // an SP / MP switch changes the set at once
+    forceUntil = 0; // an SP / MP switch changes the set at once 
     if (started && cur && wanted() && (force || performance.now() - curAt < EARLY)) {
       clearTimeout(timer);
       next(THEME_FADE);

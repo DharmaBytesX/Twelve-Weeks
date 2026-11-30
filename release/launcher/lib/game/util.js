@@ -232,7 +232,7 @@ function copyFileP(src, dst, tick) {
 
 /**
  * True when two paths are the same folder or file (case, trailing slashes, junctions, symlinks, hard links).
- * A client folder that is the game folder makes t2r-slim rebuild the client's own winmm.dll in place.
+ * A client folder that is the game folder makes t2r-slim rebuild the client's own winmm.dll in place .
  * @param {string} a
  * @param {string} b
  * @returns {boolean}
@@ -246,7 +246,7 @@ function sameLocation(a, b) {
       return path.resolve(p);
     }
   };
-  const norm = (p) => real(p).replace(/[/]+$/, '').toLowerCase();
+  const norm = (p) => real(p).replace(/[\/]+$/, '').toLowerCase();
   if (norm(a) === norm(b)) return true;
   try {
     const x = fs.statSync(a, { bigint: true }),

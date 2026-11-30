@@ -25,7 +25,7 @@ const { createSocial } = require('./main/social');
 const { createMainWindow } = require('./main/window');
 const { registerIpc } = require('./main/ipc');
 const { recoverInterruptedWork, topUpSingleplayer, healClientDir } = require('./main/startup');
-// Discord Rich Presence (OmegaMan): lib/rpc/* - the adapter is mounted once in start(), presence.js decides when the launcher may show an activity
+// Discord Rich Presence (OmegaMan): lib/rpc/* - the adapter is mounted once in start, presence.js decides when the launcher may show an activity
 const { createRpcService } = require('./lib/rpc/index');
 const rpcService = require('./lib/rpc/service');
 const presence = require('./lib/rpc/presence');
@@ -115,24 +115,19 @@ async function start() {
   recoverInterruptedWork({ config, log });
   healClientDir({ config, log });
   topUpSingleplayer({ config, log });
-  log(
-    `Launcher ${runtime.launcherVersion} started${runtime.installRoot ? ' (fixed root ' + runtime.installRoot + ')' : ''}`,
-  );
+  log(`Launcher ${runtime.launcherVersion} started${runtime.installRoot ? ' (fixed root ' + runtime.installRoot + ')' : ''}`);
   if (runtime.installRoot) {
     install.renameLegacyShortcuts(process.env, log); // a payload that arrives without a fresh bootstrap still renames the old links
     install.refreshIcon({
       root: runtime.installRoot,
       iconSrc: path.join(__dirname, 'assets', 'icon.ico'),
       writeShortcut: (file, opts) => {
-        if (!shell.writeShortcutLink(file, 'replace', opts))
-          throw new Error('writeShortcutLink failed: ' + file);
+        if (!shell.writeShortcutLink(file, 'replace', opts)) throw new Error('writeShortcutLink failed: ' + file);
       },
       log,
       refreshShell: () => {
         try {
-          require('child_process')
-            .spawn('ie4uinit.exe', ['-show'], { detached: true, stdio: 'ignore' })
-            .unref();
+          require('child_process').spawn('ie4uinit.exe', ['-show'], { detached: true, stdio: 'ignore' }).unref();
         } catch {
           /* the new links already point to a new icon path */
         }
@@ -189,8 +184,7 @@ async function bootstrapIntoRoot() {
       env: process.env,
       writeShortcut: (file, opts) => {
         fs.mkdirSync(path.dirname(file), { recursive: true });
-        if (!shell.writeShortcutLink(file, 'replace', opts))
-          throw new Error('writeShortcutLink failed: ' + file);
+        if (!shell.writeShortcutLink(file, 'replace', opts)) throw new Error('writeShortcutLink failed: ' + file);
       },
       log: (m) => log(m),
     });

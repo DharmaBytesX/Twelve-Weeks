@@ -3,14 +3,48 @@
  */
 'use strict';
 // The game daemon's read-only clan ops -> the object the CLAN tab renders (same shape as tools/update_server/clan_view.py, whose logic this mirrors):
-//   0xE0 [64B token] -> 0xE1 clan.state_text(): "v=1 fac= st= day= h= hu= s= need= wk= lday= lparts= lsup= lneed= lgain= ldied= lhungry= lsick= lheal= lleft= ev= evn= ... mx= rw= rl= ag1..3"
-//   0xE8 [64B token] -> 0xE9 clan.meta_text():  "v=1 bc1..bc7= bp= ba= bn= mi= mp= ml= mz= mr<id>= mg1..3= mev= lmi= lmp= lmt= lms= lmb= ..."
+//   0xE0 [64B token] -> 0xE1 clan.state_text: "v=1 fac= st= day= h= hu= s= need= wk= lday= lparts= lsup= lneed= lgain= ldied= lhungry= lsick= lheal= lleft= ev= evn= ... mx= rw= rl= ag1..3"
+//   0xE8 [64B token] -> 0xE9 clan.meta_text: "v=1 bc1..bc7= bp= ba= bn= mi= mp= ml= mz= mr<id>= mg1..3= mev= lmi= lmp= lmt= lms= lmb= ..."
 // (0xE2 / 0xE4 / 0xEE / 0xEF change things and are never sent.) Tables below = tools/clan.py (EVENT_DAYS, GROWTH_NAMES, week_day, WIN_DAY).
 const WEEKS = 12,
   DAYS = 84,
   WIN_DAY = 83,
   EVENT_LEN = 3;
-const GROWTH_NAMES = ['FRIENDLY GROUP', 'RESCUED HOSTAGES', 'RESCUE ALLIES'];
+// growth events by name id (clan.py GROWTH_NAMES_ALL: the five of the calendar, (day / 5) % 5, + SPOILED SUPPLIES = id 5 on SPOIL_DAYS);
+// an attack's name id 1 = INFECTED HORDE (HORDE_DAYS). Both stories are on by default on the server (clan.py new_events); on the day an
+// event starts the daemon's evn says which one it is, inside the event's window the launcher goes by the day.
+const GROWTH_NAMES = [
+  'FRIENDLY SURVIVORS',
+  'DYSENTERY OUTBREAK',
+  'MALARIA OUTBREAK',
+  'RESCUE ALLIES',
+  'MARAUDER ATTACK',
+  'SPOILED SUPPLIES',
+];
+const ATTACK_NAMES = ['ATTACK', 'INFECTED HORDE'];
+const HORDE_DAYS = [30, 65],
+  SPOIL_DAYS = [45, 70];
+
+/**
+ * Name of an event (clan.py event_name).
+ * @param {string} kind 'attack' or 'growth'
+ * @param {number} id name id (daemon evn)
+ * @returns {string}
+ */
+function eventName(kind, id) {
+  const t = kind === 'attack' ? ATTACK_NAMES : GROWTH_NAMES;
+  return t[id >= 0 && id < t.length ? id : 0];
+}
+
+/**
+ * Name id of the event that starts on a day (clan.py event_today with the new stories on).
+ * @param {number} sd start day of the event
+ * @returns {number}
+ */
+function eventNameId(sd) {
+  if (EVENT_DAYS[sd] === 'attack') return HORDE_DAYS.includes(sd) ? 1 : 0;
+  return SPOIL_DAYS.includes(sd) ? 5 : Math.floor(sd / 5) % 5;
+}
 const EVENT_DAYS = {};
 for (let d = 5; d < 81; d += 5) EVENT_DAYS[d] = 'growth';
 for (const d of [15, 30, 35, 50, 65, 75, 80]) EVENT_DAYS[d] = 'attack';
@@ -107,7 +141,7 @@ function fromWire(stateText, metaText, data) {
       sd >= 0
         ? {
             kind: EVENT_DAYS[sd],
-            name: EVENT_DAYS[sd] === 'attack' ? 'ATTACK' : GROWTH_NAMES[Math.floor(sd / 5) % 3],
+            name: eventName(EVENT_DAYS[sd], eventNameId(sd)),
             startDay: sd,
             dayOfEvent: day - sd + 1,
             length: EVENT_LEN,
@@ -118,7 +152,7 @@ function fromWire(stateText, metaText, data) {
     out.eventToday = ek
       ? {
           kind: ek === 2 ? 'attack' : 'growth',
-          name: ek === 2 ? 'ATTACK' : GROWTH_NAMES[en % 3],
+          name: eventName(ek === 2 ? 'attack' : 'growth', en),
         }
       : null;
     const mid = n(m, 'mi'),

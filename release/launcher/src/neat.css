@@ -55,7 +55,7 @@
 .sub { font-size: 13px; font-weight: 500; }
 .view > .subpanes { padding-top: 18px; }
 .lo-head { padding-bottom: 8px; border-bottom: 1px solid var(--panel-line); }
-.lo-head h2 { font-size: 15px; font-weight: 500; letter-spacing: .16em; }
+.lo-head h2 { font-size: 15px; font-weight: 500; letter-spacing: .16em; } #lo-body input.lo-name-in { font-size: 15px; font-weight: 500; letter-spacing: .16em; line-height: inherit; height: auto; padding: 0 0 1px; margin-bottom: -2px; border: 0; border-bottom: 1px solid var(--text); background: transparent; box-shadow: none; }
 .lo-sub, .lo-lp { font-size: 14px; }
 #v-loadout #lo-body { padding-top: 10px; }
 .lo-cols > * + * { border-left: 1px solid var(--bar-line); }
@@ -208,7 +208,7 @@ body.sp-mode .rowbar.st:has(#srv-state) { display: none !important; }
 .att-x:hover { border-color: var(--text); }
 #v-report.dragging .att { outline: 1px dashed var(--text); outline-offset: 4px; }
 
-/* clan status notes (src/clan-status.js): bottom left, right of the survivors box (x 48..280) and clear of the alert panel (x 48..318): plain dark rows
+/* clan status notes (src/clan-status.js, user review): bottom left, right of the survivors box (x 48..280) and clear of the alert panel (x 48..318): plain dark rows
    in the alert-lane style, journal icon, two lines, "(more in JOURNAL)". Nothing moves for them. In game status updates are only in the ESC menu list (clancard.c). */
 .stnote { position: absolute; left: 340px; bottom: 74px; width: 390px; z-index: 54; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
 .stn { display: flex; gap: 12px; align-items: flex-start; padding: 10px 14px 10px 12px; background: rgba(14, 16, 18, .94); border: 1px solid var(--panel-line); border-left: 4px solid var(--sc); cursor: pointer; pointer-events: auto;
@@ -246,16 +246,9 @@ body.sp-mode .rowbar.st:has(#srv-state) { display: none !important; }
 /* testing-server tag (title block) and the confirmation dialog (veil like the startup overlay, panel like the alert) */
 #test-tag { margin-top: 8px; white-space: nowrap; display: inline-block; padding: 3px 10px; font-size: 11px; font-weight: 700; letter-spacing: .22em; color: #fff; background: rgba(14, 16, 18, .94); border: 1px solid var(--panel-line); border-left: 4px solid var(--accent); }
 #test-tag[hidden] { display: none; }
-/* the tag below the title grows the title block: the menu moves down by the tag's height so it never clips into the first button */
+/* the tag below FACTIONS II grows the title block: the menu moves down by the tag's height so it never clips into the first button */
 #title:has(#test-tag:not([hidden])) ~ #menu { top: 160px; }
 #title:has(#test-tag:not([hidden])):has(#t-sub:not([hidden])) ~ #menu { top: 172px; }
-/* a living clan (clan.js summary): faction label, the TWELVE WEEKS text logo (tw-logo.png = the game's tw-title texture, ink cropped) as the title, WEEK n: DAY d under it, smaller */
-#t-logo { display: none; height: 54px; width: 255px; background: currentColor; -webkit-mask: url('tw-logo.png') left center / contain no-repeat; mask: url('tw-logo.png') left center / contain no-repeat; }
-#title.clan #t-logo { display: block; margin-top: 4px; }
-#title.clan h1 { display: none; }
-#title.clan #t-sub { margin-top: 10px; font-size: 18px; letter-spacing: .14em; }
-#title.clan ~ #menu { top: 168px; }
-#title.clan:has(#test-tag:not([hidden])):has(#t-sub:not([hidden])) ~ #menu { top: 196px; }
 #confirm { position: absolute; inset: 0; z-index: 70; background: rgba(5, 6, 7, .84); display: flex; align-items: center; justify-content: center; }
 #confirm[hidden] { display: none; }
 #confirm .cfm-box { width: 460px; max-width: 80%; padding: 22px 26px; background: rgba(14, 16, 18, .96); border: 1px solid var(--panel-line); border-left: 4px solid var(--accent); }

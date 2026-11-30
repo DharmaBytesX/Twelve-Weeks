@@ -19,7 +19,7 @@
     Promise.race([Promise.resolve(p).catch(() => null), new Promise((r) => setTimeout(r, ms))]); // never stuck: every startup task is done, failed or capped
   const overlay = $('loading');
   const hideOverlay = () => {
-    if (lupBusy || banState.banned) return; // (a banned player keeps the ban screen) // (the end of startup hid the launcher-update overlay while the update downloaded, so the player saw nothing and closed it)
+    if (lupBusy || banState.banned) return; // (a banned player keeps the ban screen) // (the end of startup hid the launcher-update overlay while the update downloaded - the user saw nothing and closed it)
     if (!overlay.classList.contains('gone')) {
       overlay.classList.add('gone');
       window.__loadDone = true;
@@ -83,7 +83,7 @@
     applyRest();
   }, 5000);
   setInterval(syncLoadout, 3000);
-  // game -> launcher: a name changed in-game (t2r-name.txt) shows here without reopening the launcher
+  // game -> launcher : a name changed in-game (t2r-name.txt) shows here without reopening the launcher
   setInterval(async () => {
     if (busy === 'play') return;
     try {
@@ -102,7 +102,7 @@
   renderSteam();
   pollSteam();
   setInterval(pollSteam, 4000);
-  // A launcher left open never saw a newly published launcher / client (the manifest was read only at start) - re-check while idle
+  // a launcher left open never saw a newly published launcher / client (the manifest was read only at start) - re-check while idle
   setInterval(() => {
     if (!busy && gs.s === 'idle') refresh();
   }, 10000); // every 10 s while the game is not running

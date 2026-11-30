@@ -5,7 +5,7 @@ Plain HTTP(S), JSON, UTF-8. All URLs are relative to the **file host base URL**.
 
 - Base URL: the launcher's built-in `OFFICIAL_FILE_HOST` (`release/launcher/defaults.js`, stamped at build time; no setting in the UI, everybody uses the same
   update server). Dev override: env `F2_FILE_HOST`. Channel: `stable` (dev: env `F2_CHANNEL`).
-- The launcher sends `User-Agent: TwelveWeeks-Launcher`. No authentication in v1.
+- The launcher sends `User-Agent: Factions2-Launcher`. No authentication in v1.
 - Every JSON endpoint must answer within a few seconds; the launcher times out after 4-10 s and then shows OFFLINE
   (an already installed client can still be played).
 
@@ -19,10 +19,10 @@ Plain HTTP(S), JSON, UTF-8. All URLs are relative to the **file host base URL**.
   "channel": "stable",
   "notes": "optional one-liner shown in the CLIENT panel",
   "files": [
-    { "path": "winmm.dll",              "size": 123456789, "sha256": "<64 hex>", "url": "/files/<sha256>" },
-    { "path": "t2r-ext.dll",            "size": 2048000,   "sha256": "<64 hex>" },
-    { "path": "tlou-ii-mp/sidbase.bin", "size": 1234,      "sha256": "<64 hex>" },
-    { "path": "steam/t2r-steam.exe",    "size": 48027136,  "sha256": "<64 hex>" }
+    { "path": "winmm.dll", "size": 123456789, "sha256": "<64 hex>", "url": "/files/<sha256>" },
+    { "path": "t2r-ext.dll", "size": 2048000, "sha256": "<64 hex>" },
+    { "path": "tlou-ii-mp/sidbase.bin", "size": 1234, "sha256": "<64 hex>" },
+    { "path": "steam/t2r-steam.exe", "size": 48027136, "sha256": "<64 hex>" }
   ],
   "launcher": { "version": "0.2.0", "url": "/files/launcher/0.2.0", "sha256": "<64 hex>", "size": 90000000 }
 }
@@ -59,10 +59,10 @@ The compressed twin of a blob: the raw gzip / brotli stream as plain bytes - `Co
 
 ## GET /news.json
 
-NEWS tab. A JSON array (or `{ "items": [...] }`), newest first. One entry per build or hotfix; the list shows `BUILD 85 | 4080fec4  headline  date` and an entry opens (accordion) into its sections:
+NEWS tab. A JSON array (or `{ "items": [...] }`), newest first. One entry per build or hotfix; the list shows `BUILD 85 | 4080fec4 headline date` and an entry opens (accordion) into its sections:
 
 ```json
-[ { "id": 10, "date": "2026-10-20", "build": "85", "kind": "build", "stamp": "4080fec4",
+[ { "id": 10, "date": "2026-", "build": "85", "kind": "build", "stamp": "4080fec4",
     "headline": "Executions, shiv and the maps are back",
     "sections": { "changed": ["..."], "why": ["..."], "watch": ["..."], "known": ["..."], "fixed": ["..."] } } ]
 ```
@@ -84,7 +84,7 @@ Server panel (polled every 30 s):
 { "players": 7, "matches": 1, "server_version": "914be2d5" }
 ```
 
-### Server notices - `notices` and `target_version` in /status.json
+### Server notices (new) - `notices` and `target_version` in /status.json
 
 When the update server runs with `--status-file` (run-update-server.bat does) `/status.json` also carries:
 
@@ -104,7 +104,7 @@ alert panel to this field (poll interval 30 s is fine; the snapshot is at most 1
 If `/status.json` is unavailable the launcher falls back to a TCP connect + `0xB0` version probe against the game
 server address (host:port from Settings / server.txt) - same bytes as `Test-Server` in `T2R-Play.ps1` - which can only
 say online/offline and the server build, not the player count. The daemon could serve `players`
-(`Sessions.online()` count) via the update server or an HTTP side port.
+(`Sessions.online` count) via the update server or an HTTP side port.
 
 ## GET /clan.json?player=<install id>
 
@@ -190,23 +190,23 @@ the game's row indexes (`t2r-loadout.txt`, the server PROFILE blob `players.load
 The server is not involved: the game keeps sending its PROFILE blob as usual after it applied a launcher file (`tools/ext/loadjson.c`, `lib/loadoutfile.js`).
 
 ```
-t2r-loadout.json            written by the GAME (the truth)       - rewritten, atomically (tmp + rename), at its start and whenever a loadout / the active pick changes
-t2r-loadout-launcher.json   written by the LAUNCHER on SAVE       - atomically; the game applies it in a menu when "rev" > its "launcher_rev"
+t2r-loadout.json written by the GAME (the truth) - rewritten, atomically (tmp + rename), at its start and whenever a loadout / the active pick changes
+t2r-loadout-launcher.json written by the LAUNCHER on SAVE - atomically; the game applies it in a menu when "rev" > its "launcher_rev"
 ```
 
 Shared shape (the launcher file has no `launcher_rev`, the game file adds `lp`):
 
 ```
 { "format": 1,
-  "rev": 1760000000123,                 // unix ms of the write (launcher: strictly increasing, max(now, previous + 1))
-  "launcher_rev": 1760000000100,        // game file only: the launcher rev applied last (0 = never)
-  "active": { "kind": "custom" | "class", "i": 0 },          // custom 0..5; class = the 8 pre-made ones in gamedata order (COMMANDO ... SUPPRESSION)
-  "custom": [                           // exactly 6
-    { "small": { "id": "pistol-beretta", "supp": 1 },         // small firearm; null = keep / the free 9mm
-      "large": { "id": "rifle-mpx5", "supp": 0 } | null,      // large firearm
-      "purch": { "id": "shotgun-baserri-over-under", "supp": 0 } | null,   // purchasable ("supp" always 0; a plain string id is accepted too)
-      "skills": [ { "id": "SK_REVIVER", "lv": 2 } | null, x4 ],  // the 4 skill rows in order
-      "lp": 12 } ] }                    // game file only: the Loadout Points the game counts
+  "rev": 1760000000123, // unix ms of the write (launcher: strictly increasing, max(now, previous + 1))
+  "launcher_rev": 1760000000100, // game file only: the launcher rev applied last (0 = never)
+  "active": { "kind": "custom" | "class", "i": 0 }, // custom 0..5; class = the 8 pre-made ones in gamedata order (COMMANDO ... SUPPRESSION)
+  "custom": [ // exactly 6
+    { "small": { "id": "pistol-beretta", "supp": 1 }, // small firearm; null = keep / the free 9mm
+      "large": { "id": "rifle-mpx5", "supp": 0 } | null, // large firearm
+      "purch": { "id": "shotgun-baserri-over-under", "supp": 0 } | null, // purchasable ("supp" always 0; a plain string id is accepted too)
+      "skills": [ { "id": "SK_REVIVER", "lv": 2 } | null, x4 ], // the 4 skill rows in order
+      "lp": 12 } ] } // game file only: the Loadout Points the game counts
 ```
 
 - Weapon `id`s are the mod's weapon ids (`rifle-mpx5`, `shotgun-shorty`, `pistol-cz75-enforcer`, ... as in `src/gamedata.js`); `supp: 1` is the suppressed
@@ -227,11 +227,11 @@ Shared shape (the launcher file has no `launcher_rev`, the game file adds `lp`):
 - Tests: `release/launcher/test/loadoutfile-test.js` (read / write / validate / sync, scratch folders), `tools/tests/test_loadjson.py` (ext reader compiled from `loadjson.c` reads the
   launcher's file; key / id tables agree).
 
-## POST /report  (REPORT A BUG)
+## POST /report (REPORT A BUG)
 
 Body = ONE zip (`Content-Type: application/zip`, <= 80 MB, usually a few MB): `meta.json` + `files/<name>` (logs, optional crash dumps, `system.txt`).
 `meta.json`: `{ text (required, what happened), when, whenText, mapMode, version, name, nameSource, steamId, launcherVersion, os, gpu, includeDumps, files[], skippedDumps[] }`.
-Answer: `200 {"ok":true,"code":"R-7F3K"}` (the code is shown to the player), `400` bad zip / no description, `413` too large, `429` more than 5 reports per IP per hour,
+Answer: `200 {"ok":true,"code":""}` (the code is shown to the player), `400` bad zip / no description, `413` too large, `429` more than 5 reports per IP per hour,
 `503` reports disabled. Stored by the server in `<data>/reports/<UTC date-time>_<code>_<player>/` (meta.json + files/, flat safe names, zip-slip safe, nothing
 executed), never served back. The launcher never sends the name token / `tlou-ii-mp.json` / `t2r-client.json`; text logs have every 64-hex run and `"token"` values
 replaced; logs over 20 MB are cut to their last 20 MB; crash dumps (newest 2, game folder `*.mdmp` + `%LOCALAPPDATA%\CrashDumps\tlou-ii*.dmp`) only when ticked and
@@ -243,9 +243,9 @@ renamed to the real one); an entry named `screenshot-N.*` that is not a real ima
 stored). Stored `meta.json` files entries for them carry `kind: "screenshot"` and `contentType`. The 80 MB body cap is unchanged (5 x 8 MB fits).
 
 **Video clips (launcher 0.1.13, optional).** `meta.json.clips` (0-2) announces clips. If accepted, the `POST /report` answer is
-`{"ok":true,"code":"R-7F3K","clipKey":"<32 hex>","clipRefused":""}`; when clips are refused `clipKey` is `""` and `clipRefused` says why (more than 3 reports with
+`{"ok":true,"code":"","clipKey":"<32 hex>","clipRefused":""}`; when clips are refused `clipKey` is `""` and `clipRefused` says why (more than 3 reports with
 clips per IP per hour, reports folder over 20 GB, or < 10 GB free disk; text and logs are still stored). Each clip is then sent with
-`PUT /report-clip?code=R-7F3K&key=<clipKey>`, body = the raw file (`Content-Length` required; mp4/mov = `ftyp` box, webm/mkv = EBML header, checked on the first
+`PUT /report-clip?code=&key=<clipKey>`, body = the raw file (`Content-Length` required; mp4/mov = `ftyp` box, webm/mkv = EBML header, checked on the first
 bytes; <= 200 MB each, <= 250 MB together, 2 per report). The server refuses an oversize `Content-Length` (`413`) before reading a byte, streams the body to disk in
 1 MB pieces with a running counter, deletes the partial file on any failure, and stores `files/clip-N.<ext>` (`kind: "video"`). Answers: `200 {"ok":true,"name","size"}`,
 `400` bad type / short body / too many, `403` bad key, `404` unknown code, `413` too big, `507` storage full. Not resumable: the launcher retries a dropped clip once from the
@@ -258,7 +258,7 @@ daemon restart). It is not on the game port, so the playit tunnel does not expos
 
 | Request | Auth | Answer |
 |---|---|---|
-| `GET /status` | none | `{"ok":true,"online":N,"queue":N,"matches":N,"server_version":"..","uptime_s":N}`. `online` = `PRES.count()` = players whose last keepalive is under `KEEPALIVE_TTL` (15 s): **the same number the game menu shows as the online count**. No names. |
+| `GET /status` | none | `{"ok":true,"online":N,"queue":N,"matches":N,"server_version":"..","uptime_s":N}`. `online` = `PRES.count` = players whose last keepalive is under `KEEPALIVE_TTL` (15 s): **the same number the game menu shows as the online count**. No names. |
 | `GET /live` | `X-Admin-Secret` | `{"ok":true,"ts":..,"server_version":"..","live":{players[], queue[], matches[], started, mode}}`. Players: `name, pid, steamid, state (menu / queue / match), match, idle_s, queued_s, version, platform, steam_helper`; matches: `id, state (loading / running / ended), age_s, map{level,name}, net, players[{name,pid,team,left,host,ping_ms}], clock{left,duration,ended,age_s}, lives{team0,team1,age_s}`. `pid` = first 12 hex of sha256(token): never the token. |
 | `POST /kick` `{"pid":".."}` | `X-Admin-Secret` | Force kick: dequeue, leave / call off the match, clear LOADED / countdown / silence marks, drop presence, send 0x0d (back to the menu) on the held socket. `{"ok":true,"name":..,"did":[..]}`. Logged as `EVT admin-kick`. |
 

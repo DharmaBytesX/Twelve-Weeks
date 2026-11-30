@@ -1,6 +1,7 @@
 'use strict';
-// node test/robust-test.js : launcher robustness. A local fault-injecting HTTP server on a free port and temp
-// dirs under T2R_TMP (default: a temp folder). Never touches a real game folder, the live update server or any process.
+// node test/robust-test.js : launcher robustness (pass, re/launcher-robustness-1019.md). A local fault-injecting HTTP server on a free port and temp
+// dirs under T2R_TMP (default E:\t2tmp_agents\launcher). Never touches a real game folder, the live update server or any process.
+process.env.T2R_TMP = process.env.T2R_TMP || 'E:\\t2tmp_agents\\launcher';
 const assert = require('assert');
 const fs = require('fs'), path = require('path'), http = require('http'), crypto = require('crypto');
 const { spawnSync } = require('child_process');
@@ -305,6 +306,40 @@ upd.tunables.freeBytes = () => 500 * 1024 ** 3;
     assert.strictEqual(fs.readFileSync(path.join(gd, 't2r-version.txt'), 'utf8'), 'v1\n');   // not advanced
   });
 
+  await T('slim cannot create its temp file: Access is denied (os error 5) is not reported as a full drive', async () => {
+    const gd = mkGame();
+    const c = mkSlimClient(`console.error('t2r-slim: cannot create ' + process.argv[4] + '.tmp (is the game folder writable?): Access is denied. (os error 5)'); process.exit(1);`);
+    await assert.rejects(game.installMod(c, cfgFor(gd), () => {}), (e) => /Access is denied/.test(e.message) && /Controlled folder access/.test(e.message) && !/probably full/.test(e.message) && !/close the game and the Steam helper/.test(e.message));
+  });
+
+  await T('explainGithub: a certificate error / timeout from github.com names github.com; our own host and other errors are left alone', () => {
+    const { explainGithub } = require('../lib/update/errors');
+    const cert = Object.assign(new Error('unable to verify the first certificate'), { code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', t2rHost: 'github.com' });
+    assert.ok(/github\.com.*certificate error/.test(explainGithub(cert).message));
+    const to = Object.assign(new Error('timeout'), { t2rHost: 'github.com' });
+    assert.ok(/github\.com.*does not answer/.test(explainGithub(to).message));
+    const ours = Object.assign(new Error('unable to verify the first certificate'), { t2rHost: 'play.twelve-weeks.com' });
+    assert.strictEqual(explainGithub(ours), ours);
+    const other = Object.assign(new Error('HTTP 404'), { t2rHost: 'github.com' });
+    assert.strictEqual(explainGithub(other), other);
+    const done = explainGithub(cert);
+    assert.strictEqual(explainGithub(done), done);
+  });
+
+  await T('SWITCH with a zombie tlou-ii.exe: the same End it / Leave it question, its own refusal text', async () => {
+    const killed = []; let alive = true, logs = [];
+    const status = async () => (alive ? { running: false, starting: true } : { running: false, starting: false });
+    await upd.refuseIfGameRunning(status, { confirmEnd: async () => true, procs: async () => [{ id: 21, window: false }], ours: new Set(), kill: async (id) => { killed.push(id); alive = false; }, then: 'switch' });
+    assert.deepStrictEqual(killed, [21]);
+    alive = true;
+    await assert.rejects(upd.refuseIfGameRunning(status, { confirmEnd: async () => false, procs: async () => [{ id: 22, window: false }], kill: async () => {}, then: 'switch' }), /Close it first, then switch/);
+    // the kill did nothing: refused, and the log says so
+    await assert.rejects(upd.refuseIfGameRunning(status, { confirmEnd: async () => true, procs: async () => [{ id: 23, window: false }], kill: async () => {}, log: (m) => logs.push(m), then: 'switch' }), /then switch/);
+    assert.ok(logs.some((m) => /still there after it was ended/.test(m)));
+    const src = require('./srcs').text('main');
+    assert.ok(/refuseIfGameRunning\(game\.gameStatus, \{\s*confirmEnd: \(pids\) => confirmEndDialog\(pids, 'switch'\)/.test(src) && /restoreMoved/.test(src));
+  });
+
   await T('slim killed (timeout): leftover winmm.dll.tmp of an earlier cut-off run is cleared by the next install', async () => {
     const gd = mkGame(); fs.writeFileSync(path.join(gd, 'winmm.dll.tmp'), Buffer.alloc(12345)); fs.writeFileSync(path.join(gd, 'winmm.dll.t2r-new'), 'x');
     const c = mkSlimClient(`require('fs').writeFileSync(process.argv[4], Buffer.from(${okDll}, 'latin1')); console.log('progress 1 1');`);
@@ -385,7 +420,7 @@ upd.tunables.freeBytes = () => 500 * 1024 ** 3;
     assert.doesNotThrow(() => health.recordStartFailure(path.join(f, 'no', 'such', 'dir.json')));
   });
 
-  // ------------------------------------------------------------------ Steam relaunch after "verify game files"
+  // ------------------------------------------------------------------ Steam relaunch after "verify game files" 
   await T('start wait: a Steam-relaunched game alive without a window is not a crash; window / mod log ends the wait; exit without the mod fails; forever alive is not a failure', async () => {
     const gd = mkGame(); let t = 0;
     const clock = { now: () => t, sleep: async (ms) => { t += ms; } };
@@ -470,7 +505,7 @@ upd.tunables.freeBytes = () => 500 * 1024 ** 3;
       const good = path.join(g, 'good.dmp'); mkDump(good, { pid: 4242, created: now - 3 * hr, stamp: pe });
       let l = rpt.collect({ gameDir: g, clientDir: '', launcherLog: '', docsDir: '' });
       assert.ok(l.some((f) => f.name === 'good.dmp'), 'matching dump attached'); assert.deepStrictEqual([l.dumps[0].pid, l.dumps[0].log], [4242, 't2r-ext.prev.log']);
-      // 2. the same stale dump in every report: process from a week ago, a pid that is in no log -> skipped, named
+      // 2. the same dump in every report: process from a week ago, a pid that is in no log -> skipped, named
       fs.rmSync(good); const stale = path.join(g, 'stale.mdmp'); mkDump(stale, { pid: 99, created: now - 6 * 86400000, stamp: pe });
       l = rpt.collect({ gameDir: g, clientDir: '', launcherLog: '', docsDir: '' });
       assert.ok(!l.some((f) => /stale\.mdmp/.test(f.name)) && l.skippedDumps.some((s) => s.name === 'stale.mdmp' && /not in the attached logs/.test(s.reason)));
@@ -524,7 +559,7 @@ upd.tunables.freeBytes = () => 500 * 1024 ** 3;
     srv.closeAllConnections(); srv.close();
   });
 
-  // ------------------------------------------------------------------ launcher-release pre-mortem
+  // ------------------------------------------------------------------ launcher-release (re/launcher-release-premortem-1019.md)
   await T('first run on a folder left by launcher 0.1.8: orphan plain .part is swept, old hashcache/state/version.txt are fine, update completes', async () => {
     const blobs = {}, a = mkFile(blobs, 'a.bin', 60 * 1024), b = mkFile(blobs, 'sub/b.bin', 40 * 1024), v = mkFile(blobs, 'version.txt', 3);
     const s = await faultServer(blobs, null);
@@ -623,7 +658,7 @@ upd.tunables.freeBytes = () => 500 * 1024 ** 3;
     fs.writeFileSync = (p, ...a) => { if (/t2r-probe/.test(String(p))) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); return real(p, ...a); };
     try { assert.throws(() => upd.assertWritableNextTo(exe), (e) => /does not allow changes/.test(e.message) && /Desktop or Documents/.test(e.message)); } finally { fs.writeFileSync = real; }
     const src = require('./srcs').text('main');
-    assert.ok(src.indexOf('assertWritableNextTo') > 0 && src.indexOf('assertWritableNextTo') < src.indexOf("app.quit(), 600"), 'check must run before the launcher quits');
+    assert.ok(src.indexOf('assertWritableNextTo') > 0 && src.indexOf('assertWritableNextTo') < src.indexOf("app.quit(), 600)"), 'check must run before the launcher quits');
   });
 
   await T('client folder == game folder: install refuses (slim would rebuild the client winmm.dll in place), paths ignore the setting, startup heals it', async () => {

@@ -20,7 +20,7 @@ const {
 const { run, exists, readTrim, renameTunables, withTimeout, sameLocation } = require('./game/util');
 const { getDllTarget, setDllTarget, verifyWinmm } = require('./game/dll');
 const { parseServer, resolveServer, probeServer } = require('./game/server');
-const { runSlim, installMod, missingModFiles, modCurrent } = require('./game/install');
+const { runSlim, installMod, missingModFiles, modCurrent, writeInstallStamp } = require('./game/install');
 const {
   psGameProcs,
   killProc,
@@ -32,7 +32,7 @@ const {
   gameRunning,
   gameStatus,
 } = require('./game/processes');
-const { startFailure, STEAM_MSG, steamRunning, steamGate } = require('./game/steam');
+const { startFailure, STEAM_MSG, STEAM_LOGIN_MSG, steamRunning, steamLoggedIn, steamGate } = require('./game/steam');
 const {
   playSingleplayer,
   modLoadedSince,
@@ -69,9 +69,12 @@ module.exports = {
   probeServer,
   installMod,
   modCurrent,
+  writeInstallStamp,
   steamRunning,
   steamGate,
   STEAM_MSG,
+  STEAM_LOGIN_MSG,
+  steamLoggedIn,
   gameRunning,
   gameStatus,
   killProc,

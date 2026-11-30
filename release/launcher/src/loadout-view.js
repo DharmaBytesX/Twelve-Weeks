@@ -14,6 +14,8 @@ const LoadoutView = (() => {
       /[&<>"]/g,
       (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[m],
     );
+  // a loadout's label: a custom name the player typed is shown as typed (data-noloc: L10N.tree leaves it alone), the default label is translated
+  const nameAttr = (h, st) => (h.kind === 'custom' && M.customName(st, h.i) ? ' data-noloc' : '');
   const icon = (n) => `<img src="../assets/icons/${n || 'none'}.png" alt="">`;
   // 'synced' | 'pending' | 'waiting' | 'nogame' | 'error' (main.js loadout:sync / loadout:save)
   const SYNC = {
@@ -28,7 +30,7 @@ const LoadoutView = (() => {
   };
 
   // ---------------------------------------------------------------- list page
-  function preview(lo, h) {
+  function preview(lo, h, st) {
     const w = (slot, sel, none) =>
       sel
         ? `<div class="pv"><span class="pvi">${icon(M.wicon(slot, sel))}</span><b>${esc(M.wname(slot, sel))}</b></div>`
@@ -41,27 +43,35 @@ const LoadoutView = (() => {
       )
       .join('');
     const c = h.kind === 'class' ? M.G.classes[h.i] : null;
-    return `<h3>${esc(M.label(h))}</h3>${c ? `<p class="cdesc">${esc(c.desc)}</p>` : ''}${w('small', lo.small, 'No Small Firearm')}${w('large', lo.large, 'No Large Firearm')}<hr>${w('purch', lo.purch, 'No Purchasable')}<hr>${sk || `<div class="pv dim"><span class="pvi">${icon()}</span><b>Nothing</b></div>`}
+    return `<h3${nameAttr(h, st)}>${esc(M.label(h, st))}</h3>${c ? `<p class="cdesc">${esc(c.desc)}</p>` : ''}${w('small', lo.small, 'No Small Firearm')}${w('large', lo.large, 'No Large Firearm')}<hr>${w('purch', lo.purch, 'No Purchasable')}<hr>${sk || `<div class="pv dim"><span class="pvi">${icon()}</span><b>Nothing</b></div>`}
       <div class="lp">${M.total(lo)}/${M.LP_MAX} LP</div>`;
   }
   function listHtml({ st, hi, syncState }) {
     const rowHtml = (h, lo) =>
-      `<button class="lrow ${hi.kind === h.kind && hi.i === h.i ? 'sel' : ''} ${M.isActive(st, h) ? 'act' : ''}" data-kind="${h.kind}" data-i="${h.i}" data-snd="click"><span class="li">${icon(lo.large ? M.wicon('large', lo.large) : lo.small ? M.wicon('small', lo.small) : lo.purch ? M.wicon('purch', lo.purch) : null)}</span><b>${esc(M.label(h))}</b>${M.isActive(st, h) ? '<em>EQUIPPED</em>' : `<em>${M.total(lo)} LP</em>`}</button>`;
-    const customs = st.custom.map((lo, i) => rowHtml({ kind: 'custom', i }, lo)).join('');
+      `<button class="lrow ${hi.kind === h.kind && hi.i === h.i ? 'sel' : ''} ${M.isActive(st, h) ? 'act' : ''}" data-kind="${h.kind}" data-i="${h.i}" data-snd="click"><span class="li">${icon(lo.large ? M.wicon('large', lo.large) : lo.small ? M.wicon('small', lo.small) : lo.purch ? M.wicon('purch', lo.purch) : null)}</span><b${nameAttr(h, st)}>${esc(M.label(h, st))}</b>${M.isActive(st, h) ? '<em>EQUIPPED</em>' : `<em>${M.total(lo)} LP</em>`}</button>`;
+    const full = st.custom.length >= M.CUSTOM_MAX;
+    // CREATE LOADOUT : a list button under the custom loadouts; it opens the new loadout's editor with the name field
+    const create = `<button class="lrow lo-new ${full ? 'off' : ''}" id="lo-create" data-snd="confirm"${full ? ' disabled' : ''}><span class="li lo-plus">+</span><b>CREATE LOADOUT</b><em data-noloc>${st.custom.length}/${M.CUSTOM_MAX}</em></button>`;
+    const customs = st.custom.map((lo, i) => rowHtml({ kind: 'custom', i }, lo)).join('') + create;
     const classes = M.G.classes
       .map((c, i) => rowHtml({ kind: 'class', i }, M.fromClass(c)))
       .join('');
     const lo = M.current(st, hi);
     const html = `<div class="lo-head"><h2>GEAR UP</h2><span class="lo-sub">MULTIPLAYER</span>${syncHtml(syncState)}</div>
       <div class="lo-cols"><div class="lo-listcol">${customs}<div class="lo-sep">CLASSES</div>${classes}</div>
-      <div class="lo-prev">${preview(lo, hi)}</div></div>
+      <div class="lo-prev">${preview(lo, hi, st)}</div></div>
       <div class="lo-foot"><button class="btn" id="lo-select" data-snd="confirm">${M.isActive(st, hi) ? 'EQUIPPED' : 'SELECT'}</button>${hi.kind === 'custom' ? '<button class="btn" id="lo-edit" data-snd="click">EDIT</button>' : ''}
       <span class="note-s">${hi.kind === 'class' ? 'Pre-made classes are view only.' : ''}</span></div>`;
     return { html, selectDisabled: M.isActive(st, hi) };
   }
 
   // ---------------------------------------------------------------- edit page
-  function editHtml({ st, hi, row, hiItem, syncState }) {
+  // the edit page title: the name, or (renaming) a text field with the draft
+  function titleHtml(st, hi, draft) {
+    if (draft == null) return `<div class="lo-title"><h2${nameAttr(hi, st)}>${esc(M.label(hi, st))}</h2></div>`;
+    return `<div class="lo-title renaming"><input id="lo-name-in" class="lo-name-in" maxlength="${M.NAME_MAX}" spellcheck="false" autocomplete="off" value="${esc(draft)}" placeholder="${esc(T('CUSTOM LOADOUT {n}', { n: hi.i + 1 }))}"><span class="lo-ren-hint">${esc(T('Enter saves, Esc cancels'))}</span></div>`;
+  }
+  function editHtml({ st, hi, row, hiItem, syncState, draft }) {
     const lo = st.custom[hi.i],
       r = M.ROWS[row],
       used = M.total(lo),
@@ -98,9 +108,9 @@ const LoadoutView = (() => {
         return `<button class="orow ${o.cur || (o.key === 'none' && M.rowInfo(lo, r).empty) ? 'cur' : ''} ${hiItem === o.key ? 'hi' : ''}" data-key="${o.key}"><span class="li">${icon(null)}</span><b>${esc(o.name)}</b><em></em></button>`;
       })
       .join('');
-    return `<div class="lo-head"><h2>CUSTOM LOADOUT ${hi.i + 1}</h2><span class="lo-lp ${used > M.LP_MAX ? 'bad' : ''}">${used}/${M.LP_MAX} Loadout Points</span>${syncHtml(syncState)}</div>
+    return `<div class="lo-head">${titleHtml(st, hi, draft)}<span class="lo-lp ${used > M.LP_MAX ? 'bad' : ''}">${used}/${M.LP_MAX} Loadout Points</span>${syncHtml(syncState)}</div>
       <div class="lo-cols edit"><div class="lo-listcol">${left}</div><div class="lo-pick"><h4>${r.t}</h4>${mid}</div><div class="lo-det">${details(lo, r, opts, hiItem)}</div></div>
-      <div class="lo-foot"><button class="btn" id="lo-back" data-snd="back">BACK</button><button class="btn" id="lo-reset" data-snd="click">RESET LOADOUT</button></div>`;
+      <div class="lo-foot"><button class="btn" id="lo-back" data-snd="back">BACK</button><button class="btn" id="lo-reset" data-snd="click">RESET LOADOUT</button><button class="btn" id="lo-rename" data-snd="click">RENAME</button></div>`;
   }
   function details(lo, r, opts, hiItem) {
     const o = opts.find((x) => x.key === hiItem) || opts.find((x) => x.cur);
@@ -133,5 +143,5 @@ const LoadoutView = (() => {
     return `<h3>${esc((quiet ? 'SUPPRESSED ' : '') + w.name)}</h3><div class="dcost">${o.cost ? o.cost + ' LP' : 'FREE'}</div><div class="dicon wide">${icon(o.ic)}</div><p class="cdesc">${esc(w.desc)}</p>${eff}${st}${o.ok ? '' : '<p class="cdesc bad">NOT ENOUGH POINTS<br>Spend your loadout points elsewhere.</p>'}`;
   }
 
-  return { esc, icon, SYNC, syncHtml, preview, listHtml, editHtml, details };
+  return { esc, icon, SYNC, syncHtml, preview, listHtml, titleHtml, editHtml, details };
 })();

@@ -84,9 +84,9 @@ spmode.hooks.sleep = () => {};
     const before = snap(gd); const r = await game.spDisable(gd); assert.strictEqual(r.nothing, true); assert.deepStrictEqual(snap(gd), before);
   });
 
-  // The report layouts: Steam at G:\Steam and C:\Program Files (x86)\Steam differ only by the path prefix; the fake folders mirror a full install on top of the base MP mod.
+  // The report layouts: Steam at G:\Steam and C:\Program Files (x86)\Steam differ only by the path prefix; the fake folders mirror a full install on top of Spec's base MP mod.
   for (const layout of ['G:/Steam/steamapps/common/The Last of Us Part II', 'C:/Program Files (x86)/Steam/steamapps/common/The Last of Us Part II']) {
-    await T('base MP mod (modloader.asi, mods\, its own winmm.dll kept as .t2r-original) is parked in SP and comes back in MP - ' + layout.slice(0, 2), async () => {
+    await T('base MP mod (modloader.asi, mods\, its own winmm.dll kept as .t2r-original) is parked in SP and comes back in MP -' + layout.slice(0, 2), async () => {
       const gd = mkGame({ foreign: true });
       put(gd, 'modloader.asi', 'asi'); put(gd, 'mods/tlou-ii-mp.psarc.ini', 'ini'); put(gd, 'mods/tlou-ii-mp.psarc', 'psarc'); put(gd, 'tlou-ii-mp.psarc', 'p2');
       put(gd, 'mods/other-sp-mod/readme.txt', 'x');

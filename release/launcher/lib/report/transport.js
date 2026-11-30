@@ -34,7 +34,7 @@ function postOnce(url, body, onProgress, opts = {}) {
         headers: {
           'Content-Type': 'application/zip',
           'Content-Length': body.length,
-          'User-Agent': 'TwelveWeeks-Launcher',
+          'User-Agent': 'Factions2-Launcher',
         },
         timeout: opts.timeout || 120000,
       },
@@ -75,7 +75,7 @@ function postOnce(url, body, onProgress, opts = {}) {
   });
 }
 
-// ---- offline at send time: the finished zip is kept in <dir> and sent later. flushQueue() runs when the update server answers again.
+// ---- offline at send time: the finished zip is kept in <dir> and sent later. flushQueue runs when the update server answers again.
 /**
  * Check whether an upload error is retryable.
  * @param {unknown} e

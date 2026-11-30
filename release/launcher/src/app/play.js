@@ -130,6 +130,43 @@ $('f-repair').onclick = async () => {
   else toast(r.error);
 };
 $('f-cancel').onclick = () => f2.cancel();
+// UNINSTALL (main/jobs.js uninstall, lib/uninstall.js): two questions, then the mod leaves the game folder and the client files are deleted;
+// "remove the launcher too" closes the launcher and a detached script deletes it after it has quit.
+$('f-uninstall').onclick = async () => {
+  if (busy || gs.s === 'starting' || gs.s === 'running')
+    return denied('CANNOT UNINSTALL NOW', 'Finish the running update or quit the game first.');
+  if (
+    !(await askConfirm(
+      'UNINSTALL TWELVE WEEKS',
+      'This removes the mod from the game folder and deletes the downloaded client files. The game itself, your saves and your clan (kept on the server) stay. Continue?',
+      'UNINSTALL',
+    ))
+  )
+    return;
+  const launcher = await askConfirm(
+    'REMOVE THE LAUNCHER TOO?',
+    'REMOVE LAUNCHER closes the launcher and deletes it, its settings and its shortcuts. KEEP LAUNCHER keeps it: the next PLAY installs the mod again.',
+    'REMOVE LAUNCHER',
+    'KEEP LAUNCHER',
+  );
+  const r = await f2.uninstall({ launcher });
+  if (!r.ok) {
+    toast(r.error);
+    await loadSpStatus();
+    return;
+  }
+  setSp(false);
+  if (r.launcher)
+    toast(T('Twelve Weeks was removed. The launcher closes now and deletes itself.'), true, T('UNINSTALLED'));
+  else if (r.client && r.client.kept && r.client.kept.length)
+    toast(
+      T('Twelve Weeks was removed. {dir} also holds other files, so it was left there.', { dir: r.clientDir }),
+      true,
+      T('UNINSTALLED'),
+    );
+  else toast(T('Twelve Weeks was removed from the game folder. Press PLAY to install it again.'), true, T('UNINSTALLED'));
+  refresh();
+};
 $$('[data-open]').forEach((b) =>
   b.addEventListener('click', async () => {
     const r = await f2.openPath(b.dataset.open);

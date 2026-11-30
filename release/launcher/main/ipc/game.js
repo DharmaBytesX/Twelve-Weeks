@@ -57,6 +57,7 @@ function register(
   handle('player:name', async () => await player.resolveName());
   handle('sp:status', async () => mode.info());
   handle('sp:switch', (to) => jobs.switchMode(to === 'sp' ? 'sp' : 'mp'));
+  handle('mod:uninstall', (o) => jobs.uninstall({ launcher: !!(o && o.launcher) }));
 
   handle('game:reinstall', async () => {
     if (!game.isGameDir(config.values.game_dir)) throw new Error('Game folder not set.');

@@ -66,10 +66,11 @@ function drawMapDetails() {
  */
 function drawMaps(st) {
   mapsSt = st;
-  // the server pack is only for accounts from before the public release: for anyone else both buttons are removed, not greyed
+  // the server pack is only for accounts from before the public release : for anyone else both buttons are removed, not greyed
   if ('serverPack' in st) p1Server = st.serverPack;
   if (p1Server === false) for (const id of ['mp-get', 'mp-get2']) if ($(id)) $(id).remove();
-  if (!mapsSel) mapsSel = st.part2[0].id;
+  // (only the live pool is listed: a selection the pool no longer has goes back to the first map)
+  if (!mapsSel || ![...st.part2, ...st.part1].some((m) => m.id === mapsSel)) mapsSel = st.part2[0] ? st.part2[0].id : null;
   drawMapList('mp-list2', st.part2);
   drawMapList('mp-list1', st.part1);
   const unlocked = st.tlou1.valid || st.reimport || st.part1.some((m) => m.installed);
@@ -146,6 +147,10 @@ async function convertP1() {
   if (!r.ok) {
     if (/cancel/i.test(r.error || ''))
       return void ($('mp-msg').textContent = T('Import cancelled.'));
+    // (the launcher brings the new mod files into the game folder only on PLAY; until then the converter refuses with
+    // 'the Part I recipe is for game data X, this install has Y: update the mod first', which players did not understand)
+    if (/update the mod first/i.test(r.error || ''))
+      return denied(T('Conversion failed'), T('Your game still has the previous Twelve Weeks files. Press PLAY once, quit the game, then import again.'));
     return denied(T('Conversion failed'), r.error);
   }
   toast(T('Part I maps installed.'), true);

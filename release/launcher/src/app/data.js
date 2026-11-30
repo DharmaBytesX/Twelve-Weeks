@@ -370,7 +370,7 @@ async function refresh() {
   autoLauncherUpdate();
   autoClientUpdate();
 }
-// A client build published while the launcher is open is downloaded by itself (once per manifest version; a failed try is not
+// a client build published while the launcher is open is downloaded by itself (once per manifest version; a failed try is not
 // repeated in a loop) - and while the game runs the player is told to quit it first, once per version. Files are never touched under a running game.
 let cuTried = '',
   cuTold = '';
@@ -401,7 +401,7 @@ async function autoClientUpdate() {
   f2.log(`client update ${v}: downloading by itself`);
   await doUpdate('update');
 }
-// A detected launcher update is announced and installed right away (not only at PLAY): dark overlay over everything,
+// a detected launcher update is announced and installed right away (not only at PLAY): dark overlay over everything,
 // white "Launcher update available. Updating.", progress under it; the launcher restarts itself. Once per version, never while the game runs.
 let lupBusy = false;
 /**

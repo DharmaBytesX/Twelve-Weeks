@@ -55,17 +55,12 @@ async function resolveServer(s, deps = {}) {
   const open = deps.tcpOpen || tcpOpen;
   try {
     const r = await withTimeout(lookup(host), 30000, `Looking up ${host}`);
-    // Some providers' DNS filters answer our own name with their block page
+    //   (Telecom Italia "Safe Web") and (Telefonica): the provider's DNS answers our own name with its block page
     // address (a foreign TLS certificate, nothing on the game port). The lookup "works", so the game was sent there and the player saw
     // "Cannot reach the server". Our own name whose answer is not the server's IP and does not take the game port: the server's own IP,
     // when that one does.
     const known = hosts.knownIp(host);
-    if (
-      known &&
-      r.address !== known &&
-      !(await open(r.address, port, 4000)) &&
-      (await open(known, port, 4000))
-    )
+    if (known && r.address !== known && !(await open(r.address, port, 4000)) && (await open(known, port, 4000)))
       return {
         ip: known,
         port,
@@ -74,15 +69,9 @@ async function resolveServer(s, deps = {}) {
       };
     return { ip: r.address, port };
   } catch (e) {
-    // our own server name: fall back to its bare IP (a local DNS or filter can fail on the game server name only)
+    // our own server name: fall back to its bare IP (one player's DNS failed on play.twelve-weeks.com only)
     const known = hosts.knownIp(host);
-    if (known)
-      return {
-        ip: known,
-        port,
-        viaKnownIp: true,
-        lookupError: (e && (e.code || e.message)) || 'lookup failed',
-      };
+    if (known) return { ip: known, port, viaKnownIp: true, lookupError: (e && (e.code || e.message)) || 'lookup failed' };
     if (e && e.code === 'ETIMEDOUT')
       throw new Error(
         `Looking up the server name '${host}' took longer than 30 s. Your internet connection or DNS is very slow right now - try again in a moment.`,

@@ -575,7 +575,7 @@ const GAMEDATA = {
     "icon": "frontier",
     "supIcon": "frontier-supp",
     "supp": 2,
-    "desc": "A lever-action rifle. Heavy hits, slow cycling. Two body shots to down.",
+    "desc": "A lever-action rifle. Slow cycling, very accurate, full damage at any range. Two body shots to down.",
     "stats": [
      1,
      4,
@@ -605,12 +605,12 @@ const GAMEDATA = {
     "icon": "vintage-rifle",
     "supIcon": null,
     "supp": 0,
-    "desc": "An old bolt-action rifle with iron sights. Quick bolt, small magazine. Close to mid range: two body shots to down up close, three at long range.",
+    "desc": "An old bolt-action rifle with iron sights. Small magazine, quick bolt. Two body shots to down.",
     "stats": [
-     2,
+     1,
      4,
      8,
-     6
+     5
     ]
    }
   ],
@@ -654,7 +654,7 @@ const GAMEDATA = {
     "supp": 0,
     "desc": "A snub-nose revolver. Fast and light, hard to aim. Four body shots to down up close.",
     "stats": [
-     7,
+     6,
      4,
      4,
      3
@@ -830,6 +830,21 @@ const GAMEDATA = {
      6,
      3,
      5
+    ]
+   },
+   {
+    "id": "rifle-vz58",
+    "name": "COMBAT RIFLE",
+    "lp": 3,
+    "icon": "vz58",
+    "supIcon": null,
+    "supp": 0,
+    "desc": "A semi-automatic rifle. Three body shots to down, quick follow-up shots.",
+    "stats": [
+     6,
+     5,
+     5,
+     7
     ]
    }
   ]

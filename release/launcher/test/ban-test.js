@@ -207,7 +207,7 @@ function fakeRenderer() {
     for (const fn of ['runPlay(opts = {})', 'runPlaySp()', 'runUpdate({ full = false } = {})'])
       assert.ok(jobs.includes(`async function ${fn} {\n    if (ban) ban.assertNotBanned();`), fn);
     assert.match(read('src/app/ui.js'), /\$\('discord'\)\.addEventListener\('click', \(\) => \{\s+if \(banState\.banned\) return;/);
-    assert.match(read('src/ban.css'), /body\.banned #discord[^{]*\{\s*display: none !important/);
+    assert.match(read('src/ban.css'), /body\.banned #discord[^{]*\{ display: none !important/);
     const html = read('src/index.html');
     assert.ok(html.includes('href="ban.css"') && html.includes('src="app/ban.js"'));
     assert.match(read('src/app.js'), /startBanWatch\(\)/);

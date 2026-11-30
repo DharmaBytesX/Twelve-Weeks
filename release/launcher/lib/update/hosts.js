@@ -2,20 +2,20 @@
  * @file Which address each update-server request goes to (launcher 0.1.46).
  *
  * The official update server has two public addresses:
- * - api:    https://dl.twelve-weeks.com (Cloudflare, HTTPS). Small requests: manifest, status, news, clan, reports.
- * - direct: http://play.twelve-weeks.com:7002 (fra1 itself, plain HTTP). Big files and clip uploads: Cloudflare limits
+ * - api: https://dl.twelve-weeks.com (Cloudflare, HTTPS). Small requests: manifest, status, news, clan, reports.
+ * - direct: http://play.twelve-weeks.com:7002 (the main server itself, plain HTTP). Big files and clip uploads: Cloudflare limits
  *           large files (and uploads over 100 MB), so they stay on the direct address.
- * Some provider filters (some ISP security filters) block plain HTTP on :7002, so every request falls back to the other
+ * Some provider filters (AT&T ActiveArmor) block plain HTTP on :7002, so every request falls back to the other
  * address when its own one fails at the network level or answers with a redirect (our server never redirects; a filter
  * does). A failed address is skipped for DOWN_MS. URLs on any other host (GitHub release files) are never touched.
  * Unconfigured (tests, test server, F2_FILE_HOST) every function leaves URLs as they are.
  *
- * 0.1.49: a third address, tls = https://play.twelve-weeks.com (fra1 itself over HTTPS on 443). Some filters cut plain HTTP on :7002 AND
+ * 0.1.49: a third address, tls = https://play.twelve-weeks.com (the main server itself over HTTPS on 443). Some filters cut plain HTTP on :7002 AND
  * the Cloudflare address (a Steam Deck saw "read ECONNRESET" on both). Small requests try api, tls, direct; big files tls, direct, api.
  * Every request walks the list until one address gets through (a failed one is skipped for DOWN_MS).
  *
- * 0.1.50: a fourth address, ip = OFFICIAL_IP_HOST (the server by bare IP, plain HTTP). Some filters block the whole twelve-weeks.com
- * domain (the site, Cloudflare and both server names reset on some networks while the bare-IP link worked). It is always the last try.
+ * 0.1.50: a fourth address, ip = http://46.101.255.94:7002 (the main server by bare IP, plain HTTP). Some filters block the whole twelve-weeks.com
+ * domain (the site, Cloudflare and both the main server names reset on one player's network, the bare-IP link worked). It is always the last try.
  */
 'use strict';
 
@@ -139,7 +139,7 @@ const switchable = (e) =>
   );
 
 /**
- * Run fn(url) on the address route() picks; when it fails with a switchable error, on each next address in turn.
+ * Run fn(url) on the address route picks; when it fails with a switchable error, on each next address in turn.
  * @template T
  * @param {string} url
  * @param {(url: string) => Promise<T>} fn
@@ -160,7 +160,7 @@ async function withFallback(url, fn) {
 }
 
 // 0.1.51: the last HISTORY_MAX failed requests (time, address, path, error), for files/network.txt in bug reports.
-// Reports used to say only "read ECONNRESET"; which address failed, and on which path, was lost.
+//  reports said only "read ECONNRESET"; which address failed, and on which path, was lost.
 const HISTORY_MAX = 40;
 const failures = [];
 function remember(url, e, alt) {
@@ -175,9 +175,7 @@ function remember(url, e, alt) {
   try {
     next = alt ? whose(new URL(alt)) : null;
   } catch {}
-  const err = String((e && (e.code ? e.code + ' ' : '') + (e.message || '')) || e)
-    .replace(/\s+/g, ' ')
-    .slice(0, 200);
+  const err = String((e && ((e.code ? e.code + ' ' : '') + (e.message || ''))) || e).replace(/\s+/g, ' ').slice(0, 200);
   failures.push({ t: new Date().toISOString(), k, path, err, next });
   if (failures.length > HISTORY_MAX) failures.shift();
 }
@@ -203,8 +201,8 @@ const history = () => failures.slice();
 
 /**
  * The bare IPv4 of our server for one of its names, or null. The game server name (play.twelve-weeks.com) has no
- * fallback of its own: a player's own DNS can say it is not found while every public resolver and the Cloudflare
- * address work, so PLAY stopped at "The server name ... was not found". The update server already uses this IP as its
+ * fallback of its own: a player's own DNS said it was not found while every public resolver and the Cloudflare
+ * address worked, so PLAY stopped at "The server name ... was not found". The update server already uses this IP as its
  * last try (0.1.50); the game link may use it when the name lookup fails.
  * @param {string} name
  * @returns {string|null}

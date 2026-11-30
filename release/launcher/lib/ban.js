@@ -1,5 +1,5 @@
 /**
- * @file Ban guard: a banned player cannot use the launcher at all.
+ * @file Ban guard : a banned player cannot use the launcher at all.
  *
  * The update server answers GET /ban-check?h=<hardware hashes>&s=<steam ids> with {banned, reason} (tools/update_server/ban_check.py).
  * The hardware hashes are the ones the game reports (lib/hwid.js), so a banned PC is recognised on a new Steam account too.
@@ -7,7 +7,7 @@
  *  - only an explicit answer changes the state: banned:true is stored in <userData>/ban.json and stays until the server explicitly says
  *    banned:false (an unban); a network error / bad answer / timeout keeps whatever was stored and NEVER bans on its own
  *  - the stored ban is read at every start, before the server answers, so a blocked or offline server does not lift it
- *  - assertNotBanned() is the gate in front of Play / update in the main process (the renderer screen is only the face of it)
+ *  - assertNotBanned is the gate in front of Play / update in the main process (the renderer screen is only the face of it)
  */
 'use strict';
 
@@ -27,9 +27,9 @@ function banMessage(reason) {
 
 /**
  * Create the ban guard.
- * @param {{ file: string, getHost: () => string, getHashes: () => Promise<string[]>, getSteamIds: () => Promise<string[]>,
+ * @param {{ file: string, getHost: => string, getHashes: => Promise<string[]>, getSteamIds: => Promise<string[]>,
  *           getJson: (url: string, timeoutMs: number, opts?: object) => Promise<any>, log?: Function }} deps
- * @returns {{ current: () => {banned: boolean, reason: string}, check: () => Promise<{banned: boolean, reason: string}>, assertNotBanned: () => void }}
+ * @returns {{ current: => {banned: boolean, reason: string}, check: => Promise<{banned: boolean, reason: string}>, assertNotBanned: => void }}
  */
 function createBanGuard({ file, getHost, getHashes, getSteamIds, getJson, log = () => {} }) {
   let mem = null; // the stored verdict, read once

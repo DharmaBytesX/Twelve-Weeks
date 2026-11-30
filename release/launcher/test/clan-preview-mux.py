@@ -3,6 +3,7 @@
   python -I test/clan-preview-mux.py <clip dir (frames/, frames.json, cues.json)> <out basename without extension> [seconds]
 CPU only (PIL + ffmpeg)."""
 import json, os, shutil, subprocess, sys, tempfile
+from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOUNDS = os.path.join(HERE, "..", "assets", "sounds")

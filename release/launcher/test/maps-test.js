@@ -37,8 +37,8 @@ fs.unlinkSync(path.join(p1b, 'tlou-i.exe'));
 assert.strictEqual(maps.validatePart1Dir(p1b).exe, 'tlou-i-l.exe');
 w(path.join(p1b, 'build', 'pc', 'main', 'core.psarc'), 'DSAR....');
 assert.match(maps.validatePart1Dir(p1b).reason, /not a Part I archive/);
-// a local Part I install, read only (T2R_P1_GAME; skipped when unset)
-const ref = process.env.T2R_P1_GAME || '';
+// the reference install on the dev PC, read only (skipped elsewhere)
+const ref = 'E:\Games\The Last of Us Part I-InsaneRamZes';
 if (fs.existsSync(ref)) {
   const rv = maps.validatePart1Dir(ref);
   assert.strictEqual(rv.ok, true, 'reference Part I install ' + (rv.reason || ''));
@@ -79,12 +79,13 @@ assert.deepStrictEqual(maps.installedPacks(game), [], 'wrong size');
 w(path.join(game, 't2r-maps', 'part1-a.psarc'), '12345');
 assert.strictEqual(maps.installedPacks(game).length, 1);
 
-// tab state: the Part II list is complete and in the pool, the Part I section is data driven
+// tab state: the catalog has every map; the tab lists the live pool only (LIVE_POOL without a server pool), the Part I section is data driven
+assert.ok(maps.PART2.some((m) => m.name === 'Supermarket') && maps.PART2.length >= 18);
 const none = maps.mapsState({ game_dir: path.join(tmp, 'game3') });
-assert.ok(none.part2.some((m) => m.name === 'Supermarket') && none.part2.length >= 18);
+assert.ok(none.part2.some((m) => m.name === 'Supermarket') && none.part2.length === 12);
 assert.ok(none.part2.every((m) => m.id && m.name && m.source));
 assert.ok(maps.PART2.every((m) => !/p1-|Bookstore/.test(m.id + m.name)), 'no Part I map in the Part II list');
-assert.deepStrictEqual(none.part1.map((m) => [m.id, m.installed]), [['p1-bookstore', false], ['p1-plaza', false]]);
+assert.deepStrictEqual(none.part1.map((m) => [m.id, m.installed]), [['p1-bookstore', false]]);
 assert.strictEqual(none.tlou1.valid, false);
 const set = maps.mapsState({ game_dir: game, tlou1_dir: p1 });
 assert.strictEqual(set.tlou1.valid, true);
@@ -108,7 +109,7 @@ assert.strictEqual(r.packs, 1);
 assert.deepStrictEqual(fs.readdirSync(path.join(game4, 't2r-maps')).sort(), ['part1-a.psarc', 'part1-a.txt']);
 assert.strictEqual(maps.mapsState({ game_dir: game4 }).part1[0].installed, true);
 assert.throws(() => maps.importFiles(game4, []), /No map files/);
-// a part1.dat counts only when its trailer is the build id the client's winmm.dll expects ('.t2rps' +0x68); Plaza is in the same pack
+//  a part1.dat counts only when its trailer is the build id the client's winmm.dll expects ('.t2rps' +0x68); Plaza is in the same pack
 {
   const pe = (id) => {
     const b = Buffer.alloc(0x400);
@@ -131,11 +132,11 @@ assert.throws(() => maps.importFiles(game4, []), /No map files/);
   assert.strictEqual(maps.winmmPart1Id(path.join(tmp, 'nope.dll')), null);
   w(path.join(gs, 't2r-maps', 'part1', 'part1.dat'), Buffer.concat([Buffer.alloc(64), idA]));
   let st = maps.mapsState({ game_dir: gs }, { clientDir: cs });
-  assert.deepStrictEqual(st.part1.map((m) => [m.id, m.installed]), [['p1-bookstore', true], ['p1-plaza', true]]);
+  assert.deepStrictEqual(st.part1.map((m) => [m.id, m.installed]), [['p1-bookstore', true]]);
   assert.strictEqual(st.part1Stale, false);
   w(path.join(gs, 't2r-maps', 'part1', 'part1.dat'), Buffer.concat([Buffer.alloc(64), idB]));   // an older build's part1.dat
   st = maps.mapsState({ game_dir: gs }, { clientDir: cs });
-  assert.deepStrictEqual(st.part1.map((m) => m.installed), [false, false]);
+  assert.deepStrictEqual(st.part1.map((m) => m.installed), [false]);
   assert.strictEqual(st.part1Stale, true);
   w(path.join(gs, 'winmm.dll'), pe(idB));   // the game folder's winmm is still the old build: the client's wins
   assert.strictEqual(maps.mapsState({ game_dir: gs }, { clientDir: cs }).part1[0].installed, false);
@@ -300,3 +301,19 @@ const upd = require('../lib/update');
     srv.closeAllConnections && srv.closeAllConnections();
   }
 })().catch((e) => { console.error(e); process.exit(1); });
+
+// live pool (the MAPS tab listed Gas Station, School, Downtown, Jackson Suburbs, Suburbs and Chase, which the live server never picks)
+{
+  const st = maps.mapsState({});
+  const ids = [...st.part2, ...st.part1].map((m) => m.id);
+  assert.deepStrictEqual(ids.sort(), [...maps.LIVE_POOL].sort(), 'no server pool: the built-in live pool is listed');
+  for (const out of ['gas-station', 'school', 'downtown', 'jackson-suburbs', 'outpost', 'chase', 'p1-plaza'])
+    assert.ok(!ids.includes(out), out + ' is not in the live pool');
+  const sv = maps.mapsState({}, { pool: ['school', 'p1-plaza', 'to1-forest', 7, 'nope'] });
+  assert.deepStrictEqual(sv.part2.map((m) => m.id), ['school'], 'the server pool wins; unknown names are dropped');
+  assert.deepStrictEqual(sv.part1.map((m) => m.id), ['p1-plaza']);
+  assert.strictEqual(maps.poolFrom(['nope']), null, 'a pool with none of our maps is ignored');
+  assert.strictEqual(maps.poolFrom('forest'), null);
+  assert.strictEqual(maps.mapsState({}, { pool: [] }).part2.length, maps.LIVE_POOL.filter((x) => !x.startsWith('p1-')).length);
+}
+console.log('maps live pool ok');

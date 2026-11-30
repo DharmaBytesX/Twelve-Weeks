@@ -9,7 +9,7 @@
 
 // One-line notices (also the hook for the clan feed): a dark gradient exactly as long as the sentence, fading in and out with it.
 // One-line notices in the bottom-bar lane. One element = text + gradient, so they fade together: 1.2 s in (opacity + a 6 px slide, ease-out), held for
-// 9 s + 90 ms per character, 1.2 s out (the node is removed on transitionend, never before), 3 s gap between toasts. A status message (toast()) that
+// 9 s + 90 ms per character, 1.2 s out (the node is removed on transitionend, never before), 3 s gap between toasts. A status message (toast) that
 // arrives while another is showing cross-fades it: the old one starts fading out while the new one fades in.
 /**
  * One-line notice queue rendered in the bottom lane.
@@ -164,9 +164,8 @@ const Notices = (() => {
     if (!st) return;
     const list = Array.isArray(st.notices) ? st.notices : [];
     // free text / restart reason: the daemon's 0xBA reply is already in this launcher's language; the status.json fallback carries text_pl (the admin's Polish form)
-    const txt = (n) =>
-      (typeof I18N !== 'undefined' && I18N.lang === 'pl' && n.text_pl) || n.text || '';
-    // 'u' (update available) is an in-game notice for players in a match; the launcher shows updates on its own UPDATE row, so it is ignored here
+    const txt = (n) => (typeof I18N !== 'undefined' && I18N.lang === 'pl' && n.text_pl) || n.text || '';
+    // 'u' (update available) is an in-game notice for players in a match; the launcher shows updates on its own UPDATE row, so it is ignored here 
     const ids = new Set();
     for (const n of list) {
       if (n.kind === 'r') {
@@ -488,9 +487,7 @@ function applyLook() {
   Mus.setVolume(cfg.musicVolume == null ? 35 : cfg.musicVolume);
   Mus.setEnabled(cfg.music !== false);
   Mus.setMood(cfg.musicSet || 'grim');
-  $$('#mus-set .fopt').forEach((b) =>
-    b.classList.toggle('active', b.dataset.set === (cfg.musicSet || 'grim')),
-  );
+  $$('#mus-set .fopt').forEach((b) => b.classList.toggle('active', b.dataset.set === (cfg.musicSet || 'grim')));
   $$('#thumbs .th').forEach((t) =>
     t.classList.toggle(
       'active',

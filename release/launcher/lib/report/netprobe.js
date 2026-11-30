@@ -1,7 +1,7 @@
 /**
  * @file Network check for bug reports (launcher 0.1.51): what each update-server address and the game server answer from this PC.
  *
- * Several reports said only "read ECONNRESET" or "Unexpected token '<'" - nobody could tell which address a home network
+ *  three reports in one night said only "read ECONNRESET" or "Unexpected token '<'" - nobody could tell which address a home network
  * blocked, whether DNS pointed somewhere else (a filter's block page) or whether only one port was cut. Each address is asked once, directly
  * (no fallback, no redirect followed), for /status.json; the game server's TCP port is opened once. The recent request failures that
  * lib/update/hosts.js remembered go in too. Written as files/network.txt; no personal data (our own server addresses only).
@@ -38,47 +38,35 @@ function get(url) {
     };
     let req;
     try {
-      req = mod.get(
-        u,
-        {
-          timeout: TIMEOUT,
-          headers: { Accept: 'application/json', 'User-Agent': 'TwelveWeeksLauncher-netcheck' },
-        },
-        (res) => {
-          const chunks = [];
-          let n = 0;
-          res.on('data', (c) => {
-            n += c.length;
-            if (n <= 256 * 1024) chunks.push(c); // status.json is ~5 KB; a block page is small
-          });
-          res.on('end', () => {
-            const type = res.headers['content-type'] || '-';
-            let s = `HTTP ${res.statusCode}, ${type}, ${n} B`;
-            if (res.headers.location)
-              s += `, redirect to ${String(res.headers.location).slice(0, 120)}`;
-            const body = Buffer.concat(chunks).toString('utf8');
-            if (/html/i.test(type) || /^\s*</.test(body)) {
-              const title = (body.match(/<title[^>]*>([^<]{0,160})/i) || [])[1];
-              const text = body
-                .replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ')
-                .replace(/<[^>]+>/g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim();
-              s += ` - HTML (block page?) title "${(title || '').trim()}" text "${text.slice(0, 200)}"`;
-            } else if (res.statusCode === 200) {
-              try {
-                const j = JSON.parse(body);
-                const v = j.server_version || j.version;
-                s += ` - JSON ok${v ? ` (server ${v})` : ''}`;
-              } catch {
-                s += ` - not JSON: "${body.slice(0, 80).replace(/\s+/g, ' ')}"`;
-              }
+      req = mod.get(u, { timeout: TIMEOUT, headers: { Accept: 'application/json', 'User-Agent': 'TwelveWeeksLauncher-netcheck' } }, (res) => {
+        const chunks = [];
+        let n = 0;
+        res.on('data', (c) => {
+          n += c.length;
+          if (n <= 256 * 1024) chunks.push(c); // status.json is ~5 KB; a block page is small
+        });
+        res.on('end', () => {
+          const type = res.headers['content-type'] || '-';
+          let s = `HTTP ${res.statusCode}, ${type}, ${n} B`;
+          if (res.headers.location) s += `, redirect to ${String(res.headers.location).slice(0, 120)}`;
+          const body = Buffer.concat(chunks).toString('utf8');
+          if (/html/i.test(type) || /^\s*</.test(body)) {
+            const title = (body.match(/<title[^>]*>([^<]{0,160})/i) || [])[1];
+            const text = body.replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+            s += ` - HTML (block page?) title "${(title || '').trim()}" text "${text.slice(0, 200)}"`;
+          } else if (res.statusCode === 200) {
+            try {
+              const j = JSON.parse(body);
+              const v = j.server_version || j.version;
+              s += ` - JSON ok${v ? ` (server ${v})` : ''}`;
+            } catch {
+              s += ` - not JSON: "${body.slice(0, 80).replace(/\s+/g, ' ')}"`;
             }
-            finish(s);
-          });
-          res.on('error', (e) => finish(`FAILED mid-body (${e.code || e.message})`));
-        },
-      );
+          }
+          finish(s);
+        });
+        res.on('error', (e) => finish(`FAILED mid-body (${e.code || e.message})`));
+      });
     } catch (e) {
       finish(`FAILED (${e.code || e.message})`);
       return;
@@ -116,10 +104,7 @@ async function netProbe(o = {}) {
     if (!Object.keys(addrs).length && o.fileHost) addrs = { file: o.fileHost }; // unconfigured (test server, F2_FILE_HOST)
     const jobs = Object.entries(addrs).map(async ([k, base]) => {
       const u = new URL(base);
-      const [d, g] = await Promise.all([
-        lookup(u.hostname),
-        get(`${base.replace(/\/$/, '')}/status.json`),
-      ]);
+      const [d, g] = await Promise.all([lookup(u.hostname), get(`${base.replace(/\/$/, '')}/status.json`)]);
       return `update ${k.padEnd(6)} ${base}\n    dns ${d}\n    get /status.json: ${g}`;
     });
     const gs = String(o.gameServer || '');
@@ -132,8 +117,7 @@ async function netProbe(o = {}) {
         })(),
       );
       const ip = addrs.ip && new URL(addrs.ip).hostname;
-      if (ip && ip !== m[1])
-        jobs.push(tcp(ip, Number(m[2])).then((t) => `game server by IP ${ip}:${m[2]}\n    ${t}`));
+      if (ip && ip !== m[1]) jobs.push(tcp(ip, Number(m[2])).then((t) => `game server by IP ${ip}:${m[2]}\n    ${t}`));
     }
     lines.push(...(await Promise.all(jobs)));
   } catch (e) {
@@ -141,8 +125,7 @@ async function netProbe(o = {}) {
   }
   const h = hosts.history();
   lines.push('', `recent update-server request failures (newest last, ${h.length}):`);
-  for (const x of h)
-    lines.push(`  ${x.t} ${x.k} ${x.path} - ${x.err}${x.next ? ` -> retried on ${x.next}` : ''}`);
+  for (const x of h) lines.push(`  ${x.t} ${x.k} ${x.path} - ${x.err}${x.next ? ` -> retried on ${x.next}` : ''}`);
   return lines.join('\n') + '\n';
 }
 

@@ -96,7 +96,7 @@ function collectLogs({ gameDir, clientDir, steamLogDir, matchLogs }, out, add) {
       add(f, path.join(gdir, f), f.endsWith('.txt') ? 'text' : 'log');
   }
   if (clientDir) add('t2r-play.log', path.join(clientDir, 't2r-play.log'), 'log');
-  // The Steam helper's own log (peer states, ping, packets in / out per 10 s) is the only record of whether game traffic reached this PC in a match;
+  //   the Steam helper's own log (peer states, ping, packets in / out per 10 s) is the only record of whether game traffic reached this PC in a match;
   // it lives in the temp folder and was never attached, so 'the match ended 6 s after the start' could not be told from a dead P2P path. The previous run's copy too.
   {
     const sd = steamLogDir || os.tmpdir();
@@ -115,7 +115,7 @@ function collectLogs({ gameDir, clientDir, steamLogDir, matchLogs }, out, add) {
  * @returns {object[]}
  */
 function collectDumpCandidates(gdir, docsDir) {
-  // crash dumps. TWO writers produce one crash's dumps, both are wanted: the game's own reporter writes <Documents>\The Last of Us
+  // crash dumps. TWO writers produce one crash's dumps, both are wanted (launcher-dumps): the game's own reporter writes <Documents>\The Last of Us
   // Part II\*.mdmp (also copied next to the exe; MiniDumpNormal, ~1 MB, no module data), WER writes %LOCALAPPDATA%\CrashDumps\tlou-ii.exe.<pid>.dmp (flags
   // 0x200121: keeps the ext's .data, i.e. the g_cdiag block; ~120 MB) and keeps its own copies under WER\ReportArchive / ReportQueue (...\AppCrash_tlou-ii.exe_*).
   const cand = [],
@@ -158,7 +158,7 @@ function collectDumpCandidates(gdir, docsDir) {
  */
 function selectDumps({ cand, cur, prev, olderDumps }) {
   const fresh = Date.now() - 7 * 86400000;
-  // Reports used to carry a stale dump, or a dump of an older build. A dump goes in only if its process (MiscInfo
+  //  five reports carried the same stale dump, another a dump of a build from the day before. A dump goes in only if its process (MiscInfo
   // ProcessCreateTime, else the file time) belongs to the session(s) of the attached ext logs and, where both are known, its pid and t2r-ext.dll build stamp
   // match the log's. The others are NOT sent (olderDumps = the player asked for old ones: those go as STALE-<name>); every skipped one is named in the meta.
   // The newest matching dump is the crash; every other matching dump of THAT crash (same pid, or without pids the same few minutes) goes with it. Copies
@@ -311,7 +311,7 @@ function collectExtCrashFile({
 
 // list of what would be sent: [{name, src, size, mtime, kind: 'log'|'text'|'dump'|'missing', note}] in the order shown to the player:
 // game files first (t2r-ext.log is ALWAYS there, a missing one is a warning row), the newest crash dump (always, if from the last 7 days; older ones
-// only with olderDumps), then the play and launcher logs. system.txt is added by the caller / build().
+// only with olderDumps), then the play and launcher logs. system.txt is added by the caller / build.
 /**
  * Collect the logs, dumps and metadata that make up a report.
  * @param {object} options

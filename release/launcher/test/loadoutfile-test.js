@@ -22,7 +22,7 @@ assert.strictEqual(w.custom[0].lp, 12);
 assert.strictEqual(w.format, 1); assert.strictEqual(w.rev, 1234); assert.strictEqual(w.custom.length, 6);
 assert.deepStrictEqual(w.custom[0].large, { id: 'rifle-mpx5', supp: 1 });
 assert.deepStrictEqual(w.custom[0].skills, [{ id: 'SK_REVIVER', lv: 2 }, { id: 'SK_COVERT', lv: 1 }, null, { id: 'SK_FORT', lv: 1 }]);
-assert.deepStrictEqual(w.custom[1], { small: { id: 'pistol-beretta', supp: 0 }, large: null, purch: null, skills: [null, null, null, null], lp: 0 });
+assert.deepStrictEqual(w.custom[1], { small: { id: 'pistol-beretta', supp: 0 }, large: null, purch: null, skills: [null, null, null, null], lp: 0, name: '' });
 
 // ---- round trip
 const back = lof.fromWire(G, JSON.parse(JSON.stringify(w)));
@@ -89,7 +89,7 @@ gameFile({ format: 1, rev: 7000, launcher_rev: 900, active: { kind: 'custom', i:
 s = S({ loadout_rev: 800, loadout_game_rev: 6000 });
 assert.strictEqual(s.status, 'synced'); assert.ok(s.adopt);
 
-// A past build's game file was cut off after '"custom":[' (ext lj_body bug): not usable, nothing is adopted or overwritten, the error is reported; the fixed game
+// PT80's game file was cut off after '"custom":[' (ext lj_body bug): not usable, nothing is adopted or overwritten, the error is reported; the fixed game
 // rewrites a whole file on its first tick and the launcher adopts it by itself (no cached state to clear)
 const cutFile = JSON.stringify({ format: 1, rev: 8000, launcher_rev: 777, active: { kind: 'custom', i: 1 }, custom: w.custom });
 gameFile(cutFile.slice(0, cutFile.indexOf('"custom":[') + 10));
@@ -103,3 +103,55 @@ assert.strictEqual(s.status, 'synced'); assert.ok(s.adopt && s.adopt.active.i ==
 
 fs.rmSync(dir, { recursive: true, force: true });
 console.log('loadoutfile-test OK');
+
+// ---- loadout names : sanitised like the game (loadjson.c lj_clean_name), round trip, default label = "", an old ext without "name" = unknown
+assert.strictEqual(lof.cleanName('  my   <b>"rush"\ kit\t\n '), 'MY BRUSH KIT');
+assert.strictEqual(lof.cleanName('zażółć gęślą'), 'ZAŻÓŁĆ GĘŚLĄ');
+assert.strictEqual(lof.cleanName('a'.repeat(40)).length, lof.NAME_MAX);
+assert.strictEqual(lof.cleanName('snipe 😀 kit'), 'SNIPE KIT');
+assert.strictEqual(lof.cleanName('custom loadout 3', 2), '');
+assert.strictEqual(lof.cleanName('custom loadout 3', 1), 'CUSTOM LOADOUT 3');
+assert.strictEqual(lof.cleanName(42), '');
+for (const t of ['ZAŻÓŁĆ GĘŚLĄ', 'ÀÉÎÕÜ ŸŒ', 'A B']) assert.strictEqual(lof.cleanName(t), t, 'idempotent: ' + t);
+{
+  const ns = mk();
+  ns.custom[0].name = 'rush';
+  const nw = lof.toWire(G, ns, 5);
+  assert.strictEqual(nw.custom[0].name, 'RUSH');
+  assert.strictEqual(nw.custom[1].name, '');
+  const nb = lof.fromWire(G, JSON.parse(JSON.stringify(nw)));
+  assert.strictEqual(nb.state.custom[0].name, 'RUSH');
+  assert.strictEqual(nb.state.custom[1].name, '');
+  const old = JSON.parse(JSON.stringify(nw));
+  for (const c of old.custom) delete c.name;
+  assert.strictEqual(lof.fromWire(G, old).state.custom[0].name, undefined);
+  const renamed = JSON.parse(JSON.stringify(ns));
+  renamed.custom[0].name = 'other';
+  assert.ok(!lof.same(G, ns, renamed), 'a rename is a change');
+}
+
+// ---- CREATE LOADOUT : 6..12 custom loadouts round trip; more than 12 are cut, fewer than 6 are filled; a created loadout can be the active pick
+{
+  const ms = mk();
+  for (let k = 0; k < 3; k++) ms.custom.push({ ...lof.blank(G), name: k ? '' : 'sniper nest' });
+  ms.active = { kind: 'custom', i: 8 };
+  const mw = lof.toWire(G, ms, 9);
+  assert.strictEqual(mw.custom.length, 9);
+  assert.strictEqual(mw.custom[6].name, 'SNIPER NEST');
+  assert.strictEqual(mw.custom[7].name, '');
+  const mb = lof.fromWire(G, mw);
+  assert.strictEqual(mb.state.custom.length, 9);
+  assert.deepStrictEqual(mb.state.active, { kind: 'custom', i: 8 });
+  assert.strictEqual(mb.state.custom[6].name, 'SNIPER NEST');
+  assert.strictEqual(lof.cleanName('custom loadout 9', 8), '', 'the default label of a created slot is ""');
+  const big = JSON.parse(JSON.stringify(mw));
+  while (big.custom.length < 15) big.custom.push(JSON.parse(JSON.stringify(mw.custom[1])));
+  assert.strictEqual(lof.fromWire(G, big).state.custom.length, lof.CUSTOM_MAX);
+  const small = JSON.parse(JSON.stringify(mw));
+  small.custom.length = 4;
+  small.active = { kind: 'custom', i: 0 };
+  assert.strictEqual(lof.fromWire(G, small).state.custom.length, G.customSlots);
+  const bad = JSON.parse(JSON.stringify(small));
+  bad.active = { kind: 'custom', i: 8 };
+  assert.deepStrictEqual(lof.fromWire(G, bad).state.active, { kind: 'custom', i: 0 }, 'an active pick past the loadouts is refused');
+}

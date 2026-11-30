@@ -139,4 +139,51 @@ T('changed-file list: up to 3 names, more grouped by folder', () => {
   assert.strictEqual(q.shortList(many), 'build/pc/main/tts1/ (36), build/pc/main/speech1/ (4)');
 });
 
+// ReShade is not allowed. Its DLL (version text "ReShade" + "crosire", UTF-16) moves under ANY name, also next to OptiScaler.
+const reshadeBin = () => Buffer.concat([Buffer.from('MZ junk '), Buffer.from('ReShade', 'utf16le'), Buffer.from(' .. '), Buffer.from('crosire', 'utf16le')]);
+T('ReShade moves under a proxy name and under any other name; OptiScaler stays', () => {
+  const gd = clean();
+  fs.writeFileSync(path.join(gd, 'dxgi.dll'), reshadeBin());
+  fs.writeFileSync(path.join(gd, 'ReShade64.dll'), reshadeBin());
+  put(gd, 'nvngx.dll', 'xx OptiScaler working as nvngx.dll, LoadReShade=false yy');
+  const r = q.quarantineForeignFiles(gd, log);
+  assert.deepStrictEqual(r.reshade.sort(), ['ReShade64.dll', 'dxgi.dll']);
+  assert.ok(!has(gd, 'dxgi.dll') && !has(gd, 'ReShade64.dll'));
+  assert.ok(has(gd, q.MOVED_DIR + '/ReShade64.dll') && has(gd, q.MOVED_DIR + '/dxgi.dll'));
+  assert.ok(has(gd, 'nvngx.dll'), 'OptiScaler (mentions ReShade, not crosire) stays');
+  assert.ok(logs.some((m) => m.includes('ReShade is not allowed')));
+});
+T('isReShade: the product name alone (OptiScaler text) is not ReShade; winmm / t2r files are never read as ReShade', () => {
+  const gd = clean();
+  put(gd, 'other.dll', Buffer.from('ReShade', 'utf16le'));
+  assert.strictEqual(q.isReShade(path.join(gd, 'other.dll')), false);
+  fs.writeFileSync(path.join(gd, 'winmm.dll'), reshadeBin());
+  const r = q.scan(gd);
+  assert.ok(!r.move.includes('winmm.dll') && !r.reshade.includes('winmm.dll'));
+});
+
+//  : single player gets back what Play moved out (other mods' loaders), without overwriting anything
+T('restoreMoved: files go back to their own paths for single player; an existing name and numbered older copies stay; empty folders go', () => {
+  const gd = clean();
+  put(gd, 'dinput8.dll', 'loader');
+  put(gd, 'modloader.asi', 'asi');
+  put(gd, 'build/pc/main/skin.psarc', 'psarc');
+  q.quarantineForeignFiles(gd, log, { skipCheck: true });
+  assert.ok(!has(gd, 'dinput8.dll') && !has(gd, 'modloader.asi'));
+  put(gd, 'modloader.asi', 'a newer one');   // a file of the same name came back by hand: never overwritten
+  const back = q.restoreMoved(gd, log);
+  assert.ok(back.includes('dinput8.dll') && back.includes('build/pc/main/skin.psarc'));
+  assert.ok(!back.includes('modloader.asi'));
+  assert.strictEqual(fs.readFileSync(path.join(gd, 'dinput8.dll'), 'utf8'), 'loader');
+  assert.strictEqual(fs.readFileSync(path.join(gd, 'modloader.asi'), 'utf8'), 'a newer one');
+  assert.ok(has(gd, 'build/pc/main/skin.psarc'));
+  assert.ok(has(gd, q.MOVED_DIR + '/modloader.asi'), 'the one that could not go back stays in the moved folder');
+  assert.ok(!has(gd, q.MOVED_DIR + '/build'), 'emptied folders are removed');
+  // nothing moved at all: a no-op
+  assert.deepStrictEqual(q.restoreMoved(clean(), log), []);
+  // Play moves them out again
+  q.quarantineForeignFiles(gd, log, { skipCheck: true });
+  assert.ok(!has(gd, 'dinput8.dll'));
+});
+
 console.log(`quarantine-test: ${passed} passed`);

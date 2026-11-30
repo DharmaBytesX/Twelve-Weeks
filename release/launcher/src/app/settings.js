@@ -104,9 +104,10 @@ function bindSettings() {
  * @param {string} title
  * @param {string} text
  * @param {string} yes
+ * @param {string} [no] the cancel button's label (CANCEL when left out)
  * @returns {Promise<boolean>}
  */
-function askConfirm(title, text, yes) {
+function askConfirm(title, text, yes, no) {
   return new Promise((resolve) => {
     const box = $('confirm'),
       y = $('cfm-yes'),
@@ -115,6 +116,7 @@ function askConfirm(title, text, yes) {
     $('cfm-t').textContent = T(title);
     $('cfm-d').textContent = T(text);
     y.textContent = T(yes);
+    n.textContent = T(no || 'CANCEL');
     box.hidden = false;
     n.focus(); // the safe answer is the default
     const done = (v) => {
@@ -129,12 +131,7 @@ function askConfirm(title, text, yes) {
       else if (e.key === 'Tab') {
         e.preventDefault();
         (document.activeElement === y ? n : y).focus();
-      } else if (
-        e.key === 'ArrowLeft' ||
-        e.key === 'ArrowRight' ||
-        e.key === 'ArrowUp' ||
-        e.key === 'ArrowDown'
-      ) {
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault();
         (document.activeElement === y ? n : y).focus();
       } else return;

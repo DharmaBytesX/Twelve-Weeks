@@ -17,16 +17,10 @@ const install = require('./install');
 function createPaths({ app, runtime, config }) {
   // the official update server's two addresses (lib/update/hosts.js); an F2_FILE_HOST override (dev / test) uses its one address as given
   if (!process.env.F2_FILE_HOST)
-    upd.hosts.configure({
-      api: defaults.OFFICIAL_FILE_HOST,
-      direct: defaults.OFFICIAL_DIRECT_HOST,
-      tls: defaults.OFFICIAL_TLS_HOST,
-      ip: defaults.OFFICIAL_IP_HOST,
-    });
+    upd.hosts.configure({ api: defaults.OFFICIAL_FILE_HOST, direct: defaults.OFFICIAL_DIRECT_HOST, tls: defaults.OFFICIAL_TLS_HOST, ip: defaults.OFFICIAL_IP_HOST });
   function portableDir() {
     // installed layout: the folder the old portable exe sat in (its client\ folder), else the fixed root
-    if (runtime.installRoot)
-      return install.rememberedPortableDir(runtime.installRoot) || runtime.installRoot;
+    if (runtime.installRoot) return install.rememberedPortableDir(runtime.installRoot) || runtime.installRoot;
     return (
       process.env.PORTABLE_EXECUTABLE_DIR ||
       (process.env.APPIMAGE ? path.dirname(process.env.APPIMAGE) : path.dirname(process.execPath))
@@ -34,7 +28,7 @@ function createPaths({ app, runtime, config }) {
   }
 
   function clientDir() {
-    // a client folder that is the game folder is never used (the slim rebuild would overwrite the client's own winmm.dll)
+    // a client folder that is the game folder is never used (the slim rebuild would overwrite the client's own winmm.dll:)
     if (
       config.values.client_dir &&
       !game.sameLocation(config.values.client_dir, config.values.game_dir)

@@ -226,7 +226,7 @@ function uploadClipTo(url, file, onProgress, opts = {}) {
         headers: {
           'Content-Type': 'application/octet-stream',
           'Content-Length': st.size,
-          'User-Agent': 'TwelveWeeks-Launcher',
+          'User-Agent': 'Factions2-Launcher',
         },
         timeout: opts.timeout || 180000,
       },

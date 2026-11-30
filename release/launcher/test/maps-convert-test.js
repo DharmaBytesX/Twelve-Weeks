@@ -32,7 +32,7 @@ const run = (game, mode, extra = {}) => {
   const r = await run(g, 'ok', { onProgress: (p) => prog.push(p), log: (m) => logs.push(m) });
   assert.strictEqual(r.files, 1);
   assert.strictEqual(r.pack, 'part1-import-' + BID.slice(0, 12));
-  // stage events move the bar too (whole run = stage i of n + the share of the stage), so it never sits on "Checking for updates"
+  //  stage events move the bar too (whole run = stage i of n + the share of the stage), so it never sits on "Checking for updates"
   assert.deepStrictEqual(prog.map((p) => [p.done, p.total]), [[1, 2], [2, 3], [3, 3]]);
   assert.strictEqual(prog[0].stage, 'levels');
   assert.strictEqual(prog[2].stage, 'levels');

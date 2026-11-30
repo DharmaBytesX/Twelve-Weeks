@@ -15,10 +15,7 @@ const rpcService = require('../../lib/rpc/service');
  * @param {object} deps
  * @returns {void}
  */
-function register(
-  handle,
-  { app, runtime, config, paths, mode, player, locale, log, getWindow, ban },
-) {
+function register(handle, { app, runtime, config, paths, mode, player, locale, log, getWindow, ban }) {
   handle('cfg:get', async () => {
     let name = null;
     try {
@@ -100,7 +97,7 @@ function register(
   });
 
   handle('open:url', (url) => {
-    if (ban && ban.current().banned && /discord/i.test(String(url))) return; // no Discord links for a banned player
+    if (ban && ban.current().banned && /discord/i.test(String(url))) return; //  no Discord links for a banned player
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
   });
 

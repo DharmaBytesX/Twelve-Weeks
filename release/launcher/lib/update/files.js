@@ -9,10 +9,11 @@ const path = require('path');
 const crypto = require('crypto');
 const { pipeline } = require('stream/promises');
 const { LOCK_CODES, SPACE_CODES, tunables, sleep, DECODERS } = require('./util');
-const { explainError, ensureSpace } = require('./errors');
+const { explainError, explainGithub, ensureSpace } = require('./errors');
 const { request } = require('./net');
 const { downloadBlocks } = require('./blocks');
 const { applyPatch } = require('./patch');
+const mirror = require('./mirror');
 
 /**
  * Write a file through a temporary path and atomic rename.
@@ -149,7 +150,7 @@ async function partSize(part) {
  * @param {{onBytes?: Function, signal?: AbortSignal, headers?: object}} [options]
  * @returns {Promise<void>}
  */
-async function transferRange(url, part, have, { onBytes, signal, headers } = {}) {
+async function transferRange(url, part, have, { onBytes, signal, headers, mirror: isMirror } = {}) {
   const res = await request(url, {
     headers: {
       ...(headers || {}),
@@ -157,6 +158,10 @@ async function transferRange(url, part, have, { onBytes, signal, headers } = {})
     },
     timeout: 20000,
   });
+  if (isMirror && res.statusCode === 503) {
+    res.resume();
+    throw mirror.busyError(Number(res.headers['retry-after']));
+  }
   if (res.statusCode === 416) {
     res.resume();
     if (onBytes) onBytes(-have);
@@ -217,7 +222,7 @@ async function transferRange(url, part, have, { onBytes, signal, headers } = {})
  * @param {{onBytes?: Function, signal?: AbortSignal, headers?: object}} [options]
  * @returns {Promise<void>}
  */
-async function fetchResumable(url, part, size, { onBytes, signal, headers } = {}) {
+async function fetchResumable(url, part, size, { onBytes, signal, headers, mirror: isMirror } = {}) {
   let stall = 0,
     lastHave = -1,
     lastErr = null;
@@ -234,15 +239,15 @@ async function fetchResumable(url, part, size, { onBytes, signal, headers } = {}
       if (have > lastHave) stall = 0;
       else stall++;
       if (stall >= tunables.maxStall)
-        throw lastErr || new Error('download stalled (no data from the server)');
+        throw lastErr ? explainGithub(lastErr) : new Error('download stalled (no data from the server)');
       if (stall > 0) await sleep(Math.min(tunables.netBackoffMs * stall, 8000));
     }
     lastHave = have;
     try {
-      await transferRange(url, part, have, { onBytes, signal, headers });
+      await transferRange(url, part, have, { onBytes, signal, headers, mirror: isMirror });
       lastErr = null;
     } catch (e) {
-      if (String(e.message) === 'cancelled') throw e;
+      if (String(e.message) === 'cancelled' || e.t2rMirrorBusy) throw e;
       if (SPACE_CODES.has(e.code) || LOCK_CODES.has(e.code) || e.code === 'EROFS')
         throw explainError(e, part); // local problems: retrying the network does not help
       lastErr = e;
@@ -372,19 +377,13 @@ async function downloadPatched(f, dest, opts) {
   }
   await fsp.rename(patchFile + '.part', patchFile);
   const t0 = Date.now();
-  await applyPatch(opts.oldPath, patchFile, part, {
-    signal,
-    expectFrom: p.from,
-    expectTo: f.sha256,
-  });
+  await applyPatch(opts.oldPath, patchFile, part, { signal, expectFrom: p.from, expectTo: f.sha256 });
   if ((await sha256File(part)) !== f.sha256) throw new Error('checksum mismatch after the patch');
   await moveInto(part, dest);
   await fsp.unlink(patchFile).catch(() => {});
   if (onBytes) onBytes(f.size - got); // the file counts as fully done
   if (log)
-    log(
-      `${f.path}: patched from the installed copy - ${Math.round(p.size / 1e6)} MB downloaded instead of ${Math.round(f.size / 1e6)} MB (${Math.round((Date.now() - t0) / 1000)} s)`,
-    );
+    log(`${f.path}: patched from the installed copy - ${Math.round(p.size / 1e6)} MB downloaded instead of ${Math.round(f.size / 1e6)} MB (${Math.round((Date.now() - t0) / 1000)} s)`);
   return true;
 }
 
@@ -416,22 +415,10 @@ function downloadFile(f, dest, opts = {}) {
     if (Array.isArray(f.patches) && f.patches.length && opts.oldPath && f.url) {
       let counted = 0;
       try {
-        if (
-          await downloadPatched(f, dest, {
-            ...opts,
-            onBytes: (n) => {
-              counted += n;
-              if (onBytes) onBytes(n);
-            },
-          })
-        )
-          return;
+        if (await downloadPatched(f, dest, { ...opts, onBytes: (n) => { counted += n; if (onBytes) onBytes(n); } })) return;
       } catch (e) {
         if (String(e.message) === 'cancelled') throw e;
-        if (opts.log)
-          opts.log(
-            `${f.path}: patch failed (${e.message}) - downloading the changed blocks instead`,
-          );
+        if (opts.log) opts.log(`${f.path}: patch failed (${e.message}) - downloading the changed blocks instead`);
       }
       await fsp.unlink(part).catch(() => {});
       await fsp.unlink(dest + '.patch').catch(() => {});
@@ -452,20 +439,16 @@ function downloadFile(f, dest, opts = {}) {
             if (onBytes) onBytes(n);
           },
         });
-        if ((await sha256File(part)) !== f.sha256)
-          throw new Error('checksum mismatch after the block download');
+        if ((await sha256File(part)) !== f.sha256) throw new Error('checksum mismatch after the block download');
         await moveInto(part, dest);
         if (opts.log) {
           const mb = (x) => Math.round(x / 1e6);
-          opts.log(
-            `${f.path}: ${mb(r.reused + r.copied)} MB were already on disk, ${mb(r.fetched)} MB downloaded`,
-          );
+          opts.log(`${f.path}: ${mb(r.reused + r.copied)} MB were already on disk, ${mb(r.fetched)} MB downloaded`);
         }
         return;
       } catch (e) {
         if (String(e.message) === 'cancelled') throw e;
-        if (opts.log)
-          opts.log(`${f.path}: block download failed (${e.message}) - downloading the whole file`);
+        if (opts.log) opts.log(`${f.path}: block download failed (${e.message}) - downloading the whole file`);
         await fsp.unlink(part).catch(() => {});
         if (onBytes) onBytes(-counted);
       }
@@ -490,14 +473,28 @@ function downloadFile(f, dest, opts = {}) {
         if (onTotal) onTotal(f.size - f.zsize);
       }
     }
+    let viaMirror = false; // the rest of this file comes from the mirror (lib/update/mirror.js)
     for (let attempt = 0; attempt < 4; attempt++) {
-      await fetchResumable(f.url, part, f.size, { onBytes, signal, headers });
+      if (viaMirror) await fetchResumable(f.mirror, part, f.size, { onBytes, signal, headers, mirror: true });
+      else {
+        try {
+          await fetchResumable(f.url, part, f.size, { onBytes, signal, headers });
+        } catch (e) {
+          const why = mirror.fallbackReason(f, e, signal);
+          if (!why) throw e;
+          if (opts.log) opts.log(`slim fallback: github failed (${why}), using twelve-weeks mirror`);
+          viaMirror = true;
+          attempt--; // the failed GitHub try is not a checksum attempt
+          continue;
+        }
+      }
       const h = await sha256File(part);
       if (h === f.sha256) {
         await moveInto(part, dest);
         return;
       }
       await fsp.unlink(part).catch(() => {});
+      if (viaMirror) throw new Error(`Checksum mismatch for ${f.path} (the mirror copy did not verify)`); // one pass only: the mirror is capped
       if (attempt === 3) throw new Error(`Checksum mismatch for ${f.path}`);
     }
   })();
@@ -611,7 +608,7 @@ async function runPool(queue, worker, concurrency) {
 }
 
 // Download all files in `list` (4 in parallel). progress({done,total,speed,eta,file,files,filesDone})
-// stage: files land as <path>.new (verified, complete) and are swapped in together by applyStaged(); without it each file is renamed into place.
+// stage: files land as <path>.new (verified, complete) and are swapped in together by applyStaged; without it each file is renamed into place.
 /**
  * Download a list of manifest files with bounded concurrency.
  * @param {object[]} list

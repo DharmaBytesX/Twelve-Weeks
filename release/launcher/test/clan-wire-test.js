@@ -14,6 +14,14 @@ const c0 = cw.fromWire(sample, meta, data);
 assert.strictEqual(c0.week, 3); assert.strictEqual(c0.dayOfWeek, 4); assert.strictEqual(c0.event.kind, 'attack'); assert.strictEqual(c0.event.dayOfEvent, 3);
 assert.strictEqual(c0.mission.name, 'Down Enemies'); assert.deepStrictEqual(c0.mission.goals, [3, 6, 9]); assert.strictEqual(c0.boosters.find((b) => b.id === 1).count, 2);
 assert.strictEqual(cw.fromWire('', null, data), null);
+// event names = tools/clan.py : five growth names by (day / 5) % 5, SPOILED SUPPLIES on days 45 / 70, INFECTED HORDE = the attack of days 30 / 65
+const at = (day, ev, evn) => cw.fromWire(sample.replace('day=17', 'day=' + day).replace('ev=0 evn=0', 'ev=' + ev + ' evn=' + evn), meta, data);
+assert.strictEqual(c0.event.name, 'ATTACK');
+assert.strictEqual(at(31, 0, 0).event.name, 'INFECTED HORDE'); assert.strictEqual(at(66, 0, 0).event.name, 'INFECTED HORDE'); assert.strictEqual(at(36, 0, 0).event.name, 'ATTACK');
+assert.strictEqual(at(46, 0, 0).event.name, 'SPOILED SUPPLIES'); assert.strictEqual(at(71, 0, 0).event.name, 'SPOILED SUPPLIES');
+assert.deepStrictEqual([5, 10, 20, 25, 40].map((d) => at(d + 1, 0, 0).event.name), ['DYSENTERY OUTBREAK', 'MALARIA OUTBREAK', 'MARAUDER ATTACK', 'FRIENDLY SURVIVORS', 'RESCUE ALLIES']);
+assert.deepStrictEqual(at(30, 2, 1).eventToday, { kind: 'attack', name: 'INFECTED HORDE' }); assert.deepStrictEqual(at(30, 2, 0).eventToday, { kind: 'attack', name: 'ATTACK' });
+assert.deepStrictEqual(at(45, 1, 5).eventToday, { kind: 'growth', name: 'SPOILED SUPPLIES' }); assert.deepStrictEqual(at(45, 1, 4).eventToday, { kind: 'growth', name: 'MARAUDER ATTACK' });
 
 (async () => {
   const tmp = mkTmp('f2cw-');
@@ -31,7 +39,7 @@ assert.strictEqual(cw.fromWire('', null, data), null);
     for (const k of ['hasClan', 'faction', 'factionName', 'status', 'daysDone', 'size', 'healthy', 'hungry', 'sick', 'needed', 'maxSize', 'runsWon', 'runsLost', 'week', 'dayOfWeek', 'boosterNext']) assert.deepStrictEqual(c[k], py[k], k);
     assert.deepStrictEqual(c.event, py.event); assert.deepStrictEqual(c.mission, py.mission); assert.deepStrictEqual(c.lastMatch, py.lastMatch); assert.deepStrictEqual(c.boosters, py.boosters);
     // a fresh install (unknown token) finds the account's clan through the steamid hint, read only; without the hint there is no clan
-    const SID = '76561198000000042', fresh = game.nameToken('Fresh', 'c3853f30aabbccddeeff0011');
+    const SID = '76561198261455254', fresh = game.nameToken('Fresh', 'c3853f30aabbccddeeff0011');
     execFileSync('python', ['-I', '-c', `import sys, sqlite3; sys.path.insert(0, r'${root}/tools'); import clan; c = sqlite3.connect(r'${db}'); clan.choose_side(c, 's:${SID}', clan.SERAPHITES); cl = clan.load(c, 's:${SID}'); cl.update(day=47); clan.save(c, 's:${SID}', cl); c.commit(); c.close()`]);
     const noHint = cw.fromWire((await dm.clanTexts('127.0.0.1', port, fresh)).state, null, data), withHint = await dm.clanTexts('127.0.0.1', port, fresh, SID);
     const hc = cw.fromWire(withHint.state, withHint.meta, data);

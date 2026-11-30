@@ -24,9 +24,9 @@ for m in re.finditer(r"\[(SK_[A-Z]+)\] = \{\"([^\"]+)\", SK_ICON\(\"([^\"]+)\"\)
     key, name, icon, nlv, costs, avail, descs = m.groups()
     ds = re.findall(r'"((?:[^"\\]|\\.)*)"', descs)
     skills.append({"key": key, "name": name, "icon": icon, "levels": int(nlv), "cost": [int(x) for x in costs.split(",")][: int(nlv)],
-                   "desc": [d.replace('\\"', '"').replace("|gen:flashlight|", "the mark button").replace("|gen:jump|", "jump") for d in ds][: int(nlv)]})
+                   "desc": [d.replace('\\"', '"').replace("|gen:flashlight|", "the mark button").replace("|gen:jump|", "jump").replace("|gen:interact|", "the interact button") for d in ds][: int(nlv)]})
 keys = [s["key"] for s in skills]
-assert len(skills) == 32, len(skills)   # with FOOTWORK (release line)
+assert len(skills) == 32, len(skills)  #  BODYSHIELD out of the public build (tools/ext/skills_bodyshield.h)
 
 # ---- weapons: exactly the rows / names / LP / icons of the mod's GEAR UP tables (tools/ext/t2r-ext.c install_weapon_tables + the original
 # winmm.dll rows read from the dll: large 0x1800A0DB0, small 0x1800A0E90, purchasable 0x1800A0F40; LP patches in features/winmm_patches.py).
@@ -38,22 +38,25 @@ weapons = {
     "large": [W("rifle-vepr", "VARIABLE RIFLE", 2, "vepr-scp", "vepr-supp", 2), W("rifle-remington-bolt", "HUNTING RIFLE", 2, "remington-bolt-scp", "remington-bolt-supp", 2),
               W("bow-ellie", "BOW", 3, "bow"), W("rifle-mpx5", "FULL-AUTO RIFLE", 2, "mpx5-nocan", "mpx5", 2), W("rifle-m14-semi", "SEMI-AUTO RIFLE", 2, "m14", "m14-supp", 2),
               W("shotgun-tactical", "TACTICAL SHOTGUN", 3, "tac-shotgun", "tac-shotgun-supp", 2), W("rifle-frontier", "FRONTIER RIFLE", 2, "frontier", "frontier-supp", 2),
-              W("rifle-burst", "BURST RIFLE", 2, "burst-rifle", "burst-rifle-supp", 2), W("rifle-vintage", "VINTAGE RIFLE", 2, "vintage-rifle")],
+              W("rifle-burst", "BURST RIFLE", 2, "burst-rifle", "burst-rifle-supp", 2),
+              W("rifle-vintage", "VINTAGE RIFLE", 2, "vintage-rifle")],
     "small": [W("pistol-beretta", "9MM PISTOL", 0, "colt", "colt-supp", 1), W("pistol-revolver-taurus", "REVOLVER", 0, "revolver-brl"), W("pistol-snubby", "SNUBBY", 0, "snubby"),
               W("pistol-glock", "BURST PISTOL", 1, "glock", "glock-supp", 1), W("pistol-cz75-enforcer", "ENFORCER", 1, "cz75", "cz75-supp", 1), W("shotgun-shorty", "SHORTY", 1, "shorty")],
     "purch": [W("shotgun-remington-pump", "PUMP SHOTGUN", 4, "pump-shotgun"), W("pistol-xcaliber", "HUNTING PISTOL", 3, "hunting-pistol"), W("rifle-galil", "SPECTER", 3, "specter"),
               W("crossbow", "CROSSBOW", 3, "crossbow"), W("pistol-el-diablo", "EL DIABLO", 3, "el-diablo"), W("machete", "MACHETE", 3, "machete"),
               W("rifle-milsniper", "MILITARY SNIPER", 3, "milsniper"), W("shotgun-baserri-over-under", "DOUBLE BARREL", 1, "double-barrel"),
-              W("rifle-assault-firefly-ellie-player", "ASSAULT RIFLE", 3, "assault-rifle")],
+              W("rifle-assault-firefly-ellie-player", "ASSAULT RIFLE", 3, "assault-rifle"),
+              #  (user: "launcher shows dragons buckshot and flamethrower when it shouldnt"): only the rows the 202 ext sells. The Flamethrower
+              # and the Dragon's Buckshot are off (t2r-ext.c T2R_SELL_FLAME / T2R_SELL_DRAGON 0); the Combat Rifle (VZ58_ID, 3 LP) is on.
+              W("rifle-vz58", "COMBAT RIFLE", 3, "vz58")],
 }
-# descriptions: the in-game strings (t2r-ext.c rows for the mod's guns; the unpatched winmm.dll rows for the game's own: hunting rifle, bow, 9mm, revolver, burst pistol)
+# descriptions: the in-game strings (t2r-ext.c rows for the mod's guns; the original winmm.dll rows for the game's own: hunting rifle, bow, 9mm, revolver, burst pistol)
 DESC = {
     "rifle-vepr": "A rifle with a variable zoom scope. Press jump while aiming to change the zoom level. Four body shots to down.",
     "rifle-remington-bolt": "Bolt-action. Two body shots to down, a headshot kills.", "bow-ellie": "Silent and lethal. Arrows can be recovered.",
     "rifle-mpx5": "Full-auto. Steady damage at mid range.", "rifle-m14-semi": "A reliable mid-range killer. Three body shots to down.",
-    "shotgun-tactical": "Tight spread, long reach. Two shots to down.", "rifle-frontier": "A lever-action rifle. Heavy hits, slow cycling. Two body shots to down.",
-    "rifle-burst": "A short range monster. Three shots per burst.", "rifle-vintage": "An old bolt-action rifle with iron sights. Quick bolt, small magazine. Close to mid range: two body shots to down up close, three at long range.",
-    "pistol-snubby": "A snub-nose revolver. Fast and light, hard to aim. Four body shots to down up close.", "pistol-beretta": "Reliable sidearm with a fast draw.", "pistol-revolver-taurus": "Heavy hitting, slow to reload.",
+    "shotgun-tactical": "Tight spread, long reach. Two shots to down.", "rifle-frontier": "A lever-action rifle. Slow cycling, very accurate, full damage at any range. Two body shots to down.",
+    "rifle-burst": "A short range monster. Three shots per burst.", "pistol-snubby": "A snub-nose revolver. Fast and light, hard to aim. Four body shots to down up close.", "pistol-beretta": "Reliable sidearm with a fast draw.", "pistol-revolver-taurus": "Heavy hitting, slow to reload.",
     "pistol-glock": "Larger magazine, lighter per shot.", "pistol-cz75-enforcer": "A versatile pistol with great range and accuracy.", "shotgun-shorty": "A widespread shotgun. Downs in two shots up close.",
     "shotgun-remington-pump": "Pump-action shotgun with a tighter spread than the double barrel. Pumps a shell between shots; deadly up close.",
     "pistol-xcaliber": "Precision sidearm with huge stopping power. Slow between shots, so make the first one count.",
@@ -62,6 +65,10 @@ DESC = {
     "machete": "Fast and deadly. Three hits to down a foe. Never breaks.", "rifle-milsniper": "A long range rifle with a powerful scope. Two body shots to down, a headshot kills.",
     "shotgun-baserri-over-under": "A bargain priced shotgun that downs enemies with two shots at close range.",
     "rifle-assault-firefly-ellie-player": "Military grade rifle with a high rate of fire. Five body shots to down.",
+    "rifle-vintage": "An old bolt-action rifle with iron sights. Small magazine, quick bolt. Two body shots to down.",
+    "flamethrower": "Burn down your enemies at close range. A continuous stream of fire out to about six metres: it kills outright, it never downs.",
+    "shotgun-dragon": "A double barrel loaded with incendiary shells. Every hit sets the target on fire.",
+    "rifle-vz58": "A semi-automatic rifle. Three body shots to down, quick follow-up shots.",
 }
 # stat bars (10 segments): RATE OF FIRE, RELOAD SPEED, DAMAGE, ACCURACY = GUN_STATS[] of t2r-ext.c (the 2013 stats the in-game details tab draws)
 _ext = open(EXT_C, encoding="utf-8", errors="replace").read()
@@ -69,7 +76,9 @@ _blk = _ext[_ext.index("static const struct { const char *weapon; int rof, reloa
 _blk = _blk[:_blk.index("};")]
 STATS = {m.group(1): [int(x) for x in m.groups()[1:]] for m in re.finditer(r'\{"([a-z0-9-]+)", (\d+), (\d+), (\d+), (\d+)\}', _blk)}
 STATS["rifle-assault-firefly-ellie-player"] = [int(x) for x in re.search(r'\{ASSAULT_ID, (\d+), (\d+), (\d+), (\d+)\}', _blk).groups()]   # same row of GUN_STATS
-STATS["rifle-vintage"] = [int(x) for x in re.search(r'\{VINTAGE_ID, (\d+), (\d+), (\d+), (\d+)\}', _blk).groups()]
+for _id, _mac in (("flamethrower", "FLAME_ID"), ("shotgun-dragon", "DRAGON_ID"), ("rifle-vintage", "VINTAGE_ID"), ("rifle-vz58", "VZ58_ID")):   # rows keyed by the ext's id macros
+    _m = re.search(r'\{' + _mac + r', (\d+), (\d+), (\d+), (\d+)\}', _blk)
+    if _m: STATS[_id] = [int(x) for x in _m.groups()]
 for _slot in weapons.values():
     for _w in _slot:
         _w["desc"] = DESC[_w["id"]]

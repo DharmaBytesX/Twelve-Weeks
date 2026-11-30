@@ -45,7 +45,7 @@ async function startSteamHelper(clientDir, cfg, server, log, deps = {}) {
     } catch {} // keep the previous run's helper log (the helper opens its log with "w"): a report after a relaunch still has the match
     const child = spawnHelper(
       exe,
-      [out, 'tlou-ii.exe', '--server', server, '--token', tok, '--port', '7777', '--log', logf],
+      [out, deps.gameExe || 'tlou-ii.exe', '--server', server, '--token', tok, '--port', '7777', '--log', logf],
       {
         cwd: path.dirname(exe),
         windowsHide: true,
@@ -70,20 +70,13 @@ async function startSteamHelper(clientDir, cfg, server, log, deps = {}) {
       return n || null;
     }
     if (!exited) return null; // still waiting for Steam (the helper keeps going)
-    // 0.1.51: the exit code says why (a one-line helper log alone said nothing): 2 = SteamAPI_Init failed, 3 = steam_api64.dll missing / not loadable
-    const why =
-      code === 2
-        ? 'Steam init failed'
-        : code === 3
-          ? 'steam_api64.dll could not be loaded'
-          : 'exit code ' + code;
+    // 0.1.51: the exit code says why (a one-line helper log and nothing else): 2 = SteamAPI_Init failed, 3 = steam_api64.dll missing / not loadable
+    const why = code === 2 ? 'Steam init failed' : code === 3 ? 'steam_api64.dll could not be loaded' : 'exit code ' + code;
     if (attempt === 4 || !(await probe())) {
       log(`Steam helper exited at once (${why}; details in t2r-steam.log) - giving up.`);
       return null; // Steam is gone, or four tries failed
     }
-    log(
-      `Steam helper exited at once (${why}; details in t2r-steam.log) - trying again (${attempt}/3).`,
-    );
+    log(`Steam helper exited at once (${why}; details in t2r-steam.log) - trying again (${attempt}/3).`);
     await sleep(4000);
   }
   return null;
@@ -101,7 +94,7 @@ function startFailure(healthFile, plain) {
   return h.loop ? health.loopMessage(h.count) : plain;
 }
 
-// tests only: testHooks.steam = async () => ({ stdout, err }) replaces the Steam process probe
+// tests only: testHooks.steam = async => ({ stdout, err }) replaces the Steam process probe
 const STEAM_MSG = 'Start Steam first - Twelve Weeks needs Steam running';
 /**
  * Check whether Steam is currently running.
@@ -121,6 +114,21 @@ async function steamRunning() {
         { low: true },
       );
   return /yes/.test(r.stdout) || !!r.err; // a failed probe is not "Steam is down"
+}
+
+//   (Cr1tz0nly): steam.exe was up but nobody was logged in (helper: SteamAPI_Init failed, ActiveUser 0). The game started anyway under
+// the Windows user name with no Steam id = a brand-new identity with no clan ("afraid the clan is lost"). Steam writes the logged-in account id to
+// HKCU\Software\Valve\Steam\ActiveProcess ActiveUser (0 = no account). true / false, null = unknown (no key, failed query: never blocks).
+// tests only: testHooks.activeUser = async => ({ stdout, err }) replaces the registry query
+const STEAM_LOGIN_MSG =
+  'Steam is open but no account is logged in. Log in to Steam (or wait until it has finished starting), then press Play again - without Steam the game would start you as a new player with no clan.';
+async function steamLoggedIn() {
+  const r = testHooks.activeUser
+    ? await testHooks.activeUser()
+    : await run('reg', ['query', 'HKCU\\Software\\Valve\\Steam\\ActiveProcess', '/v', 'ActiveUser'], { low: true });
+  const m = /ActiveUser\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec((r && r.stdout) || '');
+  if (!m) return null;
+  return parseInt(m[1], 16) !== 0;
 }
 
 // Windows: Play needs Steam running (matchmaking). Linux: Play starts the game through Steam itself (it launches Steam), nothing to gate.
@@ -164,7 +172,9 @@ module.exports = {
   startSteamHelper,
   startFailure,
   STEAM_MSG,
+  STEAM_LOGIN_MSG,
   steamRunning,
+  steamLoggedIn,
   steamGate,
   playerName,
 };

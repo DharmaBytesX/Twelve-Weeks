@@ -1,5 +1,5 @@
 'use strict';
-// node test/linux-test.js : the Linux support (lib/linux.js + the Linux branch of lib/game.js play()) against fixture folders in the temp dir.
+// node test/linux-test.js : the Linux support (lib/linux.js + the Linux branch of lib/game.js play) against fixture folders in the temp dir.
 // Nothing here touches a real Steam / game folder: every path is a scratch fixture, spawn is faked.
 const assert = require('assert');
 const fs = require('fs');
@@ -111,7 +111,7 @@ const put = (f, t = '') => { fs.mkdirSync(path.dirname(f), { recursive: true });
   assert.deepStrictEqual([r.ok, r.changed], [true, true]);
   assert.ok(fs.readFileSync(regFile, 'utf8').includes('"winmm"="native,builtin"') && fs.readFileSync(regFile + '.t2r-backup', 'utf8') === reg0);
   assert.deepStrictEqual(linux.prepareGamePrefix(gdir, { procDir: mk('noproc3') }), { ok: true, changed: false, reg: regFile });
-  // a game moved to the SD card keeps its prefix in the internal library: found there
+  // a game moved to the SD card keeps its prefix in the internal library: found there (Steam Deck report)
   const sd2 = mk('sdcard2');
   const gdir2 = mk('sdcard2', 'steamapps', 'common', 'The Last of Us Part II');
   put(path.join(gdir2, 'tlou-ii.exe'), 'MZ');

@@ -102,7 +102,7 @@ function createStatus({ runtime, config, paths, player, report, jobs, mode, loca
     return state;
   }
 
-  // the last good server status: the online count flipped between '-' and a number
+  // the last good server status: the online count flipped between '-' and a number 
   let playersAt = 0;
   const statusSticky = makeSticky({ maxFails: 3, maxAgeMs: 120000 });
   async function serverStatus() {
@@ -155,7 +155,7 @@ function createStatus({ runtime, config, paths, player, report, jobs, mode, loca
         out.serverVersion = probe.serverVersion;
         out.versionOk = probe.versionOk;
         out.source = 'daemon';
-        // The daemon's 0x16 count is max(1, n) (the in-game MP menu counts you); the launcher shows only players in the
+        // the daemon's 0x16 count is max(1, n) (the in-game MP menu counts you); the launcher shows only players in the
         // game, so the count comes from /status.json players_online below (same source as the PLAYERS ONLINE panel); 0x16 is the fallback
         if (online !== null) daemonOnline = online;
         try {

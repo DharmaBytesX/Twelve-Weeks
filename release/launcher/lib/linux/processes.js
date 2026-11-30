@@ -41,7 +41,7 @@ function procList(procDir = '/proc') {
  */
 function gameProcs(procDir = '/proc', self = process.pid) {
   return procList(procDir).filter(
-    (p) => p.pid !== self && /tlou-ii\.exe/i.test(p.cmd) && !/t2r-steam|t2r-slim/i.test(p.cmd),
+    (p) => p.pid !== self && /tlou-ii(-l)?\.exe/i.test(p.cmd) && !/t2r-steam|t2r-slim/i.test(p.cmd),
   );
 }
 

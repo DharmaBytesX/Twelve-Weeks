@@ -44,12 +44,12 @@ exec "$HERE/factions2-launcher" --no-sandbox "$@"
 def desktop(version, exec_line):
     return (
         '[Desktop Entry]\n'
-        'Name=Twelve Weeks Launcher\n'
+        'Name=Factions II Launcher\n'
         f'Exec={exec_line}\n'
         'Terminal=false\n'
         'Type=Application\n'
         f'Icon={EXE}\n'
-        'StartupWMClass=Twelve Weeks Launcher\n'
+        'StartupWMClass=Factions II Launcher\n'
         f'X-AppImage-Version={version}\n'
         'Comment=Launcher, updater and loadout viewer for Twelve Weeks\n'
         'Categories=Game;\n'
@@ -106,7 +106,7 @@ def main():
     if not os.path.isfile(os.path.join(a.unpacked, EXE)) or not is_elf(os.path.join(a.unpacked, EXE)):
         sys.exit(f'{a.unpacked}/{EXE} missing: run `npx electron-builder --linux dir --x64` first')
     runtime = open(a.runtime, 'rb').read()
-    # An earlier runtime download was truncated (194 KB of a ~944 KB ELF): every 0.1.37 AppImage died with SIGILL on start.
+    #  the runtime download was truncated (194 KB of a ~944 KB ELF): every 0.1.37 AppImage died with SIGILL on start.
     # A complete ELF holds its section header table: e_shoff + e_shnum * e_shentsize must fit in the file.
     import struct
     if runtime[:4] != b'ELF' or len(runtime) < 64:

@@ -1,5 +1,5 @@
 /**
- * @file Renderer ban screen: a banned player gets the startup/update overlay with YOU ARE BANNED and nothing else to touch.
+ * @file Renderer ban screen : a banned player gets the startup/update overlay with YOU ARE BANNED and nothing else to touch.
  *
  * The verdict lives in the main process (lib/ban.js: update server answer, stored locally, Play and updates refused there); this file only
  * shows it. Global `banState` is read by doPlay (play.js), the Discord button (ui.js), the launcher-update overlay (data.js) and the end of

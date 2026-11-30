@@ -121,7 +121,7 @@ PL.update({   # clan chronicle view (roster with portraits, match summaries with
     "LOST": "STRATA", "LAST WORDS": "OSTATNIE SŁOWA", "SICK BAY": "IZBA CHORYCH", "HUNGER": "GŁÓD", "NEWCOMER": "NOWY W OBOZIE", "STORES": "ZAPASY OBOZU", "MATCH": "MECZ",
            "RAID": "WYPAD", "KEEPSAKE": "PAMIĄTKA", "BIRTH": "NARODZINY", "LAST WISH": "OSTATNIE ŻYCZENIE", "BLAME": "WINA", "BETRAYAL": "ZDRADA", "STORY": "HISTORIA",
            "STEP {n}": "KROK {n}", "THE WHOLE STORY SO FAR": "CAŁA HISTORIA DOTĄD"})
-PL.update({   # clan screen: supplies, raids, NEW markers, loot
+PL.update({   # clan screen supplies, raids, NEW markers, loot
     "NEW": "NOWE", "{n} / DAY": "{n} / DZIEŃ", "IN CAMP": "W OBOZIE", "SHORT {n}": "BRAK {n}", "THIS WEEK: BROUGHT VS NEEDED": "TEN TYDZIEŃ: PRZYNIESIONO I POTRZEBNE",
     "LAST RAID": "OSTATNI WYPAD", "BROUGHT": "PRZYNIESIONO", "NEEDED": "POTRZEBNE", "THE STOCK LASTS": "ZAPASY WYSTARCZĄ NA", "NOBODY GOES HUNGRY OR SICK": "NIKT NIE GŁODUJE ANI NIE CHORUJE",
     "MORALE +{n}": "MORALE +{n}", "SHORT BY {n}": "BRAKUJE {n}", "SUPPLIES BROUGHT HOME": "ZAPASY PRZYNIESIONE DO OBOZU", "RAIDS": "WYPADY", "1 DAY": "1 DZIEŃ", "{n} DAYS": "{n} DNI",

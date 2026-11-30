@@ -19,7 +19,7 @@ function safeRel(p) {
   return n;
 }
 
-// ---- robustness helpers (launcher robustness)
+// ---- robustness helpers (launcher robustness pass, re/launcher-robustness-1019.md)
 // Delays are tunables so the tests can shrink them. lockBackoff: retries of a rename onto a file another program holds open (antivirus scan,
 // the Steam helper, the game); netBackoffMs: first wait after a dropped connection (grows, capped at 8 s); maxStall: tries in a row without a
 // single new byte before a download gives up (a tunnel that is down for ~30 s is survived, a dead server is not waited on for ever).

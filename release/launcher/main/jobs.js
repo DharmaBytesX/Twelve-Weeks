@@ -19,6 +19,8 @@ const mapsRemote = require('../lib/maps-remote');
 const mapsConvert = require('../lib/maps-convert');
 const linux = require('../lib/linux');
 const installer = require('./install');
+const uninst = require('../lib/uninstall');
+const quarantine = require('../lib/game/quarantine');
 
 /**
  * Create the controller for all long-running launcher jobs.
@@ -59,7 +61,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
     }
   }
 
-  const confirmEndDialog = async (pids) =>
+  const confirmEndDialog = async (pids, then) =>
     (
       await dialog.showMessageBox(getWindow(), {
         type: 'question',
@@ -68,10 +70,16 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
         cancelId: 1,
         title: 'Twelve Weeks',
         message: I18N.T('A game process from an earlier start is still running without a window.'),
-        detail: I18N.T(
-          'tlou-ii.exe (pid {pids}) has had no window for more than 90 seconds, so it is probably stuck. End it and start the game?',
-          { pids: pids.join(', ') },
-        ),
+        detail:
+          then === 'switch'
+            ? I18N.T(
+                'tlou-ii.exe (pid {pids}) has had no window for more than 90 seconds, so it is probably stuck. End it so the switch can go on?',
+                { pids: pids.join(', ') },
+              )
+            : I18N.T(
+                'tlou-ii.exe (pid {pids}) has had no window for more than 90 seconds, so it is probably stuck. End it and start the game?',
+                { pids: pids.join(', ') },
+              ),
       })
     ).response === 0;
 
@@ -90,7 +98,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
               'The game the launcher started closed right away and Steam started its own copy, which shows the single-player menu. Close the game, exit Steam completely (Steam menu > Exit), start Steam again and wait until it is signed in, then press PLAY here.',
             )
           : I18N.T(
-              'The mod did not load within 90 seconds, so the game shows the single-player menu. Close the game, press REPAIR INSTALL in Settings > Files, then press PLAY again.',
+              'The mod did not load within 90 seconds, so the game shows the single-player menu. Close the game, press Verify / Repair in Settings > Files, then press PLAY again.',
             ),
       });
     } catch {}
@@ -281,7 +289,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
           pathArg: linux.winPath,
         };
       }
-      // the bar says what runs from the converter's start on: its first stages send no progress for minutes (reports: "stuck at Checking for updates")
+      // the bar says what runs from the converter's start on: its first stages send no progress for minutes (R: "stuck at Checking for updates")
       // + elapsed time, ticking every 5 s: a level of the first map converts for minutes with the bar standing still
       const t0 = Date.now();
       let lastP = { done: 0, total: 0 };
@@ -406,9 +414,28 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
       throw new Error('Game folder not set. Open Settings > Game.');
     return withJob('sp', async () => {
       let result;
+      //  : a tlou-ii.exe without a window made every SWITCH answer "the game is running" (14 times in one log) while
+      // Play and Update offer to end it; the switch asks the same question. The switch's own check below still has the last word.
+      try {
+        await upd.refuseIfGameRunning(game.gameStatus, {
+          confirmEnd: (pids) => confirmEndDialog(pids, 'switch'),
+          procs: game.psGameProcs,
+          ours: game.startedPids,
+          kill: game.killProc,
+          log,
+          then: 'switch',
+        });
+      } catch {}
       if (to === 'sp') {
         result = await game.spDisable(config.values.game_dir);
         config.values.sp_mode = true;
+        // VN45 : Play moves other mods' loaders and *.asi / psarc files to twelve-weeks-moved; single player gets them back
+        try {
+          const back = quarantine.restoreMoved(config.values.game_dir, log);
+          if (back.length) result.restored = back.length;
+        } catch (e) {
+          log(`Other mods' files could not be put back for single player (${e.code || e.message}).`);
+        }
       } else {
         result = await game.spEnable(config.values.game_dir);
         config.values.sp_mode = false;
@@ -430,6 +457,56 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
         ...result,
         folder: game.spmode.disabledDir(config.values.game_dir),
       };
+    });
+  }
+
+  // UNINSTALL (Settings > Files, lib/uninstall.js): the mod leaves the game folder through the SP switch and is deleted, then the client files;
+  // with launcher: true a detached script deletes the launcher after it quits. The next PLAY (if the launcher stays) downloads and installs again.
+  async function uninstall(opts = {}) {
+    if (process.env.F2_SHOT || process.env.F2_NO_GAME)
+      throw new Error('Disabled in test / screenshot mode.');
+    if (config.writesBlocked())
+      throw new Error(
+        'Test mode: uninstall only runs against a game folder inside the temp dir (never the real game).',
+      );
+    return withJob('uninstall', async () => {
+      const gameDir = config.values.game_dir;
+      const mod = game.isGameDir(gameDir)
+        ? await uninst.removeMod(gameDir, { disable: game.spDisable })
+        : null;
+      const dir = paths.clientDir();
+      const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+      const ours =
+        same(dir, path.join(runtime.userData, 'client')) ||
+        same(dir, path.join(paths.portableDir(), 'client'));
+      const client = uninst.removeClient(dir, { ours });
+      config.values.sp_mode = false;
+      config.save();
+      log(
+        `UNINSTALL: ${
+          mod ? `${mod.moved} mod entries left ${gameDir}, ${mod.folder} ${mod.deleted ? 'deleted' : 'not there'}` : 'no game folder set'
+        }; client ${dir} ${
+          client.deletedDir ? 'deleted' : `${client.removed} entries deleted, kept: ${client.kept.join(', ') || '-'}`
+        }`,
+      );
+      let launcher = false;
+      if (opts.launcher && app.isPackaged) {
+        const t = uninst.launcherTargets({
+          installRoot: runtime.installRoot,
+          userData: runtime.userData,
+          portableExe: process.env.PORTABLE_EXECUTABLE_FILE,
+          appImage: process.env.APPIMAGE,
+          shortcutDirs: runtime.isLinux ? [] : installer.shortcutDirs(),
+          rootName: installer.ROOT_NAME,
+          display: installer.DISPLAY,
+        });
+        log(`UNINSTALL: launcher removal after quit: ${[...t.files, ...t.dirs].join(' | ') || 'nothing found'}`);
+        const c = uninst.cleanupCommand({ pid: process.pid, ...t, platform: process.platform });
+        spawn(c.cmd, c.args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+        launcher = true;
+        setTimeout(() => app.quit(), 6000); // the renderer shows the result first
+      }
+      return { mod, client, launcher, clientDir: dir };
     });
   }
 
@@ -459,7 +536,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
         done: 0,
         total: 0,
       });
-      const tmp = path.join(os.tmpdir(), 'twelve-weeks-launcher-update');
+      const tmp = path.join(os.tmpdir(), 'factions2-launcher-update');
       fs.mkdirSync(tmp, { recursive: true });
       const downloaded = await upd.downloadLauncher(
         launcher,
@@ -548,6 +625,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
     runPlay,
     runPlaySp,
     switchMode,
+    uninstall,
     selfUpdate,
     cancel,
     shouldConfirmClose,

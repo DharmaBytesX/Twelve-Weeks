@@ -1,7 +1,7 @@
 /* ONE motion system for the whole launcher.
    Loaded last, so it unifies the durations of everything in style.css / gear.css / neat.css.
    Rules: three durations (short = hover / press / pills, medium = state changes, long = content changes), one easing curve (the one of the page
-   transitions), opacity + transform + colour only (no layout properties), small distances. Reduced motion (the Windows setting): the fades
+   transitions), opacity + transform + colour only (no layout properties), small distances. Reduced motion (the user's Windows setting): the fades
    stay, the slides and scale go (--dist 0). Scroll positions are never touched by an animation (columns that keep their content do not animate). */
 :root {
   --m1: 150ms;

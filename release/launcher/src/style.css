@@ -1059,7 +1059,7 @@ input[type='range'] {
   border-left-color: var(--ok);
 }
 /* Windows 'animation effects' off = reduced motion: stop movement (background pan, pulses) only. Fades stay - the old global .01ms rule cut
-   every fade and made infinite animations (LOADING's Please wait. pulse) strobe at .01ms. */
+   every fade and made infinite animations (LOADING's Please wait. pulse) strobe at .01ms . */
 @media (prefers-reduced-motion: reduce) {
   .bgimg.on {
     animation: none !important;

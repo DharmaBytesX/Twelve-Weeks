@@ -59,29 +59,15 @@ function newsBlocksL(n, p) {
   if (!en.length) return [];
   const pl = p && Array.isArray(p.blocks) ? p.blocks : null;
   if (!pl || pl.length !== en.length || pl.some((b, i) => !b || b.type !== en[i].type)) return en;
-  return en.map((b, i) =>
-    Object.assign({}, b, pl[i], {
-      src: undefined,
-      items: mergeItems(b, pl[i]),
-      rows: mergeRows(b, pl[i]),
-    }),
-  );
+  return en.map((b, i) => Object.assign({}, b, pl[i], { src: undefined, items: mergeItems(b, pl[i]), rows: mergeRows(b, pl[i]) }));
 }
 function mergeItems(b, q) {
   if (!Array.isArray(b.items)) return undefined;
-  return b.items.map((it, i) =>
-    Object.assign({}, it, (q.items || [])[i] && { caption: q.items[i].caption || it.caption }),
-  );
+  return b.items.map((it, i) => Object.assign({}, it, (q.items || [])[i] && { caption: q.items[i].caption || it.caption }));
 }
 function mergeRows(b, q) {
   if (!Array.isArray(b.rows)) return undefined;
-  return b.rows.map((r, i) =>
-    Object.assign(
-      {},
-      r,
-      (q.rows || [])[i] && { name: q.rows[i].name || r.name, values: q.rows[i].values || r.values },
-    ),
-  );
+  return b.rows.map((r, i) => Object.assign({}, r, (q.rows || [])[i] && { name: q.rows[i].name || r.name, values: q.rows[i].values || r.values }));
 }
 /**
  * Tiny text formatter for text blocks: blank line = paragraph, lines starting with "- " = list, **bold**. Everything is escaped first.
@@ -104,8 +90,7 @@ function newsMd(md) {
     })
     .join('');
 }
-const NEWS_MEDIA_RE =
-  /^(?:media\/)?[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}\.(gif|webp|png|jpe?g|mp4|webm)$/i;
+const NEWS_MEDIA_RE = /^(?:media\/)?[A-Za-z0-9_-][A-Za-z0-9_.-]{0,80}\.(gif|webp|png|jpe?g|mp4|webm)$/i;
 function newsSections(secs) {
   return NEWS_SECS.filter(([k]) => Array.isArray(secs[k]) && secs[k].length)
     .map(
@@ -124,13 +109,10 @@ function newsBlocksHtml(blocks) {
     .map((b) => {
       if (b.type === 'heading') return `<h3 class="nb-h">${esc(b.text)}</h3>`;
       if (b.type === 'text') return `<div class="nb-text">${newsMd(b.md)}</div>`;
-      if (b.type === 'note')
-        return `<div class="nb-note">${b.title ? `<div class="nb-note-t">${esc(b.title)}</div>` : ''}<div class="nb-text">${newsMd(b.md)}</div></div>`;
+      if (b.type === 'note') return `<div class="nb-note">${b.title ? `<div class="nb-note-t">${esc(b.title)}</div>` : ''}<div class="nb-text">${newsMd(b.md)}</div></div>`;
       if (b.type === 'sections') return newsSections(b.sections || {});
       if (b.type === 'media') {
-        const its = (b.items || [])
-          .filter((it) => it && NEWS_MEDIA_RE.test(String(it.src || '')))
-          .slice(0, 3);
+        const its = (b.items || []).filter((it) => it && NEWS_MEDIA_RE.test(String(it.src || ''))).slice(0, 3);
         if (!its.length) return '';
         return (
           `<div class="nb-media n${its.length}">` +
@@ -151,9 +133,7 @@ function newsBlocksHtml(blocks) {
           `<div class="nb-stats" style="--nc:${cols.length}">${head}` +
           rows
             .map((r) => {
-              const ic = /^[A-Za-z0-9_/-]+\.png$/.test(r.icon || '')
-                ? `<img src="../assets/icons/${esc(r.icon)}" alt="" draggable="false">`
-                : '';
+              const ic = /^[A-Za-z0-9_\/-]+\.png$/.test(r.icon || '') ? `<img src="../assets/icons/${esc(r.icon)}" alt="" draggable="false">` : '';
               return `<div class="nb-srow"><span class="nb-sico">${ic}</span><span class="nb-sname">${esc(r.name)}</span>${(r.values || []).map((v) => `<span class="nb-sval">${esc(v)}</span>`).join('')}</div>`;
             })
             .join('') +
@@ -174,11 +154,7 @@ function newsLoadMedia(root) {
   root.querySelectorAll('.nb-frame:not([data-state])').forEach((fr) => {
     fr.dataset.state = 'loading';
     const src = fr.dataset.src;
-    if (!mediaCache.has(src))
-      mediaCache.set(
-        src,
-        f2.newsMedia(src).catch((e) => ({ ok: false, error: e.message })),
-      );
+    if (!mediaCache.has(src)) mediaCache.set(src, f2.newsMedia(src).catch((e) => ({ ok: false, error: e.message })));
     mediaCache.get(src).then((r) => {
       if (!r || !r.ok) {
         fr.dataset.state = 'missing';
@@ -187,8 +163,7 @@ function newsLoadMedia(root) {
       }
       fr.dataset.state = 'ready';
       const el = document.createElement(r.video ? 'video' : 'img');
-      if (r.video)
-        Object.assign(el, { autoplay: true, loop: true, muted: true, playsInline: true });
+      if (r.video) Object.assign(el, { autoplay: true, loop: true, muted: true, playsInline: true });
       else el.alt = '';
       el.draggable = false;
       el.src = r.uri;
@@ -226,7 +201,7 @@ function newsItem(n0, i, seen) {
     `<div class="ndet"><div class="ndet-in">${body}</div></div></article>`
   );
 }
-// news must load whenever the tab opens while empty / failed, and on the periodic check (it was fetched once at startup only)
+// news must load whenever the tab opens while empty / failed, and on the periodic check ('still no news' - it was fetched once at startup only)
 /**
  * Load and render the news list.
  * @param {boolean} [force]

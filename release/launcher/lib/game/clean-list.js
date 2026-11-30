@@ -3,7 +3,7 @@
  *
  * ARCHIVES: every .psarc the mod's winmm.dll accepts in build/pc/main, keyed by the FNV-1a 64 hash of the lowercase path
  * relative to build/pc/main (the same key and sizes as the winmm manifest). Any other .psarc there, or a listed one of
- * another size, makes winmm treat the install as modified; the server then refuses every search.
+ * another size, makes winmm treat the install as modified; the server then refuses every search .
  * ROOT_DLLS: the .dll files a clean Steam install has next to tlou-ii.exe.
  */
 'use strict';

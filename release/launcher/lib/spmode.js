@@ -4,7 +4,7 @@
 'use strict';
 // SWITCH TO SP / SWITCH TO MP: the mod's files are moved out of the game folder into <game>\Factions2-disabled\ (same relative paths) so the
 // plain, unmodded game starts from Steam, and moved back later. Nothing is copied or deleted: every step is a rename inside one folder tree
-// (same volume, so atomic and instant), journaled, rolled back on any failure and finished / undone by recover() after a crash.
+// (same volume, so atomic and instant), journaled, rolled back on any failure and finished / undone by recover after a crash.
 //
 // Mod-owned entries in the game folder (what lib/game.js installMod + the game itself write there):
 //   winmm.dll (a T2R build, checked by its four server-address sites), t2r-ext.dll, tlou-ii-mp\ (data + slim extras), tlou-ii-mp.json (name token),
@@ -38,7 +38,7 @@ const spToolName = (name) => /^t2r-sp([.-]|$)/i.test(name); // t2r-sp.txt, t2r-s
  * @param {string} name
  * @returns {boolean}
  */
-const isBackupName = (name) => /\.\d{10,}(\.\d+)?$/.test(name); // name.<timestamp>: an older copy kept by enable()
+const isBackupName = (name) => /\.\d{10,}(\.\d+)?$/.test(name); // name.<timestamp>: an older copy kept by enable
 /**
  * Return the owned runtime root for a path.
  * @param {string} name
@@ -49,17 +49,17 @@ const ownedRoot = (name) =>
   (/^t2r-/i.test(name) ||
     /^tlou-ii-mp(\.json)?$/i.test(name) ||
     /^winmm\.dll\.(tmp|t2r-new)$/i.test(name));
-// The base MP mod the install builds on: modloader.asi + mods\ + tlou-ii-mp.psarc (+ its own small winmm.dll, which installMod keeps as
+// The base MP mod (Spec's) the install builds on: modloader.asi + mods\ + tlou-ii-mp.psarc (+ its own small winmm.dll, which installMod keeps as
 // winmm.dll.t2r-original). Left in the game folder it loads the MP psarc into the single-player game (boat menu / crash at start), so SP parks it too.
 /**
- * Return the mod-loader root for a path.
+ * Return the base mod root for a path.
  * @param {string} name
  * @returns {string}
  */
 const baseModRoot = (name) =>
   /^modloader(\.[a-z0-9]+)?$/i.test(name) ||
   /^tlou-ii-mp\.psarc(\..+)?$/i.test(name) ||
-  /^tlou-ii-mp\.log(\..+)?$/i.test(name); // (tlou-ii-mp.log = the modloader's log, a stale one next to a plain SP game reads as if a mod still ran)
+  /^tlou-ii-mp\.log(\..+)?$/i.test(name); // (tlou-ii-mp.log = the modloader's log, a stale one next to a plain SP game reads as if the base mod still ran)
 // A version.dll / winmm.dll is ours only when it carries the sandbox's own file names (t2r-sp.c); a foreign one is never moved.
 /**
  * Check whether a DLL is the sandbox/helper DLL.
@@ -300,7 +300,7 @@ function plan(game, { verifyWinmm }) {
       exists(path.join(game, mods, 'tlou-ii-mp.psarc')))
   )
     items.push(mods);
-  // the backed-up foreign winmm.dll is a mod loader when modloader.asi is there: it must not come back as winmm.dll in SP
+  // the backed-up foreign winmm.dll is the base mod's own loader when modloader.asi is there: it must not come back as winmm.dll in SP
   const origIsBase = hasOrig && baseMod;
   if (origIsBase) items.push('winmm.dll.t2r-original');
   if (names.includes('winmm.dll') && verifyWinmm(path.join(game, 'winmm.dll')).ok) {
@@ -368,7 +368,7 @@ function recover(game) {
 }
 
 // ---------------------------------------------------------------- the two switches
-// deps: { verifyWinmm(file), procs() -> [{id}], helper() -> bool }
+// deps: { verifyWinmm(file), procs -> [{id}], helper -> bool }
 /**
  * Plan the file moves that disable the mod.
  * @param {string} game
@@ -544,7 +544,7 @@ function planEnableMove(game, deps, jd) {
   ); // never overwrite: stop before the first move
   if (clash)
     throw mkErr(
-      `Cannot move the mod back: ${clash.to} already exists in the game folder (a mod file was installed there again). Delete it (or press REPAIR INSTALL in Settings > Files), then press SWITCH TO MP again.`,
+      `Cannot move the mod back: ${clash.to} already exists in the game folder (a mod file was installed there again). Delete it (or Verify / Repair in Settings > Files), then press SWITCH TO MP again.`,
       'EEXIST',
     );
   return { d, ops, modEntries, inGame, oldListed };
@@ -559,7 +559,7 @@ function planEnableMove(game, deps, jd) {
  * @returns {object}
  */
 function executeEnableMove(game, plan, jd, deps) {
-  // the disable manifest (prevOps / entries) survives a rollback of the enable: rollback() writes it back as the committed state
+  // the disable manifest (prevOps / entries) survives a rollback of the enable: rollback writes it back as the committed state
   const j = {
     v: 1,
     txn: 'enable',
@@ -596,7 +596,7 @@ function executeEnableMove(game, plan, jd, deps) {
 }
 
 // TOP-UP of an install that is already in SP mode (a launcher older than the base-mod parking switched it, or a later install/crash left base-mod files in the
-// game folder): disable() returns { already: true } for such an install and used to leave them there. Moves what plan() would move now into the
+// game folder): disable returns { already: true } for such an install and used to leave them there. Moves what plan would move now into the
 // disabled folder and adds it to the committed manifest, so SWITCH TO MP brings it back. Returns { moved, files }.
 /**
  * Top up an install that is already in single-player mode with base-mod leftovers.
@@ -640,7 +640,7 @@ async function topUp(game, deps) {
     if (exists(path.join(d, rel))) continue; // never overwrite: that name is already parked
     add(path.join(game, rel), rel, path.join(d, rel));
   }
-  // a mod loader dll: an old launcher put winmm.dll.t2r-original back as winmm.dll. It is not a T2R build (verifyWinmm fails) and not our SP sandbox
+  // the base mod's own loader dll: an old launcher put winmm.dll.t2r-original back as winmm.dll. It is not a T2R build (verifyWinmm fails) and not our SP sandbox
   // dll, and modloader.asi sits next to it: park it under the name the current layout uses; the manifest then restores it as winmm.dll.t2r-original.
   const w = path.join(game, 'winmm.dll');
   let swapFix = false;
@@ -685,7 +685,7 @@ async function topUp(game, deps) {
     entries: (jd.entries || []).concat(entries.filter((e) => !(jd.entries || []).includes(e))),
     at: new Date().toISOString(),
   });
-  if (swapFix) j.swapOriginal = false; // our winmm.dll comes back as winmm.dll; the mod loader as winmm.dll.t2r-original (entries)
+  if (swapFix) j.swapOriginal = false; // our winmm.dll comes back as winmm.dll; the base mod's loader as winmm.dll.t2r-original (entries)
   writeJournal(game, j);
   return { moved: entries.length, files: entries };
 }

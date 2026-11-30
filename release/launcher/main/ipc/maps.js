@@ -8,6 +8,7 @@ const { dialog } = require('electron');
 const maps = require('../../lib/maps');
 const mapsRemote = require('../../lib/maps-remote');
 const mapsConvert = require('../../lib/maps-convert');
+const upd = require('../../lib/update');
 
 /**
  * Register the MAPS handlers.
@@ -41,8 +42,20 @@ function register(handle, { config, getWindow, jobs, paths, runtime, player }) {
     }
     return p1Importer;
   };
+  // the live map pool from the update server's /status.json (map_pool); the last answer is kept, lib/maps.js LIVE_POOL until one arrives
+  let livePool = null;
+  const pool = async () => {
+    if (!paths.fileHost()) return livePool;
+    try {
+      const json = await upd.getJson(`${paths.fileHost()}/status.json`, 3000);
+      if (maps.poolFrom(json && json.map_pool)) livePool = json.map_pool;
+    } catch {
+      /* offline: keep the last pool */
+    }
+    return livePool;
+  };
   const state = () => ({
-    ...maps.mapsState(config.values, { clientDir: paths.clientDir() }),
+    ...maps.mapsState(config.values, { clientDir: paths.clientDir(), pool: livePool }),
     converter: !!mapsConvert.converterPath(runtime && runtime.userData) || p1Importer === true,
     // an earlier import: INSTALL FROM MY PART I works without Part I installed (part1.dat is rebuilt from the earlier one)
     reimport: mapsConvert.hasEarlierImport(
@@ -50,7 +63,7 @@ function register(handle, { config, getWindow, jobs, paths, runtime, player }) {
     ),
   });
   handle('maps:state', async () => {
-    const [pack] = await Promise.all([serverPack(), importer()]);
+    const [pack] = await Promise.all([serverPack(), importer(), pool()]);
     return { state: { ...state(), serverPack: pack } };
   });
 

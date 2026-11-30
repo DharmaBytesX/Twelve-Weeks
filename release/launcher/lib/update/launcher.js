@@ -11,7 +11,7 @@ const { downloadFile } = require('./files');
 const { journalPath } = require('./staging');
 
 // Never update while the game runs: it holds the Steam helper's exe (client\steam\t2r-steam.exe) and the update would fail on that file halfway.
-// status() -> { running, starting } (game.gameStatus). Resolves silently when idle; a failed poll never blocks.
+// status -> { running, starting } (game.gameStatus). Resolves silently when idle; a failed poll never blocks.
 /**
  * Refuse a launcher self-update while the game is running.
  * @param {object} status
@@ -27,7 +27,9 @@ async function refuseIfGameRunning(status, opts = {}) {
   }
   if (!s || !(s.running || s.starting)) return;
   const msg =
-    'The game is running. Close it first, then update (the update replaces files the running game and its Steam helper use).';
+    opts.then === 'switch'
+      ? 'The game is running (or still starting). Close it first, then switch.'
+      : 'The game is running. Close it first, then update (the update replaces files the running game and its Steam helper use).';
   // a tlou-ii.exe without a window (zombie): the same "End it / Leave it" question Play asks, then the process is ended and the update goes on
   if (s.starting && !s.running && opts.confirmEnd && opts.procs && opts.kill) {
     let list = [];
@@ -51,6 +53,8 @@ async function refuseIfGameRunning(status, opts = {}) {
         return;
       }
       if (!again || !(again.running || again.starting)) return;
+      //  : the same pid was "ended" three times and the game still counted as running; the log now says so
+      if (opts.log) opts.log('The game process without a window is still there after it was ended.');
     }
   }
   throw new Error(msg);

@@ -167,7 +167,7 @@ const Report = (() => {
           toast(r.error);
           return;
         }
-        $('rp-state').textContent = T('Sent {size}. Your unique bug report code is {code}', { size: size(r.size), code: r.uniqueCode });
+        $('rp-state').textContent = T('Sent {size}.', { size: size(r.size) });
         $('rp-codev').textContent = r.code;
         $('rp-code').hidden = false;
         $('rp-text').value = '';
@@ -182,7 +182,7 @@ const Report = (() => {
     files();
     if (pmode) loadPlayers();
   }
-  // ---- PLAYER REPORT: the players of my last 3 matches (from the game server), a reason and a text; the server opens a case + asks the match's clients for their demo
+  // ---- PLAYER REPORT : the players of my last 3 matches (from the game server), a reason and a text; the server opens a case + asks the match's clients for their demo
   let pmode = false,
     pPick = null,
     busyP = false;

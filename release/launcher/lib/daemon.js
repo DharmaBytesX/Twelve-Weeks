@@ -3,8 +3,8 @@
  */
 'use strict';
 // Short client connections to the game daemon (tools/daemon.py), the same ops the game's own menu uses: frames are [u16 len][op][payload], len = 1 + payload.
-//   0x15 (empty)        -> 0x16 [u32 online count]      (Presence.count(): players with a keepalive inside KEEPALIVE_TTL; the in-game ONLINE number)
-//   0xB4 [64B token][u8 language, optional: 0 = English, 1 = Polish]  -> 0xB5 "n=<k>\n<id>|<text>\n.." (clan feed lines for the menu notification, feed_op; <= 3 lines per call)
+//   0x15 (empty) -> 0x16 [u32 online count] (Presence.count: players with a keepalive inside KEEPALIVE_TTL; the in-game ONLINE number)
+//   0xB4 [64B token][u8 language, optional: 0 = English, 1 = Polish] -> 0xB5 "n=<k>\n<id>|<text>\n.." (clan feed lines for the menu notification, feed_op; <= 3 lines per call)
 const net = require('net');
 const { DAEMON_LANG_BYTES } = require('../src/i18n/languages');
 
@@ -175,8 +175,8 @@ async function clanTexts(host, port, token, steamId) {
   };
 }
 
-// ---- player reports (game server op 0xD4 / 0xD6): the players of my last 3 matches and a report about one of them.
-//   0xD6 [64B token] -> 0xD7 "n=<k>, then lines m|<mid>|<age s> and p|<mid>|<slot>|<steamid>|<name>"   (never a token; the list does not contain me)
+// ---- player reports (tools/anticheat.py, op 0xD4 / 0xD6): the players of my last 3 matches and a report about one of them.
+//   0xD6 [64B token] -> 0xD7 "n=<k>, then lines m|<mid>|<age s> and p|<mid>|<slot>|<steamid>|<name>" (never a token; the list does not contain me)
 //   0xD4 [64B token][u8 ver=1][u8 reasons][u8 slot][8 ASCII hex mid][u16 tlen][text] -> 0xD5 "ok=1 code=R12" | "ok=0 err=<why>"
 const REASON_BITS = { aimbot: 1, wallhack: 2, speed: 4, griefing: 8, other: 16 };
 function parseRecent(text) {

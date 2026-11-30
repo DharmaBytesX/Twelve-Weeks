@@ -63,183 +63,47 @@ const MEM = [0, 0]; // memarg align 0, offset 0
 // func 1: ks(q) -> splitmix(q)
 const ksBody = [
   0, // no locals
-  LGET,
-  0,
-  ...K(C.mul1),
-  0x7e,
-  ...K(C.add1),
-  0x7c,
-  ...K(C.xor1),
-  0x85,
-  LSET,
-  0,
-  LGET,
-  0,
-  LGET,
-  0,
-  ...K(30n),
-  0x88,
-  0x85,
-  ...K(C.mul2),
-  0x7e,
-  LSET,
-  0,
-  LGET,
-  0,
-  LGET,
-  0,
-  ...K(27n),
-  0x88,
-  0x85,
-  ...K(C.mul3),
-  0x7e,
-  LSET,
-  0,
-  LGET,
-  0,
-  LGET,
-  0,
-  ...K(31n),
-  0x88,
-  0x85,
+  LGET, 0, ...K(C.mul1), 0x7e, ...K(C.add1), 0x7c, ...K(C.xor1), 0x85, LSET, 0,
+  LGET, 0, LGET, 0, ...K(30n), 0x88, 0x85, ...K(C.mul2), 0x7e, LSET, 0,
+  LGET, 0, LGET, 0, ...K(27n), 0x88, 0x85, ...K(C.mul3), 0x7e, LSET, 0,
+  LGET, 0, LGET, 0, ...K(31n), 0x88, 0x85,
   END,
 ];
 // one keystream byte into mem[ptr + i]: mem ^= wrap(ks(pos >> 3) >> ((pos & 7) << 3)); then i++, pos++
 const byteStep = [
-  LGET,
-  0,
-  LGET,
-  3,
-  0x6a, // addr = ptr + i
-  LGET,
-  0,
-  LGET,
-  3,
-  0x6a,
-  0x2d,
-  ...MEM, // load8_u
-  LGET,
-  2,
-  ...K(3n),
-  0x88,
-  CALL,
-  1, // ks(pos >> 3)
-  LGET,
-  2,
-  ...K(7n),
-  0x83,
-  ...K(3n),
-  0x86,
-  0x88,
-  0xa7, // >> ((pos & 7) << 3), wrap
-  0x73,
-  0x3a,
-  ...MEM, // xor, store8
-  LGET,
-  3,
-  ...I(1),
-  0x6a,
-  LSET,
-  3,
-  LGET,
-  2,
-  ...K(1n),
-  0x7c,
-  LSET,
-  2,
+  LGET, 0, LGET, 3, 0x6a, // addr = ptr + i
+  LGET, 0, LGET, 3, 0x6a, 0x2d, ...MEM, // load8_u
+  LGET, 2, ...K(3n), 0x88, CALL, 1, // ks(pos >> 3)
+  LGET, 2, ...K(7n), 0x83, ...K(3n), 0x86, 0x88, 0xa7, // >> ((pos & 7) << 3), wrap
+  0x73, 0x3a, ...MEM, // xor, store8
+  LGET, 3, ...I(1), 0x6a, LSET, 3,
+  LGET, 2, ...K(1n), 0x7c, LSET, 2,
 ];
 // func 0: x(ptr i32, len i32, pos i64); locals: 3 = i (i32)
 const xBody = [
-  1,
-  1,
-  I32, // one local i32
+  1, 1, I32, // one local i32
   ...BLOCK,
   // 1. bytes until pos is qword aligned
-  ...BLOCK,
-  ...LOOP,
-  LGET,
-  2,
-  ...K(7n),
-  0x83,
-  0x50,
-  BRIF,
-  1, // (pos & 7) == 0 -> aligned
-  LGET,
-  3,
-  LGET,
-  1,
-  0x4f,
-  BRIF,
-  2, // i >= len -> done
+  ...BLOCK, ...LOOP,
+  LGET, 2, ...K(7n), 0x83, 0x50, BRIF, 1, // (pos & 7) == 0 -> aligned
+  LGET, 3, LGET, 1, 0x4f, BRIF, 2, // i >= len -> done
   ...byteStep,
-  BR,
-  0,
-  END,
-  END,
+  BR, 0, END, END,
   // 2. whole qwords
-  ...BLOCK,
-  ...LOOP,
-  LGET,
-  1,
-  LGET,
-  3,
-  0x6b,
-  ...I(8),
-  0x49,
-  BRIF,
-  1, // len - i < 8 -> tail
-  LGET,
-  0,
-  LGET,
-  3,
-  0x6a, // addr
-  LGET,
-  0,
-  LGET,
-  3,
-  0x6a,
-  0x29,
-  ...MEM, // i64.load
-  LGET,
-  2,
-  ...K(3n),
-  0x88,
-  CALL,
-  1,
-  0x85, // ^ ks(pos >> 3)
-  0x37,
-  ...MEM, // i64.store
-  LGET,
-  3,
-  ...I(8),
-  0x6a,
-  LSET,
-  3,
-  LGET,
-  2,
-  ...K(8n),
-  0x7c,
-  LSET,
-  2,
-  BR,
-  0,
-  END,
-  END,
+  ...BLOCK, ...LOOP,
+  LGET, 1, LGET, 3, 0x6b, ...I(8), 0x49, BRIF, 1, // len - i < 8 -> tail
+  LGET, 0, LGET, 3, 0x6a, // addr
+  LGET, 0, LGET, 3, 0x6a, 0x29, ...MEM, // i64.load
+  LGET, 2, ...K(3n), 0x88, CALL, 1, 0x85, // ^ ks(pos >> 3)
+  0x37, ...MEM, // i64.store
+  LGET, 3, ...I(8), 0x6a, LSET, 3,
+  LGET, 2, ...K(8n), 0x7c, LSET, 2,
+  BR, 0, END, END,
   // 3. tail bytes
-  ...BLOCK,
-  ...LOOP,
-  LGET,
-  3,
-  LGET,
-  1,
-  0x4f,
-  BRIF,
-  1,
+  ...BLOCK, ...LOOP,
+  LGET, 3, LGET, 1, 0x4f, BRIF, 1,
   ...byteStep,
-  BR,
-  0,
-  END,
-  END,
+  BR, 0, END, END,
   END, // outer block
   END,
 ];
@@ -250,31 +114,12 @@ function buildModule() {
     [0x60, ...vec([[I64]]), ...vec([[I64]])], // ks
   ]);
   const bytes = [
-    0x00,
-    0x61,
-    0x73,
-    0x6d,
-    0x01,
-    0x00,
-    0x00,
-    0x00,
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
     ...section(1, types),
     ...section(3, vec([[0], [1]])),
     ...section(5, vec([[0x00, ...uleb(MEM_PAGES)]])),
-    ...section(
-      7,
-      vec([
-        [...str('x'), 0x00, 0],
-        [...str('m'), 0x02, 0],
-      ]),
-    ),
-    ...section(
-      10,
-      vec([
-        [...uleb(xBody.length), ...xBody],
-        [...uleb(ksBody.length), ...ksBody],
-      ]),
-    ),
+    ...section(7, vec([[...str('x'), 0x00, 0], [...str('m'), 0x02, 0]])),
+    ...section(10, vec([[...uleb(xBody.length), ...xBody], [...uleb(ksBody.length), ...ksBody]])),
   ];
   return new Uint8Array(bytes);
 }

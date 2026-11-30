@@ -8,6 +8,7 @@ const https = require('https');
 const { safeRel, tunables, sleep, isNetErr, baseUrl, DECODERS } = require('./util');
 const { cleanPatches } = require('./patch');
 const hosts = require('./hosts');
+const mirror = require('./mirror');
 
 /**
  * Perform a cached HTTP request with timeout and retry policy.
@@ -18,7 +19,13 @@ const hosts = require('./hosts');
  * @returns {Promise<unknown>}
  */
 function request(url, options = {}) {
-  return hosts.withFallback(url, (u) => requestOnce(u, options)); // 0.1.49: walks every address (hosts.js), not just one retry
+  return hosts.withFallback(url, (u) => requestOnce(u, options)).catch((e) => {   // 0.1.49: walks every address (hosts.js), not just one retry
+    // which host failed (errors.js explainGithub); a URL on another host is not changed
+    try {
+      if (e && typeof e === 'object' && !e.t2rHost) e.t2rHost = new URL(url).hostname;
+    } catch {}
+    throw e;
+  });
 }
 
 function requestOnce(url, { headers = {}, timeout = 15000, method = 'GET', fresh = false } = {}) {
@@ -29,7 +36,7 @@ function requestOnce(url, { headers = {}, timeout = 15000, method = 'GET', fresh
       u,
       {
         method,
-        headers: { 'User-Agent': 'TwelveWeeks-Launcher', ...headers },
+        headers: { 'User-Agent': 'Factions2-Launcher', ...headers },
         timeout,
         ...(fresh ? { agent: false } : {}),
       },
@@ -67,7 +74,7 @@ function requestOnce(url, { headers = {}, timeout = 15000, method = 'GET', fresh
 }
 
 // The update server is down until its tunnel exists: one failed network call marks it unreachable for a minute, so the other startup calls
-// (status, manifest, news, clan, feed) fail at once instead of each waiting for its own timeout. An explicit user action calls resetDown().
+// (status, manifest, news, clan, feed) fail at once instead of each waiting for its own timeout. An explicit user action calls resetDown.
 let downUntil = 0;
 /**
  * Clear the cached offline state after a successful request.
@@ -76,7 +83,7 @@ let downUntil = 0;
 const resetDown = () => {
   downUntil = 0;
 };
-// (a new player saw 'update server unreachable' while the host answered here in 0.7 s: the playit relay is far from some players and a cold
+// (new player 'update server unreachable' while the host answered here in 0.7 s: the playit relay is far from some players and a cold
 // connection takes longer than the old 2.5 s cap; one such timeout marked the host down for a minute, the manifest included.) The cap is 8 s now and
 // the manifest asks with force (it never takes the shortcut): only the cosmetic calls (status, news, clan, feed) skip a host that just failed.
 /**
@@ -95,28 +102,13 @@ async function getJson(url, timeout = 2500, { force = false } = {}) {
       headers: { Accept: 'application/json' },
     });
     // our server answers JSON here; an HTML page from one of its addresses is a network filter's block page: try the other address
-    for (
-      let i = 0;
-      i < 3 &&
-      /text\/html/i.test(res.headers['content-type'] || '') &&
-      hosts.whose(res.t2rUrl || url);
-      i++
-    ) {
+    for (let i = 0; i < 3 && /text\/html/i.test(res.headers['content-type'] || '') && hosts.whose(res.t2rUrl || url); i++) {
       const alt = hosts.fail(res.t2rUrl || url);
-      hosts.note(
-        res.t2rUrl || url,
-        `HTML page instead of JSON (HTTP ${res.statusCode}, block page?)`,
-        alt,
-      );
+      hosts.note(res.t2rUrl || url, `HTML page instead of JSON (HTTP ${res.statusCode}, block page?)`, alt);
       if (!alt) break;
       res.resume();
       // with fallback: the next address may itself be blocked another way (redirect, reset)
-      res = await hosts.withFallback(alt, (u) =>
-        requestOnce(u, {
-          timeout: Math.min(timeout, 8000),
-          headers: { Accept: 'application/json' },
-        }),
-      );
+      res = await hosts.withFallback(alt, (u) => requestOnce(u, { timeout: Math.min(timeout, 8000), headers: { Accept: 'application/json' } }));
     }
   } catch (e) {
     if (isNetErr(e)) downUntil = Date.now() + 60000;
@@ -175,6 +167,16 @@ function validateManifest(m, base) {
     f.sha256 = f.sha256.toLowerCase();
     f.url = new URL(f.url || `/files/${f.sha256}`, root + '/').toString();
     cleanPatches(f); // patches from an installed older copy (lib/update/patch.js); malformed ones are dropped
+    // last-resort copy on our own server (optional, lib/update/mirror.js); without a usable one the file has no fallback
+    if (f.mirror) {
+      try {
+        const mu = new URL(f.mirror, root + '/');
+        if (/^https?:$/.test(mu.protocol) && !mirror.isGithubUrl(mu.toString())) f.mirror = mu.toString();
+        else delete f.mirror;
+      } catch {
+        delete f.mirror;
+      }
+    } else delete f.mirror;
     // compressed transfer (optional): only used when the codec is one this runtime can decode and the entry is sane
     if (f.zurl && DECODERS[f.enc] && Number.isFinite(f.zsize) && f.zsize > 0)
       f.zurl = new URL(f.zurl, root + '/').toString();
@@ -214,4 +216,4 @@ async function fetchManifest(base, channel, { retries = 0 } = {}) {
   return validateManifest(m, base);
 }
 
-module.exports = { request, resetDown, getJson, getBuffer, fetchManifest };
+module.exports = { request, resetDown, getJson, getBuffer, fetchManifest, validateManifest };

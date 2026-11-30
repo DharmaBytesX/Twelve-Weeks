@@ -2,10 +2,10 @@
  * @file Stable-entry install layout (pin-safe self-update, Windows).
  *
  * Root (%LOCALAPPDATA%\Factions II Launcher = ROOT_NAME, never changes; the product is called Twelve Weeks Launcher):
- *   Factions II Launcher.exe   the Electron runtime, written once, never replaced by an update
- *   resources\app\             a frozen shim (package.json + main.js) that loads the newest payload
+ *   Factions II Launcher.exe the Electron runtime, written once, never replaced by an update
+ *   resources\app\ a frozen shim (package.json + main.js) that loads the newest payload
  *   icon.ico, runtime.ok, portable-dir.txt
- *   app-<version>\app.asar     one folder per launcher version, `ok` marker written last
+ *   app-<version>\app.asar one folder per launcher version, `ok` marker written last
  * An update only ADDS app-<newver>; the exe path, the shortcuts and the taskbar pin never change.
  * The first run of a portable exe (old layout, or a freshly downloaded update) installs itself here and hands over.
  */
@@ -77,7 +77,7 @@ const SHIM_MAIN = [
   "const fs = require('fs');",
   "const path = require('path');",
   'const root = path.dirname(process.execPath);',
-  'const num = (v) => String(v).split(/[.\\-+]/).map((x) => parseInt(x, 10) || 0);',
+  "const num = (v) => String(v).split(/[.\\-+]/).map((x) => parseInt(x, 10) || 0);",
   'const cmp = (a, b) => { const x = num(a), y = num(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d; } return 0; };',
   'let dirs = [];',
   "try { dirs = fs.readdirSync(root).filter((n) => /^app-\\d/.test(n) && fs.existsSync(path.join(root, n, 'ok'))); } catch (e) { /* no payloads */ }",
@@ -115,7 +115,7 @@ function installRuntime({ root, exeDir, exeName, srcExeName = exeName, iconSrc }
   if (fs.existsSync(path.join(root, 'runtime.ok')) && fs.existsSync(path.join(root, exeName)))
     return false;
   fs.mkdirSync(root, { recursive: true });
-  // (Electron's asar-aware fs opened resourcespp.asar as a directory -> ENOTDIR, and the path filter missed it
+  // (lead sandbox run: Electron's asar-aware fs opened resourcespp.asar as a directory -> ENOTDIR, and the path filter missed it
   // when exeDir came as an 8.3 short path. original-fs = no asar magic; the skip compares the name inside resources\.)
   let ofs = fs;
   try {
@@ -192,7 +192,7 @@ function prune(root, keep = 2) {
     /* ignore */
   }
   try {
-    fs.rmSync(path.join(os.tmpdir(), 'twelve-weeks-launcher-update'), {
+    fs.rmSync(path.join(os.tmpdir(), 'factions2-launcher-update'), {
       recursive: true,
       force: true,
     });
@@ -263,13 +263,7 @@ function bootstrap({ root, version, execPath, resourcesPath, env, writeShortcut,
   if (!fs.existsSync(asar)) throw new Error('no app.asar next to the portable runtime');
   const iconSrc = path.join(asar, 'assets', 'icon.ico');
   // the portable build unpacks its exe as <productName>.exe (now "Twelve Weeks Launcher.exe"); the installed runtime keeps its old name
-  const newRuntime = installRuntime({
-    root,
-    exeDir,
-    exeName: ROOT_EXE,
-    srcExeName: exeName,
-    iconSrc,
-  });
+  const newRuntime = installRuntime({ root, exeDir, exeName: ROOT_EXE, srcExeName: exeName, iconSrc });
   const newPayload = installPayload({ root, version, asar });
   rememberPortableDir({ root, dir: env.PORTABLE_EXECUTABLE_DIR, tmpDir });
   const marker = path.join(root, 'shortcuts.ok');
@@ -311,11 +305,11 @@ function launchInstalled(exe, args = []) {
 }
 
 /**
- * icon.ico in the root is copied only when the runtime is first
+ *  (user: "the icon of the launcher didnt change for me to the twelve weeks one"): icon.ico in the root is copied only when the runtime is first
  * installed, and an update brings only app-<version>pp.asar, so an existing install kept the old icon forever. On every installed start the payload's
  * assets/icon.ico is compared with the root copy; a different one replaces it, is also written as icon-<hash>.ico (a new path, so Explorer's icon cache
  * can't serve the old picture) and the Start menu / Desktop links that exist are rewritten to it. The taskbar pin is the user's copy and is not touched.
- * deps: { root, iconSrc, writeShortcut(path, opts), log, refreshShell() }. Never throws. Returns true when the icon changed.
+ * deps: { root, iconSrc, writeShortcut(path, opts), log, refreshShell }. Never throws. Returns true when the icon changed.
  */
 function refreshIcon({ root, iconSrc, writeShortcut, log = () => {}, refreshShell = () => {} }) {
   try {
@@ -343,8 +337,7 @@ function refreshIcon({ root, iconSrc, writeShortcut, log = () => {}, refreshShel
         }
       }
     for (const f of fs.readdirSync(root))
-      if (/^icon-[0-9a-f]{8}\.ico$/.test(f) && path.join(root, f) !== fresh)
-        fs.rmSync(path.join(root, f), { force: true });
+      if (/^icon-[0-9a-f]{8}\.ico$/.test(f) && path.join(root, f) !== fresh) fs.rmSync(path.join(root, f), { force: true });
     refreshShell();
     log('install: launcher icon updated (' + tag + '), ' + n + ' shortcut(s) rewritten');
     return true;

@@ -2,7 +2,7 @@
  * @file Keeps the last good update/server answer over short failures on a flaky link.
  */
 'use strict';
-// A flaky link to the update server / game server (e.g. "update server unreachable" -> "up to date" -> "unreachable" every 10 s, the
+// A flaky link to the update server / game server ("update server unreachable" -> "up to date" -> "unreachable" every 10 s, the
 // player count flipping between a dash and a number: one check in three timed out through the tunnel relay) must not flip what the player
 // sees. The last GOOD answer is kept and shown while the next failures stay under `maxFails` in a row and the good one is not older than
 // `maxAgeMs`; a real outage (3 failures in a row, or nothing good for 2 minutes) still shows as offline. Pure, no timers: the caller feeds it.

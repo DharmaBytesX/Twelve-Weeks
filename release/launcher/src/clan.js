@@ -269,7 +269,7 @@ const Clan = (() => {
   function camp(f, lm) {   // the CAMP journal: counts, morale and the clan's status lines (no list of individual members)
     const http = f && f.ok && f.hasClan && f.source !== 'daemon' ? f : null;
     const mo = (http && http.morale) || null;
-    const rows = http && (http.feed || []).length ? http.feed.map((m, i) => ({ ...m, i })).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0) || (b.ts || 0) - (a.ts || 0) || a.i - b.i)   /* newest first: ids grow, week / day restart with a new clan */.map((m) => ({ ...m, when: `${T('WEEK {w}', { w: m.week })} &middot; ${T('DAY {d}', { d: m.day })}` }))
+    const rows = http && (http.feed || []).length ? http.feed.map((m, i) => ({ ...m, i })).sort((a, b) => (Number(b.id) || 0) - (Number(a.id) || 0) || (b.ts || 0) - (a.ts || 0) || a.i - b.i)   /* newest first (user 10-19): ids grow, week / day restart with a new clan */.map((m) => ({ ...m, when: `${T('WEEK {w}', { w: m.week })} &middot; ${T('DAY {d}', { d: m.day })}` }))
       : (typeof Feed !== 'undefined' ? [...Feed.history(), ...Feed.sample(Feed.history().length ? 0 : 8)] : []).map((m) => ({ ...m, when: T(m.kind === 'ticker' ? 'CAMP TALK' : 'CAMP') }));
     // morale as a readable scale (tools/clan_story.py bands: grim < 30, strained 30-49, steady 50-69, hopeful >= 70): GRIM at the left end, HOPEFUL at the right, ticks at 30 / 50 / 70, the state word as a marker over the fill end
     const mv = mo ? Math.max(0, Math.min(100, Number(mo.value) || 0)) : 0, mband = mv >= 70 ? 'hopeful' : mv >= 50 ? 'steady' : mv >= 30 ? 'strained' : 'grim';
@@ -284,7 +284,7 @@ const Clan = (() => {
     const chA = f && f.ok && f.hasClan && f.chron ? f.chron : null;
     const pinned = new Set(((chA && chA.status) || []).map((s) => (typeof ClanStatus !== 'undefined' ? ClanStatus.journalId(s, rows) : null)).filter((x) => x != null).map(String));   // a status card's "read in the journal" target stays listed
     const ppl = (chA && chA.roster) || [], who = (m) => { const t = String(m.text || ''), nm = (m.names && m.names.length ? m.names : ppl.map((p) => p.name).filter((n) => new RegExp('(^|[^\p{L}])' + n + '($|[^\p{L}])', 'u').test(t))); return nm.map((n) => ppl.find((p) => p.name === n)).filter(Boolean); };
-    // The journal holds the STORIES only (the daemon marks every row card: true / false, tools/clan_story.py story_rows); the one-liners (camp log, feelings, weather ...)
+    // the journal holds the STORIES only (the daemon marks every row card: true / false, tools/clan_story.py story_rows); the one-liners (camp log, feelings, weather ...)
     // are small dimmed timeline rows UNDER the story they follow, in time order. An old server without the flag shows every row as a card, as before.
     const stories = rows.filter((m) => m.card !== false), oneLiners = rows.filter((m) => m.card === false);
     const seen = new Set(), items = stories.filter((m) => !m.arc || (!seen.has(m.arc) && seen.add(m.arc)));
@@ -346,8 +346,8 @@ const Clan = (() => {
         <div class="mprog"><b>${m.goals[2] > 0 ? Math.min(m.progress, m.goals[2]) : m.progress}</b> <span>/ ${m.goals[2]}</span></div><div class="tiers">${m.goals.map((g, i) => `<span class="${m.progress >= g ? 'done' : ''}"><small>${T('TIER {n}', { n: i + 1 })}</small>${g}</span>`).join('')}</div>
         <div class="msub">${T('Day {d}/3', { d: Math.max(1, 3 - m.daysLeft + 1) })} &middot; ${T(m.daysLeft === 1 ? '1 match left' : '{n} matches left', { n: m.daysLeft })}</div></div>`
       : `<div class="blk"><label>${T('ACTIVE MISSION')}</label><div class="mname dim">${T('None picked')}</div><div class="msub">${T('Pick one from CHOOSE MISSION in the game\'s main menu.')}</div></div>`;
-    const event = ev ? `<div class="blk"><label>${T('EVENT')}</label><div class="mname">${ev.kind === 'attack' ? T('ATTACK ON YOUR CAMP') : esc(T(ev.name))}</div><div class="msub">${T('Match {a} of {b}.', { a: ev.dayOfEvent, b: ev.length })} ${T(ev.kind === 'attack' ? 'Casualties follow the mission tier you reach.' : 'New members follow the mission tier you reach.')}</div></div>`
-      : r.eventToday ? `<div class="blk"><label>${T('NEXT MATCH')}</label><div class="mname">${r.eventToday.kind === 'attack' ? T('ATTACK ON YOUR CAMP') : esc(T(r.eventToday.name))}</div><div class="msub">${T('An event starts with your next match.')}</div></div>` : '';
+    const event = ev ? `<div class="blk"><label>${T('EVENT')}</label><div class="mname">${ev.kind === 'attack' && ev.name === 'ATTACK' ? T('ATTACK ON YOUR CAMP') : esc(T(ev.name))}</div><div class="msub">${T('Match {a} of {b}.', { a: ev.dayOfEvent, b: ev.length })} ${T(ev.kind === 'attack' ? 'Casualties follow the mission tier you reach.' : 'New members follow the mission tier you reach.')}</div></div>`
+      : r.eventToday ? `<div class="blk"><label>${T('NEXT MATCH')}</label><div class="mname">${r.eventToday.kind === 'attack' && r.eventToday.name === 'ATTACK' ? T('ATTACK ON YOUR CAMP') : esc(T(r.eventToday.name))}</div><div class="msub">${T('An event starts with your next match.')}</div></div>` : '';
     const last = lm ? `<div class="blk"><label>${T('LAST MATCH (DAY {d})', { d: lm.day + 1 })}</label>
         <div class="lrows"><div><span>${T('Parts earned')}</span><b>${lm.parts}</b></div><div><span>${T('Supplies')}</span><b>${lm.supplies} / ${lm.needed}</b></div><div><span>${T('Survivors gained')}</span><b>${lm.gained}</b></div>
         <div><span>${T('Died')}</span><b>${lm.died}</b></div><div><span>${T('New hungry / sick')}</span><b>${lm.newHungry} / ${lm.newSick}</b></div><div><span>${T('Healed')}</span><b>${lm.healed}</b></div></div>
@@ -381,13 +381,9 @@ const Clan = (() => {
   function summary(r) {   // title block + the bottom-left survivors box of the home screen
     lastSummary = r;
     const ok = r && r.ok && r.hasClan && r.status === 'alive';
-    const spm = document.body.classList.contains('sp-mode');   // SP: the plain game's title, no TWELVE WEEKS line
-    $('t-fac').textContent = ok ? T(r.factionName) : ''; $('t-fac').hidden = !ok; $('t-sub').hidden = spm;
-    // a living clan (MP): the TWELVE WEEKS text logo stays as the title and WEEK n: DAY d sits under it, smaller
-    const clanTitle = ok && !spm;
-    $('title').classList.toggle('clan', clanTitle);
-    $('t-main').textContent = spm ? 'THE LAST OF US PART II' : 'THE LAST OF US';
-    $('t-sub').textContent = clanTitle ? T('WEEK {w}: DAY {d}', { w: r.week, d: r.dayOfWeek }) : 'TWELVE WEEKS';
+    const spm = document.body.classList.contains('sp-mode');   // SP: the plain game's title, no FACTIONS II line 
+    $('t-fac').textContent = ok ? T(r.factionName) : ''; $('t-fac').hidden = !ok; $('t-sub').hidden = ok || spm;
+    $('t-main').textContent = ok ? T('WEEK {w}: DAY {d}', { w: r.week, d: r.dayOfWeek }) : spm ? 'THE LAST OF US PART II' : 'THE LAST OF US';
     if (r && r.ok && r.hasClan && typeof Feed !== 'undefined') Feed.setClan(r);
     $('clanbox').hidden = !ok;
     if (!ok) { document.documentElement.dataset.theme = r && r.ok && r.hasClan && r.factionName ? (r.faction === 2 ? 'sera' : 'wlf') : 'neutral'; Scenes.setFaction(r && r.ok && r.hasClan ? (r.faction === 2 ? 'sera' : 'wlf') : 'neutral'); return; }

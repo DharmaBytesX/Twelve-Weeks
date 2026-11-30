@@ -67,14 +67,6 @@ const appGlobals = {
   markNewsSeen: 'readonly',
   loadAbout: 'readonly',
   Report: 'readonly',
-  banState: 'writable',
-  banText: 'readonly',
-  startBanWatch: 'readonly',
-  bindMaps: 'readonly',
-  cuTried: 'writable',
-  cuTold: 'writable',
-  f2show: 'readonly',
-  notify: 'readonly',
 };
 
 // globals the renderer scripts publish to each other (classic scripts loaded by src/index.html, in that order)
@@ -94,20 +86,6 @@ const rendererGlobals = {
   TICKER_PL: 'readonly',
   tickerFill: 'readonly',
   Notice: 'readonly',
-  Fx: 'readonly',
-  ClanStatus: 'readonly',
-  Social: 'readonly',
-  Players: 'readonly',
-  CLAN_ICON_IDS: 'readonly',
-  // published by src/app/core.js and src/app/ui.js
-  $: 'readonly',
-  $$: 'readonly',
-  esc: 'readonly',
-  toast: 'readonly',
-  notify: 'readonly',
-  f2show: 'readonly',
-  showView: 'readonly',
-  curView: 'writable',
 };
 
 export default defineConfig([

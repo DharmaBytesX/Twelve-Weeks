@@ -138,9 +138,7 @@ function createClan({ config, paths, player, locale, userData }) {
     webm: 'video/webm',
   };
   async function getNewsMedia(src) {
-    const m = /^(?:media\/)?([A-Za-z0-9_-][A-Za-z0-9_.-]{0,80})\.([A-Za-z0-9]{3,4})$/.exec(
-      String(src || ''),
-    );
+    const m = /^(?:media\/)?([A-Za-z0-9_-][A-Za-z0-9_.-]{0,80})\.([A-Za-z0-9]{3,4})$/.exec(String(src || ''));
     const type = m && MEDIA_TYPES[m[2].toLowerCase()];
     if (!type) return { ok: false, error: 'bad media name' };
     const name = `${m[1]}.${m[2].toLowerCase()}`;

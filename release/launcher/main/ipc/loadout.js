@@ -28,9 +28,7 @@ function register(handle, { config, mode, log }) {
     config.save();
     log(`Loadouts written for the game (rev ${rev}).`);
     if (over.length)
-      log(
-        `Custom loadout(s) ${over.join(', ')} over ${data.lpMax} Loadout Points - the game keeps those as they were.`,
-      );
+      log(`Custom loadout(s) ${over.join(', ')} over ${data.lpMax} Loadout Points - the game keeps those as they were.`);
     return true;
   };
 
@@ -69,6 +67,11 @@ function register(handle, { config, mode, log }) {
       }
     }
     if (state.adopt) {
+      // a game ext older than loadout names writes no "name": keep the names cached here
+      const prev = config.values.loadout2 && config.values.loadout2.custom;
+      state.adopt.custom.forEach((lo, i) => {
+        if (lo.name === undefined) lo.name = (prev && prev[i] && prev[i].name) || '';
+      });
       config.values.loadout2 = state.adopt;
       if (config.values.loadout_rev === undefined) config.values.loadout_rev = 0;
     }

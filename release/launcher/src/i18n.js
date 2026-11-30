@@ -2,7 +2,7 @@
  * @file Renderer translation runtime and live DOM translation pass.
  */
 'use strict';
-// Renderer side of the translation: T() for dynamic text, a DOM pass for the static markup (index.html text nodes, placeholders, titles; the English
+// Renderer side of the translation: T for dynamic text, a DOM pass for the static markup (index.html text nodes, placeholders, titles; the English
 // original of every node is remembered, so switching language is live and reversible). Core: i18n-core.js.
 /**
  * Translate a string with optional variable interpolation.
@@ -54,7 +54,8 @@ const L10N = (() => {
     const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const ns = [];
     let n;
-    while ((n = w.nextNode())) if (n.nodeValue.trim()) ns.push(n);
+    while ((n = w.nextNode()))
+      if (n.nodeValue.trim() && !n.parentNode.closest('[data-noloc]')) ns.push(n); // (a player's own text, e.g. a loadout name)
     for (const t of ns) {
       const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(t.nodeValue);
       const v = T(m[2]);

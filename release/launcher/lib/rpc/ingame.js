@@ -3,24 +3,24 @@
  *
  * While the game runs, t2r-ext.dll rewrites one small file in the game folder:
  *
- *   <game_dir>/t2r-rpc-state.txt     key=value lines, ASCII keys, UTF-8 values
+ *   <game_dir>/t2r-rpc-state.txt key=value lines, ASCII keys, UTF-8 values
  *
- *   v=1                     format version (unknown versions are ignored)
- *   st=match                menu | search | lobby | vote | gearup | load | match | dead | spec | post
- *   map=p1-bookstore        map image slug (the game's map-pvp-<slug> picture; picks the card image)
+ *   v=1 format version (unknown versions are ignored)
+ *   st=match menu | search | lobby | vote | gearup | load | match | dead | spec | post
+ *   map=p1-bookstore map image slug (the game's map-pvp-<slug> picture; picks the card image)
  *   mapn=Bookstore (Part I) map name as the game shows it (English)
- *   mode=sr                 sr (Supply Raid) | int (Interrogation) | surv (rounds, for a later mode)
- *   moden=Supply Raid       mode name as the game shows it (English)
- *   lv=12  elv=9            Supply Raid: team lives left, ours / theirs
- *   in=3  ein=2  inn=5      Interrogation: interrogations done, ours / theirs / needed for the safebox
- *   box=1  ebox=1           Interrogation: we are fighting for their safebox / they are at ours
- *   sc=2  esc=1  rd=4       rounds won, ours / theirs; current round (no mode uses it yet)
- *   k=5  dn=3  x=1          this match: my kills, downs, executions (the ext sends downs + executions)
- *   clan=WLF                faction of the clan (WLF / Seraphites; empty = no clan yet)
- *   wk=3  day=4  sv=14      week (1-12) and day (1-7) of the clan's twelve weeks, survivors
- *   t0=1763054400           unix seconds the match started (elapsed timer)
- *   np=8  npmax=8           players in the match / lobby (or party members in the menus), of how many
- *   win=1                   post match: 1 we won, 0 we lost, absent = unknown / draw
+ *   mode=sr sr (Supply Raid) | int (Interrogation) | surv (rounds, for a later mode)
+ *   moden=Supply Raid mode name as the game shows it (English)
+ *   lv=12 elv=9 Supply Raid: team lives left, ours / theirs
+ *   in=3 ein=2 inn=5 Interrogation: interrogations done, ours / theirs / needed for the safebox
+ *   box=1 ebox=1 Interrogation: we are fighting for their safebox / they are at ours
+ *   sc=2 esc=1 rd=4 rounds won, ours / theirs; current round (no mode uses it yet)
+ *   k=5 dn=3 x=1 this match: my kills, downs, executions (the ext sends downs + executions)
+ *   clan=WLF faction of the clan (WLF / Seraphites; empty = no clan yet)
+ *   wk=3 day=4 sv=14 week (1-12) and day (1-7) of the clan's twelve weeks, survivors
+ *   t0=1763054400 unix seconds the match started (elapsed timer)
+ *   np=8 npmax=8 players in the match / lobby (or party members in the menus), of how many
+ *   win=1 post match: 1 we won, 0 we lost, absent = unknown / draw
  *
  * Every key is optional; unknown keys are ignored, so the ext and the launcher can be
  * updated apart. The mod rewrites the file at least every 10 s while it runs (a
@@ -78,7 +78,7 @@ const MAP_IMAGES = new Set([
   'chase',
   'jackson-market',
 ]);
-const LOGO = IMG_BASE + 'logo-bw.png'; // black-on-white logo (was the Discord app asset 'twelve_weeks_logo')
+const LOGO = IMG_BASE + 'logo-bw.png';        // black-on-white logo (was the Discord app asset 'twelve_weeks_logo')
 const SITE = 'https://twelve-weeks.com';
 
 /**
@@ -248,8 +248,8 @@ function build(s, T, opts) {
     stats.length && ['match', 'dead', 'spec', 'post'].includes(s.st) ? stats.join(' · ') : null;
   const key = text(s.map);
   const assets = {};
-  // corner badge = the clan's faction emblem, hover = week / day / survivors; no clan yet: the logo (with a map picture only)
-  const fac = s.clan === 'WLF' ? 'fac-wlf-bw' : s.clan === 'Seraphites' ? 'fac-sera-bw' : null; // black on white
+  // corner badge = the clan's faction emblem , hover = week / day / survivors; no clan yet: the logo (with a map picture only)
+  const fac = s.clan === 'WLF' ? 'fac-wlf-bw' : s.clan === 'Seraphites' ? 'fac-sera-bw' : null;   // black on white
   if (key && /^[a-z0-9_-]{1,32}$/.test(key) && imgs.has(key)) {
     assets.largeImage = IMG_BASE + key + '.jpg';
     assets.largeText = both(map, statLine) || map || undefined;

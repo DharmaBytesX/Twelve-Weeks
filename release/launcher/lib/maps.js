@@ -142,6 +142,39 @@ const PART1 = [
   },
 ];
 
+/**
+ * Maps the live server picks from (its T2R_MAP_POOL, as map ids). The MAPS tab lists only these, so a player never looks for a map
+ * the matchmaker does not offer. The update server's /status.json "map_pool" (the daemon's pool) wins; this copy is used until it
+ * answers, or when it is an older server without the field.
+ */
+const LIVE_POOL = [
+  'forest',
+  'shipyard',
+  'resort',
+  'seraphite-camp',
+  'houses',
+  'hospital',
+  'train-station',
+  'wilds-houses',
+  'capitol-shops',
+  'into-the-city',
+  'overpass',
+  'jackson-market',
+  'p1-bookstore',
+];
+const KNOWN_IDS = new Set([...PART2, ...PART1].map((m) => m.id));
+
+/**
+ * The server's pool list as known map ids, or null when it is missing or names none of our maps (then LIVE_POOL is used).
+ * @param {unknown} list status.json map_pool
+ * @returns {string[]|null}
+ */
+function poolFrom(list) {
+  if (!Array.isArray(list)) return null;
+  const ids = list.filter((x) => typeof x === 'string' && KNOWN_IDS.has(x));
+  return ids.length ? ids : null;
+}
+
 /** The Part I PC version the conversion recipes are written for (exe string-table FileVersion). */
 const PART1_VERSION = '1.1.4.0';
 /** Archives the Part I maps are read from; all must be PSAR containers. world-hunter-city holds the Bookstore levels. */
@@ -402,7 +435,7 @@ function part1DatId(gameDir) {
 }
 
 /**
- * Does the part1.dat in the game folder belong to the installed mod build? An older build's part1.dat (players kept an old build's when the next one dropped
+ * Does the part1.dat in the game folder belong to the installed mod build? An older build's part1.dat (players kept 185's when 186 dropped
  * it from the client) is refused by winmm, so it must not count as installed. true / false; null = not known (no side-file winmm found).
  * The client folder's winmm.dll is the build being played after the next sync, so it wins over the game folder's copy.
  * @param {string} gameDir
@@ -491,9 +524,11 @@ function installedFileset(gameDir) {
  * The state the MAPS tab shows.
  * @param {{game_dir?: string, tlou1_dir?: string}} cfg
  * @param {{clientDir?: string}} [opts] clientDir = the client folder (its winmm.dll names the part1.dat build it needs)
+ *   pool = the server's /status.json map_pool (LIVE_POOL when missing): only these maps are listed
  * @returns {object}
  */
-function mapsState(cfg, { clientDir } = {}) {
+function mapsState(cfg, { clientDir, pool } = {}) {
+  const live = new Set(poolFrom(pool) || LIVE_POOL);
   const p1 = cfg.tlou1_dir ? validatePart1Dir(cfg.tlou1_dir) : { ok: false, reason: '' };
   const packs = cfg.game_dir ? installedPacks(cfg.game_dir) : [];
   const have = new Set(packs.map((p) => p.id));
@@ -505,8 +540,8 @@ function mapsState(cfg, { clientDir } = {}) {
   if (cur === false) have.delete('part1-a');
   else if ((set && /^part1-/.test(set.pack)) || hasPart1Dat(cfg.game_dir)) have.add('part1-a');
   return {
-    part2: PART2,
-    part1: PART1.map((m) => ({ ...m, installed: have.has(m.pack) })),
+    part2: PART2.filter((m) => live.has(m.id)),
+    part1: PART1.filter((m) => live.has(m.id)).map((m) => ({ ...m, installed: have.has(m.pack) })),
     part1Stale: cur === false && hasPart1Dat(cfg.game_dir),
     tester: p1Tester(cfg),
     tlou1: { dir: cfg.tlou1_dir || '', valid: p1.ok, reason: p1.ok ? '' : p1.reason || '' },
@@ -565,5 +600,7 @@ module.exports = {
   parseManifest,
   installedPacks,
   mapsState,
+  poolFrom,
+  LIVE_POOL,
   importFiles,
 };

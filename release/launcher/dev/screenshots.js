@@ -507,39 +507,96 @@ async function scenarioFriends({ wait, snap, shot, js, log }) {
   await snap(`friends-${tag}-2-pending`);
   await tab('add');
   await wait(800);
-  await js(
-    `(() => { const q = document.getElementById('fr-q'); q.value = 'jo'; q.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-fr="search"]').click(); })()`,
-  );
+  await js(`(() => { const q = document.getElementById('fr-q'); q.value = 'jo'; q.dispatchEvent(new Event('input', { bubbles: true })); document.querySelector('[data-fr="search"]').click(); })()`);
   await wait(1800);
   await snap(`friends-${tag}-3-add`);
   await tab('party');
   await wait(1200);
-  log(
-    'FRIENDS active tab after PARTY click: ' +
-      (await js(`document.querySelector('#fr-tabs .active').dataset.ftab`)),
-  );
+  log('FRIENDS active tab after PARTY click: ' + (await js(`document.querySelector('#fr-tabs .active').dataset.ftab`)));
   await snap(`friends-${tag}-4-party`);
 }
 
 /**
- * Bottom-right buttons (ADD TO STEAM sits under Discord): home, Steam hover, Discord hover, settings.
+ * Loadout RENAME scenario : the edit title as a text field, the saved name in the edit page and the list.
+ * @param {object} ctx
+ * @returns {Promise<void>}
+ */
+async function scenarioRename({ wait, snap, shot, js, log }) {
+  await wait(6000);
+  const tag = process.env.F2_TAG || 'en';
+  log('RENAME probe ' + (await js(`(() => { try { window.__shot.view('loadout'); return 'ok'; } catch (e) { return 'ERR ' + e.stack; } })()`)));
+  await shot(`view('loadout')`);
+  await wait(600);
+  log('RENAME edit ' + (await js(`(() => { try { window.__shot.edit(); return document.querySelector('#lo-body .lo-head').outerHTML; } catch (e) { return 'ERR ' + e.stack; } })()`)));
+  await wait(400);
+  await js(`document.getElementById('lo-rename').click()`);
+  await wait(300);
+  await js(
+    `(() => { const i = document.getElementById('lo-name-in'); i.value = 'Rush kit'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+  );
+  await wait(2500);
+  await snap(`rename-${tag}-1-typing`);
+  await js(
+    `document.getElementById('lo-name-in').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`,
+  );
+  await wait(400);
+  log('RENAME title ' + (await js(`document.querySelector('#lo-body .lo-title h2').textContent`)));
+  await snap(`rename-${tag}-2-saved`);
+  await js(`document.getElementById('lo-back').click()`);
+  await wait(600);
+  await snap(`rename-${tag}-3-list`);
+}
+
+/**
+ * CREATE LOADOUT scenario : the button under the custom loadouts, the new loadout's name field (default selected), typed, saved.
+ * @param {object} ctx
+ * @returns {Promise<void>}
+ */
+async function scenarioCreate({ wait, snap, shot, js, log }) {
+  await wait(6000);
+  const tag = process.env.F2_TAG || 'en';
+  await shot(`view('loadout')`);
+  await wait(800);
+  await snap(`create-${tag}-0-list`);
+  await js(`document.getElementById('lo-create').click()`);
+  await wait(2500);
+  log('CREATE field ' + (await js(`(() => { const i = document.getElementById('lo-name-in'); return i ? i.value + ' sel ' + i.selectionStart + '-' + i.selectionEnd : 'none'; })()`)));
+  await snap(`create-${tag}-1-name`);
+  await js(
+    `(() => { const i = document.getElementById('lo-name-in'); i.value = 'Sniper nest'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+  );
+  await wait(400);
+  await js(
+    `document.getElementById('lo-name-in').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`,
+  );
+  await wait(600);
+  await snap(`create-${tag}-2-saved`);
+  await js(`document.getElementById('lo-back').click()`);
+  await wait(800);
+  log('CREATE rows ' + (await js(`[...document.querySelectorAll('#lo-body .lrow b')].map((b) => b.textContent).join(' | ')`)));
+  await snap(`create-${tag}-3-list`);
+  await js(`document.getElementById('lo-create').click()`);
+  await wait(400);
+  await js(
+    `document.getElementById('lo-name-in').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+  );
+  await wait(600);
+  log('CREATE after Esc ' + (await js(`document.querySelectorAll('#lo-body .lrow[data-kind="custom"]').length`)) + ' customs');
+}
+
+/**
+ * Bottom-right buttons (Ko-fi removed, ADD TO STEAM in its place under Discord): home, Steam hover, Discord hover, settings.
  * @param {object} ctx
  * @returns {Promise<void>}
  */
 async function scenarioKofi({ wait, snap, js }) {
   await wait(6000);
-  await js(
-    `const st=document.createElement('style'); st.textContent='#prog{visibility:hidden!important} #app:not(.has-view) #steamadd, #app:not(.has-view) #discord, #app[data-view=settings] #steamadd, #app[data-view=settings] #discord{opacity:1!important;pointer-events:auto!important;transform:none!important}'; document.head.appendChild(st)`,
-  ); // a real download in the shot run hides the buttons
+  await js(`const st=document.createElement('style'); st.textContent='#prog{visibility:hidden!important} #app:not(.has-view) #steamadd, #app:not(.has-view) #discord, #app[data-view=settings] #steamadd, #app[data-view=settings] #discord{opacity:1!important;pointer-events:auto!important;transform:none!important}'; document.head.appendChild(st)`);   // a real download in the shot run hides the buttons
   await snap('kofi-1-home');
-  await js(
-    `document.getElementById('steamadd').style.cssText='border-color:#fff;color:#fff;background:rgba(255,255,255,.06)'`,
-  );
+  await js(`document.getElementById('steamadd').style.cssText='border-color:#fff;color:#fff;background:rgba(255,255,255,.06)'`);
   await snap('kofi-2-steam-hover');
   await js(`document.getElementById('steamadd').style.cssText=''`);
-  await js(
-    `document.getElementById('discord').style.cssText='color:#fff;background:rgba(88,101,242,.22);border-color:#5865f2'`,
-  );
+  await js(`document.getElementById('discord').style.cssText='color:#fff;background:rgba(88,101,242,.22);border-color:#5865f2'`);
   await snap('kofi-2b-discord-hover');
   await js(`document.getElementById('discord').style.cssText=''`);
   await js(`document.querySelector('.mi[data-view=settings]').click()`);
@@ -557,15 +614,11 @@ async function scenarioSteam({ wait, snap, js }) {
   await wait(6000);
   await js(`document.getElementById('prog').hidden = true`);
   await snap('steam-1-home');
-  await js(
-    `document.getElementById('steamadd').style.cssText='border-color:#fff;color:#fff;background:rgba(255,255,255,.06)'`,
-  );
+  await js(`document.getElementById('steamadd').style.cssText='border-color:#fff;color:#fff;background:rgba(255,255,255,.06)'`);
   await wait(500);
   await snap('steam-2-hover');
   await js(`document.getElementById('steamadd').style.cssText=''`);
-  await js(
-    `f2.steamState = async () => ({ ok: true, found: true, running: true }); f2.steamAdd = async () => ({ ok: true, result: 'added' }); document.getElementById('steamadd').click()`,
-  );
+  await js(`f2.steamState = async () => ({ ok: true, found: true, running: true }); f2.steamAdd = async () => ({ ok: true, result: 'added' }); document.getElementById('steamadd').click()`);
   await wait(700);
   await snap('steam-3-confirm');
   await js(`document.getElementById('cfm-yes').click()`);
@@ -584,9 +637,7 @@ async function scenarioSteamLate({ wait, snap, js, log }) {
   hooks.steam = async () => ({ stdout: up ? 'yes' : '', err: null });
   await wait(6000);
   const dump = () =>
-    js(
-      `JSON.stringify({ steamDown, state: document.getElementById('st-state').textContent, play: document.getElementById('mi-play').textContent, disabled: document.getElementById('mi-play').parentElement.disabled, name: document.getElementById('in-name').value })`,
-    );
+    js(`JSON.stringify({ steamDown, state: document.getElementById('st-state').textContent, play: document.getElementById('mi-play').textContent, disabled: document.getElementById('mi-play').parentElement.disabled, name: document.getElementById('in-name').value })`);
   await wait(5000);
   console.log('STEAMLATE down ' + (await dump()));
   await snap('steamlate-1-down');
@@ -603,26 +654,14 @@ async function scenarioSteamLate({ wait, snap, js, log }) {
  */
 async function scenarioSteamAdded({ wait, snap, js, win }) {
   await wait(6000);
-  await js(
-    `document.getElementById('prog').hidden = true; f2.steamState = async () => ({ ok: true, found: true, added: true, running: false }); f2.steamRemove = async () => ({ ok: true, result: 'removed' }); checkSteamBtn()`,
-  );
+  await js(`document.getElementById('prog').hidden = true; f2.steamState = async () => ({ ok: true, found: true, added: true, running: false }); f2.steamRemove = async () => ({ ok: true, result: 'removed' }); checkSteamBtn()`);
   await wait(800);
   await snap('steamadded-1-collapsed');
-  const r = JSON.parse(
-    await js(`JSON.stringify(document.getElementById('steamadd').getBoundingClientRect())`),
-  );
-  win.webContents.sendInputEvent({
-    type: 'mouseMove',
-    x: Math.round(r.x + r.width / 2),
-    y: Math.round(r.y + r.height / 2),
-  });
+  const r = JSON.parse(await js(`JSON.stringify(document.getElementById('steamadd').getBoundingClientRect())`));
+  win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) });
   await wait(700);
   await snap('steamadded-2-hover');
-  console.log(
-    'STEAMADDED box',
-    JSON.stringify(r),
-    await js(`JSON.stringify(document.getElementById('steamadd').getBoundingClientRect())`),
-  );
+  console.log('STEAMADDED box', JSON.stringify(r), await js(`JSON.stringify(document.getElementById('steamadd').getBoundingClientRect())`));
   await js(`document.getElementById('steamadd').click()`);
   await wait(700);
   await snap('steamadded-3-remove-confirm');
@@ -642,21 +681,15 @@ async function scenarioStatus({ wait, snap, js }) {
   await wait(6000);
   const crop = () => js(`document.getElementById('home').getBoundingClientRect().toJSON()`);
   const force = (code) => js(`(() => { ${code} })()`);
-  await force(
-    `localStorage.setItem('f2-status-open','0'); document.getElementById('st-rows').classList.remove('open');`,
-  );
-  await force(
-    `state = Object.assign({}, state, { gameOk: true, gameDir: 'C:/Games/TLOU2' }); renderState();`,
-  );
+  await force(`localStorage.setItem('f2-status-open','0'); document.getElementById('st-rows').classList.remove('open');`);
+  await force(`state = Object.assign({}, state, { gameOk: true, gameDir: 'C:/Games/TLOU2' }); renderState();`);
   await wait(700);
   await snap(pre + '-1-collapsed');
   await force(`document.getElementById('st-more').click()`);
   await wait(900);
   await snap(pre + '-2-expanded');
   await force(`document.getElementById('st-more').click()`);
-  await force(
-    `status = { online: false, reachable: false }; cfg.resolved.server = 'play.example.net:7002'; renderStatus();`,
-  );
+  await force(`status = { online: false, reachable: false }; cfg.resolved.server = 'play.example.net:7002'; renderStatus();`);
   await wait(900);
   await snap(pre + '-3-collapsed-server-offline');
   await force(`state = Object.assign({}, state, { gameOk: false }); renderState();`);
@@ -672,7 +705,7 @@ async function scenarioStatus({ wait, snap, js }) {
 }
 
 /**
- * Ban screen: the overlay with YOU ARE BANNED, then with a reason; Discord / Steam buttons hidden.
+ * Ban screen : the overlay with YOU ARE BANNED, then with a reason; Discord / Steam buttons hidden.
  * @param {object} ctx
  * @returns {Promise<void>}
  */
@@ -713,10 +746,7 @@ async function scenarioP1Real({ wait, snap, shot, js, log }) {
     await frame();
     const busyNow = await js(`typeof mapsDl === 'undefined' ? null : mapsDl`);
     if (busyNow === false) break;
-    if (Date.now() - t0 > 90 * 60000) {
-      log('p1real: 90 min timeout');
-      break;
-    }
+    if (Date.now() - t0 > 90 * 60000) { log('p1real: 90 min timeout'); break; }
     if (process.env.F2_SHOT_MAXFRAMES && n >= +process.env.F2_SHOT_MAXFRAMES) {
       log('p1real: frame limit, cancelling the job');
       await js(`$('mp-cancel').click()`);
@@ -725,16 +755,37 @@ async function scenarioP1Real({ wait, snap, shot, js, log }) {
     }
     await wait(every);
   }
-  log(
-    `p1real: job ended after ${Math.round((Date.now() - t0) / 1000)} s; msg=${await js(`$('mp-msg').textContent`)}`,
-  );
-  for (let i = 0; i < 6; i++) {
-    await wait(700);
-    await frame();
-  }
+  log(`p1real: job ended after ${Math.round((Date.now() - t0) / 1000)} s; msg=${await js(`$('mp-msg').textContent`)}`);
+  for (let i = 0; i < 6; i++) { await wait(700); await frame(); }
+}
+
+/**
+ * UNINSTALL scenario: Settings > Files, both questions, then the main process refusal (screenshot mode never removes anything).
+ * @param {object} ctx
+ * @returns {Promise<void>}
+ */
+async function scenarioUninstall({ wait, snap, shot, click, js }) {
+  await shot(`view('settings')`);
+  await wait(1500);
+  await shot(`sub('files')`);
+  await wait(1500);
+  await js(`document.getElementById('f-uninstall').scrollIntoView()`);
+  await snap('un-1-files');
+  await click('#f-uninstall');
+  await wait(800);
+  await snap('un-2-ask');
+  await click('#cfm-yes');
+  await wait(800);
+  await snap('un-3-launcher');
+  await click('#cfm-no');
+  await wait(1500);
+  await snap('un-4-result');
 }
 
 const SCENARIOS = {
+  create: scenarioCreate,
+  rename: scenarioRename,
+  uninstall: scenarioUninstall,
   ban: scenarioBan,
   friends: scenarioFriends,
   motion: scenarioMotion,
@@ -767,11 +818,7 @@ async function runScreenshots(options) {
   fs.mkdirSync(dir, { recursive: true });
 
   try {
-    if (
-      !process.env.F2_SHOT_NOFIX &&
-      cfg.game_dir &&
-      cfg.game_dir.toLowerCase().startsWith(os.tmpdir().toLowerCase())
-    ) {
+    if (!process.env.F2_SHOT_NOFIX && cfg.game_dir && cfg.game_dir.toLowerCase().startsWith(os.tmpdir().toLowerCase())) {
       fs.writeFileSync(path.join(cfg.game_dir, 't2r-ext.log'), 'boot ok\n'.repeat(2000));
       fs.writeFileSync(path.join(cfg.game_dir, 'crash-test.mdmp'), Buffer.alloc(1200000, 3));
     }

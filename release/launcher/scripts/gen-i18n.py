@@ -1,7 +1,7 @@
 """Builds src/i18n/game-pl.json: the Polish text of the game data the launcher shows (skill / weapon / class / mission / booster names and descriptions),
 taken from the mod's own Polish table tools/loc/pl/*.txt ("EN => PL" lines, {1} {2} placeholders) - the same strings the in-game GEAR UP shows.
 Prints the strings of src/gamedata.js that have no Polish line yet (those must be added to src/i18n/pl.json by hand).  Run from release/launcher."""
-import glob, json, os, re
+import glob, json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOC = os.path.join(os.environ.get("T2R_SRC_ROOT") or os.path.join(HERE, "..", "..", ".."), "tools", "loc", "pl")   # T2R_SRC_ROOT: as gen-gamedata.py
 loc = {}

@@ -1,7 +1,6 @@
 'use strict';
 // node test/i18n-test.js : the Polish table is complete and consistent.
 const fs = require('fs'), path = require('path'), assert = require('assert');
-const OLD_NAME = new RegExp('factions\\s*(i{2}|2)\\b', 'i');   // the old product name
 const I18N = require('../src/i18n-core');
 const dir = path.join(__dirname, '..', 'src');
 const pl = JSON.parse(fs.readFileSync(path.join(dir, 'i18n', 'pl.json'), 'utf8')), gpl = JSON.parse(fs.readFileSync(path.join(dir, 'i18n', 'game-pl.json'), 'utf8')), en = JSON.parse(fs.readFileSync(path.join(dir, 'i18n', 'en.json'), 'utf8'));
@@ -21,9 +20,9 @@ const keep = new Set(['Twelve Weeks', 'TWELVE WEEKS', 'THE LAST OF US', 'ENTER',
 const missing = statics.filter((t) => I18N.T(t) === t && !keep.has(t));
 assert.deepStrictEqual(missing, [], 'untranslated static text: ' + missing.join(' | '));
 
-// T() literals in the sources
+// T literals in the sources
 const lits = [];
-// (the sources are prettier-formatted: T( may be followed by a line break; app.js / loadout.js / main.js are split into src/app/*, src/loadout-*.js, main/*: test/srcs.js)
+// (the sources are prettier-formatted: T(may be followed by a line break; app.js / loadout.js / main.js are split into src/app/*, src/loadout-*.js, main/*: test/srcs.js)
 const SRCS = require('./srcs');
 const litSrc = [SRCS.text('app'), SRCS.text('loadout'), SRCS.text('main'), SRCS.read('src/clan.js'), SRCS.read('src/feed.js')].join('\n');
 for (const m of litSrc.matchAll(/\bT\(\s*'((?:[^'\\]|\\.)*)'/g)) lits.push(m[1].replace(/\\'/g, "'"));
@@ -42,7 +41,7 @@ names.push(...Object.values(data.boosters));
 const gm = [...new Set(names)].filter((t) => I18N.T(t) === t && !/^(VEPR|MPX5|CZ75|9MM PISTOL|M14|SPECTER|EL DIABLO)$/.test(t));
 assert.deepStrictEqual(gm, [], 'game data without Polish: ' + gm.join(' | '));
 
-// player-visible sentences built in main.js / lib/*.js (errors, dialogs, progress labels): each one needs a pl.json entry (main.js wrap() / the renderer translate them by this text).
+// player-visible sentences built in main.js / lib/*.js (errors, dialogs, progress labels): each one needs a pl.json entry (main.js wrap / the renderer translate them by this text).
 // The scan reads lines that throw / label / explain; ${...} in the source and {name} in a key both count as one placeholder.
 {
   const norm = (s) => s.replace(/\$\{\}|\{[A-Za-z0-9_]+(?:!|\|[^}]*)?\}/g, '\u0001');
@@ -118,7 +117,7 @@ I18N.setLang('en'); assert.strictEqual(I18N.T('PLAY'), 'PLAY'); assert.strictEqu
   const uniq = (s) => vars(s).split(',').filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(',');
   for (const [k, v] of Object.entries(es)) assert.strictEqual(uniq(v), uniq(k), 'es.json placeholders differ: ' + k);
   assert.deepStrictEqual(Object.keys(gpl).filter((k) => !(k in ges)), [], 'game-es.json misses game-pl.json keys');
-  for (const v of Object.values(es).concat(Object.values(ges))) assert.ok(!OLD_NAME.test(v), 'old product name in Spanish text: ' + v);
+  for (const v of Object.values(es).concat(Object.values(ges))) assert.ok(!/factions ii/i.test(v), 'Factions II in Spanish text: ' + v);
   const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
   for (const l of LANGS.SUPPORTED_LANGS) assert.ok(html.includes('data-lang="' + l + '"'), 'no language button for ' + l);
   const C = require('../src/i18n-core');

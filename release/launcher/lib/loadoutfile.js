@@ -3,14 +3,43 @@
  */
 'use strict';
 // GEAR UP <-> the game, by name. The two files next to tlou-ii.exe (contract: API.md "Loadout files"):
-//   t2r-loadout.json           written by the game (tools/ext/loadjson.c): its 6 custom loadouts + active pick = the truth
-//   t2r-loadout-launcher.json  written here when the player saves in GEAR UP; the game applies it in a menu (rev newer than its "launcher_rev")
+//   t2r-loadout.json written by the game (tools/ext/loadjson.c): its 6..12 custom loadouts + active pick = the truth
+//   t2r-loadout-launcher.json written here when the player saves in GEAR UP; the game applies it in a menu (rev newer than its "launcher_rev")
 // Pure Node (no electron): main.js calls it, test/loadoutfile-test.js tests it in scratch folders.
 const fs = require('fs');
 const path = require('path');
 
 const GAME_FILE = 't2r-loadout.json';
 const LAUNCHER_FILE = 't2r-loadout-launcher.json';
+// custom loadout names : "" = the default "CUSTOM LOADOUT n". Same rule as the game (tools/ext/loadjson.c lj_clean_name):
+// upper case, Latin letters only (U+0020..U+017F: the game font), no < > " \ (text tags / JSON), spaces collapsed, at most NAME_MAX letters.
+const NAME_MAX = 20,
+  NAME_BYTES = 38; // (UTF-8 bytes: the game's 40-byte name buffers)
+// CREATE LOADOUT : G.customSlots (6) always, up to CUSTOM_MAX (the game's N_CUSTOM_MAX); a loadout is never removed
+const CUSTOM_MAX = 12;
+/**
+ * Sanitize a custom loadout name the way the game does.
+ * @param {unknown} s
+ * @param {number} [i] custom slot index: a name equal to its default label is stored as ""
+ * @returns {string}
+ */
+function cleanName(s, i) {
+  if (typeof s !== 'string') return '';
+  let out = '',
+    n = 0,
+    bytes = 0;
+  for (const ch of s.normalize('NFC').toUpperCase().replace(/\s+/g, ' ')) {
+    const c = ch.codePointAt(0);
+    if (c < 0x20 || (c >= 0x7f && c < 0xa0) || c > 0x17f || '<>"\\'.includes(ch)) continue;
+    if (ch === ' ' && (!out || out.endsWith(' '))) continue;
+    if (n >= NAME_MAX || bytes + (c < 0x80 ? 1 : 2) > NAME_BYTES) break;
+    out += ch;
+    n++;
+    bytes += c < 0x80 ? 1 : 2;
+  }
+  out = out.trim();
+  return Number.isInteger(i) && out === `CUSTOM LOADOUT ${i + 1}` ? '' : out;
+}
 
 /**
  * Create an empty loadout for the supplied game data.
@@ -58,7 +87,7 @@ const lpOf = (G, lo) =>
  * @param {object} lo
  * @returns {object}
  */
-function loToWire(G, lo) {
+function loToWire(G, lo, i) {
   const w = (sel) => (sel ? { id: sel.id, supp: sel.supp ? 1 : 0 } : null);
   return {
     small: w(lo.small),
@@ -66,6 +95,7 @@ function loToWire(G, lo) {
     purch: w(lo.purch),
     skills: lo.skills.map((s) => (s ? { id: G.skills[s.id].key, lv: s.lv } : null)),
     lp: lpOf(G, lo),
+    name: cleanName(lo.name, i),
   };
 }
 /**
@@ -81,7 +111,7 @@ function toWire(G, st, rev) {
     rev,
     source: 'launcher',
     active: { kind: st.active.kind, i: st.active.i },
-    custom: st.custom.map((lo) => loToWire(G, lo)),
+    custom: st.custom.map((lo, i) => loToWire(G, lo, i)),
   };
 }
 
@@ -98,8 +128,9 @@ function fromWire(G, obj) {
     over = [];
   if (!obj || typeof obj !== 'object' || !Array.isArray(obj.custom))
     return { state: null, problems: ['not a loadout file'], over };
-  const custom = [];
-  for (let i = 0; i < G.customSlots; i++) {
+  const custom = [],
+    count = Math.min(Math.max(G.customSlots, obj.custom.length), CUSTOM_MAX);
+  for (let i = 0; i < count; i++) {
     const src = obj.custom[i],
       lo = blank(G);
     if (!src || typeof src !== 'object') {
@@ -141,6 +172,8 @@ function fromWire(G, obj) {
       used.add(idx);
       lo.skills[j] = { id: idx, lv };
     }
+    // an older game ext writes no "name": undefined = unknown (the caller keeps its cached name), "" = the default
+    if (typeof src.name === 'string') lo.name = cleanName(src.name, i);
     if (lpOf(G, lo) > G.lpMax) {
       over.push(i);
       problems.push(`custom ${i + 1}: ${lpOf(G, lo)} LP (max ${G.lpMax})`);
@@ -151,7 +184,7 @@ function fromWire(G, obj) {
   const a = obj.active;
   if (
     a &&
-    ((a.kind === 'custom' && a.i >= 0 && a.i < G.customSlots) ||
+    ((a.kind === 'custom' && a.i >= 0 && a.i < count) ||
       (a.kind === 'class' && a.i >= 0 && a.i < G.classes.length)) &&
     Number.isInteger(a.i)
   )
@@ -213,7 +246,7 @@ function readGame(G, dir) {
  */
 function writeLauncher(G, dir, st, rev) {
   const wire = toWire(G, st, rev);
-  // One over-budget loadout (a cost change made a saved one 14 LP) used to block the whole
+  //  (user: launcher edits stopped reaching the game): one over-budget loadout (a cost change made a saved one 14 LP) used to block the whole
   // file, so no edit of any loadout reached the game. The game checks each loadout itself and keeps an over-budget one as it was, so the file is
   // written anyway; the over-budget ones are reported to the caller.
   const over = [];
@@ -251,7 +284,7 @@ function decideSync(g, c) {
       problems: g.problems || [],
     };
   }
-  // error: the game's file is there but not readable (a past build wrote it cut off, ext lj_body bug): the caller logs it once; the cache stays as it is
+  // error: the game's file is there but not readable (PT80 wrote it cut off, ext lj_body bug): the caller logs it once; the cache stays as it is
   if (!g.found)
     return {
       status: myRev ? 'pending' : 'waiting',
@@ -310,6 +343,9 @@ function syncStep(G, dir, c) {
 }
 
 module.exports = {
+  NAME_MAX,
+  CUSTOM_MAX,
+  cleanName,
   GAME_FILE,
   LAUNCHER_FILE,
   blank,

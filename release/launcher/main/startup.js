@@ -26,7 +26,7 @@ function recoverInterruptedWork({ config, log }) {
 }
 
 /**
- * Park base-mod leftovers of an install that is already in SP mode; no waiting, no error shown.
+ * Park base-mod leftovers of an install that is already in SP mode ; no waiting, no error shown.
  * @param {{ config: object, log: Function }} options
  * @returns {Promise<void>}
  */
@@ -44,7 +44,7 @@ async function topUpSingleplayer({ config, log }) {
 }
 
 /**
- * A saved client folder that IS the game folder: t2r-slim rebuilt the client's winmm.dll in place on every install, so each start
+ * A saved client folder that IS the game folder : t2r-slim rebuilt the client's winmm.dll in place on every install, so each start
  * downloaded the slim file over the game's winmm.dll again (hash differs) and the mod never loaded. Clear the setting and force one rebuild.
  * @param {{ config: object, log: Function }} options
  * @returns {boolean} true when the setting was cleared

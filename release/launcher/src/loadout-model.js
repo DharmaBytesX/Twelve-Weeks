@@ -66,19 +66,52 @@ const LoadoutModel = (() => {
 
   function ensure(saved) {
     const st =
-      saved && saved.v === 2 && Array.isArray(saved.custom) && saved.custom.length === G.customSlots
+      saved &&
+      saved.v === 2 &&
+      Array.isArray(saved.custom) &&
+      saved.custom.length >= G.customSlots &&
+      saved.custom.length <= CUSTOM_MAX
         ? saved
         : {
             v: 2,
             custom: Array.from({ length: G.customSlots }, blank),
             active: { kind: 'custom', i: 0 },
           };
-    for (const lo of st.custom)
+    for (const lo of st.custom) {
       if (!lo.small || !wpn('small', lo.small.id)) lo.small = DEFAULT_SMALL();
+      // a gun the game no longer sells (the Flamethrower and the Dragon's Buckshot left the 202 list) empties its slot
+      for (const slot of ['large', 'purch'])
+        if (lo[slot] && !wpn(slot, lo[slot].id)) lo[slot] = null;
+    }
     return st;
   }
   const current = (st, h) => (h.kind === 'custom' ? st.custom[h.i] : fromClass(G.classes[h.i]));
-  const label = (h) => (h.kind === 'custom' ? `CUSTOM LOADOUT ${h.i + 1}` : G.classes[h.i].name);
+  // custom loadout names : "" = the default label. The same rule as lib/loadoutfile.js cleanName and the game (tools/ext/loadjson.c
+  // lj_clean_name): upper case, U+0020..U+017F only, no < > " \, spaces collapsed, at most NAME_MAX letters.
+  const NAME_MAX = 20,
+    NAME_BYTES = 38; // (UTF-8 bytes: the game's 40-byte name buffers)
+  const CUSTOM_MAX = 12; // CREATE LOADOUT (lib/loadoutfile.js CUSTOM_MAX, the game's N_CUSTOM_MAX)
+  const defLabel = (i) => `CUSTOM LOADOUT ${i + 1}`;
+  function cleanName(s, i) {
+    if (typeof s !== 'string') return '';
+    let out = '',
+      n = 0,
+      bytes = 0;
+    for (const ch of s.normalize('NFC').toUpperCase().replace(/\s+/g, ' ')) {
+      const c = ch.codePointAt(0);
+      if (c < 0x20 || (c >= 0x7f && c < 0xa0) || c > 0x17f || '<>"\\'.includes(ch)) continue;
+      if (ch === ' ' && (!out || out.endsWith(' '))) continue;
+      if (n >= NAME_MAX || bytes + (c < 0x80 ? 1 : 2) > NAME_BYTES) break;
+      out += ch;
+      n++;
+      bytes += c < 0x80 ? 1 : 2;
+    }
+    out = out.trim();
+    return Number.isInteger(i) && out === defLabel(i) ? '' : out;
+  }
+  const customName = (st, i) => (st && st.custom[i] && st.custom[i].name) || '';
+  const label = (h, st) =>
+    h.kind === 'custom' ? customName(st, h.i) || defLabel(h.i) : G.classes[h.i].name;
   const isActive = (st, h) => st.active.kind === h.kind && st.active.i === h.i;
 
   function rowInfo(lo, r) {
@@ -164,6 +197,11 @@ const LoadoutModel = (() => {
     fromClass,
     ensure,
     current,
+    NAME_MAX,
+    CUSTOM_MAX,
+    defLabel,
+    cleanName,
+    customName,
     label,
     isActive,
     rowInfo,

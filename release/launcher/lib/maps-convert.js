@@ -144,7 +144,7 @@ function runProtocol({ command, args, onEvent, signal, cwd, env }) {
       err = null,
       events = 0,
       tail = '';
-    // the whole tree: p1conv install runs `p1conv convert` children (PyInstaller: bootloader + python each), and killing only the
+    //  the whole tree: p1conv install runs `p1conv convert` children (PyInstaller: bootloader + python each), and killing only the
     // top process left a convert running on after CANCEL, writing into the work folder next to the next run's converter
     const onAbort = () => {
       try {
@@ -244,7 +244,7 @@ async function convertFromInstall({
   try {
     const files = [];
     let stage = '';
-    // (reports: "stuck at Checking for updates") the bar shows the WHOLE run: stage i of n plus the share of the current stage, from the first
+    // (R "stuck at Checking for updates") the bar shows the WHOLE run: stage i of n plus the share of the current stage, from the first
     // stage event on (the first stages - check, index, texindex - send no progress events and run for minutes on a first import)
     let stageI = 0,
       stageN = 0;

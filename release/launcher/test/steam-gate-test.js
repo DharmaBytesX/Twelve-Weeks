@@ -38,15 +38,15 @@ const playOpts = () => ({ clientDir: mkTmp('sg-c-'), cfg: { game_dir: mkTmp('sg-
     on = true;
     assert.strictEqual((await game.steamGate('win32')).running, true);
   });
-  await T('play() refuses with the same message when Steam is down', async () => {
+  await T('play refuses with the same message when Steam is down', async () => {
     game.testHooks.steam = down;
     await assert.rejects(game.play(playOpts()), (e) => e.message === game.STEAM_MSG && /Start Steam first - Twelve Weeks needs Steam running/.test(e.message));
   });
-  await T('play() with Steam up gets past the gate (fails later on the game folder, not on Steam)', async () => {
+  await T('play with Steam up gets past the gate (fails later on the game folder, not on Steam)', async () => {
     game.testHooks.steam = up;
     await assert.rejects(game.play(playOpts()), /tlou-ii\.exe was not found/);
   });
-  await T('play() with a failed probe gets past the gate', async () => {
+  await T('play with a failed probe gets past the gate', async () => {
     game.testHooks.steam = broken;
     await assert.rejects(game.play(playOpts()), /tlou-ii\.exe was not found/);
   });
@@ -56,5 +56,20 @@ const playOpts = () => ({ clientDir: mkTmp('sg-c-'), cfg: { game_dir: mkTmp('sg-
     const app = require('./srcs').text('app');   // src/app.js + src/app/*.js
     assert.ok(/setInterval\(pollSteam, \d+\)/.test(app) && /steamDown && gameState === 'idle'[\s\S]{0,120}label: 'START STEAM', disabled: true/.test(app) && /b\.disabled = view\.disabled/.test(app));
   });
+  //   Steam open with no account logged in started the game as a new identity (no Steam id, no clan)
+  const au = (v) => async () => ({ stdout: `\r\nHKEY_CURRENT_USER\Software\Valve\Steam\ActiveProcess\r\n    ActiveUser    REG_DWORD    ${v}\r\n\r\n`, err: null });
+  await T('ActiveUser 0x0 -> not logged in', async () => { game.testHooks.activeUser = au('0x0'); assert.strictEqual(await game.steamLoggedIn(), false); });
+  await T('ActiveUser 0x3f2a1b -> logged in', async () => { game.testHooks.activeUser = au('0x3f2a1b'); assert.strictEqual(await game.steamLoggedIn(), true); });
+  await T('no ActiveProcess key / failed query -> unknown (never blocks)', async () => {
+    game.testHooks.activeUser = async () => ({ stdout: '', err: new Error('reg failed') });
+    assert.strictEqual(await game.steamLoggedIn(), null);
+  });
+  await T('login message has Polish and Spanish text', async () => {
+    for (const l of ['pl', 'es']) {
+      const t = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'src', 'i18n', l + '.json'), 'utf8'));
+      assert.ok(t[game.STEAM_LOGIN_MSG] && t[game.STEAM_LOGIN_MSG] !== game.STEAM_LOGIN_MSG, l);
+    }
+  });
+  delete game.testHooks.activeUser;
   console.log(`steam-gate-test: ${passed} passed`);
 })();

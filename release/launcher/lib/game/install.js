@@ -14,6 +14,41 @@ const { exists, readTrim, withTimeout, copyFileP, noProgress, sameLocation } = r
 const { cleanName, nameToken } = require('./identity');
 const { getDllTarget, verifyWinmm } = require('./dll');
 const slimdata = require('./slimdata');
+const exepatch = require('./exepatch');
+const { chooseGameExe, EXE_L } = require('./discovery');
+
+// tlou-ii-l.exe (no-AVX2 CPUs): the client ships byte patches that turn the installed winmm.dll / t2r-ext.dll into the pair for that exe
+// (lib/game/exepatch.js). t2r-exe-variant.txt in the game folder says which pair is installed ('steam' / 'l'): a change of exe = reinstall.
+const EXE_L_DIR = 't2r-exe-l';
+const VARIANT_FILE = 't2r-exe-variant.txt';
+const EXE_L_FILES = ['winmm.dll', 't2r-ext.dll'];
+const NO_EXE_L_MSG = `This PC needs ${EXE_L} (the game exe for CPUs without AVX2), and this mod version has no files for it yet. Press Update client and try again; if it still says this, please press REPORT A BUG once.`;
+const clientHasExeL = (clientDir) => EXE_L_FILES.every((f) => exists(path.join(clientDir, EXE_L_DIR, f + '.patch')));
+const installedVariant = (gameDir) => readTrim(path.join(gameDir, VARIANT_FILE)) || 'steam';
+
+/**
+ * After a fresh copy: patch the pair for tlou-ii-l.exe when that is the exe, then record which pair is installed.
+ * @param {{clientDir: string, game: string, variant: string, log?: Function}} o
+ * @returns {Promise<void>}
+ */
+async function applyExeVariant({ clientDir, game, variant, log }) {
+  if (variant === 'l') {
+    if (!clientHasExeL(clientDir)) throw new Error(NO_EXE_L_MSG);
+    for (const f of EXE_L_FILES) {
+      const r = await withTimeout(
+        Promise.resolve().then(() => exepatch.applyPatch(path.join(game, f), path.join(clientDir, EXE_L_DIR, f + '.patch'))),
+        60000,
+        `Preparing ${f} for ${EXE_L}`,
+      );
+      if (r.state === 'mismatch')
+        throw new Error(
+          `Could not prepare ${f} for ${EXE_L} (${r.why}). Press Verify / Repair in Settings > Files, then Play again.`,
+        );
+      if (log) log(`${f}: ${r.state === 'patched' ? 'prepared' : 'already prepared'} for ${EXE_L}`);
+    }
+  }
+  fs.writeFileSync(path.join(game, VARIANT_FILE), variant + '\n');
+}
 
 const MARKER = 't2r-installing.txt'; // game folder: an install that has not finished
 const SLIM_OUT_BYTES = 1024 * 1024 * 1024; // t2r-slim.exe writes the full winmm.dll (~850 MB) next to the old one
@@ -164,17 +199,17 @@ function prepareInstall(clientDir, cfg) {
   const src = path.join(clientDir, 'winmm.dll');
   if (!exists(src))
     throw new Error(
-      'winmm.dll is missing from the downloaded client files. Press REPAIR INSTALL in Settings > Files.',
+      'winmm.dll is missing from the downloaded client files. Run Verify / Repair in Settings > Files.',
     );
   // client folder == game folder (or the same file by a link): t2r-slim would rebuild the client's own winmm.dll in place, so the next update
-  // check sees a different hash, downloads the slim file over the game's winmm.dll again and the mod never loads
+  // check sees a different hash, downloads the slim file over the game's winmm.dll again and the mod never loads 
   if (sameLocation(clientDir, game) || sameLocation(src, dst))
     throw new Error(
-      'The client files folder is the game folder (or shares winmm.dll with it). Open Settings > Files, clear the client folder (use the default), then press UPDATE CLIENT and Play again.',
+      'The client files folder is the game folder (or shares winmm.dll with it). Open Settings > Files, clear the client folder (use the default), then press Update client and Play again.',
     );
   if (upd.hasPendingUpdate(clientDir))
     throw new Error(
-      'The last update did not finish (the client files are half old, half new). Press UPDATE CLIENT, then play again.',
+      'The last update did not finish (the client files are half old, half new). Press Update client, then play again.',
     );
   // leftovers of an earlier install that was cut off (killed launcher, power loss): never reused, never left to fill the drive
   for (const x of [dst + '.tmp', dst + '.t2r-new']) {
@@ -228,33 +263,32 @@ async function buildSlimMod({ clientDir, game, src, dst, slimDat, extra, log, pr
 }
 
 function slimFailure(r, freeHint) {
-  const why = (r.stderr.trim().split(/\r?\n/).pop() || `exit code ${r.code}`).replace(
-    /^t2r-slim: /,
-    '',
-  );
-  const space = /space|ENOSPC|error 112|disk full|cannot create/i.test(why),
-    run = /running|error 5\b|error 32\b|denied|being used/i.test(why);
+  const why = (r.stderr.trim().split(/\r?\n/).pop() || `exit code ${r.code}`).replace(/^t2r-slim: /, '');
+  //  : "cannot create ...t2r-data.bin.tmp ...: Access is denied. (os error 5)" on a drive with plenty of room was answered with
+  // "the drive is probably full"; a refused write (Controlled folder access, an antivirus, folder rights) is its own case
+  const denied = /error 5\b|access is denied|\bdenied\b/i.test(why) && !/error 32\b|being used/i.test(why);
+  const space = /space|ENOSPC|error 112|disk full/i.test(why) || (/cannot create/i.test(why) && !denied),
+    blocked = /spawn (UNKNOWN|EACCES|EPERM)/i.test(why), //   Windows refused to start the exe (11 times in a row)
+    run = !blocked && !denied && /running|error 32\b|being used/i.test(why);
   const spaceText = ` (the drive of the game folder is probably full: free about ${freeHint} and try again)`;
-  const runText =
-    ' (close the game and the Steam helper, wait for the antivirus scan to finish, then try again)';
+  const runText = ' (close the game and the Steam helper, wait for the antivirus scan to finish, then try again)';
+  const deniedText =
+    ' (Windows refused the write in the game folder. Windows Security > Virus & threat protection > Ransomware protection > Controlled folder access, or your antivirus, is probably blocking it: allow the launcher and slim\\t2r-slim.exe there, or check that the game folder is not read-only, then press Play again)';
+  const blockedText =
+    ' (Windows refused to start slim\\t2r-slim.exe: an antivirus or Smart App Control probably blocked or removed it. Allow the launcher folder in your antivirus, then press Play again)';
   return new Error(
-    `Could not prepare the mod from your game files: ${why}${space ? spaceText : ''}${run ? runText : ''}`,
+    `Could not prepare the mod from your game files: ${why}${space ? spaceText : ''}${run ? runText : ''}${denied && !blocked ? deniedText : ''}${blocked ? blockedText : ''}`,
   );
 }
 
 async function buildSlimData({ clientDir, game, extra, log, progress, onChild }) {
-  const todo = slimdata
-    .slimTargets(clientDir, game)
-    .filter((t) => !slimdata.dataCurrent(t.slim, t.target));
+  const todo = slimdata.slimTargets(clientDir, game).filter((t) => !slimdata.dataCurrent(t.slim, t.target));
   if (!todo.length) return;
   const slimExe = path.join(clientDir, 'slim', 't2r-slim.exe');
   if (!exists(slimExe)) throw new Error('slim\\t2r-slim.exe is missing from the client files.');
   for (const t of todo) {
     const head = slimdata.readSlimHead(t.slim);
-    if (!head)
-      throw new Error(
-        `${t.shown.replace(/\.bin$/, '.slim')} in the client files is damaged. Press REPAIR INSTALL in Settings > Files, then Play again.`,
-      );
+    if (!head) throw new Error(`${t.shown.replace(/\.bin$/, '.slim')} in the client files is damaged. Press Verify / Repair in Settings > Files, then Play again.`);
     fs.mkdirSync(path.dirname(t.target), { recursive: true });
     try {
       fs.unlinkSync(t.target + '.tmp');
@@ -263,32 +297,15 @@ async function buildSlimData({ clientDir, game, extra, log, progress, onChild })
     log(`Preparing ${t.shown} from your game files (one time per update, a minute or two) ...`);
     let r;
     if ((extra.platform || process.platform) === 'linux') {
-      const sc = linux.slimCommand({
-        clientDir,
-        files: [t.slim, game, t.target],
-        dataDir: extra.userData,
-        deps: extra.linuxDeps,
-      });
-      r = await runSlim(sc.cmd, sc.args, {
-        progress,
-        onChild,
-        timeout: 30 * 60 * 1000,
-        spawnOpts: { env: sc.env, cwd: sc.cwd },
-      });
-    } else
-      r = await runSlim(slimExe, [t.slim, game, t.target], {
-        progress,
-        onChild,
-        timeout: 30 * 60 * 1000,
-      });
+      const sc = linux.slimCommand({ clientDir, files: [t.slim, game, t.target], dataDir: extra.userData, deps: extra.linuxDeps });
+      r = await runSlim(sc.cmd, sc.args, { progress, onChild, timeout: 30 * 60 * 1000, spawnOpts: { env: sc.env, cwd: sc.cwd } });
+    } else r = await runSlim(slimExe, [t.slim, game, t.target], { progress, onChild, timeout: 30 * 60 * 1000 });
     try {
       fs.unlinkSync(t.target + '.tmp');
     } catch {}
     if (r.code !== 0) throw slimFailure(r, `${Math.ceil(head.outSize / 1e9) + 1} GB`);
     if (!slimdata.dataCurrent(t.slim, t.target))
-      throw new Error(
-        `Could not prepare the mod from your game files: ${t.shown} was not written correctly. Press REPAIR INSTALL in Settings > Files, then Play again.`,
-      );
+      throw new Error(`Could not prepare the mod from your game files: ${t.shown} was not written correctly. Press Verify / Repair in Settings > Files, then Play again.`);
   }
 }
 
@@ -338,7 +355,7 @@ async function copyModJobs({ clientDir, game, src, dst, slimDat, progress }) {
   if (exists(mp))
     for (const f of listFiles(mp))
       jobs.push([f, path.join(game, 'tlou-ii-mp', path.relative(mp, f))]);
-  // Map data shipped in the client (t2r-maps/part1/part1.dat, Bookstore) goes to the game folder too; the ext reads it there
+  //  map data shipped in the client (t2r-maps/part1/part1.dat, Bookstore) goes to the game folder too; the ext reads it there
   const maps = path.join(clientDir, 't2r-maps');
   if (exists(maps))
     for (const f of listFiles(maps)) {
@@ -424,7 +441,7 @@ async function finalizeInstall({ clientDir, cfg, game, dst, src, slimNeeded, mar
       if (exists(dst + '.t2r-original')) fs.copyFileSync(dst + '.t2r-original', dst);
     } catch {}
     throw new Error(
-      `The mod file winmm.dll in the game folder is damaged (${wv.why}) and was removed. Press REPAIR INSTALL in Settings > Files, then Play again.`,
+      `The mod file winmm.dll in the game folder is damaged (${wv.why}) and was removed. Press Verify / Repair in Settings > Files, then Play again.`,
     );
   }
   step('Writing the mod version and settings');
@@ -444,7 +461,8 @@ async function finalizeInstall({ clientDir, cfg, game, dst, src, slimNeeded, mar
 }
 
 // Baked-in feature flags: copied when the client ships them, removed when not. Also run on every Play (lib/game/play.js): a
-// client update that only adds or drops a flag left the mod "current", so the install - and this copy - never ran (a game ran without t2r-melee-duel.txt on the test build)
+// client update that only adds or drops a flag left the mod "current", so the install - and this copy - never ran (
+// qntm's game ran without t2r-melee-duel.txt on the test build)
 const FEATURE_FLAGS = [
   't2r-uc4-downed.txt',
   't2r-uc4-own.txt',
@@ -452,16 +470,10 @@ const FEATURE_FLAGS = [
   't2r-faction-guns.txt',
   't2r-melee-duel.txt',
   't2r-flashlight-puppets.txt',
-  't2r-no-flashlight.txt', // A live client shipped it, but only this list reaches the game folder (flashlights stayed on)
+  't2r-no-flashlight.txt', //  live 170 shipped it, but only this list reaches the game folder (flashlights stayed on)
 ];
-// test-only switches an older test build may have left in a player's game folder: removed on every sync
-const STALE_TEST_FLAGS = [
-  't2r-friendly-fire.txt',
-  't2r-no-joel-mm.txt',
-  't2r-debug-coins.txt',
-  't2r-tune.txt',
-  't2r-no-saves.txt',
-];
+// test-only switches an older test build may have left in a player's game folder: removed on every sync 
+const STALE_TEST_FLAGS = ['t2r-friendly-fire.txt', 't2r-no-joel-mm.txt', 't2r-debug-coins.txt', 't2r-tune.txt', 't2r-no-saves.txt'];
 async function syncFeatureFlags(clientDir, game) {
   for (const flag of FEATURE_FLAGS) {
     const s = path.join(clientDir, flag),
@@ -481,7 +493,7 @@ async function syncFeatureFlags(clientDir, game) {
   removeDevSwitches(game);
 }
 
-// The launcher decides which switch files sit in the game folder, not the update: on every Play, every
+// The launcher decides which switch files sit in the game folder, not the update : on every Play, every
 // t2r-*.txt whose name marks a developer / test switch is removed (t2r-dev-*, t2r-debug-* except the launcher's own
 // t2r-debug-mode.txt, names with test / probe, and names ending -try / -dev). Player state files (t2r-loadout.txt, t2r-name.txt,
 // t2r-settings.txt ...) never match.
@@ -520,6 +532,9 @@ function removeDevSwitches(game) {
  * @returns {Promise<object>}
  */
 async function installMod(clientDir, cfg, log, progress = noProgress, onChild = null, extra = {}) {
+  // extra.exeVariant: the exe Play starts ('steam' / 'l'); Verify / Repair gives none, so it is chosen here the same way
+  const variant = extra.exeVariant || (await chooseGameExe(cfg.game_dir, cfg, { plat: extra.platform })).variant;
+  if (variant === 'l' && !clientHasExeL(clientDir)) throw new Error(NO_EXE_L_MSG);
   const p = prepareInstall(clientDir, cfg);
   if (exists(p.slimDat))
     await buildSlimMod({
@@ -542,6 +557,7 @@ async function installMod(clientDir, cfg, log, progress = noProgress, onChild = 
     slimDat: p.slimDat,
     progress,
   });
+  await applyExeVariant({ clientDir, game: p.game, variant, log });
   await finalizeInstall({
     clientDir,
     cfg,
@@ -552,6 +568,36 @@ async function installMod(clientDir, cfg, log, progress = noProgress, onChild = 
     marker: p.marker,
     progress,
   });
+  writeInstallStamp(clientDir, p.game);
+}
+
+//  (test server: a republished t2r-ext.dll reached the client folder but never the game folder): version.txt stays the same across
+// file updates (201 and 202 are both cz1117v), so "installed = current" also compares the client's winmm.dll / t2r-ext.dll (size +
+// mtime, the update writes a new file) with what the last install copied. No stamp (installs before 0.1.57) = install once more.
+const INSTALL_STAMP = 't2r-installed.json';
+function installStamp(clientDir) {
+  const out = {};
+  for (const n of ['winmm.dll', 't2r-ext.dll']) {
+    try {
+      const st = fs.statSync(path.join(clientDir, n));
+      out[n] = [st.size, Math.round(st.mtimeMs)];
+    } catch {
+      out[n] = null;
+    }
+  }
+  return JSON.stringify(out);
+}
+function writeInstallStamp(clientDir, game) {
+  try {
+    fs.writeFileSync(path.join(game, INSTALL_STAMP), installStamp(clientDir));
+  } catch {}
+}
+function installStampCurrent(clientDir, game) {
+  try {
+    return fs.readFileSync(path.join(game, INSTALL_STAMP), 'utf8') === installStamp(clientDir);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -590,7 +636,7 @@ function missingModFiles(clientDir, gameDir) {
     for (const f of listFiles(maps)) {
       if (slimdata.isSlimManaged(f)) continue;
       const d = path.join(gameDir, 't2r-maps', path.relative(maps, f));
-      if (!exists(d) || filesDiffer(f, d)) out.push('t2r-maps/' + path.relative(maps, f));
+      if (!exists(d) || filesDiffer(f, d)) out.push('t2r-maps/' + path.relative(maps, f));   //  content too (part1.dat keeps its size)
     }
   for (const t of slimdata.slimTargets(clientDir, gameDir))
     if (!slimdata.dataCurrent(t.slim, t.target)) out.push(t.shown);
@@ -603,11 +649,13 @@ function missingModFiles(clientDir, gameDir) {
  * @param {object} cfg
  * @returns {boolean}
  */
-function modCurrent(clientDir, cfg) {
+function modCurrent(clientDir, cfg, variant) {
   if (sameLocation(clientDir, cfg.game_dir)) return false; // prepareInstall then explains it
+  if (variant && installedVariant(cfg.game_dir) !== variant) return false; // the other exe's pair is installed
   if (missingModFiles(clientDir, cfg.game_dir).length) return false;
   if (exists(path.join(cfg.game_dir, MARKER))) return false; // an install was cut off
   if (upd.hasPendingUpdate(clientDir)) return false;
+  if (!installStampCurrent(clientDir, cfg.game_dir)) return false;
   // an unslimmed client ships the exact winmm.dll: a different size in the game folder = cut off / replaced (Steam verify, another mod)
   try {
     const sw = path.join(clientDir, 'winmm.dll');
@@ -626,6 +674,12 @@ function modCurrent(clientDir, cfg) {
 
 module.exports = {
   MARKER,
+  writeInstallStamp,
+  EXE_L_DIR,
+  VARIANT_FILE,
+  clientHasExeL,
+  installedVariant,
+  applyExeVariant,
   SLIM_OUT_BYTES,
   listFiles,
   runSlim,

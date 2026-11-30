@@ -53,12 +53,7 @@ const mk = (extraUsers = []) => {
   return dir;
 };
 const vdfPath = (dir, acct = ACCT) => path.join(dir, 'userdata', String(acct), 'config', 'shortcuts.vdf');
-// assets/ is not in the public repository: without it the test uses placeholder art files
-let art = path.join(__dirname, '..', 'assets', 'steam');
-if (!fs.existsSync(art)) {
-  art = fs.mkdtempSync(path.join(os.tmpdir(), 't2r-tmp-steamart-'));
-  for (const f of ['cover.jpg', 'wide.jpg', 'hero.jpg', 'logo.png']) fs.writeFileSync(path.join(art, f), Buffer.alloc(2048, f));
-}
+const art = path.join(__dirname, '..', 'assets', 'steam');
 const EXE = 'C:\\Fake\\Twelve.exe';
 const run = (dir, exe = EXE) => S.addToSteam({ steamDir: dir, exe, startDir: path.dirname(exe), icon: 'C:\\Fake\\icon.ico', artDir: art });
 const items = (dir, acct) => S.parseVdf(fs.readFileSync(vdfPath(dir, acct)))[0].v;

@@ -24,7 +24,7 @@ const { startSteamHelper } = require('../lib/game/steam');
         c.unref = () => {};
         n++;
         if (n <= failures) setImmediate(() => c.emit('exit', 1)); // Steam not ready: the helper dies at once
-        else fs.writeFileSync(out, 'Tester\n');
+        else fs.writeFileSync(out, 'Kellie\n');
         return c;
       },
     };
@@ -34,11 +34,11 @@ const { startSteamHelper } = require('../lib/game/steam');
   const log = () => {};
   // ready at once
   let t = mk(0);
-  assert.strictEqual(await startSteamHelper(dir, cfg, 's:1', log, t.deps), 'Tester');
+  assert.strictEqual(await startSteamHelper(dir, cfg, 's:1', log, t.deps), 'Kellie');
   assert.deepStrictEqual(t.count(), [1, 1]);
   // Steam only comes up during the 3rd start: still works without a restart of anything
   t = mk(2);
-  assert.strictEqual(await startSteamHelper(dir, cfg, 's:1', log, t.deps), 'Tester');
+  assert.strictEqual(await startSteamHelper(dir, cfg, 's:1', log, t.deps), 'Kellie');
   assert.deepStrictEqual(t.count(), [3, 3]);
   // Steam gone: no retry loop
   t = mk(9, false);

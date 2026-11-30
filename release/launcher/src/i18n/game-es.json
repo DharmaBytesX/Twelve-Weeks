@@ -321,5 +321,13 @@
   "STEADY STANCE II": "POSTURA FIRME II",
   "BOXER'S FOOTWORK I": "JUEGO DE PIERNAS DE BOXEADOR I",
   "BOXER'S FOOTWORK II": "JUEGO DE PIERNAS DE BOXEADOR II",
-  "BOXER'S FOOTWORK III": "JUEGO DE PIERNAS DE BOXEADOR III"
+  "BOXER'S FOOTWORK III": "JUEGO DE PIERNAS DE BOXEADOR III",
+  "A lever-action rifle. Slow cycling, very accurate, full damage at any range. Two body shots to down.": "Un rifle de palanca. Ciclo lento, muy preciso, daño completo a cualquier distancia. Dos disparos al cuerpo para derribar.",
+  "An old bolt-action rifle with iron sights. Small magazine, quick bolt. Two body shots to down.": "Un viejo rifle de cerrojo con miras de hierro. Cargador pequeño, cerrojo rápido. Dos disparos al cuerpo para derribar.",
+  "FLAMETHROWER": "LANZALLAMAS",
+  "Burn down your enemies at close range. A continuous stream of fire out to about six metres: it kills outright, it never downs.": "Quema a tus enemigos a corta distancia. Un chorro continuo de fuego de unos seis metros: mata al instante, nunca derriba.",
+  "DRAGON'S BUCKSHOT": "POSTA DEL DRAGÓN",
+  "A double barrel loaded with incendiary shells. Every hit sets the target on fire.": "Una escopeta de dos cañones cargada con cartuchos incendiarios. Cada impacto prende fuego al objetivo.",
+  "COMBAT RIFLE": "RIFLE DE COMBATE",
+  "A semi-automatic rifle. Three body shots to down, quick follow-up shots.": "Un rifle semiautomático. Tres disparos al cuerpo para derribar, disparos de seguimiento rápidos."
 }
