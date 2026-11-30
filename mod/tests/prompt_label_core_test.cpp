@@ -130,19 +130,17 @@ namespace {
 
     void GiftAndReviveTests()
     {
-        Check(!Gift(true, true, false, true).valid,
-              "no peer stock message means no guessed gift prompt");
-        Label give = Gift(true, true, true, true);
+        Label give = Gift(true, true, true);
         Check(give.valid && give.kind == Kind::Hold &&
               std::string(give.text) == "Give gift" && give.progress == 0.0f,
-              "a giftable teammate gets the empty-ring Give gift hold");
-        Label full = Gift(true, true, true, false);
+              "a teammate with room (or unknown room) gets the Give gift hold");
+        Label full = Gift(true, true, false);
         Check(full.valid && full.kind == Kind::Text &&
               std::string(full.text) == "Can't carry more",
-              "a full teammate gets the grey Can't carry more text");
-        Check(!Gift(false, true, true, true).valid,
+              "a fresh full peer mask gets the grey Can't carry more text");
+        Check(!Gift(false, true, true).valid,
               "a gift not in the hand produces no prompt");
-        Check(!Gift(true, false, true, true).valid,
+        Check(!Gift(true, false, true).valid,
               "no teammate in reach produces no prompt");
 
         Label idle = Revive(true, false, 0.0f);

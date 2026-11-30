@@ -6,7 +6,7 @@
 
 #include "boot.hpp"
 #include "engine/backpack-prop.hpp"
-#include "engine/exe_side.hpp"
+#include "engine/flag.hpp"
 #include "engine/frame.hpp"
 #include "engine/local-player.hpp"
 #include "engine/raycast.hpp"
@@ -17,11 +17,11 @@
 #include "net/match/match-liveness.hpp"
 #include "net/match/net-player.hpp"
 #include "net/match/skill-sync-core.hpp"
+#include "net/match/skill-sync.hpp"
 #include "net/online/net-session.hpp"
 #include "net/protocol/net-protocol.hpp"
 #include "net/ui/notify.hpp"
 #include "net/ui/net-gui2.hpp"
-#include "net/ui/gearup13.hpp"
 #include "net/ui/prompt-anim.hpp"
 #include "net/ui/prompt-producer.hpp"
 #include "sid/sid.hpp"
@@ -32,12 +32,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <string_view>
 
 namespace net::gift {
 
     namespace {
         namespace core = net::gift::core;
+        namespace skill = net::match::skill_sync::core;
+        namespace skills = net::match::skill_sync;
 
         bool g_installed = false;
 
@@ -91,6 +92,11 @@ namespace net::gift {
                 Consume(core::kGiftSid, 1);
         }
 
+        bool GiftEnabled() noexcept
+        {
+            return engine::flag::Absent("t2r-no-crafter-gift.txt");
+        }
+
         void LocalRoom(uint64_t qty[core::kKindCount])
         {
             for (int k = 0; k < core::kKindCount; ++k)
@@ -130,6 +136,33 @@ namespace net::gift {
         int      gPendingKind = -1;
         uint64_t gPendingUntil = 0;
         std::atomic<int> gAck{0};
+
+        void ClearGift()
+        {
+            gKind = -1;
+            gQueueN = 0;
+            gPending = -1;
+            gPendingKind = -1;
+            gAck.store(0);
+            RemoveGiftItem();
+            net::ui::prompt_producer::NoteGiftCarried(-1);
+        }
+
+        // ext gift_count_sync(): the radial shows the carried box plus every
+        // gift waiting behind it, not just the single engine item.
+        void GiftCountSync()
+        {
+            if (!core::ValidKind(gKind))
+                return;
+            const uint64_t want = static_cast<uint64_t>(
+                core::GiftCount(gKind, gQueueN));
+            for (uint64_t have = Qty(core::kGiftSid); have < want; ++have) {
+                const uint64_t before = Qty(core::kGiftSid);
+                Add(core::kGiftSid, 1);
+                if (Qty(core::kGiftSid) <= before)
+                    break;
+            }
+        }
 
         std::array<uint64_t, kMaxNetPlayers> gLosJob{};
         std::array<bool,      kMaxNetPlayers> gLosBlocked{};
@@ -184,55 +217,30 @@ namespace net::gift {
             return static_cast<int>(std::rand() % core::kKindCount);
         }
 
-        // Crafter II / III level of the player's saved GEAR UP loadout. The
-        // launcher writes t2r-loadout-launcher.json next to the exe whenever
-        // GEAR UP is saved, with the ACTIVE custom loadout's skills as
-        //   "skills":[{"id":"SK_CRAFTER","lv":3}, ...].
-        // That is the only Crafter level source available when t2r-ext.dll is
-        // absent (the ext owns the lobby skill slots and t2r-loadout.json).
-        // Read lazily on a 2 s TTL; 0 = unknown / no usable level, which maps
-        // to the conservative Crafter II (every 3rd) cadence.
-        int LocalCraftLevel()
-        {
-            static int    level = 0;
-            static uint64_t at = 0;
-            const uint64_t now = ::GetTickCount64();
-            if (at && now - at < 2000)
-                return level;
-            at = now ? now : 1;
-
-            // The native GEAR UP owner owns the active loadout's fourth skill
-            // when t2r-ext.dll is absent; it is not in winmm's three skill
-            // slots, so the saved JSON alone can be stale.
-            if (net::ui::gearup13::Enabled())
-                return level = net::ui::gearup13::LocalSkillLevel(
-                    static_cast<int>(net::match::skill_sync::core::kCrafter));
-
-            FILE* f = engine::exe_side::Open("t2r-loadout-launcher.json", "rb");
-            if (!f)
-                f = engine::exe_side::Open("t2r-loadout.json", "rb");
-            if (!f)
-                return level;
-
-            char buf[32768];
-            const size_t n = std::fread(buf, 1, sizeof(buf) - 1, f);
-            std::fclose(f);
-            return level = core::CrafterLevelFromJson(std::string_view(buf, n));
-        }
-
         void PollCraft()
         {
             uint64_t qty[core::kKindCount];
             LocalRoom(qty);
-            gCraft.need = LocalCraftLevel() >= 3 ? 2 : 3;   // III: 2 crafts, else II
+
+            // skills.c sk_crafter_gift: the effective (not merely authored)
+            // Crafter level decides the cadence; without Crafter II the earned
+            // progress is lost. The bridge still calls Note with an empty
+            // craft-menu flag so the quantity baseline cannot replay later.
+            const int crafter = skills::LocalEffectiveLevel(skill::kCrafter);
+            const bool active = GiftEnabled() && crafter >= 2;
+            gCraft.need = crafter >= 3 ? 2 : 3;             // III: 2 crafts, else II
             const bool inCraftMenu = Alive() &&
                 (net::gui2::BackpackOpen() || net::gui2::PlayerMenuActive() == 1);
-            const int earned = gCraft.Note(qty, inCraftMenu, RandomKind());
-            if (earned >= 0)
+            const int earned = gCraft.Note(qty, inCraftMenu && active,
+                                           RandomKind());
+            if (!active)
+                gCraft.ResetProgress();
+            else if (earned >= 0)
                 NoteCrafted(earned);   // owns the ExtLoaded() yield
 
             const bool have = Qty(core::kGiftSid) > 0;
-            if (have && !gHadGift && !core::ValidKind(gKind) && NativeOwner())
+            if (active && have && !gHadGift && !core::ValidKind(gKind) &&
+                NativeOwner())
                 NoteGiftKind(RandomKind());
             gHadGift = have;
         }
@@ -252,7 +260,8 @@ namespace net::gift {
         {
             uint64_t qty[core::kKindCount];
             LocalRoom(qty);
-            const uint8_t mask = core::RoomMask(qty);
+            const uint8_t mask = core::RoomMask(
+                qty, skills::LocalEffectiveLevel(skill::kFort));
             if (mask == gLastMask && now - gLastStock < core::kStockBroadcastMs)
                 return;
             SendRaw(static_cast<uint8_t>(NEVT_GIFT_STOCK), &mask, 1);
@@ -330,7 +339,7 @@ namespace net::gift {
                 for (int i = 1; i < gQueueN; ++i)
                     gQueue[i - 1] = gQueue[i];
                 --gQueueN;
-                Add(core::kGiftSid, 1);
+                GiftCountSync();
                 Toast("Crafter: Your next gift is ready.", 3.0f);
             }
 
@@ -373,16 +382,17 @@ namespace net::gift {
             if (best < 0)
                 return;
 
-            // The label and the give itself both require a fresh stock mask:
-            // an unknown / stale peer is never guessed as having room.
-            if (!core::Fresh(now, gRoomAt[best]))
-                return;
+            // gift_peer_has_room(): an unknown / stale mask is an optimistic
+            // try, exactly like the shareable prompt label. A fresh full mask
+            // stays grey and refuses the E press locally.
+            const bool fresh = core::Fresh(now, gRoomAt[best]);
+            const bool hasRoom = core::PeerMayAccept(gRoom[best], gKind, fresh);
             const bool press = net::ui::prompt_anim::PressEdge();
             if (!press)
                 return;
-            if (core::HasRoomInMask(gRoom[best], gKind))
+            if (hasRoom) {
                 Give(now, best);
-            else {
+            } else {
                 char text[160];
                 std::snprintf(text, sizeof text, "Gift: %s can't carry any more %ss",
                               NetPlayers::BySlot(best).name, KindName(gKind));
@@ -392,7 +402,7 @@ namespace net::gift {
 
         void OnStock(uint8_t sender, const uint8_t* data, uint8_t size)
         {
-            if (sender >= kMaxNetPlayers || size < 1)
+            if (sender >= kMaxNetPlayers || !data || size < 1)
                 return;
             gRoom[sender] = static_cast<uint8_t>(data[0] & 0xFu);
             gRoomAt[sender] = ClockMs();
@@ -400,34 +410,39 @@ namespace net::gift {
 
         void OnGive(uint8_t sender, const uint8_t* data, uint8_t size)
         {
+            // gift.c always answers MSG_SK_GIFT, including every refusal. Only
+            // a known peer with Crafter II+ is trusted; an unknown / stale peer
+            // is given the optimistic try and re-checked against our own cap.
             uint8_t answer = 0;
-            if (sender >= kMaxNetPlayers || size < 1 || !Alive() ||
-                !PeerGiftable(sender))
+            if (sender >= kMaxNetPlayers)
                 return;
-            const int kind = data[0];
-            if (!core::ValidKind(kind))
-                return;
+            const int kind = data && size >= 1 ? data[0] : -1;
             const uint64_t now = ClockMs();
-            if (!core::RateReady(now, gInAt[sender]))
-                return;
-
-            const NetPlayer& p = NetPlayers::BySlot(sender);
-            const Transform me = LOCATOR::GET_TRANSFORM(SID("player"));
-            const float dx = p.stateNew.posX - me.Position.x;
-            const float dy = p.stateNew.posY - me.Position.y;
-            const float dz = p.stateNew.posZ - me.Position.z;
-            if (!core::ReceiverReach(dx, dy, dz))
-                return;
-            gInAt[sender] = now;
-
-            if (core::HasRoom(Qty(core::kItemSid[kind]), kind)) {
-                Add(core::kItemSid[kind], 1);
-                gCraft.skipNext = true;   // a gift is not a completed craft
-                char text[160];
-                std::snprintf(text, sizeof text, "Gift: %s gave you a %s",
-                              p.name, KindName(kind));
-                Toast(text, 3.0f);
-                answer = 1;
+            const bool peerKnown = skills::PeerKnown(sender);
+            const bool crafterOk = !peerKnown ||
+                skills::KnownSkillLevel(sender, skill::kCrafter) >= 2;
+            bool ok = core::ValidKind(kind) && Alive() && PeerGiftable(sender) &&
+                      crafterOk && core::RateReady(now, gInAt[sender]);
+            if (ok) {
+                const NetPlayer& p = NetPlayers::BySlot(sender);
+                const Transform me = LOCATOR::GET_TRANSFORM(SID("player"));
+                const float dx = p.stateNew.posX - me.Position.x;
+                const float dy = p.stateNew.posY - me.Position.y;
+                const float dz = p.stateNew.posZ - me.Position.z;
+                ok = core::ReceiverReach(dx, dy, dz);
+            }
+            if (ok) {
+                gInAt[sender] = now;
+                const int fort = skills::LocalEffectiveLevel(skill::kFort);
+                if (core::HasRoom(Qty(core::kItemSid[kind]), kind, fort)) {
+                    Add(core::kItemSid[kind], 1);
+                    gCraft.skipNext = true;   // a gift is not a completed craft
+                    char text[160];
+                    std::snprintf(text, sizeof text, "Gift: %s gave you a %s",
+                                  NetPlayers::BySlot(sender).name, KindName(kind));
+                    Toast(text, 3.0f);
+                    answer = 1;
+                }
             }
             SendTo(sender, static_cast<uint8_t>(NEVT_GIFT_ACK), &answer, 1);
         }
@@ -449,6 +464,11 @@ namespace net::gift {
         if (!g_installed || !NativeOwner())
             return;
         const uint64_t now = ClockMs();
+        if (!GiftEnabled()) {
+            if (core::ValidKind(gKind) || Qty(core::kGiftSid))
+                ClearGift();
+            return;
+        }
         PollCraft();
         BroadcastStock(now);
         ResolvePending(now);
@@ -456,7 +476,7 @@ namespace net::gift {
         if (core::ValidKind(gKind) && gPending < 0 && Alive() &&
             Qty(core::kGiftSid) == 0 && now - gRegrantAt > core::kReceiverRateMs) {
             gRegrantAt = now;
-            Add(core::kGiftSid, 1);
+            GiftCountSync();
         }
 
         TickGiver(now);
@@ -465,7 +485,7 @@ namespace net::gift {
 
     void OnEvent(uint8_t sender, uint8_t type, const uint8_t* data, uint8_t size)
     {
-        if (!g_installed || !NativeOwner() || !data)
+        if (!g_installed || !NativeOwner())
             return;
         switch (static_cast<NetEventType>(type)) {
         case NEVT_GIFT_STOCK:
@@ -475,7 +495,7 @@ namespace net::gift {
             OnGive(sender, data, size);
             break;
         case NEVT_GIFT_ACK:
-            if (size >= 1 && sender == static_cast<uint8_t>(gPending) &&
+            if (data && size >= 1 && sender == static_cast<uint8_t>(gPending) &&
                 sender < kMaxNetPlayers)
                 gAck.store(data[0] ? 1 : 2);
             break;
@@ -526,13 +546,15 @@ namespace net::gift {
         if (!NativeOwner() || !core::ValidKind(kind))
             return;
         if (core::ValidKind(gKind) && Qty(core::kGiftSid) > 0) {
-            if (gQueueN < static_cast<int>(gQueue.size()))
+            if (gQueueN < static_cast<int>(gQueue.size())) {
                 gQueue[gQueueN++] = static_cast<uint8_t>(kind);
+                GiftCountSync();
+            }
             Toast("Crafter: You crafted another gift! It is ready after you give this one.", 4.0f);
             return;
         }
         gKind = kind;
-        Add(core::kGiftSid, 1);
+        GiftCountSync();
         Toast("Crafter: You crafted a gift! Give it to a teammate for parts.", 4.0f);
     }
 

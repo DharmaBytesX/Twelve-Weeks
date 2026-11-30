@@ -22,6 +22,17 @@ namespace net::match::skill_sync {
     int AgilityLevel(int slot) noexcept;
     int SkillLevel(int slot, int id) noexcept;
 
+    // True until the peer's MSG_SK_SYNC feed goes stale. Gift receipt treats an
+    // unknown peer optimistically but a KNOWN peer without Crafter II as a lie.
+    bool PeerKnown(int slot) noexcept;
+    int  KnownSkillLevel(int slot, int id) noexcept;
+
+    // Local equivalents, expanded through the same core rules as the wire feed:
+    // the four authored rows plus Jack of All Trades and Lone Wolf grants.
+    // Gift cadence / carry caps must read EFFECTIVE levels, not raw rows.
+    bool LocalAlone() noexcept;
+    int  LocalEffectiveLevel(int id) noexcept;
+
     void Reset();
 
 }

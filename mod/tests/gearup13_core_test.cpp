@@ -186,6 +186,135 @@ int main()
           && SupersedeLauncher(99, 100),
           "only a newer launcher file supersedes a saved game edit");
 
+    // ---- launcher JSON reader --------------------------------------------------
+    char js[] = "{\"format\":1,\"rev\":1700000000123,\"launcher_rev\":7,"
+                "\"active\":{\"kind\":\"custom\",\"i\":2},"
+                "\"custom\":[{\"name\":\"A\"},{\"lp\":13}]}";
+    JsonDoc doc;
+    Check(doc.Parse(js, std::strlen(js)) && doc.Type(doc.Root()) == JsonType::Object
+          && LauncherFileRev(doc) == 1700000000123 && AppliedLauncherRev(doc) == 7,
+          "the bounded reader accepts the launcher file shape at the root");
+    Check(doc.Type(doc.Get(doc.Get(doc.Root(), "active"), "i")) == JsonType::Number
+          && JsonInt(doc, doc.Get(doc.Get(doc.Root(), "active"), "i")) == 2
+          && doc.Type(doc.At(doc.Get(doc.Root(), "custom"), 1)) == JsonType::Object,
+          "object keys and array indexes both resolve through the parsed nodes");
+    char rootArray[] = "[]";
+    char cut[] = "{\"format\":1,\"rev\":5,\"custom\":[";
+    Check(!doc.Parse(rootArray, std::strlen(rootArray))
+          && !doc.Parse(cut, std::strlen(cut)),
+          "a non-object root and a cut file are refused");
+    char deep[128];
+    { char* p = deep; *p++ = '{'; for (int i = 0; i < 10; ++i) { std::memcpy(p, "\"a\":{", 5); p += 5; }
+      *p++ = '}'; for (int i = 0; i < 10; ++i) *p++ = '}'; *p = 0; }
+    Check(!doc.Parse(deep, std::strlen(deep)), "nesting past depth 8 is refused");
+    char many[4096];
+    { size_t o = 0; o += static_cast<size_t>(std::snprintf(many + o, sizeof many - o, "{"));
+      for (int i = 0; i < 700; ++i)
+          o += static_cast<size_t>(std::snprintf(many + o, sizeof many - o, "\"k%d\":%d,", i, i));
+      std::snprintf(many + o, sizeof many - o, "\"last\":1}"); }
+    Check(!doc.Parse(many, std::strlen(many)), "more than 640 JSON nodes are refused");
+
+    // ---- launcher export -------------------------------------------------------
+    SkillDef launcherDefs[kSkillCount] = {};
+    launcherDefs[9] = SkillDef{ 3, { 2, 4, 6 }, 7 };     // CRAFTER
+    launcherDefs[19] = SkillDef{ 2, { 1, 3 }, 3 };       // FORTITUDE
+    LauncherExportRow lrows[2] = {};
+    lrows[0].small.id = "pistol-beretta-supp";
+    lrows[0].large.id = "rifle-vepr";
+    lrows[0].purch.id = "t2r-launcher";
+    lrows[0].skill[0] = SkillValue(9, 2);
+    lrows[0].lp = 8;
+    lrows[0].name = "ZA\xC5\xBB\xC3\x93\xC5\x81\xC4\x86";
+    lrows[1].small.id = "bad\"id";
+    lrows[1].skill[0] = SkillValue(19, 9);              // past the skill's table
+    lrows[1].name = "SAFE";
+    char body[kLauncherBodyMax];
+    size_t nbody = BuildLauncherBody(body, sizeof body, lrows, 2, { true, 1 }, launcherDefs);
+    Check(nbody < sizeof body, "the exporter fits its bounded body");
+    body[nbody] = 0;
+    Check(std::strstr(body, "\"active\":{\"kind\":\"custom\",\"i\":1}") != nullptr
+          && std::strstr(body, "{\"id\":\"pistol-beretta\",\"supp\":1}") != nullptr
+          && std::strstr(body, "{\"id\":\"t2r-launcher\",\"supp\":0}") != nullptr,
+          "the active pick, suppressed split and launcher id keep ext spelling");
+    Check(std::strstr(body, "{\"id\":\"SK_CRAFTER\",\"lv\":2}") != nullptr
+          && std::strstr(body, "\"small\":null,\"large\":null,\"purch\":null,"
+                               "\"skills\":[null,null,null,null]") != nullptr,
+          "skills use enum tokens; unsafe ids and invalid levels become null");
+    char full[kLauncherFileCap];
+    const size_t nfull = BuildLauncherFile(full, sizeof full, 1700000000123LL, 42, body);
+    Check(nfull < sizeof full && full[nfull - 1] == '\n'
+          && std::strstr(full, "\"format\":1,\"rev\":1700000000123,\"launcher_rev\":42,") != nullptr,
+          "the whole file keeps the header, applied rev and trailing newline");
+    JsonDoc fdoc;
+    Check(fdoc.Parse(full, nfull) && LauncherFileRev(fdoc) == 1700000000123LL
+          && AppliedLauncherRev(fdoc) == 42
+          && fdoc.Text(fdoc.Get(fdoc.At(fdoc.Get(fdoc.Root(), "custom"), 0), "name"))
+                 == lrows[0].name,
+          "the exported file reads back through the same bounded reader");
+
+    // ---- launcher import decisions ---------------------------------------------
+    char wjs[] = "{\"a\":null,\"b\":\"rifle-vepr\","
+                 "\"c\":{\"id\":\"pistol-beretta\",\"supp\":true},"
+                 "\"d\":\"\",\"e\":{\"id\":\"t2r-launcher\"}}";
+    Check(doc.Parse(wjs, std::strlen(wjs)), "the weapon pick fixture parses");
+    const int wa = doc.Get(doc.Root(), "a"), wb = doc.Get(doc.Root(), "b");
+    const int wc = doc.Get(doc.Root(), "c"), wd = doc.Get(doc.Root(), "d");
+    const int we = doc.Get(doc.Root(), "e");
+    Check(LauncherWeaponPickFromJson(doc, wa, false).choice == LauncherWeaponChoice::Keep
+          && LauncherWeaponPickFromJson(doc, wa, true).choice == LauncherWeaponChoice::None,
+          "a null weapon keeps a slot unless the slot allows NONE");
+    Check(!std::strcmp(LauncherWeaponPickFromJson(doc, wb, true).spec, "rifle-vepr")
+          && !std::strcmp(LauncherWeaponPickFromJson(doc, wc, true).spec,
+                          "pistol-beretta-supp"),
+          "plain ids and object ids with supp resolve to a live-table spec");
+    Check(LauncherWeaponPickFromJson(doc, wd, true).choice == LauncherWeaponChoice::Keep
+          && LauncherIsNotForSale(LauncherWeaponPickFromJson(doc, we, true)),
+          "empty ids keep the slot and the launcher id is never purchasable");
+
+    char sjs[] = "{\"s\":[{\"id\":\"SK_CRAFTER\",\"lv\":2},"
+                 "{\"id\":\"SK_CRAFTER\",\"lv\":1},"
+                 "{\"id\":\"SK_FORT\",\"lv\":9},null]}";
+    Check(doc.Parse(sjs, std::strlen(sjs)), "the skill pick fixture parses");
+    const int sa = doc.Get(doc.Root(), "s");
+    uint32_t used = 0;
+    const LauncherSkillPick s0 = LauncherSkillPickFromJson(
+        doc, doc.At(sa, 0), used, launcherDefs);
+    const LauncherSkillPick s1 = LauncherSkillPickFromJson(
+        doc, doc.At(sa, 1), used, launcherDefs);
+    const LauncherSkillPick s2 = LauncherSkillPickFromJson(
+        doc, doc.At(sa, 2), used, launcherDefs);
+    const LauncherSkillPick s3 = LauncherSkillPickFromJson(
+        doc, doc.At(sa, 3), used, launcherDefs);
+    Check(s0.choice == LauncherSkillChoice::Value && s0.id == 9 && s0.lv == 2
+          && s1.choice == LauncherSkillChoice::Clear && s2.choice == LauncherSkillChoice::Keep
+          && s3.choice == LauncherSkillChoice::Clear,
+          "skills accept real levels, clear duplicates and nulls, and keep unknown levels");
+
+    char ajs[] = "{\"active\":{\"kind\":\"custom\",\"i\":2}}";
+    Check(doc.Parse(ajs, std::strlen(ajs)), "the active fixture parses");
+    const LauncherActivePick ap = LauncherActiveFromJson(doc, 3, 8);
+    Check(ap.valid && ap.custom && ap.index == 2, "an in-range custom active pick applies");
+    Check(!LauncherActiveFromJson(doc, 1, 8).valid,
+          "an out-of-range custom pick is refused");
+    char ajsClass[] = "{\"active\":{\"kind\":\"class\",\"i\":5}}";
+    Check(doc.Parse(ajsClass, std::strlen(ajsClass)), "the class active fixture parses");
+    const LauncherActivePick cls = LauncherActiveFromJson(doc, 2, 8);
+    Check(cls.valid && !cls.custom && cls.index == 5,
+          "an in-range class pick is accepted");
+    Check(!LauncherGateOpen(true, true, false, false)
+          && LauncherGateOpen(false, true, true, true)
+          && !LauncherGateOpen(false, false, true, false)
+          && !LauncherGateOpen(false, false, false, true)
+          && LauncherGateOpen(false, false, false, false),
+          "the launcher waits for a free page, then applies in a match or a clean menu");
+    LauncherStamp stamp;
+    Check(LauncherStampChanged(stamp, 10, 20), "an unseen file stamp is new");
+    LauncherNoteStamp(stamp, 10, 20);
+    Check(!LauncherStampChanged(stamp, 10, 20)
+          && LauncherStampChanged(stamp, 11, 20)
+          && LauncherStampChanged(stamp, 10, 21),
+          "same time and size suppress a re-read; either change reopens the file");
+
     // ---- detail panel helpers --------------------------------------------------
     Check(Est("AB cd", 10.0f) > 32.39f && Est("AB cd", 10.0f) < 32.41f,
           "the ext's fit estimate ignores nothing but tags and UTF-8 continuations");

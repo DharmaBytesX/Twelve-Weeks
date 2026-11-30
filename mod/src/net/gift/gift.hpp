@@ -22,10 +22,11 @@ namespace net::gift {
     bool Installed() noexcept;
 
     // Native crafting producers replace the ext's sk_crafter_gift: craft-menu
-    // quantity edges call NoteCrafted with the cadence from the saved loadout
-    // (Crafter III = every 2nd, else every 3rd), and a 0 -> 1 gift item edge
-    // calls NoteGiftKind. NoteCrafted grants the box and queues it when one is
-    // carried.
+    // quantity edges call NoteCrafted with the effective Crafter cadence
+    // (III = every 2nd, II = every 3rd, below II discards progress; the
+    // t2r-no-crafter-gift.txt opt-out clears the box), and a 0 -> 1 gift item
+    // edge calls NoteGiftKind. NoteCrafted grants the box, tops the radial count
+    // to the carried box plus its queue, and waits behind a carried one.
     void NoteGiftKind(int kind);
     void NoteCrafted(int kind);
 

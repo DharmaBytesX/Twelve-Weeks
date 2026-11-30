@@ -131,8 +131,37 @@ namespace net::match::skill_sync {
     {
         if (boot::ExtLoaded() || slot < 0 || slot >= kMaxNetPlayers)
             return 0;
-        const core::Peer& p = g_peers[slot];
-        return core::Fresh(p, Now()) ? core::Effective(p, id) : 0;
+        return core::KnownLevel(g_peers[slot], id, Now());
+    }
+
+    bool PeerKnown(int slot) noexcept
+    {
+        if (boot::ExtLoaded() || slot < 0 || slot >= kMaxNetPlayers)
+            return false;
+        return core::Known(g_peers[slot], Now());
+    }
+
+    int KnownSkillLevel(int slot, int id) noexcept
+    {
+        if (boot::ExtLoaded() || slot < 0 || slot >= kMaxNetPlayers)
+            return 0;
+        return core::KnownLevel(g_peers[slot], id, Now());
+    }
+
+    bool LocalAlone() noexcept
+    {
+        return !boot::ExtLoaded() && Alone();
+    }
+
+    int LocalEffectiveLevel(int id) noexcept
+    {
+        if (boot::ExtLoaded() || id <= 0 || id >= core::kSkillCount)
+            return 0;
+        const uint64_t now = Now();
+        ReadRows(now);
+        uint8_t eff[core::kSkillCount] = {};
+        core::ExpandRows(eff, g_id, g_lv, Alone());
+        return eff[id];
     }
 
     void Reset()

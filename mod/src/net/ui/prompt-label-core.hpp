@@ -162,13 +162,12 @@ namespace net::ui::prompt_label::core {
     }
 
     // gift.c: the hand-out prompt owns E while the gift is in the hand and a
-    // standing teammate is in reach. `roomKnown` is false until the ext's
-    // MSG_SK_GIFTSTOCK equivalent feeds a peer's capacity mask; without it we
-    // never guess at "Can't carry more".
-    inline Label Gift(bool giftInHand, bool target, bool roomKnown,
-                      bool hasRoom) noexcept
+    // standing teammate is in reach. `hasRoom` is already the ext's
+    // gift_peer_has_room result: an unknown / stale stock mask is an optimistic
+    // "Give gift" (the receiver re-checks), only a FRESH full mask is grey.
+    inline Label Gift(bool giftInHand, bool target, bool hasRoom) noexcept
     {
-        if (!giftInHand || !target || !roomKnown) return None();
+        if (!giftInHand || !target) return None();
         return hasRoom ? Make(Kind::Hold, "Give gift")
                        : Make(Kind::Text, "Can't carry more");
     }

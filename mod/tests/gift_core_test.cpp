@@ -22,15 +22,27 @@ namespace {
     {
         const uint64_t qty[kKindCount] = { 3, 2, 3, 4 };
         Check(Cap(0) == 3 && Cap(3) == 4 && Cap(-1) == 0,
-              "the fixed caps are 3 / 3 / 3 / 4 (no Fortitude source)");
+              "the engine caps are 3 / 3 / 3 / 4 without Fortitude II");
+        Check(Cap(0, 2) == 4 && Cap(0, 1) == 3 && Cap(1, 3) == 3,
+              "effective Fortitude II raises only the health-kit cap");
         Check(RoomMask(qty) == 0x2,
               "the room mask has only the molotov slot when the rest are full");
-        Check(!HasRoom(qty[0], 0) && HasRoom(qty[1], 1) && !HasRoom(qty[3], 3),
-              "the per-kind room check follows the cap");
+        Check(RoomMask(qty, 2) == 0x3,
+              "Fortitude II opens the fourth health-kit slot in the mask");
+        Check(!HasRoom(qty[0], 0) && HasRoom(qty[0], 0, 2)
+              && HasRoom(qty[1], 1) && !HasRoom(qty[3], 3),
+              "the per-kind room check follows the effective cap");
         uint64_t full[kKindCount] = { 3, 3, 3, 4 };
-        Check(RoomMask(full) == 0, "a full inventory broadcasts no room");
+        Check(RoomMask(full) == 0 && RoomMask(full, 2) == 0x1,
+              "a full inventory broadcasts no room beyond its kit cap");
         Check(HasRoomInMask(0x2, 1) && !HasRoomInMask(0x2, 0),
               "a peer's mask is read one bit per kind");
+        Check(PeerMayAccept(0, 0, false) && PeerMayAccept(0, 0, true) == false
+              && PeerMayAccept(0x1, 0, true) && !PeerMayAccept(0x1, 4, true),
+              "unknown / stale room is optimistic, a fresh full mask is not");
+        Check(GiftCount(0, 0) == 1 && GiftCount(2, 3) == 4
+              && GiftCount(-1, 2) == 0 && GiftCount(0, 99) == kQueueMax + 1,
+              "the radial count mirrors the carried box plus its bounded queue");
     }
 
     void TimingTests()
@@ -83,6 +95,16 @@ namespace {
         uint64_t qb[kKindCount] = { 0, 0, 0, 0 };
         Check(bad.Note(qb, true, 1) == -1 && bad.need == 3,
               "an invalid cadence clamps back to the Crafter II default");
+
+        CraftCounter reset;
+        uint64_t qr[kKindCount] = { 0, 0, 0, 0 };
+        reset.Note(qr, true, 0);
+        qr[0] = 1;
+        reset.Note(qr, true, 0);
+        reset.ResetProgress();
+        qr[1] = 1;
+        Check(reset.Note(qr, true, 0) == -1,
+              "losing Crafter II discards progress toward the next gift");
     }
 
     void ReachTests()

@@ -11,6 +11,7 @@
 namespace net::gift::core {
 
     inline constexpr int kKindCount = 4;
+    inline constexpr int kQueueMax  = 4;   // ext GIFT_QMAX
 
     // The ext's GIFT_K table: health kit, molotov, smoke bomb, nail bomb.
     inline constexpr uint64_t kItemSid[kKindCount] = {
@@ -117,23 +118,35 @@ namespace net::gift::core {
         return kind >= 0 && kind < kKindCount;
     }
 
-    // The engine's own carry caps. Fortitude II's extra health kit is not
-    // sourced natively, so the fixed 2013 cap stays at 3 for every kit build.
-    inline constexpr int Cap(int kind) noexcept
+    // gift.c gift_cap(): the engine's own caps are 3 / 3 / 3 / 4, but the
+    // effective Fortitude II level raises the health-kit cap to 4. The caller
+    // supplies that effective level (Jack of All Trades can grant Fortitude I,
+    // which does NOT raise the cap).
+    inline constexpr int Cap(int kind, int fortitude) noexcept
     {
-        return ValidKind(kind) && kind == 3 ? 4 : ValidKind(kind) ? 3 : 0;
+        if (!ValidKind(kind)) return 0;
+        if (kind == 0) return fortitude >= 2 ? 4 : 3;
+        return kind == 3 ? 4 : 3;
     }
+    inline constexpr int Cap(int kind) noexcept { return Cap(kind, 0); }
 
+    inline constexpr bool HasRoom(uint64_t quantity, int kind,
+                                  int fortitude) noexcept
+    {
+        return ValidKind(kind) &&
+               quantity < static_cast<uint64_t>(Cap(kind, fortitude));
+    }
     inline constexpr bool HasRoom(uint64_t quantity, int kind) noexcept
     {
-        return ValidKind(kind) && quantity < static_cast<uint64_t>(Cap(kind));
+        return HasRoom(quantity, kind, 0);
     }
 
-    inline uint8_t RoomMask(const uint64_t quantity[kKindCount]) noexcept
+    inline uint8_t RoomMask(const uint64_t quantity[kKindCount],
+                            int fortitude = 0) noexcept
     {
         uint8_t mask = 0;
         for (int k = 0; k < kKindCount; ++k)
-            if (HasRoom(quantity[k], k))
+            if (HasRoom(quantity[k], k, fortitude))
                 mask |= static_cast<uint8_t>(1u << k);
         return static_cast<uint8_t>(mask & 0xFu);
     }
@@ -141,6 +154,23 @@ namespace net::gift::core {
     inline constexpr bool HasRoomInMask(uint8_t mask, int kind) noexcept
     {
         return ValidKind(kind) && (mask & static_cast<uint8_t>(1u << kind)) != 0;
+    }
+
+    // gift_peer_has_room(): an unknown / stale mask is an optimistic "try";
+    // the receiver re-checks its own inventory and answers ACK 0 when full.
+    inline constexpr bool PeerMayAccept(uint8_t mask, int kind,
+                                        bool fresh) noexcept
+    {
+        return !fresh || HasRoomInMask(mask, kind);
+    }
+
+    // The radial shows the engine item's count: the carried box plus every
+    // gift waiting behind it (gift_count_sync).
+    inline constexpr int GiftCount(int kind, int queued) noexcept
+    {
+        if (!ValidKind(kind)) return 0;
+        const int q = queued < 0 ? 0 : queued > kQueueMax ? kQueueMax : queued;
+        return 1 + q;
     }
 
     inline constexpr bool Fresh(uint64_t now, uint64_t stamp,
@@ -186,6 +216,11 @@ namespace net::gift::core {
         bool     skipNext = false;
         int      count = 0;
         int      need = 3;   // Crafter II cadence; the caller sets 2 for III
+
+        // skills.c sk_crafter_gift: without effective Crafter II the progress
+        // toward a gift is lost for this class. The inventory baseline stays,
+        // so re-equipping Crafter II cannot replay old quantity edges.
+        void ResetProgress() noexcept { count = 0; }
 
         // Returns the supplied kind on the craft that earns a gift, else -1.
         int Note(const uint64_t qty[kKindCount], bool inCraftMenu,

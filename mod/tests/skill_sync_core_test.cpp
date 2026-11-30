@@ -93,6 +93,19 @@ namespace {
         Reset(p);
         Check(Effective(p, kAgility) == 0,
               "a reset peer has no effective skills");
+
+        uint8_t craftWire[kMsgLen] = {};
+        craftWire[0] = kCrafter;
+        craftWire[kRows] = 2;
+        Peer craft;
+        Check(!Known(craft, 1000) && KnownLevel(craft, kCrafter, 1000) == 0,
+              "a peer with no feed has no known Crafter level");
+        Check(Apply(craft, craftWire, sizeof craftWire, 1000),
+              "the Crafter row is accepted");
+        Check(Known(craft, 6000) && KnownLevel(craft, kCrafter, 6000) == 2,
+              "a fresh peer's Crafter II is known to the gift receiver");
+        Check(!Known(craft, 6001) && KnownLevel(craft, kCrafter, 6001) == 0,
+              "a stale peer is treated as unknown again");
     }
 
     void ExpandTests()

@@ -8,6 +8,8 @@
 #include "prompt-producer-core.hpp"
 #include "prompt-label-core.hpp"
 
+#include "net/gift/gift-core.hpp"
+
 #include "prompt-anim.hpp"
 
 #include "boot.hpp"
@@ -42,6 +44,7 @@ namespace net::ui::prompt_producer {
 
         using prompt_anim::core::Kind;
         namespace lc = prompt_label::core;
+        namespace gc = net::gift::core;
 
         uint64_t NowMs()
         {
@@ -265,8 +268,9 @@ namespace net::ui::prompt_producer {
             Offer(gSlot1, 0, lc::Make(Kind::Press, "Open"), x, y);
         }
 
-        // gift.c: the box is a real engine item; the peer's stock mask arrives
-        // on the ext's MSG_SK_GIFTSTOCK, which has no native bridge yet.
+        // gift.c: the box is a real engine item; the native gift bridge feeds
+        // the peer's MSG_SK_GIFTSTOCK mask. A missing / stale mask stays
+        // optimistic (the receiver re-checks and answers ACK 0 when full).
         int gGiftKind = -1;
         std::array<uint8_t,  kMaxNetPlayers> gGiftRoom{};
         std::array<uint64_t, kMaxNetPlayers> gGiftRoomAt{};
@@ -280,7 +284,11 @@ namespace net::ui::prompt_producer {
             NetPlayer* best = nullptr;
             float bestXZ = lc::kHealHoldXZ + 1.0f;
             for (NetPlayer& p : NetPlayers::Remotes()) {
-                if (!NetPlayers::SlotIsFriendly(p.netSlot) || !p.npcSid) continue;
+                if (!NetPlayers::SlotIsFriendly(p.netSlot) || !p.spawned ||
+                    p.dead || p.dying || !p.npcSid) continue;
+                if (net::match::downed::PeerState(
+                        static_cast<uint8_t>(p.netSlot)) ==
+                    net::match::downed::kStateDown) continue;
                 const Transform them = LOCATOR::GET_TRANSFORM(p.npcSid);
                 const float dx = them.Position.x - me.Position.x;
                 const float dy = them.Position.y - me.Position.y;
@@ -295,12 +303,10 @@ namespace net::ui::prompt_producer {
             PollLos(best->netSlot, true);
             if (!LosClear(best->netSlot)) return;
 
-            const bool known = gGiftRoomAt[best->netSlot] &&
-                               now >= gGiftRoomAt[best->netSlot] &&
-                               now - gGiftRoomAt[best->netSlot] <= 8000;
-            const bool hasRoom = known &&
-                ((gGiftRoom[best->netSlot] >> gGiftKind) & 1u) != 0;
-            const lc::Label l = lc::Gift(true, true, known, hasRoom);
+            const bool fresh = gc::Fresh(now, gGiftRoomAt[best->netSlot]);
+            const bool hasRoom = gc::PeerMayAccept(
+                gGiftRoom[best->netSlot], gGiftKind, fresh);
+            const lc::Label l = lc::Gift(true, true, hasRoom);
             float x = 0.0f, y = 0.0f;
             PeerAnchor(best->netSlot, x, y);
             Offer(gSlot1, 3, l, x, y);

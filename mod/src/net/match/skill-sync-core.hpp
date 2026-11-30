@@ -198,6 +198,20 @@ namespace net::match::skill_sync::core {
         return eff[id];
     }
 
+    // gift.c's trust gate distinguishes "no peer skill feed" from "known peer
+    // with Crafter I". A stale peer is treated the same as unknown: the gift is
+    // optimistically offered and the receiver re-checks its own state.
+    inline bool Known(const Peer& p, uint64_t now,
+                      uint64_t gap = kFreshMs) noexcept
+    {
+        return Fresh(p, now, gap);
+    }
+    inline int KnownLevel(const Peer& p, int id, uint64_t now,
+                          uint64_t gap = kFreshMs) noexcept
+    {
+        return Known(p, now, gap) ? Effective(p, id) : 0;
+    }
+
     // The sender's byte 8 is skl(SK_AGILITY), whose Lone Wolf grant depends on
     // being alone; the owner computes that flag from nearby live teammates.
     inline int EffectiveAgility(const uint8_t id[kRows],
