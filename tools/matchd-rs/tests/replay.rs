@@ -464,6 +464,9 @@ fn log_lines_and_info_json() {
     assert!(j.get("log_lines").and_then(|v| v.as_i64()).unwrap_or(0) >= 3);
     assert!(j.get("marks_error").is_none());
     assert_eq!(j.get("sid").map(|v| v.as_string().len()), Some(8));
+    // closed by the daemon with no MATCH OVER line: "ended" falls back to the close reason
+    assert!(j.get("closed").is_some_and(|c| !matches!(c, json::Json::Null)));
+    assert_eq!(j.get("ended").map(|v| v.dump()), j.get("closed").map(|v| v.dump()));
 }
 
 /// The daemon re-syncs a match after the create (vote winner map, then the mode at the start): the recording's facts and the

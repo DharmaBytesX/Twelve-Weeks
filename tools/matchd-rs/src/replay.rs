@@ -256,6 +256,8 @@ pub fn info_json(bytes: &[u8]) -> Result<Json, String> {
         ),
         Err(e) => (Json::Null, Some(e)),
     };
+    let closed = inf.ended.as_deref().and_then(|e| json::parse(e).ok()).and_then(|j| j.get("why").cloned());
+    let over = inf.log.iter().rev().find_map(|(_, l)| l.strip_prefix("MATCH OVER (").and_then(|r| r.split_once(')')).map(|(w, _)| w.to_string()));
     let kinds: Vec<(String, Json)> = inf.kinds.iter().map(|(k, (n, b))| (k.to_string(), Json::Arr(vec![Json::Int(*n as i64), Json::Int(*b as i64)]))).collect();
     let mut o = vec![
         ("sid".to_string(), Json::Str(format!("{:08x}", m.sid))),
@@ -266,7 +268,9 @@ pub fn info_json(bytes: &[u8]) -> Result<Json, String> {
         ("dur_s".into(), Json::Num((inf.dur_s * 10.0).round() / 10.0)),
         ("start_unix".into(), Json::Int(m.unix)),
         ("slots".into(), Json::Int(m.raw.get("slots").and_then(|v| v.as_i64()).unwrap_or(8))),
-        ("ended".into(), inf.ended.as_deref().and_then(|e| json::parse(e).ok()).and_then(|j| j.get("why").cloned()).unwrap_or(Json::Null)),
+        // how the match ended: matchd's own "MATCH OVER (time up): ..." line, else the close reason ("daemon" = the daemon closed it)
+        ("ended".into(), over.map(Json::Str).or_else(|| closed.clone()).unwrap_or(Json::Null)),
+        ("closed".into(), closed.unwrap_or(Json::Null)),
         ("roster".into(), Json::Obj(roster)),
         ("marks".into(), marks),
         ("log_lines".into(), Json::Int(inf.log.len() as i64)),
