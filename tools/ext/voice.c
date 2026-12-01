@@ -1544,7 +1544,7 @@ static void vc_tick(void) {
         if (g_vpt.on && s == VPT_SLOT) continue;
         // The engine can drop a talker's voice without the end callback (mode 3), e.g. when the body the talker sound sat on is
         // removed. playing then stayed 1 for good: no new start came, every later spurt was dropped and the talker showed as speaking
-        // with no sound ("silent speaking"). A playing talker with no callback for VC_STUCK_MS is freed so its next spurt starts a voice.
+        // with no sound. A playing talker with no callback for VC_STUCK_MS is freed so its next spurt starts a voice.
         if (t->playing && !g_vc_nostuck && now - (t->last_cb > t->start_ms ? t->last_cb : t->start_ms) > VC_STUCK_MS) {
             uint64_t h; vc_lock(); h = t->handle; t->playing = 0; t->handle = 0; t->stuck++; vc_unlock();
             xlog("voice: slot %d engine voice %llx gave no callback for %u ms - freed, the next spurt starts a new one (%u so far)", s, (unsigned long long)h, VC_STUCK_MS, t->stuck);
