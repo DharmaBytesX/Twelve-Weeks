@@ -13,6 +13,7 @@ The whole Twelve Weeks update server in one static binary: it replaces `tools/up
 | `GET /ban-check?h=&s=&t=` | launcher ban screen (`bans.txt` next to the db) |
 | `GET /clan.json?player=`, `/clanfeed.json?player=&lang=` | clan card and the menu lines the game shows (`t2r_clan`) |
 | `POST /report`, `PUT /report-clip?code=&key=` | bug reports into `<reports>/<date>_<code>_<player>/`, daemon log lines added 5 s later |
+| `POST /matchlog` | a player's match log, brotli as received (max 8 MB, 30 per IP per hour; headers `X-T2R-Log-Name` (`t2r-match-*.log`), `X-T2R-Log-Size`, optional `X-T2R-Name` (percent-encoded), `X-T2R-Steam`, `X-T2R-Version`, `X-T2R-Launcher`) into `<data>/matchlogs/<UTC day>/<id>.log.br` + `<id>.json`; the address is not stored. Needs reports on (same switch as `/report`). `tools/update_server/replay_pull.py` links the logs to recordings |
 
 ## Flags
 

@@ -3,6 +3,7 @@ mod ban;
 mod daemonlog;
 mod files;
 mod http;
+mod matchlog;
 mod mirror;
 mod reports;
 
@@ -56,6 +57,7 @@ pub struct Shared {
     pub bucket: Option<Mutex<(f64, Instant)>>,
     api: Api,
     report_limit: RateLimiter,
+    matchlog_limit: RateLimiter,
     clip_limit: RateLimiter,
     clip_lock: Mutex<()>,
     mirror: mirror::Mirror,
@@ -200,6 +202,61 @@ fn post_report(sh: &Shared, s: &mut TcpStream, req: &Request, peer: &SocketAddr,
             log!("report {} stored in {}", r.code, r.dir.display());
             daemonlog::snapshot_later(r.dir.clone(), sh.cfg.daemon_log_dir.clone(), sh.cfg.archive_days);
             send_json(s, 200, &json!({"ok": true, "code": r.code, "clipKey": r.clip_key, "clipRefused": r.clip_refused}).to_string(), false)?;
+            Ok(true)
+        }
+        Err(e) => {
+            send_json(s, e.status, &json!({"ok": false, "error": e.msg}).to_string(), false)?;
+            Ok(true)
+        }
+    }
+}
+
+fn post_matchlog(sh: &Shared, s: &mut TcpStream, req: &Request, peer: &SocketAddr, pending: &mut Vec<u8>) -> io::Result<bool> {
+    let root = match &sh.cfg.reports {
+        Some(_) => sh.cfg.data.join("matchlogs"),
+        None => {
+            send_json(s, 503, &json!({"ok": false, "error": "match logs are not enabled on this server"}).to_string(), false)?;
+            return Ok(false);
+        }
+    };
+    let (ip, _) = client_ip(req, peer);
+    let n = req.content_length().unwrap_or(0);
+    if n == 0 || n > matchlog::MAX_BODY {
+        let msg = format!("bad size (max {} MB)", matchlog::MAX_BODY >> 20);
+        send_json(s, if n > 0 { 413 } else { 400 }, &json!({"ok": false, "error": msg}).to_string(), false)?;
+        return Ok(false);
+    }
+    // a bad name is refused before the body is taken
+    if matchlog::clean_log_name(req.header("x-t2r-log-name").unwrap_or("")).is_none() {
+        send_json(s, 400, &json!({"ok": false, "error": "bad log name"}).to_string(), false)?;
+        return Ok(false);
+    }
+    if !sh.matchlog_limit.allow(&ip) {
+        send_json(s, 429, &json!({"ok": false, "error": "too many logs, try again later"}).to_string(), false)?;
+        return Ok(false);
+    }
+    expect_continue(s, req)?;
+    let mut body = Vec::with_capacity(n as usize);
+    let mut rd = Body { pending, s: &mut *s }.take(n);
+    if rd.read_to_end(&mut body).is_err() {
+        return Ok(false);
+    }
+    if body.len() as u64 != n {
+        send_json(s, 400, &json!({"ok": false, "error": "short body"}).to_string(), false)?;
+        return Ok(false);
+    }
+    let h = matchlog::Headers {
+        log_name: req.header("x-t2r-log-name").unwrap_or(""),
+        log_size: req.header("x-t2r-log-size"),
+        name: req.header("x-t2r-name"),
+        steam: req.header("x-t2r-steam"),
+        version: req.header("x-t2r-version"),
+        launcher: req.header("x-t2r-launcher"),
+    };
+    match matchlog::save_matchlog(&root, &body, &h, http::now_secs() as i64) {
+        Ok(r) => {
+            log!("match log {} stored ({} bytes)", r.id, body.len());
+            send_json(s, 200, &json!({"ok": true, "id": r.id}).to_string(), false)?;
             Ok(true)
         }
         Err(e) => {
@@ -411,6 +468,7 @@ fn handle(sh: Arc<Shared>, mut s: TcpStream, peer: SocketAddr) {
                 get(&sh, &mut s, &req, &peer).is_ok()
             }
             ("POST", "/report") => post_report(&sh, &mut s, &req, &peer, &mut buf).unwrap_or(false),
+            ("POST", "/matchlog") => post_matchlog(&sh, &mut s, &req, &peer, &mut buf).unwrap_or(false),
             ("PUT", "/report-clip") => put_clip(&sh, &mut s, &req, &peer, &mut buf).unwrap_or(false),
             ("POST", _) | ("PUT", _) => {
                 let _ = send_json(&mut s, 404, "{\"error\":\"not found\"}", false);
@@ -515,6 +573,7 @@ fn main() {
         bucket,
         api,
         report_limit: RateLimiter::new(reports::RATE_N, reports::RATE_WINDOW),
+        matchlog_limit: RateLimiter::new(matchlog::RATE_N, matchlog::RATE_WINDOW),
         clip_limit: RateLimiter::new(reports::CLIP_RATE_N, reports::RATE_WINDOW),
         clip_lock: Mutex::new(()),
         mirror: mirror::Mirror::from_env(),

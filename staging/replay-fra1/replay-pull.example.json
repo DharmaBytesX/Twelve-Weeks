@@ -1,0 +1,19 @@
+{
+  "data_dir": "/home/t2r/t2r-live/update-data",
+  "daemon_log_dir": "/home/t2r/t2r-live/host186",
+  "matchd_replay": "/home/t2r/t2r-live/bin/matchd-replay",
+  "xz": "xz",
+  "brotli": "brotli",
+  "boxes": [
+    {
+      "name": "region-name",
+      "host": "ssh-user@box-address",
+      "control_host": "box-address",
+      "port": 7000,
+      "secret_file": "/home/t2r/t2r-live/replay/secret-region-name",
+      "rec_dir": "/home/t2r/t2r-live/rec",
+      "fetch": ["scp", "-q", "{host}:{path}", "{dest}"],
+      "remove": ["ssh", "{host}", "rm", "-f", "{qpath}"]
+    }
+  ]
+}
