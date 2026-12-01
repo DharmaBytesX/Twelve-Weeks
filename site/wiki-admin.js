@@ -28,7 +28,7 @@
           { h: 'Damage and range', text: '| Distance | Body | Head | Body shots to down |\n| ' + T + ' | ' + T + ' | ' + T + ' | ' + T + ' |' },
           { h: 'Upgrades', text: '| Level | Change | Parts |\n| Base | - | - |\n| I | ' + T + ' | ' + T + ' |\n| II | ' + T + ' | ' + T + ' |' },
           { h: 'Tips', text: '- ' + T },
-          { h: 'Similar weapons', text: '| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle|Frontier Rifle]] | ' + T + ' | ' + T + ' |' },
+          { h: 'Similar weapons', text: '| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle|Frontier Rifle]] | ' + T + ' | ' + T + ' |' },
           { h: 'Behind the scenes', text: '- ' + T },
         ],
       }),

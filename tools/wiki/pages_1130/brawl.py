@@ -122,8 +122,8 @@ PAGE = {
             "- A crafted **melee upgrade** takes one hit off its class (never below 2). The machete cannot be upgraded."
         )},
         {"h": "Weapons and durability", "text": (
-            "[icons: assets/wiki/ui/fist.png = Fists, assets/wiki/loot/crowbar.png = Crowbar, assets/wiki/loot/hammer.png = Hammer, "
-            "assets/wiki/loot/pipe.png = Lead pipe, assets/wiki/loot/hatchet.png = Hatchet, assets/wiki/weapons/machete.png = Machete]\n\n"
+            "[icons: assets/wiki/ui/fist-hd.png = Fists, assets/wiki/loot/crowbar.png = Crowbar, assets/wiki/loot/hammer.png = Hammer, "
+            "assets/wiki/loot/pipe.png = Lead pipe, assets/wiki/loot/hatchet.png = Hatchet, assets/wiki/weapons/machete-hd.png = Machete]\n\n"
             "Melee weapons come from **supply boxes**: crowbars, hatchets, tomahawks, two-by-fours, baseball bats, "
             "lead pipes, pipe wrenches, hammers and clubs. Each connecting blow costs one point, shown as dashes on "
             "the HUD; at zero the weapon breaks and you drop it. Parry, clash and counter blows never wear a weapon.\n\n"

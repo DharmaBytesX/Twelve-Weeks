@@ -76,7 +76,7 @@ PAGES = [
                    '- **Count your two rounds.** Before level I, a miss and a hit empty the magazine.\n'
                    '- **Share the ammo boxes.** It takes rifle rounds, the same pickups as the Hunting Rifle and Frontier Rifle.'),
           ('Similar weapons', '| Weapon | LP | Note |\n'
-                              '| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle|Frontier Rifle]] | 2 | Lever action, 64 body, no headshot bonus |\n'
+                              '| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle|Frontier Rifle]] | 2 | Lever action, 64 body, no headshot bonus |\n'
                               '| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle|Hunting Rifle]] | 2 | Bolt action, 64 body, 110 head |'),
           ('Behind the scenes', '- 2013 Factions had no Vintage Rifle. Its numbers are our own.\n'
                                 '- The model is a bolt rifle that only enemies carry in the TLOU Part II story. '
