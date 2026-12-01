@@ -62768,6 +62768,15 @@ static void xo_stat(const float *op, const float *piv, int ph) {
 // ps41 G1 (melee_spcam.c spm_tick logs / sets these). t2r-ps41-cam-xcut-old.txt = off.
 static volatile int g_ps41x = 1, g_s41x_exec, g_s41_ssp_first; static volatile LONG g_s41x_cuts; static volatile float g_s41x_deg;
 #define S41_XCUT_COS -0.1736f     // cos 100 deg [TUNING ps41]: an execution camera whose blend-in would swing further round our head is taken on ONE cut
+// Cut ease: the two execution-camera entry cuts (the ps41 attacker cut above, the ps43 Q2 victim first-frame cut below) are an EASE instead. The blend-in
+// already orbits round our head (xcam_orbit) and looks at the pivot through the middle of a wide swing; the cut was there because a > 100 deg swing in
+// 450 ms reads as a row of cuts. Now the swing gets its own time: S41E_TV for the victim's screen up to 100 deg, S41E_T0 .. S41E_T1 from 100 to 180 deg
+// (the ps45 post-execution orbit's S45P_MIN / S45P_MAX), smootherstep, on its own clock (frames clamped to 50 ms: a hitch does not jump it), from the
+// last shown camera (the frozen base). Hand-back / way out untouched. g_cutease (melee_spcam.c ps46_cfg reads t2r-cam-cuts-old.txt) = 0: the cuts.
+#define S41E_TV 0.45f             /* s: the victim's screen up to 100 deg (the ordinary blend-in time) */
+#define S41E_T0 0.60f             /* s at 100 deg (= S45P_MIN) */
+#define S41E_T1 0.80f             /* s at 180 deg (= S45P_MAX) */
+static volatile int g_cutease = 1; static volatile LONG g_s41e_n; static volatile float g_s41e_deg, g_s41e_ms;      // render -> main: eases taken, the last one's swing / time
 static volatile int g_ps42x; static float g_xcam_bin_f;      // (tentative: defined below)
 // ps43 Q2 (an execution on the VICTIM's screen; the rule: ONE clean cut at the start to a shot that shows the victim, then
 // it holds / moves smoothly). melee_spcam.c s43q_track reads the opt-out, sets g_s43x_vic and logs. t2r-ps43-cam-vicexec-old.txt = the ps42 behaviour.
@@ -62843,7 +62852,7 @@ static void *xcam_filter(uint8_t *dst, const float *loc) {
     {   // ps41 G1 (rec40a A 19851 'cam-swing - the blend-in of shiv-ground-execution-right orbited 176 deg round our head' in 450 ms, world lens 1.3-1.5 m /
         // 46-56 deg per 0.11 s with the view pitched up at a balcony, clip A 182.8-183.2; B 12762-12776 fist execution 1.0 m / 28 deg per 0.11 s): a swing
         // of more than 100 deg in 450 ms reads as a row of cuts. Decided once, on the first shown frame of the execution camera: ONE cut instead.
-        static int c41_gen[2] = {-1, -1}, c41[2];
+        static int c41_gen[2] = {-1, -1}, c41[2]; static float e41T[2], e41el[2]; static double e41t[2];      // c41 1 = the cut, 2 = the ease (cut ease above)
         if (c41_gen[k] != g_xfz_gen && w > 0.0f) {
             c41_gen[k] = g_xfz_gen; c41[k] = 0;
             if (g_ps41x && g_s41x_exec && !g_xcam_out && g_xcam_piv_ok && w < 0.5f) {
@@ -62852,8 +62861,25 @@ static void *xcam_filter(uint8_t *dst, const float *loc) {
                 if (c == c && c < S41_XCUT_COS) { c41[k] = 1; if (k == 0) { g_s41x_deg = __builtin_acosf(c < -1.0f ? -1.0f : c) * 57.29578f; InterlockedIncrement(&g_s41x_cuts); } }
             }
             if (!c41[k] && g_ps43x && g_s43x_vic && !g_xcam_out) { c41[k] = 1; if (k == 0) InterlockedIncrement(&g_s43x_cuts); }      // ps43 Q2 (2): the victim's screen - always the cut
+            if (c41[k] && g_cutease) {      // cut ease: the swing round our head on its own time instead
+                float dg = 0.0f;
+                if (g_xcam_piv_ok) {
+                    float ax = bp[0] - g_xcam_piv[0], az = bp[2] - g_xcam_piv[2], bx = g_xcam_pos[0] - g_xcam_piv[0], bz = g_xcam_pos[2] - g_xcam_piv[2];
+                    float la = __builtin_sqrtf(ax * ax + az * az), lb = __builtin_sqrtf(bx * bx + bz * bz), c = la > 0.2f && lb > 0.2f ? (ax * bx + az * bz) / (la * lb) : 1.0f;
+                    if (c == c) dg = __builtin_acosf(c < -1.0f ? -1.0f : c > 1.0f ? 1.0f : c) * 57.29578f;
+                }
+                float x = (dg - 100.0f) / 80.0f; x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
+                e41T[k] = dg > 100.0f ? S41E_T0 + (S41E_T1 - S41E_T0) * x : S41E_TV; e41el[k] = 0.0f; e41t[k] = gsh_now(); c41[k] = 2;
+                if (k == 0) { g_s41e_deg = dg; g_s41e_ms = e41T[k] * 1000.0f; InterlockedIncrement(&g_s41e_n); }
+            }
         }
-        if (c41[k] && !g_xcam_out) w = 1.0f;
+        if (c41[k] == 1 && !g_xcam_out) w = 1.0f;
+        else if (c41[k] == 2 && !g_xcam_out && !g_ehb_on) {
+            double n41 = gsh_now(); float d41 = (float)(n41 - e41t[k]); e41t[k] = n41; d41 = d41 < 0.0f ? 0.0f : d41 > 0.05f ? 0.05f : d41;
+            e41el[k] += d41; float u = e41T[k] > 0.01f ? e41el[k] / e41T[k] : 1.0f; u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
+            w = u * u * u * (u * (u * 6.0f - 15.0f) + 10.0f);      // smootherstep (replaces the 450 ms blend-in / the cut)
+            xfz = fz_ok[k] && g_xfz_on && w < 0.999f; bp = xfz ? fz[k] : gp; bq = xfz ? fz[k] + 4 : gq;      // the frozen base for the whole ease
+        }
     }
     float Zc[3] = {g_xcam_look[0] * sg, g_xcam_look[1] * sg, g_xcam_look[2] * sg};
     float Yc[3] = {-Zc[1] * Zc[0], 1.0f - Zc[1] * Zc[1], -Zc[1] * Zc[2]};
