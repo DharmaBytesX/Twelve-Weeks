@@ -42,7 +42,8 @@ extern const int16_t pb_blob[];
 #define PB_AHEAD 0.46f                // the spot: where the setting clip's right hand puts the bomb down (PB_PLANT_CLIP: r_hand_prop at the
 #define PB_RIGHT 0.085f               // release frame 0.435 m ahead / 0.080 m right of the root on Ellie's rig; x 1.06 for the MP body)
 #define PB_PIPE_SID 0xcf576d288d014eacULL
-#define PB_LISTEN_R 8.0f              // how far listen mode reveals a placed bomb (highlight) = how far its sounds carry (fade over the last PB_FADE_M)
+#define PB_FRIEND_R 10.0f             // a teammate's bomb is outlined blue within this range
+#define PB_LISTEN_R 8.0f             // how far listen mode reveals a placed bomb (highlight) = how far its sounds carry (fade over the last PB_FADE_M)
 #define PB_FADE_M 2.0f
 #define PB_MARK_S 10.0f               // (unused: a marked enemy bomb stays red for the team until it is gone)
 
@@ -1203,11 +1204,74 @@ static void pb_puppets_guard(int on) {
     }
 }
 static uint64_t g_pb_inv_ring[8]; static unsigned g_pb_inv_n; static uint64_t g_pb_trap_ring[8];
+// Only the owner may pick a placed bomb up. The one-frame interact
+// disable below never held (logs: "pickup of bomb N of slot S by a non-owner (leak)" many times a session), and while it ran it blocked
+// every other pickup near a foreign bomb. Every client spawns its own engine object for each bomb (and SP's trap-mine stand-in in listen mode), and
+// each of those registers with NdInteractablesManager (exe+1b0f690: key {obj+0x80, obj+0x94} added, bit 46 of obj+0x178 set). The object's own
+// teardown (exe+1b0b280) takes it out again: when obj+0x4a8 (its interactable) is set and bit 46 is set, remove (exe+1cfc380 on the manager at
+// exe+93bfaa0) and clear bit 46. We do the same for every bomb object that is not our own live bomb: the engine has no prompt for it at all, so
+// there is nothing to press. The code is found by its bytes (unique in tlou-ii.exe and tlou-ii-l.exe); not found, or t2r-pb-pickup-old.txt = the old
+// one-frame guard. The check runs every frame (an object that registers again is taken out again).
+typedef void (*fn_pb_ia_rm)(void *mgr, void *key);
+static fn_pb_ia_rm g_pb_ia_rm; static uint8_t *g_pb_ia_mgr; static int g_pb_ia_st;        // st: 0 not looked yet, 1 found, -1 not found
+static int pb_ia_find(void) {
+    if (g_pb_ia_st) return g_pb_ia_st > 0;
+    g_pb_ia_st = -1;
+    uint8_t *base = (uint8_t *)GetModuleHandleW(NULL);
+    IMAGE_DOS_HEADER *dh = (IMAGE_DOS_HEADER *)base; IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + dh->e_lfanew);
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt); uint8_t *t0 = NULL; size_t tn = 0;
+    for (int k = 0; k < nt->FileHeader.NumberOfSections; k++) if (!memcmp(s[k].Name, ".text", 6)) { t0 = base + s[k].VirtualAddress; tn = s[k].Misc.VirtualSize; }
+    // teardown at exe+1b0b2be: movabs rax, 1<<46 / test [rbx+0x178], rax / je / mov rax, [rbx+0x80] / lea rdx, [rsp+0x20] / mov [rsp+0x20], rax /
+    // lea rcx, [rip+mgr] / mov eax, [rbx+0x94] / mov [rsp+0x28], eax / vmovups / vmovdqa / call remove
+    static const uint8_t a[] = {0x48,0xb8,0,0,0,0,0,0x40,0,0, 0x48,0x85,0x83,0x78,0x01,0,0, 0x74};
+    static const uint8_t b[] = {0x48,0x8b,0x83,0x80,0,0,0, 0x48,0x8d,0x54,0x24,0x20, 0x48,0x89,0x44,0x24,0x20, 0x48,0x8d,0x0d};
+    static const uint8_t c[] = {0x8b,0x83,0x94,0,0,0, 0x89,0x44,0x24,0x28, 0xc5,0xf8,0x10,0x44,0x24,0x20, 0xc5,0xf9,0x7f,0x44,0x24,0x20, 0xe8};
+    uint8_t *hit = NULL; int n = 0;
+    for (size_t i = 0; t0 && i + 0x50 <= tn; i++) {
+        uint8_t *p = t0 + i;
+        if (p[0] != 0x48 || p[1] != 0xb8 || memcmp(p, a, sizeof a) || memcmp(p + 0x13, b, sizeof b) || memcmp(p + 0x2b, c, sizeof c)) continue;
+        hit = p; n++;
+    }
+    if (n != 1) { xlog("pbomb: interactables remove not found (%d matches) - foreign bombs keep the one-frame interact guard", n); return 0; }
+    g_pb_ia_mgr = hit + 0x2b + *(int32_t *)(hit + 0x27);
+    g_pb_ia_rm = (fn_pb_ia_rm)(hit + 0x46 + *(int32_t *)(hit + 0x42));
+    xlog("pbomb: interactables remove at exe+%llx, manager exe+%llx (teardown exe+%llx) - foreign bombs get no pickup prompt", (unsigned long long)((uint8_t *)g_pb_ia_rm - base),
+         (unsigned long long)(g_pb_ia_mgr - base), (unsigned long long)(hit - base));
+    g_pb_ia_st = 1;
+    return 1;
+}
+static int pb_ia_on(void) {
+    static int old = -1; static uint64_t at;
+    if (old < 0 || GetTickCount64() - at > 2000) { FILE *f = exe_side_open("t2r-pb-pickup-old.txt", "r"); old = f != NULL; if (f) fclose(f); at = GetTickCount64(); }
+    return !old && pb_ia_find();
+}
+static int pb_ia_off(uint64_t h) {                                           // 1 = the object was registered and is taken out now
+    typedef void *(*fn_proc)(uint64_t);
+    if (!h || h == ~0ULL || g_pb_ia_st <= 0) return 0;
+    uint8_t *p = ((fn_proc)VMA(0x18000A200))(h);
+    if (!p || IsBadReadPtr(p, 0x4b0)) return 0;
+    if (!*(uint64_t *)(p + 0x4a8) || !(*(uint64_t *)(p + 0x178) & (1ULL << 46))) return 0;
+    static __attribute__((aligned(16))) uint8_t key[16];
+    memset(key, 0, sizeof key); memcpy(key, p + 0x80, 8); memcpy(key + 8, p + 0x94, 4);
+    g_pb_ia_rm(g_pb_ia_mgr, key);
+    *(uint64_t *)(p + 0x178) &= ~(1ULL << 46);
+    return 1;
+}
 // Only the planter picks his mine up (2013: ProcessMine's interact is the owner's). SP's trap mine is a native interactable that
 // anyone can take - for a bomb that is not ours (enemy, teammate) the engine's interact is off every frame while we stand within its prompt reach.
 static void pb_pickup_guard(const float *pl, uint32_t self) {
     if (!pl || g_pb_off) return;
+    int ia = pb_ia_on();
     for (int i = 0; i < PB_MAX; i++) {
+        if (ia && g_pb[i].used) {                                            // the engine's own unregister (see pb_ia_find)
+            int dying = g_pb[i].boomed || g_pb[i].trig_ms, mine = g_pb[i].owner == (int)self && !dying;
+            int a = mine ? 0 : pb_ia_off(g_pb[i].h), b = pb_ia_off(g_pb[i].lm);    // the listen stand-in is never a pickup, not even ours
+            if (a || b) {
+                static int nl; if (LOGCAP(nl, 24)) xlog("pbomb: bomb %u of slot %d: pickup prompt taken out on this screen (%s%s%s)", g_pb[i].id, g_pb[i].owner,
+                                                        a ? "the bomb" : "", a && b ? " + " : "", b ? "its listen stand-in" : "");
+            }
+            continue;
+        }
         // (shot bombs could be picked back up as placed mines that fill the inventory and have no use): a shot / triggered bomb is
         // armed to go off (trig_ms) and then lies hidden for 6 s while its sfx rings out (boomed, fx 1) - but its engine object is still SP's interactable,
         // and this guard skipped both states (and the owner), so anyone could take it: the trap-bomb item went into the pack, the boomed branch below
@@ -1253,6 +1317,7 @@ static void pb_tomb_tick(const float *pl) {
         if (now > g_pb_tomb[k].until || !((fn_proc)VMA(0x18000A200))(g_pb_tomb[k].h)) { g_pb_tomb[k].h = 0; continue; }
         static int nl; if (LOGCAP(nl, 8)) xlog("pbomb: removed bomb object %llx still resolves %llu ms after its kill - interact off near it, kill repeated", (unsigned long long)g_pb_tomb[k].h, (unsigned long long)(now - g_pb_tomb[k].kill_ms));
         if (now - g_pb_tomb[k].kill_ms > 500) { uint64_t h = g_pb_tomb[k].h; sk_kill(h, "placed bomb (repeat)"); g_pb_tomb[k].kill_ms = now; }
+        if (pb_ia_on()) { pb_ia_off(g_pb_tomb[k].h); continue; }           // no prompt left on it (pb_ia_find), no interact-off around it
         if (pl && !blocked) {
             float dx = g_pb_tomb[k].pos[0] - pl[0], dy = g_pb_tomb[k].pos[1] - pl[1], dz = g_pb_tomb[k].pos[2] - pl[2];
             if (dx * dx + dy * dy + dz * dz < 4.5f * 4.5f) { uint64_t none = 0; dc_call(fnv64("disable-interact-one-frame"), 0, &none); blocked = 1; }
@@ -1453,6 +1518,16 @@ static void pb_tick(void) {
                 if (!(g_pb[i].hl & 1)) xlog("pbomb: enemy bomb %u highlighted (marked by the team, red)", g_pb[i].id);
                 g_pb[i].hl |= 1;
             } else if (g_pb[i].hl & 1) { pb_highlight(g_pb[i].h, 1.0f, 1.0f, 1.0f, 0.0f); if (g_pb[i].lm) pb_highlight(g_pb[i].lm, 1.0f, 1.0f, 1.0f, 0.0f); g_pb[i].hl &= ~1; }
+            // A TEAMMATE's bomb has a blue outline while we are within PB_FRIEND_R of it (off again past PB_FRIEND_R + 1 m). Same object
+            // highlight as the red team mark (that one is for enemy bombs only, so the two never meet on one bomb). t2r-pb-no-friend-outline.txt = off.
+            static int fr_off = -1; static uint64_t fr_at;
+            if (fr_off < 0 || now - fr_at > 2000) { FILE *f = exe_side_open("t2r-pb-no-friend-outline.txt", "r"); fr_off = f != NULL; if (f) fclose(f); fr_at = now; }
+            int friend = !fr_off && !marked && pb_friendly_to(i, self) && (d <= PB_FRIEND_R || ((g_pb[i].hl & 4) && d <= PB_FRIEND_R + 1.0f));
+            if (friend) {
+                pb_highlight(g_pb[i].h, 0.15f, 0.50f, 1.0f, 1.0f);
+                if (!(g_pb[i].hl & 4)) { static int nl; if (LOGCAP(nl, 12)) xlog("pbomb: teammate bomb %u of slot %d outlined blue (%.1f m)", g_pb[i].id, g_pb[i].owner, d); }
+                g_pb[i].hl |= 4;
+            } else if (g_pb[i].hl & 4) { pb_highlight(g_pb[i].h, 1.0f, 1.0f, 1.0f, 0.0f); g_pb[i].hl &= ~4; }
         }
         // trigger: we only judge ourselves (an enemy of the owner, alive, standing inside the radius)
         if (g_pb[i].armed && !g_pb[i].trig_ms && pl && !ownerme && local_hp() > 0.0f && !g_downed &&
