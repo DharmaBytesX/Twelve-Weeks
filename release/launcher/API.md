@@ -258,7 +258,7 @@ not written for 15 min = cut by a crash) once, at most 3 per pass, a pass at mos
 than 7 days are not sent. Body = the log, scrubbed (64-hex tokens, the Windows profile path -> `%USERPROFILE%`, the Windows user name -> `%USER%`) and
 brotli-packed (quality 11, window 24, text mode), at most 8 MB. Headers: `Content-Type: application/octet-stream`, `X-T2R-Log-Name` (file name),
 `X-T2R-Log-Size` (unpacked bytes), `X-T2R-Name` (encodeURIComponent of the player name), `X-T2R-Steam` (17 digits or empty), `X-T2R-Version`
-(t2r-version.txt), `X-T2R-Launcher`. No token. Answers: `200 {"ok":true,"id"}` = done; `408` / `429` / `5xx` / network trouble = tried again
+(t2r-version.txt), `X-T2R-Launcher`. No token. Answers: `200 {"ok":true,"id"}` = done; `404` / `405` (no receiver yet) / `408` / `429` / `5xx` / network trouble = tried again
 later (the pass stops; given up after 12 tries); any other status = given up for that file. State: `<userData>/matchlog-state.json`.
 
 ## Daemon admin / status listener (loopback only, tools/daemon.py `admin_server`)

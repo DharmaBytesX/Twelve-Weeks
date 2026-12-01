@@ -140,6 +140,8 @@ function put(dir, name, text, ageMs = 60000) {
   assert.deepStrictEqual(r.gaveUp, ['t2r-match-20000101-000012-m.log']);
   assert.strictEqual(ml.readState(sp2).files['t2r-match-20000101-000012-m.log'].why, 'too many tries');
 
+  assert.ok(ml.retryableStatus(404) && ml.retryableStatus(503) && !ml.retryableStatus(400) && !ml.retryableStatus(413), '404 = no receiver yet: retried');
+
   // broken state file: starts over, no crash
   fs.writeFileSync(sp2, '{nope');
   assert.deepStrictEqual(ml.readState(sp2), { files: {} });
