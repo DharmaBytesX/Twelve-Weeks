@@ -2,8 +2,9 @@
 
 Status: Phase 1 built (editor Window > Asset Viewer: Weapons, Characters with the Customization composer, Sounds; windowless
 self-test passes). The composer bakes any CUSTOMIZE combination on demand (a few seconds, cached) and plays every baked clip on it;
-colours follow the CUSTOMIZE card renderer. Still open in Phase 1: the per-look skin tint (look palette), blended hair cards, event
-names per wave. Everything after Phase 1 is plan only.
+colours follow the CUSTOMIZE card renderer, the kit hands take the face's skin colour (look palette) and hair cards are drawn soft.
+Still open in Phase 1: event names per wave; the skin tint is a plain multiply not yet checked against the game. Everything after
+Phase 1 is plan only.
 
 Question: can the level editor become a full SDK for weapons, sounds, animation previews, customization
 previews and creating new items (weapons, purchasables, outfits) that export into our data build?
@@ -227,7 +228,8 @@ Built only from what the editor already loads.
 - Result: weapons, sounds and the composer are built. The composer exports the CUSTOMIZE lists and bakes an outfit with its virtual
   joints frozen to the stage bake, so no clip bake is needed. Every row of the lists bakes with no missing pak; five naming forms the
   stage bake never met are handled (heads under head_mesh_grp, sleeves named ..._uparm_lShape, -detach / -crowd paks, submeshes
-  collapsed to no triangle).
+  collapsed to no triangle). The face's palette colour tints the materials that take it in game (the ones with an instance tint
+  mask slot: the kit hands); hair, beard, brow and lash cards use a screen-door cut (opacity against an ordered dither).
 - Not in this phase: weapon in hand, creation, export.
 
 ### Phase 2. Animation (M-L)
