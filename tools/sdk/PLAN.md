@@ -1,6 +1,7 @@
 # Level editor -> modding SDK: feasibility plan and roadmap
 
-Status: plan only. Nothing here is built. No game launch, no data build, no editor launch was done for this plan.
+Status: Phase 1 first cut built (editor Window > Asset Viewer: Weapons, Characters, Sounds; windowless self-test passes).
+Still open in Phase 1: the Customization-row composer (any pick baked on demand) and skin tint. Everything after Phase 1 is plan only.
 
 Question: can the level editor become a full SDK for weapons, sounds, animation previews, customization
 previews and creating new items (weapons, purchasables, outfits) that export into our data build?
