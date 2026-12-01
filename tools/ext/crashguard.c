@@ -65,8 +65,20 @@ static const uint8_t cg_sig_melee[] = {0x48,0x85,0xc0, 0x74,0x12, 0x48,0x8b,0x10
 static const uint8_t cg_sig_animkey[] = {0x48,0x85,0xc0, 0x74,0x2e, 0x48,0x8b,0x08, 0x48,0x8d,0x54,0x24,0x60, 0x4c,0x8b,0x41,0x08, 0x48,0x8b,0xc8, 0x41,0xff,0xd0, 0x48,0x8b,0x0e};
 
 static const uint8_t cg_sig_vread[] = {0x48,0x8b,0x4d,0x08, 0x48,0x85,0xc9, 0x0f,0x84,0x11,0x04,0x00,0x00, 0x48,0x8b,0x01, 0xff,0x50,0x18, 0x84,0xc0};
+// PathfindManager::RemoveRequest(mgr, const PathfindRequestHandle &) at exe+1ce2320 takes the manager lock, looks the
+// handle up (index word, generation word) and, when the lookup fails, goes on with a null request: the request lock at null+0x10 faults in the
+// lock routine (exe+1247001, info 0 10), or a garbage index reads past the slot bitmap (exe+1ce239e). Caller: winmm's puppet re-place (0x180063600)
+// removes the puppet NPC's path request (npc+0x74f8) before it moves the puppet, then sets the handle to -1. The handle there was stale (the request
+// already gone). Seen in the frame of a respawn grant. A failed lookup means there is nothing to remove, so both
+// faults resume at the function's own exit (exe+1ce23fe: the manager lock released, epilogue). The signature starts at exe+1ce237e.
+static const uint8_t cg_sig_pathrm[] = {0x48,0x0f,0xbf,0x06, 0x33,0xdb, 0x66,0x83,0xf8,0xff, 0x74,0x3e, 0x4c,0x8b,0xc0, 0x48,0x8b,0xd0, 0x48,0xc1,0xea,0x06,
+                                        0x48,0x8b,0x47,0x20, 0x49,0x8b,0xc8, 0x83,0xe1,0x3f, 0xc4,0xe2,0xf3,0xf7,0x04,0xd0};
+#define CG_PATHRM_LOCKCALL 0x5d       // call <lock routine> (e8 rel32) with rcx = request + 0x10
+#define CG_PATHRM_LOCKRET 0x62        // its return address (exe+1ce23e0)
+#define CG_PATHRM_EXIT 0x80           // test rdi, rdi: manager lock released, return (exe+1ce23fe)
+#define CG_LOCK_READ 0x31             // lock routine: mov rax, [rbx] (exe+1247001)
 
-#define CG_N 25
+#define CG_N 26
 static const cg_site g_cg_sites[CG_N] = {
     {"relocator", 0x6c5710, cg_sig_reloc, sizeof cg_sig_reloc, {{7, 0}, {0x13, 0}}, 2, CG_SKIP, 0x16, 0x16, 0,
      "AiFullKnowledge::Relocate pool slot with a null / garbage vtable skipped (was exe+6c5723, 8 players)"},
@@ -124,10 +136,15 @@ static const cg_site g_cg_sites[CG_N] = {
      "anim layer binding with a zeroed object: taken as the null result, flag = 0 (was exe+15fda47, rcx 0)"},
     {"vcall valid read", 0x129f80d, cg_sig_vread, sizeof cg_sig_vread, {{0xd, 0}, {0x10, 0}}, 2, CG_SKIPZ, 0x13, 0, 0,
      "validity check of a freed object (vtable 0 / -1) reads false, list walk goes on (was exe+129f81d, LCSF / KZCX / UYDP)"},
+    // ---- ----
+    {"path remove", 0x1ce237e, cg_sig_pathrm, sizeof cg_sig_pathrm, {{0x20, 0}}, 1, CG_SKIP, CG_PATHRM_EXIT, 0, 0,
+     "PathfindManager::RemoveRequest of a stale handle (garbage index): nothing removed, manager lock released (was exe+1ce239e, puppet re-place)"},
 };
 static uint64_t g_cg_at[CG_N];          // armed site address (0 = not armed)
 static volatile LONG g_cg_n[CG_N];
 static int g_cg_on;
+static int g_cg_pathrm = -1;           // index of "path remove" in g_cg_sites
+static uint64_t g_cg_lock;              // the lock routine RemoveRequest calls (exe+1246fd0), 0 = second path remove case not armed
 
 // ---- null / garbage virtual calls (null-rip crashes: rip 0, 6, 33e ... with the return address on the stack) ----
 // An engine virtual call through a freed object's vtable jumped to 0 or to a garbage address. The crash is at the target, so no engine
@@ -212,6 +229,17 @@ static void cg_install(void) {
         g_cgv_at[i] = (uint64_t)at;
         varmed++;
     }
+    // path remove, the null request case: the fault is inside the shared lock routine, so it is armed only through the call in RemoveRequest
+    for (int i = 0; i < CG_N; i++) if (g_cg_sites[i].sig == cg_sig_pathrm) g_cg_pathrm = i;
+    if (g_cg_pathrm >= 0 && g_cg_at[g_cg_pathrm]) {
+        const uint8_t *call = (const uint8_t *)g_cg_at[g_cg_pathrm] + CG_PATHRM_LOCKCALL;
+        static const uint8_t lk[] = {0x48,0x8b,0xd9, 0x33,0xff, 0x48,0xbe,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x80, 0x0f,0x1f,0x00, 0x90, 0x48,0x8b,0x03};
+        if (call[0] == 0xe8) {
+            const uint8_t *fn = call + 5 + *(const int32_t *)(call + 1);
+            if (fn >= t0 && fn + CG_LOCK_READ + 3 <= t0 + tn && !memcmp(fn + CG_LOCK_READ + 3 - sizeof lk, lk, sizeof lk)) g_cg_lock = (uint64_t)fn;
+        }
+        if (!g_cg_lock) ml += (size_t)snprintf(miss + ml, SNLEFT(miss, ml), "%spath remove lock", ml ? ", " : "");
+    }
     g_cg_on = armed + varmed > 0;
     xlog("crash guard: %d of %d engine crash sites + %d of %d null-call sites armed (fail-soft on a freed object)%s%s",
          armed, CG_N, varmed, CGV_N, ml ? "; not found: " : "", miss);
@@ -222,6 +250,22 @@ static LONG CALLBACK cg_veh(EXCEPTION_POINTERS *ep) {
     if (code != 0xC0000005 && code != 0x80000003) return EXCEPTION_CONTINUE_SEARCH;
     CONTEXT *c = ep->ContextRecord;
     uint64_t rip = c->Rip;
+    // path remove, null request: the lock routine read [null + 0x10] for RemoveRequest's second lock. Its frame is push rdi / sub rsp, 0x30
+    // (rbx, rsi saved in the caller's home slots): undo it and resume at RemoveRequest's exit, where the manager lock (rdi) is released.
+    if (code == 0xC0000005 && g_cg_lock && rip == g_cg_lock + CG_LOCK_READ && c->Rbx < 0x10000 && !IsBadReadPtr((void *)c->Rsp, 0x58) &&
+        *(uint64_t *)(c->Rsp + 0x38) == g_cg_at[g_cg_pathrm] + CG_PATHRM_LOCKRET) {
+        uint64_t sp = c->Rsp, rbx0 = c->Rbx;
+        c->Rdi = *(uint64_t *)(sp + 0x30);
+        c->Rbx = *(uint64_t *)(sp + 0x48);
+        c->Rsi = *(uint64_t *)(sp + 0x50);
+        c->Rsp = sp + 0x40;
+        c->Rip = g_cg_at[g_cg_pathrm] + CG_PATHRM_EXIT;
+        LONG n = InterlockedIncrement(&g_cg_n[g_cg_pathrm]);
+        if (n <= 6)
+            xlog("crash guard #%ld path remove: PathfindManager::RemoveRequest of a stale handle (no request): nothing removed, manager lock released (was exe+1247001, lock at %llx), "
+                 "manager %llx, thread %lu, frame %llu", n, (unsigned long long)rbx0, (unsigned long long)c->Rdi, (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     for (int i = 0; i < CG_N; i++) {
         uint64_t at = g_cg_at[i];
         if (!at) continue;
