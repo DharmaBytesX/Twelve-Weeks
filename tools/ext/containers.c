@@ -315,7 +315,7 @@ static void cl_tick(void) {
         if (c->kill) {
             c->kill = 0;
             uint64_t h = c->h; c->h = 0;
-            if (h && drops_alive(h)) dc_call(fnv64("kill-entity"), 1, &h);
+            if (h && drops_alive(h)) sk_kill(h, "container pickup");
         }
         if (c->st == CL_ST_COOL) { if (now >= c->due) c->st = CL_ST_WAIT; else continue; }
         if (c->st == CL_ST_HOLD) {

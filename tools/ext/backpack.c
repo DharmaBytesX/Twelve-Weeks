@@ -604,7 +604,7 @@ static void bp_prop_pose(uint64_t o, const float *pos, const float *loc8) {
     set_obj_loc(o, bf);
 }
 static void bp_pup_prop_kill(int s, int live) {
-    if (g_bpp[s].prop && live) { uint64_t o = g_bpp[s].prop; dc_call(fnv64("kill-entity"), 1, &o); }
+    if (g_bpp[s].prop && live) sk_kill(g_bpp[s].prop, "puppet backpack prop");
     g_bpp[s].prop = 0; g_bpp[s].floor_ok = 0; g_bpp[s].pmode = 0; g_bpp[s].bpoff_st = 0; g_bpp[s].ready = 0;
 }
 // bag back on the puppet: the parts that were shown at the take-off, the prop gone
@@ -832,7 +832,7 @@ static void bp_pup_bag_off(int s, uint64_t h, double now, int go) {
                 }
                 mode = 1; g_bpp[s].prop = 0; g_bpp[s].probe_t = 0;
             } else if (now - g_bpp[s].t_proof < 2000.0) { bp_prop_on_body(o, loc); return; }
-            else { xlog("bp: slot %d the real prop never animated (lid_a did not move) in 2 s (animate_ %llx, try %d) - killed, the bag stays on the back", s, (unsigned long long)r, ++abad); dc_call(fnv64("kill-entity"), 1, &o); o = 0; g_bpp[s].prop = 0; g_bpp[s].probe_t = 0; }
+            else { xlog("bp: slot %d the real prop never animated (lid_a did not move) in 2 s (animate_ %llx, try %d) - killed, the bag stays on the back", s, (unsigned long long)r, ++abad); sk_kill(o, "puppet backpack prop"); o = 0; g_bpp[s].prop = 0; g_bpp[s].probe_t = 0; }
         } else {
         uint8_t *proc = NULL;
         o = bp_spawn_real(loc, plook ? fnv64(plook) : 0, &proc);      // the puppet look's own TAB prop art (BP_PROP_LOOKS, the pick bp_pick makes for our look), else backpack-abby

@@ -598,8 +598,8 @@ static void pb_remove(int i, const char *why) {
     int gk = g_pb_gone_n++ & 7;
     g_pb_gone[gk].id = g_pb[i].id; g_pb_gone[gk].owner = (uint8_t)g_pb[i].owner; g_pb_gone[gk].until = GetTickCount64() + PB_GONE_MS;
     uint64_t h = g_pb[i].h;
-    if (h) { if ((g_pb[i].hl & 2) && !g_pb[i].lm) pb_listen(h, 0); dc_call(fnv64("kill-entity"), 1, &h); }
-    if (g_pb[i].lm) { uint64_t o = g_pb[i].lm; pb_listen(o, 0); dc_call(fnv64("kill-entity"), 1, &o); }
+    if (h) { if ((g_pb[i].hl & 2) && !g_pb[i].lm) pb_listen(h, 0); sk_kill(h, "placed bomb"); }
+    if (g_pb[i].lm) { uint64_t o = g_pb[i].lm; pb_listen(o, 0); sk_kill(o, "placed bomb listener"); }
     xlog("pbomb: bomb %u removed (%s)", g_pb[i].id, why);
     memset(&g_pb[i], 0, sizeof g_pb[i]);
 }
@@ -1249,9 +1249,10 @@ static void pb_tomb_tick(const float *pl) {
     int blocked = 0;
     for (int k = 0; k < 8; k++) {
         if (!g_pb_tomb[k].h) continue;
+        if (sk_queued(g_pb_tomb[k].h)) { g_pb_tomb[k].kill_ms = now; continue; }       // its kill waits for the compaction point (sk_kill): not late yet
         if (now > g_pb_tomb[k].until || !((fn_proc)VMA(0x18000A200))(g_pb_tomb[k].h)) { g_pb_tomb[k].h = 0; continue; }
         static int nl; if (LOGCAP(nl, 8)) xlog("pbomb: removed bomb object %llx still resolves %llu ms after its kill - interact off near it, kill repeated", (unsigned long long)g_pb_tomb[k].h, (unsigned long long)(now - g_pb_tomb[k].kill_ms));
-        if (now - g_pb_tomb[k].kill_ms > 500) { uint64_t h = g_pb_tomb[k].h; dc_call(fnv64("kill-entity"), 1, &h); g_pb_tomb[k].kill_ms = now; }
+        if (now - g_pb_tomb[k].kill_ms > 500) { uint64_t h = g_pb_tomb[k].h; sk_kill(h, "placed bomb (repeat)"); g_pb_tomb[k].kill_ms = now; }
         if (pl && !blocked) {
             float dx = g_pb_tomb[k].pos[0] - pl[0], dy = g_pb_tomb[k].pos[1] - pl[1], dz = g_pb_tomb[k].pos[2] - pl[2];
             if (dx * dx + dy * dy + dz * dz < 4.5f * 4.5f) { uint64_t none = 0; dc_call(fnv64("disable-interact-one-frame"), 0, &none); blocked = 1; }
@@ -1357,7 +1358,7 @@ static void pb_tick(void) {
                 if (!g_pb[i].pipe && cp[1] < g_pb[i].pos[1] - 0.25f && !g_pb_sp_bad) {      // SP's mine sank (the earlier failure): one fresh pipe bomb there, no loop
                     g_pb_sp_bad = 1;
                     xlog("pbomb: bomb %u: SP's trap mine is %.2f m under its spot (%.2f %.2f %.2f) - pipe bomb look from now on", g_pb[i].id, g_pb[i].pos[1] - cp[1], cp[0], cp[1], cp[2]);
-                    uint64_t old = g_pb[i].h; if ((g_pb[i].hl & 2) && !g_pb[i].lm) pb_listen(old, 0); dc_call(fnv64("kill-entity"), 1, &old);
+                    uint64_t old = g_pb[i].h; if ((g_pb[i].hl & 2) && !g_pb[i].lm) pb_listen(old, 0); sk_kill(old, "placed bomb");
                     g_pb[i].hl = 0; g_pb[i].h = pb_spawn(g_pb[i].pos); g_pb[i].pipe = g_pb_spawn_pipe; g_pb[i].held = 0; g_pb[i].still_n = 0; g_pb[i].contact_ms = 0; g_pb[i].spawn_ms = now;
                     memcpy(g_pb[i].last, g_pb[i].pos, 12); g_pb[i].last[1] += PB_REST_H;
                     continue;
@@ -1388,8 +1389,8 @@ static void pb_tick(void) {
                 }
                 if (d2 > 1.0f && now - g_pb[i].pin_ms > 300) {              // still knocked far away (a blast): a fresh visual on the spot
                     g_pb[i].pin_ms = now;
-                    uint64_t old = g_pb[i].h; if ((g_pb[i].hl & 2) && !g_pb[i].lm) pb_listen(old, 0); dc_call(fnv64("kill-entity"), 1, &old);
-                    if (g_pb[i].lm) { uint64_t o = g_pb[i].lm; pb_listen(o, 0); dc_call(fnv64("kill-entity"), 1, &o); g_pb[i].lm = 0; }
+                    uint64_t old = g_pb[i].h; if ((g_pb[i].hl & 2) && !g_pb[i].lm) pb_listen(old, 0); sk_kill(old, "placed bomb");
+                    if (g_pb[i].lm) { uint64_t o = g_pb[i].lm; pb_listen(o, 0); sk_kill(o, "placed bomb listener"); g_pb[i].lm = 0; }
                     g_pb[i].h = pb_spawn(g_pb[i].pos); g_pb[i].pipe = g_pb_spawn_pipe; g_pb[i].hl = 0; g_pb[i].held = 0; g_pb[i].still_n = 0; g_pb[i].contact_ms = 0; g_pb[i].spawn_ms = now;
                     memcpy(g_pb[i].last, g_pb[i].pos, 12); g_pb[i].last[1] += PB_REST_H;
                     xlog("pbomb: bomb %u visual knocked %.2f m away - re-placed %llx", g_pb[i].id, __builtin_sqrtf(d2), (unsigned long long)g_pb[i].h);
@@ -1430,7 +1431,7 @@ static void pb_tick(void) {
                         pb_lm_diag(g_pb[i].lm, "added");
                     }
                 } else if (!need && g_pb[i].lm) {
-                    uint64_t o = g_pb[i].lm; pb_listen(o, 0); dc_call(fnv64("kill-entity"), 1, &o); g_pb[i].lm = 0; g_pb[i].hl &= ~2;
+                    uint64_t o = g_pb[i].lm; pb_listen(o, 0); sk_kill(o, "placed bomb listener"); g_pb[i].lm = 0; g_pb[i].hl &= ~2;
                     xlog("pbomb: bomb %u: stand-in gone (%s, %.1f m)", g_pb[i].id, listen_on ? "out of reach" : "listen off", d);
                 }
                 if (g_pb[i].lm) {
@@ -1539,7 +1540,7 @@ static void pb_tick(void) {
             if (g_pb[i].owner == (int)*(uint32_t *)VMA(0x180138090) && g_pb[i].by1 > 0 && g_pb[i].by1 - 1 != g_pb[i].owner && pb_friendly_to(i, (uint32_t)(g_pb[i].by1 - 1)))
                 xlog("pbomb: bomb %u set off by teammate slot %d of its owner (slot %d) - no blast damage for the owner", g_pb[i].id, g_pb[i].by1 - 1, g_pb[i].owner);
             else ex13_pend(EX13_PBOMB, g_pb[i].owner, g_pb[i].pos);
-            if (g_pb[i].lm) { uint64_t o = g_pb[i].lm; pb_listen(o, 0); dc_call(fnv64("kill-entity"), 1, &o); g_pb[i].lm = 0; g_pb[i].hl &= ~2; }
+            if (g_pb[i].lm) { uint64_t o = g_pb[i].lm; pb_listen(o, 0); sk_kill(o, "placed bomb listener"); g_pb[i].lm = 0; g_pb[i].hl &= ~2; }
             else if (g_pb[i].h && (g_pb[i].hl & 2)) { pb_listen(g_pb[i].h, 0); g_pb[i].hl &= ~2; }
         }
     }
