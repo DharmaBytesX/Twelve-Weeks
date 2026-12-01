@@ -1509,8 +1509,15 @@ static void psync_drive(int k, double now) {
     // t2r-att-out-chase-old.txt = old (the line stays).
 #define PS_OUT_PULL_M 0.03f    // m a frame the blend-out target may step beyond the clip's own root motion (= TC_D_STEP)
 #define PS_OUT_RUN_M 0.10f     // [TUNING ps43] m: the body's distance from our last write grew by this in ONE frame = the engine carries it (6 m/s: no clip fade does that)
+// Rule 1 only sees a lunge. A walk is slower: on 18 of 37 own attacker hand-offs in the logs the body read 0.02-0.06 m further off our last write on each
+// frame of the blend-out (the engine moves it between our writes, and that is where it is drawn), then the hand-off teleport put it back on the clip's end
+// spot: "dtl: SNAP 0.19-0.38 m in 1 frame ... teleport-player (paired.att_end_handoff)", pelvis drawn 0.18-0.25 m in one frame. 1b: the body reads more than
+// PS_OUT_DRIFT_M off our last write after PS_OUT_DRIFT_N frames in a row of growth -> the same as 1 (the drive stops, no hold, no hand-off teleport: the body
+// stays where the engine shows it). t2r-att-out-drift-old.txt = old.
+#define PS_OUT_DRIFT_M 0.10f   // m (hand-offs at or under 0.08 m in the logs are left as they were)
+#define PS_OUT_DRIFT_N 3       // frames in a row the distance grew (each by more than 5 mm)
     if (own && k == 0) {
-        static struct { uint32_t uid; uint64_t f; float pl[3], e; } o43; static int old43 = -1, nl43; static uint64_t chk43b; uint64_t n43b = GetTickCount64();
+        static struct { uint32_t uid; uint64_t f; float pl[3], e; int ng; } o43; static int old43 = -1, nl43; static uint64_t chk43b; uint64_t n43b = GetTickCount64();
         if (old43 < 0 || n43b - chk43b > 2000) { chk43b = n43b; old43 = GetFileAttributesA("t2r-att-out-chase-old.txt") != INVALID_FILE_ATTRIBUTES; }
         int cont43 = o43.uid == g_ps.uid && g_frame - o43.f <= 1 && g_ps.own_drv && g_ps.att_last_ok;
         float bb43[16]; const float *lb43 = psync_loc(SID_PLAYER, bb43);
@@ -1520,11 +1527,13 @@ static void psync_drive(int k, double now) {
             s43 = __builtin_sqrtf((t[0] - g_ps.att_last[0]) * (t[0] - g_ps.att_last[0]) + (t[2] - g_ps.att_last[2]) * (t[2] - g_ps.att_last[2]));
             if (lb43 && ps_loc_ok(lb43)) e43 = __builtin_sqrtf((lb43[0] - g_ps.att_last[0]) * (lb43[0] - g_ps.att_last[0]) + (lb43[2] - g_ps.att_last[2]) * (lb43[2] - g_ps.att_last[2]));
         }
+        o43.ng = cont43 && e43 >= 0.0f && e43 - pe43 > 0.005f ? o43.ng + 1 : 0;      // 1b: frames in a row the body went further off our writes
         o43.uid = g_ps.uid; o43.f = g_frame; memcpy(o43.pl, g_ps.place[0], 12); o43.e = e43 >= 0.0f ? e43 : 0.0f;
         int gone43 = g_ps_att_gone43_uid == g_ps.uid && g_ps_att_gone43_f == g_frame, eng43 = 0;
         const char *why43 = NULL;
         if (cont43 && g_ps.out_done[0]) {
             if (e43 > PS_OUT_RUN_M && e43 - pe43 > PS_OUT_RUN_M) { why43 = "the engine carries the body away from our writes"; eng43 = 1; }
+            else if (e43 > PS_OUT_DRIFT_M && o43.ng >= PS_OUT_DRIFT_N && GetFileAttributesA("t2r-att-out-drift-old.txt") == INVALID_FILE_ATTRIBUTES) { why43 = "the engine walks the body away from our writes (1b)"; eng43 = 1; }
             else if (gone43) why43 = "the half's layer is gone";
             else if (s43 > c43 + PS_OUT_PULL_M) why43 = "the target steps more than the clip's root motion + 0.03 m";
         }
@@ -1765,6 +1774,8 @@ static int tc_eng44(void) {
     if (lu != g_ps.uid) { lu = g_ps.uid; xlog("travel clamp: u%08x our %s body is placed by the engine's align (psync does not drive it) - no stop planes / clamp shift for this pair, both halves stay on the pair's placement (ps44 T1; t2r-tc-engbody-old.txt = old)", g_ps.uid, g_ps.ent_vic == SID_PLAYER ? "victim" : "attacker"); }
     return 1;
 }
+static int g_vdf_limp_done;     // (declared again with the death hooks below: the kept victim half is over, the body limp)
+static int tc_limp_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-tc-limp-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
 static void tc_frame(int k) {
     if (k == 0) {                                        // once per frame (k 0 runs first): a new move = a fresh state
         if (g_tc.uid != g_ps.uid) { tc_drain(0); tc_drain(1); memset(&g_tc, 0, sizeof g_tc); g_tc.uid = g_ps.uid; }
@@ -1797,6 +1808,14 @@ static void tc_frame(int k) {
     if (g_ps.kind == PS_CTXDOWN && pul_drag_move(g_ps.move)) { tc_drain(k); g_tc.a_ok[k] = 0; return; }
     if (!own && (slot < 0 || slot >= T2R_MAX_PEERS || !g_ps_pup[slot].on || g_ps_pup[slot].h != ent)) { tc_drain(k); g_tc.a_ok[k] = 0; return; }   // the net owns the puppet
     if (psync_dead(ent) && !(k && g_ps.vic_keep) && !(own && g_ps.own_drv)) { tc_drain(k); g_tc.a_ok[k] = 0; return; }   // death / ragdoll owns the body
+    // Our kept victim half is over and the body went limp (vdf_limp): the engine no longer re-places it from the clip, so the pair shift written on it every
+    // frame ADDED UP, as on the released attacker half above (logs: "dtl: SNAP slot N 0.32 m in 1 frame ... (paired.tc_frame) ... out 10" on 8 frames running
+    // after "victim half over (clip end) - ... ragdoll", "victim body vs its clip after the kill max 2.68 m"; the corpse slid 2-2.7 m on the killer's screen).
+    // The ragdoll owns it: no clamp / shift. t2r-tc-limp-old.txt = old.
+    if (own && k == 1 && g_vdf_limp_done && !tc_limp_old()) {
+        if (g_tc.a_ok[1]) { static int nll; if (LOGCAP(nll, 20)) xlog("travel clamp: u%08x our victim half is over and the body limp - no clamp / pair shift on it any more (the ragdoll moves it)", g_ps.uid); }
+        tc_drain(k); g_tc.a_ok[k] = 0; g_tc.rv[k] = 0; g_tc.tv[k] = 0; g_tc.R[k][0] = g_tc.R[k][1] = 0.0f; return;
+    }
     float lb[16]; const float *l = psync_loc(ent, lb);
     if (!l || !ps_loc_ok(l)) return;
     float lun16[16]; int aps = own && tc_aps_begin(k);
