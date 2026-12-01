@@ -8257,6 +8257,7 @@ static int lsh_row(uint64_t held, float v[3]) {          // 1 = the held gun has
     return found;
 }
 static int swh_off(void);
+static volatile int g_lsh_left;                  // 1 = our gun's last shoulder-swap re-attach went to the left hand (wall-pose trace)
 static volatile uint64_t g_swh_swap_ms;           // GetTickCount64 of the last shoulder-swap re-attach of OUR held gun (lsh_attach_hook, exe+babf2b)
 static uint64_t lsh_attach_hook(void *w, const char *file, int line, const char *func, void *owner, uint64_t ap, void *offset) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
@@ -8264,6 +8265,7 @@ static uint64_t lsh_attach_hook(void *w, const char *file, int line, const char 
     if (!left) left = fnv64("leftHand");
     if (w && w == (void *)player_weapon(((uint8_t *(*)(void))VMA(0x180050390))())) {     // swap hammer fix (below): the swap window starts here
         g_swh_swap_ms = GetTickCount64();
+        g_lsh_left = ap == left;
         static volatile LONG ns;
         if (InterlockedIncrement(&ns) <= 60)
             xlog("swap hammer: shoulder swap of our gun %llx to the %s hand (frame %llu) - mirror-only weapon anim re-requests are watched for 1.5 s",
@@ -9533,6 +9535,60 @@ static int held_clip_rounds(void) {
     }
     return clip;
 }
+// dev trace for the wall-hug jitter and the swapped-shoulder gun sticking out at a wall: t2r-wallpose-trace.txt next to the exe
+// -> every 2nd frame while aiming or with an aim-block / aim-lean layer up: the aim-block result, the three layer weights, crouch, the left-hand attach and
+// the gun against the camera ray + its distance from the lens. Cap 4000 lines a session. Log "wallpose:".
+static void wallpose_trace(uint8_t *exe, uint8_t *me, uint8_t *ctl) {
+    static int on = -1, n; static uint64_t chk;
+    if (on < 0 || g_frame >= chk) { FILE *ff = exe_side_open("t2r-wallpose-trace.txt", "r"); on = ff != NULL; if (ff) fclose(ff); chk = g_frame + 120; }
+#ifdef T2R_WALLPOSE_TRACE_ON
+    g_xlog_nolimit = 1;                    // test build: every trace line (the per-site burst limit cut 9 in 10)
+    on = 1;                                // test build (t2r-ext-abi-wptrace.c): a release build never reads t2r-* switch files that are not in release_files.h
+#endif
+    static uint32_t tick;                  // (own counter: the caller may run on one frame parity only)
+    static int lon = -2; static uint32_t calls, gated;
+    if (on != lon) { xlog("wallpose: trace %s (flag t2r-wallpose-trace.txt), frame %llu, player %p", on ? "on" : "off", (unsigned long long)g_frame, (void *)me); lon = on; }
+    calls++;
+    if (on && (calls % 1800) == 0) xlog("wallpose: %u calls, %u lines, %u skipped (not aiming, no block / lean layer)", calls, (unsigned)n, gated);
+    if (!on || (++tick & 1) || n >= 4000) return;
+    uint64_t none = 0, ar = dc_call(fnv64("player-is-aiming?"), 0, &none), cr = dc_call(fnv64("player-is-crouched?"), 0, &none);
+    int aiming = ar != ~0ULL && (ar & 0xff), crouch = cr != ~0ULL && (cr & 0xff);
+    uint8_t *lb = cant_layer(exe, me, 0x787aa69170353436ULL), *lf = cant_layer(exe, me, 0x3707101b16c4222fULL), *ll = cant_layer(exe, me, 0xc791deae50f05141ULL);
+    float wb = lb ? *(float *)(lb + 0x44) : -1.f, wf = lf ? *(float *)(lf + 0x44) : -1.f, wl = ll ? *(float *)(ll + 0x44) : -1.f;
+    if (!aiming && wb <= 0.01f && wl <= 0.01f) { gated++; return; }
+    int blocked = ctl && !IsBadReadPtr(ctl, 0x2C8) ? ctl[0x2C0] : -1;
+    int gside = !IsBadReadPtr(me + 0x4820, 4) ? (int)*(uint32_t *)(me + 0x4820) : -1;          // winmm: 0 = swapped (left)
+    int pmir = ((char (*)(void *))(exe + 0xDAB150))(me) ? 1 : 0, imir = -1;
+    {
+        void *ac = ((void *(*)(void *))(exe + 0x1B01FD0))(me);
+        uint8_t *lay = ac ? ((uint8_t *(*)(void *))(exe + 0x14440D0))(ac) : NULL;
+        if (lay && !IsBadReadPtr(lay + 0x638, 16) && *(uint32_t *)(lay + 0x640)) {
+            void *inst = ((void *(*)(void *))(exe + 0x1601830))(lay);
+            if (inst && !IsBadReadPtr(inst, 8)) imir = ((char (*)(void *))(*(void ***)inst)[2])(inst) ? 1 : 0;
+        }
+    }
+    float t[8], cd[3] = {0, 0, 1}, cp[3] = {0, 0, 0}, dot = 9, rt = 9, up = 9, dist = -1, side = 9;
+    uint64_t rd = dc_call(fnv64("camera-get-dir-through-reticle"), 0, &none);
+    if (rd && rd != ~0ULL && !IsBadReadPtr((void *)rd, 12)) memcpy(cd, (void *)rd, 12);
+    uint64_t cam = dc_call(0x42413e1c037969a8ULL /* camera-through-reticle-locator */, 0, &none);
+    uint64_t cpp = cam && cam != ~0ULL ? dc_call(fnv64("get-locator-position"), 1, &cam) : 0;
+    if (cpp && cpp != ~0ULL && !IsBadReadPtr((void *)cpp, 12)) memcpy(cp, (void *)cpp, 12);
+    uint8_t *w = player_weapon(me);
+    if (w && proc_world(w, t)) {
+        const float zf[3] = {0, 0, 1}, xr[3] = {1, 0, 0}, yu[3] = {0, 1, 0};
+        float f[3], r[3], u[3];
+        qrotv(t + 4, zf, f); qrotv(t + 4, xr, r); qrotv(t + 4, yu, u);
+        dot = f[0] * cd[0] + f[1] * cd[1] + f[2] * cd[2];
+        rt = r[0] * cd[0] + r[1] * cd[1] + r[2] * cd[2]; up = u[1];
+        float dx = t[0] - cp[0], dy = t[1] - cp[1], dz = t[2] - cp[2];
+        dist = sqrtf(dx * dx + dy * dy + dz * dz);
+        float rx = cd[2], rz = -cd[0], rl = sqrtf(rx * rx + rz * rz);   // camera right on the ground plane (sign: + = one side, - = the other; compare swapped vs not)
+        if (rl > 1e-4f) side = (dx * rx + dz * rz) / rl;
+    }
+    n++;
+    xlog("wallpose: f %llu aim %d crouch %d gunside %d mirrored player %d probe-inst %d | blocked %d w aim-block %.2f buddy %.2f lean %.2f | gun fwd.cam %.3f right.cam %.3f up.y %.2f lens %.3f m side %+.3f | swap evt %lld ms ago | gun %llx",
+         (unsigned long long)g_frame, aiming, crouch, gside, pmir, imir, blocked, wb, wf, wl, dot, rt, up, dist, side, g_swap_evt_ms ? (long long)(GetTickCount64() - g_swap_evt_ms) : -1LL, (unsigned long long)base_weapon(current_weapon()));
+}
 static void feature_aim_unstick(void) {
     typedef uint8_t *(*fn_me)(void);
     typedef void (*fn_reset)(void *, void *);
@@ -9567,6 +9623,7 @@ static void feature_aim_unstick(void) {
     }
     // perf: every 6th frame (was 3rd; 0.15-0.25 ms a frame avg in the perf30 log = the top feature): the 500 ms / 600 ms thresholds below
     // and the step-3 gate (every 6th frame already) are unchanged in effect
+    wallpose_trace(exe, me, ctl);
     if (g_frame % 6) return;
     SUBT0(au);
     uint64_t now = GetTickCount64(), none = 0;
