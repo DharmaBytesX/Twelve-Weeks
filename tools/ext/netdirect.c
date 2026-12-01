@@ -42,6 +42,8 @@ static struct {
     struct { uint64_t ms; uint32_t h; uint8_t slot, type, path, matched; } ring[ND_RING];
     int ri;
 } g_nd;
+// voice.c sends voice from its capture thread over g_nd.s (and its own voice sockets): every close takes this exclusively, those sends shared
+static SRWLOCK g_nd_lk = SRWLOCK_INIT;
 
 static int nd_type_ok(uint8_t type, const uint8_t *buf, uint64_t len) {
     if (len < 1 || len > 120) return 0;
@@ -136,7 +138,7 @@ static void nd_open(void) {
     xlog(vo ? "direct path (dedicated match, voice only): socket to the helper on 127.0.0.1:%u" : "direct melee path: socket to the helper on 127.0.0.1:%u", (unsigned)port);
 }
 static void nd_close(void) {
-    if (g_nd.s) { g_nd.close(g_nd.s); g_nd.s = 0; }
+    if (g_nd.s) { AcquireSRWLockExclusive(&g_nd_lk); g_nd.close(g_nd.s); g_nd.s = 0; ReleaseSRWLockExclusive(&g_nd_lk); }
     g_nd.up = 0;
     memset(g_nd.rtt, 0, sizeof g_nd.rtt); memset(g_nd.pong_ms, 0, sizeof g_nd.pong_ms); memset(g_nd.use, 0, sizeof g_nd.use);
 }

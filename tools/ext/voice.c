@@ -31,9 +31,18 @@ static void vc_rows_tick(void);
 #define VC_CODEC8 2
 #define VC_RING 48000                  // per talker, 1 s at 48 kHz
 #define VC_OUT 960                     // engine buffer: 20 ms at 48 kHz
-#define VC_PREBUF (g_ded ? VC_OUT * 6 : VC_OUT * 4)   // 80 ms buffered before the engine voice starts; 120 ms in a dedicated match (the
+#define VC_PREBUF (g_ded ? VC_OUT * 6 : VC_OUT * 4)   // (old fixed start, now VC_ENGQ + margin) 80 ms buffered before the engine voice starts; 120 ms in a dedicated match (the
                                                     // match server path delivers in bursts: lag and crackling)
-#define VC_MAXBUF (VC_OUT * 15)        // more than 300 ms queued: the oldest is dropped (latency cap)
+#define VC_MAXBUF (VC_OUT * 15)        // (old fixed latency cap, see vc_max_need)
+// Jitter buffer. The engine asks for its three queued buffers at once when a voice starts (60 ms), so the old start buffer of 80 ms left only
+// 20 ms of real margin (A/B logs: underruns on up to a quarter of the frames with 0 packets lost, each one a rebuffer gap = a choppy lag).
+// Now: start = the engine queue + a per-talker margin. Every underrun mid-spurt adds 40 ms of margin (up to 300 ms); 15 s of clean playback
+// takes 20 ms back down to the start value. The margin lives for the match (a talker's link keeps its character).
+#define VC_ENGQ (VC_OUT * 3)
+#define VC_MARGIN0 (g_ded ? VC_OUT * 4 : VC_OUT * 3)                     // 80 ms dedicated (one more hop), 60 ms otherwise
+#define VC_MARGIN_MAX (VC_OUT * 15)                                       // 300 ms
+#define VC_MARGIN_UP (VC_OUT * 2)
+#define VC_MARGIN_CLEAN_MS 15000
 #define VC_HANG_MS 400                 // a talker with no packet for this long has stopped (the engine voice ends when the ring is empty)
 #define VC_PROX_SEND 60.0f
 #define VC_ENEMY_RANGE VC_PROX_SEND   // enemies get the team falloff; past this nothing is sent / played
@@ -89,13 +98,27 @@ typedef struct {
     int playing, pend_fail;
     uint64_t last_rx, first_rx, start_ms, retry_ms;
     uint16_t next_seq; int have_seq;
-    int16_t last16;                                    // last 16 kHz sample (the 3x upsampler joins frames with it)
+    int16_t h16[16]; uint32_t hi;                      // last 16 kHz samples (the 3x FIR upsampler's history)
+    uint32_t margin; uint64_t clean_ms;                // jitter margin in 48 kHz samples (0 = VC_MARGIN0), last underrun / step down
     uint32_t frames, lost, late, dropped, spurts, starts, under;
     float level;                                       // 0..1, decays (icon animation)
     int path;                                          // 1 direct, 2 winmm
     int rebuf;                                         // ran dry mid-spurt: silent until VC_PREBUF is buffered again (crackle fix)
     int16_t lastout;                                   // last sample handed to the engine (the fade into a gap starts there)
 } vc_talker;
+static uint32_t vc_margin(const vc_talker *t) { return t->margin ? t->margin : (uint32_t)VC_MARGIN0; }
+static uint32_t vc_start_need(const vc_talker *t) { return VC_ENGQ + vc_margin(t); }          // before the engine voice starts
+static uint32_t vc_max_need(const vc_talker *t) { return vc_start_need(t) + VC_OUT * 8; }   // more queued: the oldest is dropped (latency cap)
+static void vc_underrun(vc_talker *t) {                                                      // ran dry mid-spurt (lock held)
+    uint32_t m = vc_margin(t) + VC_MARGIN_UP;
+    t->margin = m > VC_MARGIN_MAX ? VC_MARGIN_MAX : m; t->clean_ms = GetTickCount64(); t->under++;
+}
+static void vc_margin_decay(vc_talker *t, uint64_t now) {                                    // game thread, lock held
+    if (!t->margin || t->margin <= (uint32_t)VC_MARGIN0) return;
+    if (!t->clean_ms) { t->clean_ms = now; return; }
+    if (now - t->clean_ms < VC_MARGIN_CLEAN_MS) return;
+    t->margin -= VC_OUT; t->clean_ms = now;
+}
 static struct {
     int inited, on, mode_open, prox, vk, pad, test_tone, lob_open, lob_port; float vad, gain; char test[MAX_PATH];
     uint64_t next_cfg; FILETIME cfg_mt, mute_mt;
@@ -418,6 +441,7 @@ static void vs_push(int sent, float rms) {
 // ---------------------------------------------------------------- capture thread
 static float vc_rms(const int16_t *s, int n) { double a = 0; for (int i = 0; i < n; i++) a += (double)s[i] * s[i]; return (float)sqrt(a / n); }
 // one 20 ms 16 kHz frame from the mic or the test source: gate, encode, queue
+static void vc_fast_frame(const vc_txf *f);              // (send section: the capture thread's own send)
 static void vc_frame_in(int16_t *pcm, int forced) {      // forced: 1 = send, -1 = do not send, 0 = push to talk / open mic gate
     static int was; static double hang_until;
     const float gn = g_vc.gain * (float)g_mic_vol * 0.2f;                     // t2r-voice.txt gain x MICROPHONE VOLUME
@@ -433,10 +457,11 @@ static void vc_frame_in(int16_t *pcm, int forced) {      // forced: 1 = send, -1
     }
     if (!forced) vs_push(want, rms);                       // (the mic spam check: real mic frames only, not the test source or the distance bursts)
     LONG w = g_vc.txw;
-    if (w - g_vc.txr >= VC_TXQ) return;                    // the game thread stalls (load): drop
-    vc_txf *f = &g_vc.txq[w % VC_TXQ];
+    static vc_txf fx;                                      // the capture thread's own copy (the queue slot may be full: the game thread stalls)
+    int qfull = w - g_vc.txr >= VC_TXQ;                    // (then the winmm path drops the frame; the socket paths still send it)
+    vc_txf *f = qfull ? &fx : &g_vc.txq[w % VC_TXQ];
     if (!want) {
-        if (was) { f->seq = g_vc.seq; f->end = 1; MemoryBarrier(); InterlockedExchange(&g_vc.txw, w + 1); }
+        if (was) { f->seq = g_vc.seq; f->end = 1; vc_fast_frame(f); if (!qfull) { MemoryBarrier(); InterlockedExchange(&g_vc.txw, w + 1); } }
         was = 0; InterlockedExchange(&g_vc.txing, 0); InterlockedExchange(&g_vc.level_me, 0);
         return;
     }
@@ -472,7 +497,8 @@ static void vc_frame_in(int16_t *pcm, int forced) {      // forced: 1 = send, -1
     f->seq = g_vc.seq++; f->end = 0;
     vc_enc(&g_vc.e16, pcm, VC_F16, f->a16);
     vc_enc(&g_vc.e8, d8, VC_F8, f->a8);
-    MemoryBarrier(); InterlockedExchange(&g_vc.txw, w + 1);
+    vc_fast_frame(f);
+    if (!qfull) { MemoryBarrier(); InterlockedExchange(&g_vc.txw, w + 1); }
 }
 static int vc_load_test(void) {
     if (g_vc.test_pcm) return 1;
@@ -614,8 +640,9 @@ static int vc_cb(uint64_t h, uint64_t user, vc_desc *d, uint32_t id0, uint32_t i
             uint32_t have = vc_buffered(t), n;
             int live = t->last_rx && GetTickCount64() - t->last_rx < VC_HANG_MS;
             // (dedicated test: crackling, lag): a talker that ran dry mid-spurt no longer plays each scrap that
-            // trickles in between 20 ms of zeros (a crackle). It stays silent until VC_PREBUF is buffered again, and every gap fades out.
-            if (t->rebuf && live && have < VC_PREBUF) n = 0;
+            // trickles in between 20 ms of zeros (a crackle). It stays silent until its margin is buffered again, and every gap fades out.
+            // (the margin grows with every underrun, so a jittery link stops gapping after the first one or two)
+            if (t->rebuf && live && have < vc_margin(t)) n = 0;
             else { t->rebuf = 0; n = have < VC_OUT ? have : VC_OUT; }
             if (!have && !live) r = 2;                         // the spurt is over and played out: end the voice
             else {
@@ -626,7 +653,7 @@ static int vc_cb(uint64_t h, uint64_t user, vc_desc *d, uint32_t id0, uint32_t i
                 if (n < VC_OUT) {
                     const int16_t from = n ? o[n - 1] : t->lastout;
                     for (uint32_t i = n; i < VC_OUT; i++) { int k = (int)(i - n); o[i] = k < 96 ? (int16_t)(from * (96 - k - 1) / 96) : 0; }
-                    if (live && !t->rebuf) { t->under++; t->rebuf = 1; }
+                    if (live && !t->rebuf) { vc_underrun(t); t->rebuf = 1; }
                 }
                 t->lastout = o[VC_OUT - 1];
                 t->r += n;
@@ -976,14 +1003,36 @@ static void vc_dead_tick(void) {
 static void vc_dead_reset(void) { memset((void *)g_vcd_dead, 0, sizeof g_vcd_dead); g_vcd_me = 0; }
 
 // ---------------------------------------------------------------- receive
-static void vc_push48(vc_talker *t, const int16_t *x16, int n) {      // 16 kHz -> 48 kHz (linear), into the ring
+// 16 kHz -> 48 kHz into the ring. The old linear 3x interpolation left the 8-16 kHz mirror images of the
+// speech in, a harsh fizz on top of every voice. Now a 48-tap windowed-sinc low pass (Blackman, cut 7.4 kHz) as a 3-phase polyphase filter,
+// each phase normalised to unity DC gain. Delay 8 input samples (0.5 ms).
+#define VC_UP_TAPS 16
+static float g_vc_up[3][VC_UP_TAPS]; static int g_vc_up_ok;
+static void vc_up_init(void) {
+    if (g_vc_up_ok) return;
+    const int N = 3 * VC_UP_TAPS; const double M = (N - 1) / 2.0, fc = 7400.0 / 48000.0, PI = 3.14159265358979323846;
+    double h[3 * VC_UP_TAPS];
+    for (int n = 0; n < N; n++) {
+        double x = n - M, sinc = 2.0 * fc * (x == 0 ? 1.0 : sin(2.0 * PI * fc * x) / (2.0 * PI * fc * x));
+        double w = 0.42 - 0.5 * cos(2.0 * PI * n / (N - 1)) + 0.08 * cos(4.0 * PI * n / (N - 1));
+        h[n] = sinc * w;
+    }
+    for (int p = 0; p < 3; p++) {
+        double sum = 0; for (int k = 0; k < VC_UP_TAPS; k++) sum += h[3 * k + p];
+        for (int k = 0; k < VC_UP_TAPS; k++) g_vc_up[p][k] = (float)(h[3 * k + p] / (sum != 0 ? sum : 1));
+    }
+    g_vc_up_ok = 1;
+}
+static void vc_push48(vc_talker *t, const int16_t *x16, int n) {
+    vc_up_init();
     for (int i = 0; i < n; i++) {
-        int a = t->last16, b = x16[i];
+        t->h16[t->hi++ % VC_UP_TAPS] = x16[i];
         if (vc_buffered(t) + 3 > VC_RING) { t->r += 3; t->dropped++; }
-        t->ring[t->w++ % VC_RING] = (int16_t)((2 * a + b) / 3);
-        t->ring[t->w++ % VC_RING] = (int16_t)((a + 2 * b) / 3);
-        t->ring[t->w++ % VC_RING] = (int16_t)b;
-        t->last16 = (int16_t)b;
+        for (int p = 0; p < 3; p++) {
+            float y = 0;
+            for (int k = 0; k < VC_UP_TAPS; k++) y += g_vc_up[p][k] * t->h16[(t->hi - 1 - k) % VC_UP_TAPS];
+            t->ring[t->w++ % VC_RING] = (int16_t)(y > 32767.0f ? 32767 : y < -32768.0f ? -32768 : (int)lrintf(y));
+        }
     }
 }
 static int vc_pkt_ok(const uint8_t *b, int n) {             // header + size check of a voice packet
@@ -1034,7 +1083,7 @@ static void vc_rx_into(vc_talker *t, const uint8_t *b, int muted, int path) {   
         t->frames++;
         if (!muted) vc_push48(t, pcm, VC_F16);
     }
-    if (vc_buffered(t) > VC_MAXBUF) { uint32_t cut = vc_buffered(t) - VC_PREBUF; t->r += cut; t->dropped += cut / VC_OUT; }
+    if (vc_buffered(t) > vc_max_need(t)) { uint32_t cut = vc_buffered(t) - vc_start_need(t); t->r += cut; t->dropped += cut / VC_OUT; }
     t->last_rx = now;
     vc_unlock();
 }
@@ -1065,8 +1114,8 @@ static struct {
     uint32_t tx, rx, bad;
 } g_vsock;
 static void vc_vs_close(void) {
-    if (g_vsock.s) { g_vsock.close(g_vsock.s); xlog("voice: match server voice socket closed (sent %u, got %u, refused %u)", g_vsock.tx, g_vsock.rx, g_vsock.bad); }
-    memset(&g_vsock, 0, sizeof g_vsock);
+    if (g_vsock.s) { AcquireSRWLockExclusive(&g_nd_lk); g_vsock.close(g_vsock.s); g_vsock.s = 0; ReleaseSRWLockExclusive(&g_nd_lk); xlog("voice: match server voice socket closed (sent %u, got %u, refused %u)", g_vsock.tx, g_vsock.rx, g_vsock.bad); }
+    AcquireSRWLockExclusive(&g_nd_lk); memset(&g_vsock, 0, sizeof g_vsock); ReleaseSRWLockExclusive(&g_nd_lk);
 }
 static int vc_vs_ok(void) { return g_vsock.s && g_vsock.ack_ms && GetTickCount64() - g_vsock.ack_ms < 3000; }
 static void vc_vs_open(void) {
@@ -1136,7 +1185,7 @@ static void vc_vs_tick(uint64_t now) {
 // ---------------------------------------------------------------- lobby voice (see g_lob)
 static int vc_name_muted(const char *nm);
 static void vc_lob_close(void) {
-    if (g_lob.s) { g_lob.close(g_lob.s); g_lob.s = 0; }
+    if (g_lob.s) { AcquireSRWLockExclusive(&g_nd_lk); g_lob.close(g_lob.s); g_lob.s = 0; ReleaseSRWLockExclusive(&g_nd_lk); }
     InterlockedExchange(&g_lob.on, 0);
     g_lob.ok = 0; g_lob.n = 0;
 }
@@ -1193,11 +1242,11 @@ static void vc_lob_mix(float *acc, int frames) {
         vc_talker *t = &g_lob.t[i];
         uint32_t b = vc_buffered(t);
         if (!g_lob.play[i]) {
-            if (!(b >= VC_PREBUF || (b && t->last_rx && now - t->last_rx >= 120))) continue;   // enough buffered, or a short spurt that ended
+            if (!(b >= vc_margin(t) || (b && t->last_rx && now - t->last_rx >= 120))) continue;   // enough buffered, or a short spurt that ended
             g_lob.play[i] = 1; t->starts++;
         }
         int m = b < (uint32_t)frames ? (int)b : frames;
-        if (m < frames) { g_lob.play[i] = 0; if (t->last_rx && now - t->last_rx < 120) t->under++; }
+        if (m < frames) { g_lob.play[i] = 0; if (t->last_rx && now - t->last_rx < 120) vc_underrun(t); else vc_margin_decay(t, now); }
         for (int f = 0; f < m; f++) { float x = (float)t->ring[t->r++ % VC_RING] * g; acc[2 * f] += x; acc[2 * f + 1] += x; }
     }
     vc_unlock();
@@ -1252,6 +1301,60 @@ static void vc_lob_tick(uint64_t now) {
     }
     InterlockedExchange(&g_lob.on, g_vc.on && g_lob.ok && g_lob.n > 0 ? 1 : 0);
 }
+// The packets were built and sent on the game thread (vc_drain_tx in the tick), so every frame-time spike on
+// the talker's PC (load hitches, the 100+ ms spikes in the fleet samples) held their voice back and the listeners ran dry. Now the capture
+// thread sends what goes over a socket (match server voice socket, direct Steam link, lobby room) the moment two frames are encoded, by a
+// route table the game thread fills every tick (vc_route_tick: who gets it and how - it needs engine calls). Only the winmm event path (A/B
+// test daemon) stays on the game thread. g_nd_lk (netdirect.c) keeps a socket from being closed under a send.
+static volatile uint8_t g_vcr[T2R_MAX_PEERS];          // per slot: 0 nothing, 1 match server voice socket, 2 direct Steam link, 3 winmm event path
+static volatile LONG g_vcr_lob, g_vcr_on;              // lobby room through the helper / table valid (in a match or the lobby, voice on)
+static void vc_route_tick(int lobby, int match) {      // game thread
+    if (!match) { for (int s = 0; s < T2R_MAX_PEERS; s++) g_vcr[s] = 0; }
+    InterlockedExchange(&g_vcr_lob, lobby && g_lob.on ? 1 : 0);
+    if (match) {
+        uint32_t me = *(uint32_t *)VMA(0x180138090);
+        uint64_t self = SID_PLAYER;
+        for (int s = 0; s < T2R_MAX_PEERS; s++) {
+            uint8_t r = 0;
+            uint8_t *pe = (uint32_t)s == me ? NULL : ((uint8_t *(*)(uint32_t))t2r_peer)((uint32_t)s);
+            if (pe && pe[4] && !pe[5]) {
+                int ok = 1;
+                if (!is_teammate((uint32_t)s)) {
+                    uint64_t ent = finpos_handle(s);
+                    float d = ent ? vc_dist(self, ent) : -1.0f;
+                    ok = g_vc.prox && d >= 0 && d <= VC_PROX_SEND;
+                }
+                if (ok) r = vc_vs_ok() ? 1 : vc_direct_ok(s) ? 2 : g_send_tramp && vc_relay_local() ? 3 : 0;
+            }
+            g_vcr[s] = r;
+        }
+    }
+    InterlockedExchange(&g_vcr_on, lobby || match);
+}
+static int vc_pkt16(const vc_txf *fr, int nf, int end, uint8_t *p16) {
+    uint16_t seq = nf ? fr[0].seq : 0;
+    p16[0] = 0x10 | VC_CODEC16; memcpy(p16 + 1, &seq, 2); p16[3] = (uint8_t)nf; p16[4] = (uint8_t)(end ? 1 : 0);
+    for (int k = 0; k < nf; k++) memcpy(p16 + 5 + k * VC_FB16, fr[k].a16, VC_FB16);
+    return 5 + nf * VC_FB16;
+}
+static void vc_fast_send(const vc_txf *fr, int nf, int end) {          // capture thread
+    if (!g_vcr_on) return;
+    uint8_t p16[5 + VC_PER_PKT * VC_FB16]; int len = vc_pkt16(fr, nf, end, p16);
+    AcquireSRWLockShared(&g_nd_lk);
+    if (g_vcr_lob) vc_lob_send(p16, len);
+    else for (int s = 0; s < T2R_MAX_PEERS; s++) {
+        uint8_t r = g_vcr[s];
+        if (r == 1) { vc_vs_send(s, p16, len); g_vc.tx_direct++; g_vc.tx_bytes += len + 7; }
+        else if (r == 2 && g_nd.s) { vc_direct_send(s, p16, len); g_vc.tx_direct++; g_vc.tx_bytes += len + 3; }
+    }
+    ReleaseSRWLockShared(&g_nd_lk);
+}
+static void vc_fast_frame(const vc_txf *f) {                           // capture thread: every encoded frame and every spurt end
+    static vc_txf pend[VC_PER_PKT]; static int np;
+    if (f->end) { vc_fast_send(pend, np, 1); np = 0; return; }
+    pend[np++] = *f;
+    if (np == VC_PER_PKT) { vc_fast_send(pend, np, 0); np = 0; }
+}
 static void vc_send_pkt(const vc_txf *fr, int nf, int end) {
     uint32_t me = *(uint32_t *)VMA(0x180138090);
     uint8_t p16[5 + VC_PER_PKT * VC_FB16], p8[5 + VC_PER_PKT * VC_FB8];
@@ -1259,7 +1362,7 @@ static void vc_send_pkt(const vc_txf *fr, int nf, int end) {
     p16[0] = 0x10 | VC_CODEC16; p8[0] = 0x10 | VC_CODEC8;
     memcpy(p16 + 1, &seq, 2); memcpy(p8 + 1, &seq, 2); p16[3] = p8[3] = (uint8_t)nf; p16[4] = p8[4] = (uint8_t)(end ? 1 : 0);
     for (int k = 0; k < nf; k++) { memcpy(p16 + 5 + k * VC_FB16, fr[k].a16, VC_FB16); memcpy(p8 + 5 + k * VC_FB8, fr[k].a8, VC_FB8); }
-    if (g_lob.on) { vc_lob_send(p16, 5 + nf * VC_FB16); g_vc.tx_pkts++; return; }      // lobby: to the room through the helper
+    if (g_lob.on) { g_vc.tx_pkts++; return; }          // lobby: sent by the capture thread (vc_fast_send)
     uint64_t self = SID_PLAYER;
     for (int s = 0; s < T2R_MAX_PEERS; s++) {
         if ((uint32_t)s == me) continue;
@@ -1274,8 +1377,7 @@ static void vc_send_pkt(const vc_txf *fr, int nf, int end) {
         }
         // NOT through the match server's reliable event queue (tried: voice crowded the game events out, melee endlag and desync).
         // A dedicated match's voice gets its own unreliable socket (matchd VOICE 0x05) - until then the direct Steam link as before.
-        if (vc_vs_ok()) { vc_vs_send(s, p16, 5 + nf * VC_FB16); g_vc.tx_direct++; g_vc.tx_bytes += 5 + nf * VC_FB16 + 7; }
-        else if (vc_direct_ok(s)) { vc_direct_send(s, p16, 5 + nf * VC_FB16); g_vc.tx_direct++; g_vc.tx_bytes += 5 + nf * VC_FB16 + 3; }
+        if (vc_vs_ok() || vc_direct_ok(s)) continue;     // socket paths: sent by the capture thread (vc_fast_send)
         else if (g_send_tramp && vc_relay_local()) {
             // (A/B: too low quality) the local server path sends 16 kHz like the direct path, one frame per message
             // (an ext message holds at most 255 bytes: 5 + 163). The 8 kHz copy stays as the decoder's fallback only.
@@ -1480,7 +1582,7 @@ static void vc_tick(void) {
     // transmit gate: push to talk held (window focused, not typing in chat) or open mic allowed (the lobby: push to talk unless lobby=open)
     int test = g_vc.test[0] || g_vc.test_tone, real = !test || g_vc_testlive;   // real: bans and the spam cut apply (a mic, or testlive=1)
     if (!in_match) {
-        if (was_m) { was_m = 0; vc_reset_talkers(); vc_dead_reset(); if (g_vc.th) vc_cap_stop(); }
+        if (was_m) { was_m = 0; vc_route_tick(0, 0); vc_reset_talkers(); vc_dead_reset(); if (g_vc.th) vc_cap_stop(); }
         // Lobby voice only on the MP menu world
         // (substate 1/2), never on the boot / title screen or in single player; leaving the menu world closes the link (re-opened on return)
         if (g_vc.on && ms_on_menu()) vc_lob_tick(now); else if (g_lob.s) { vc_lob_close(); vc_lob_reset(); g_lob.tries = 0; }
@@ -1495,9 +1597,10 @@ static void vc_tick(void) {
             if (!key && g_vc.pad && game_focused()) { WORD pb = 0; BYTE l = 0, r = 0; SHORT lx, ly; if (pad_state(&pb, &l, &r, &lx, &ly) && (pb & g_vc.pad) == g_vc.pad) key = 1; }
             if (key && real && vc_vban_left()) key = 0;                                           // voice-banned: the lobby voice is off too
             InterlockedExchange(&g_vc.tx_want, key && !g_ch_where);
+            vc_route_tick(1, 0);
             vc_drain_tx();
             for (int i = 0; i < VC_LOB; i++) { vc_talker *t = &g_lob.t[i]; if (!t->last_rx || now - t->last_rx > 300) t->level *= 0.9f; }
-        } else if (g_vc.th) vc_cap_stop();
+        } else { vc_route_tick(0, 0); if (g_vc.th) vc_cap_stop(); }
         if (now >= g_lob.next_stat) {
             if (g_lob.next_stat && (g_lob.tx || g_lob.rx || g_lob.bad)) {
                 char b[500]; int o = 0;
@@ -1524,6 +1627,7 @@ static void vc_tick(void) {
     if (key && real && GetTickCount64() < g_vs.cut_until) key = 0;
     if (g_vcd_me) key = 0;                                   // dead: silent until the respawn (death cut; also the test sound)
     InterlockedExchange(&g_vc.tx_want, key && !g_ch_where);
+    vc_route_tick(0, 1);
     vc_drain_tx();
     if (!vc_engine_ready()) return;
     // engine voices: one start in flight at a time; a start nobody answered in 600 ms is given up
@@ -1539,13 +1643,14 @@ static void vc_tick(void) {
         if (t->playing || now < t->retry_ms) continue;
         if (g_vcd_dead[s]) { vc_lock(); t->r = t->w; vc_unlock(); continue; }     // dead talker: nothing starts
         uint32_t b = vc_buffered(t);
-        if (b >= VC_PREBUF || (b && t->last_rx && now - t->last_rx >= 120)) vc_start(s);   // enough buffered, or a short spurt that already ended
+        if (b >= vc_start_need(t) || (b && t->last_rx && now - t->last_rx >= 120)) vc_start(s);   // enough buffered, or a short spurt that already ended
     }
     for (int s = 0; s < T2R_MAX_PEERS; s++) { vc_talker *t = &g_vc.t[s]; if (!t->last_rx || now - t->last_rx > 300) t->level *= 0.9f; }
+    vc_lock(); for (int s = 0; s < T2R_MAX_PEERS; s++) vc_margin_decay(&g_vc.t[s], now); vc_unlock();
     if (now >= g_vc.next_stat) {
         if (g_vc.next_stat && (g_vc.tx_pkts || g_vc.rx_pkts)) {
             char b[600]; int o = 0;
-            for (int s = 0; s < T2R_MAX_PEERS; s++) { vc_talker *t = &g_vc.t[s]; if (t->frames) o += snprintf(b + o, SNLEFT(b, o), " [slot %d %s: %u frames, lost %u, late %u, dropped %u, spurts %u, starts %u, fails %u, underruns %u]", s, t->path == 1 ? "direct" : "winmm", t->frames, t->lost, t->late, t->dropped, t->spurts, t->starts, t->pend_fail, t->under); }
+            for (int s = 0; s < T2R_MAX_PEERS; s++) { vc_talker *t = &g_vc.t[s]; if (t->frames) o += snprintf(b + o, SNLEFT(b, o), " [slot %d %s: %u frames, lost %u, late %u, dropped %u, spurts %u, starts %u, fails %u, underruns %u, margin %u ms]", s, t->path == 1 ? "direct" : "winmm", t->frames, t->lost, t->late, t->dropped, t->spurts, t->starts, t->pend_fail, t->under, vc_margin(t) / 48); }
             xlog("voice: 30 s: sent %u packets (%u direct, %u winmm, %u not sent: server relay; %.1f KB/s upload payload over 30 s), got %u (flood-dropped %u, dead talkers %u total), callbacks %u (stray %u), spawns %u in the start call / %u outside%s", g_vc.tx_pkts, g_vc.tx_direct, g_vc.tx_winmm, g_vc.tx_skip, g_vc.tx_bytes / 30.0 / 1024.0, g_vc.rx_pkts, g_vc.rx_flood, g_vcd_drop, g_vc.cb_n, g_vc.cb_stray, g_vc.spawn_seen, g_vc.spawn_late, b);
             if (g_vc_agc_n) { xlog("voice: 30 s mic: speech RMS %.0f before the automatic gain (%d frames), gain now %.2f (target %.0f)", g_vc_agc_sum / g_vc_agc_n, g_vc_agc_n, (double)g_vc_agc_g, (double)VC_AGC_TARGET); g_vc_agc_sum = 0; g_vc_agc_n = 0; }
         }
