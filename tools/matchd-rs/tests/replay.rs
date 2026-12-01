@@ -3,6 +3,7 @@
 //! slot, per-sender sequences that always grow, Welcome with its slot, a host link that never goes quiet for 5 s).
 
 use matchd::channel::{Event, EventChannel};
+use matchd::game::{MARK_DEATH, MARK_DOWN, MARK_EXEC, MSG_DOWNED};
 use matchd::json;
 use matchd::log::Log;
 use matchd::rec::{self, RecCfg};
@@ -56,6 +57,13 @@ fn body72(pos: [f32; 3], hp: f32, wmode: u8, events: &[u8], anim: &[u8]) -> Vec<
     out
 }
 
+fn death(victim: u8, killer: u8) -> Vec<u8> {
+    let mut v = vec![0u8; 9];
+    v.push(victim);
+    v.push(killer);
+    v
+}
+
 fn tmpdir(tag: &str) -> std::path::PathBuf {
     let d = std::env::temp_dir().join(format!("t2rr-test-{}-{}", tag, std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -96,7 +104,12 @@ impl Player {
 
 /// Record a match: `n` players in slots 0..n, `secs` seconds at 30 Hz; slot 1 sends a chat at 5 s; returns the file bytes.
 fn record(n: u8, secs: f64) -> Vec<u8> {
-    let dir = tmpdir(&format!("rec{}", n));
+    record_ev(n, secs, false)
+}
+
+/// `fights`: slot 1 downs slot 2 at +6 s and executes it at +8 s; slot 3 dies with no killer at +10 s (needs n >= 4).
+fn record_ev(n: u8, secs: f64, fights: bool) -> Vec<u8> {
+    let dir = tmpdir(&format!("rec{}{}", n, fights as u8));
     let mut srv = Server::new("s", BTreeMap::new(), Rng::new(7), Log::Null, 30.0);
     srv.rec_cfg = Some(RecCfg { dir: dir.clone(), keep_h: 6.0, max_total: 1 << 40, max_file: 1 << 30 });
     let sid: u32 = 0x00C0FFEE;
@@ -125,6 +138,18 @@ fn record(n: u8, secs: f64) -> Vec<u8> {
                 if p.slot == 1 && !chatted && t >= 1005.0 {
                     p.chan.queue(EV_CHAT, 1, W::BROADCAST, b"hello", t);
                     chatted = true;
+                }
+                if fights {
+                    let at = |s: f64| t >= 1000.0 + s && t - 2.0 / 60.0 < 1000.0 + s;
+                    if p.slot == 2 && at(6.0) {
+                        p.chan.queue(MSG_DOWNED, 2, W::BROADCAST, &[1, 1, 0, 0, 15, 1], t);
+                    }
+                    if p.slot == 2 && at(8.0) {
+                        p.chan.queue(W::EV_DEATH, 2, W::BROADCAST, &death(2, 1), t);
+                    }
+                    if p.slot == 3 && at(10.0) {
+                        p.chan.queue(W::EV_DEATH, 3, W::BROADCAST, &death(3, 0xFF), t);
+                    }
                 }
                 let d = p.state(sid, t);
                 srv.datagram(&d, p.addr, t);
@@ -396,4 +421,18 @@ fn keep_and_sweep() {
     assert_eq!(rec::find(&dir, 2, None).len(), 1);
     assert_eq!(rec::find(&dir, 3, None).len(), 1, "kept");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn marks_index_downs_and_executions() {
+    let b = record_ev(4, 14.0, true);
+    let rp = Replay::load(&b, None, 0, Log::Null).unwrap();
+    let k: Vec<(u8, u8, u8)> = rp.marks.iter().map(|m| (m.kind, m.actor, m.victim)).collect();
+    assert_eq!(k, vec![(MARK_DOWN, 1, 2), (MARK_EXEC, 1, 2), (MARK_DEATH, 0xFF, 3)], "marks {:?}", rp.marks);
+    let t: Vec<f64> = rp.marks.iter().map(|m| m.t).collect();
+    for (got, want) in t.iter().zip([6.0, 8.0, 10.0]) {
+        assert!((got - want).abs() < 0.3, "mark times {:?}", t);
+    }
+    let line = rp.marks_line();
+    assert!(line.starts_with("T2RM ") && line.matches(':').count() == 9, "{}", line);
 }

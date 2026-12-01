@@ -17,7 +17,7 @@
 //! anim keyframe follows within keyMs (the client refuses deltas until it has one).
 //! Pause: no records are fed; the match keeps ticking, so the reviewer keeps getting carriers (its host link never times out).
 
-use crate::game::{roster_from_json, Match, MatchCfg, Peer, Roster, RosterEntry, PEER_TIMEOUT_S, MSG_WEATHER};
+use crate::game::{roster_from_json, Mark, Match, MatchCfg, Peer, Roster, RosterEntry, PEER_TIMEOUT_S, MSG_WEATHER};
 use crate::json::{self, Json};
 use crate::log::Log;
 use crate::rec::{self, Rec};
@@ -194,6 +194,8 @@ pub struct Replay {
     last_up: [f64; W::MAX_SLOTS],
     /// game packets for the reviewer (no relay framing), drained by the socket layer
     pub out: Vec<Vec<u8>>,
+    /// the timeline events of the whole recording (downs, executions, deaths), built once at load by a silent pass
+    pub marks: Vec<Mark>,
     log: Log,
 }
 
@@ -213,8 +215,35 @@ impl Replay {
         };
         let hidden = if used.contains(&sp) { Some(sp) } else { None };
         let meta = inf.meta.clone();
-        let m = new_match(&meta, sp, team, &log);
-        Ok(Replay { recs, meta, m, spectator: sp, team, hidden, cursor: 0.0, dur: inf.dur_s, idx: 1, paused: false, speed: 1.0, last_up: [-1.0; W::MAX_SLOTS], out: Vec::new(), log })
+        let m = new_match(&meta, sp, team, &Log::Null);
+        let mut r = Replay { recs, meta, m, spectator: sp, team, hidden, cursor: 0.0, dur: inf.dur_s, idx: 1, paused: false, speed: 1.0, last_up: [-1.0; W::MAX_SLOTS], out: Vec::new(), marks: Vec::new(), log };
+        r.index_marks();
+        r.m = new_match(&r.meta, sp, team, &r.log);
+        Ok(r)
+    }
+
+    /// The silent pass behind `marks`: every record fed into a scratch match (no reviewer, null log) with the record's own time as `now`,
+    /// so a mark's time is its recording second.
+    fn index_marks(&mut self) {
+        self.m.marks = Some(Vec::new());
+        for i in 1..self.recs.len() {
+            let r = std::mem::replace(&mut self.recs[i], Rec { kind: 0, slot: 0, t_ms: 0, data: Vec::new() });
+            self.feed(&r, r.t_ms as f64 / 1000.0);
+            self.recs[i] = r;
+            if i % 4096 == 0 {
+                self.m.out.clear();
+                self.m.results.clear();
+            }
+        }
+        self.marks = self.m.marks.take().unwrap_or_default();
+        self.last_up = [-1.0; W::MAX_SLOTS];
+    }
+
+    /// The timeline marks as one text line for the viewer: "T2RM t:kind:actor:victim,..." (kind 1 down, 2 execution, 3 other death;
+    /// actor 255 = none).
+    pub fn marks_line(&self) -> String {
+        let v: Vec<String> = self.marks.iter().map(|k| format!("{:.1}:{}:{}:{}", k.t, k.kind, k.actor, k.victim)).collect();
+        format!("T2RM {}", v.join(","))
     }
 
     /// The reviewer's game packet (relay framing removed; any relay slot: the client's daemon slot is not its slot here).
@@ -375,10 +404,13 @@ impl Replay {
     }
 
     /// A text command from the reviewer (the ext's replay keys): pause | play | toggle | seek <s> | skip <+-s> | speed <x> | status.
-    /// Returns the status line.
+    /// Returns the status line; `marks` returns the timeline marks line instead.
     pub fn command(&mut self, cmd: &str, now: f64) -> String {
         let mut it = cmd.split_whitespace();
         let verb = it.next().unwrap_or("");
+        if verb == "marks" {
+            return self.marks_line();
+        }
         let arg = it.next().and_then(|v| v.parse::<f64>().ok());
         match verb {
             "pause" => self.paused = true,

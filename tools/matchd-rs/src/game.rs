@@ -289,7 +289,22 @@ pub struct Match {
     pub rec: Option<crate::rec::Recorder>,
     /// replay hub only (replay.rs): the reviewer's slot and the playback switches; None on a live server
     pub replay: Option<crate::replay::Hooks>,
+    /// replay hub index pass only: downs / deaths as they happen (replay.rs marks for the timeline); None otherwise
+    pub marks: Option<Vec<Mark>>,
 }
+
+/// One timeline event of a recorded match (replay hub): `t` = the `now` of the event, `kind` MARK_*, `actor` the downer / killer
+/// (0xFF = none: bled out, fall, suicide), `victim` the slot it happened to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub t: f64,
+    pub kind: u8,
+    pub actor: u8,
+    pub victim: u8,
+}
+pub const MARK_DOWN: u8 = 1;
+pub const MARK_EXEC: u8 = 2; // death while downed, by a player (execution / finisher)
+pub const MARK_DEATH: u8 = 3; // any other death (straight kill, bleed out, fall)
 
 pub struct MatchCfg {
     pub map_idx: i64,
@@ -348,6 +363,7 @@ impl Match {
             results: Vec::new(),
             rec: None,
             replay: None,
+            marks: None,
         }
     }
 
@@ -865,6 +881,16 @@ impl Match {
             W::EV_DEATH if data.len() >= W::DEATH_LEN => {
                 let (victim, killer) = (data[9], data[10]);
                 if victim == s {
+                    if self.marks.is_some() {
+                        let (down, downer) = self.peers.get(&s).map(|p| (p.down, p.downer)).unwrap_or((0, None));
+                        let by = if (killer as usize) < W::MAX_SLOTS && killer != s { Some(killer) } else { None };
+                        let (kind, actor) = match (down, by) {
+                            (d, Some(k)) if d != 0 => (MARK_EXEC, k),
+                            (_, Some(k)) => (MARK_DEATH, k),
+                            (_, None) => (MARK_DEATH, downer.filter(|&d| d != s).unwrap_or(0xFF)),
+                        };
+                        self.marks.as_mut().unwrap().push(Mark { t: now, kind, actor, victim: s });
+                    }
                     self.ss[s as usize].dead = true;
                     self.stats.deaths += 1;
                     self.credit(s, killer);
@@ -926,6 +952,12 @@ impl Match {
             p.down_ep_at = now;
         }
         let state = d[0];
+        if state == 1 && p.down == 0 {
+            if let Some(mk) = self.marks.as_mut() {
+                let actor = if d.len() >= 2 && (d[1] as usize) < W::MAX_SLOTS && d[1] != s { d[1] } else { 0xFF };
+                mk.push(Mark { t: now, kind: MARK_DOWN, actor, victim: s });
+            }
+        }
         if state != 0 {
             p.down = state;
             p.down_at = now;
