@@ -310,6 +310,7 @@ impl SpawnPicker {
             let (mut dall, mut den) = (BIG, BIG);
             let mut dcen = 100.0;
             let (mut mate_here, mut dmate_resv) = (false, BIG);
+            let mut enres = false;
             for (p, &t) in pp.iter().zip(&pt) {
                 let d = dist(*p, sp);
                 if t != myteam {
@@ -317,11 +318,18 @@ impl SpawnPicker {
                     den = den.min(d);
                 }
             }
-            for (&s, &(rp, until, _u5)) in &self.resv {
+            // A spawn just handed to an enemy (reserved, its body not placed yet: same respawn wave) counts as an enemy for 5 s: the 20 m floor
+            // and the score use it, as the client pick does (t2r-ext.c enres). Before, only the 12 m hard floor saw it, so two teams granted in
+            // one wave could spawn 12-20 m apart.
+            for (&s, &(rp, until, until5)) in &self.resv {
                 if s != slot && until > now {
                     let d = dist(rp, sp);
                     if team_of(s) != myteam {
                         dall = dall.min(d);
+                        if until5 > now {
+                            den = den.min(d);
+                            enres = true;
+                        }
                     } else {
                         mate_here = mate_here || d < 1.5;
                         dmate_resv = dmate_resv.min(d);
@@ -365,7 +373,7 @@ impl SpawnPicker {
             }
             let mut sc = 2.0 * den.min(90.0) + 0.5 * dcen + 0.5 * hot - if seen { 30.0 } else { 0.0 } - if faces { 6.0 } else { 0.0 } - deathpen
                 - if near_death { 20.0 } else { 0.0 };
-            if enemies == 0 {
+            if enemies == 0 && !enres {
                 sc = 150.0;
             }
             for (i, p) in pp.iter().enumerate() {
@@ -396,7 +404,7 @@ impl SpawnPicker {
                 sc -= 12.0;
             }
             let exposed = pred || (hist && hd < 55.0);
-            let ok = enemies == 0 || (den >= minen && !seen && !near_death);
+            let ok = (enemies == 0 && !enres) || (den >= minen && !seen && !near_death);
             cands.push((c, sc, den, ok as u8 | if ok && !exposed { 2 } else { 0 }, seen));
             nq += ok as usize;
             nstrict += (ok && !exposed) as usize;
