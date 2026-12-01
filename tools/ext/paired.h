@@ -63,6 +63,7 @@ static int psync_receive_legacy(uint32_t att_slot, int kind, const char *att_cli
 static void psync_abort(const char *why, int notify);    // stop the running move (both halves), release the puppets
 static int psync_active(void);
 static int psync_role(void);                             // 0 none, 1 attacker (we started the move), 2 receiver
+static int ps_own_att_released(void);                     // 1 = our attacker half is released, the travel clamp no longer holds our body (paired.c)
 static int psync_attacked_slot(void);
 static int psync_exec_hold_slot(void);                  // attacker side: the victim slot while EITHER half of the move plays (the held lethal hp), else -1
 static void psync_release_victim_pup(const char *why);   // attacker side: stop placing the victim puppet on its half (the death takes it)               // attacker side: the victim slot of the move that plays, else -1
