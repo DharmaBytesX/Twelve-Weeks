@@ -251,6 +251,16 @@ bytes; <= 200 MB each, <= 250 MB together, 2 per report). The server refuses an 
 `400` bad type / short body / too many, `403` bad key, `404` unknown code, `413` too big, `507` storage full. Not resumable: the launcher retries a dropped clip once from the
 start (idle timeout 3 min, so a slow relay is fine). Report text is already filed when a clip fails; the launcher says which clip did not go through.
 
+## POST /matchlog  (match logs for the match replay review)
+
+The launcher sends every finished per-match game log (`<game>/logs/t2r-match-<stamp>-<map>.log`: last line `---- match log closed (...) ----`, or
+not written for 15 min = cut by a crash) once, at most 3 per pass, a pass at most every 10 minutes after the update check (`lib/matchlog.js`). Files older
+than 7 days are not sent. Body = the log, scrubbed (64-hex tokens, the Windows profile path -> `%USERPROFILE%`, the Windows user name -> `%USER%`) and
+brotli-packed (quality 11, window 24, text mode), at most 8 MB. Headers: `Content-Type: application/octet-stream`, `X-T2R-Log-Name` (file name),
+`X-T2R-Log-Size` (unpacked bytes), `X-T2R-Name` (encodeURIComponent of the player name), `X-T2R-Steam` (17 digits or empty), `X-T2R-Version`
+(t2r-version.txt), `X-T2R-Launcher`. No token. Answers: `200 {"ok":true,"id"}` = done; `408` / `429` / `5xx` / network trouble = tried again
+later (the pass stops; given up after 12 tries); any other status = given up for that file. State: `<userData>/matchlog-state.json`.
+
 ## Daemon admin / status listener (loopback only, tools/daemon.py `admin_server`)
 
 A small HTTP listener inside the daemon on `127.0.0.1:T2R_ADMIN_PORT` (default **7011**, `0` = off; started with the daemon, so it appears after the next

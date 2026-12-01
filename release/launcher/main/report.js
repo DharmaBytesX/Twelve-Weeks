@@ -17,6 +17,7 @@ const att = require('../lib/attach');
 const sysinfo = require('../lib/sysinfo');
 const dmn = require('../lib/daemon');
 const { netProbe } = require('../lib/report/netprobe');
+const matchlog = require('../lib/matchlog');
 
 // PLAYER REPORT (tools/anticheat.py): the players of my last 3 matches come from the game server (op 0xD6), the report goes back to it (op 0xD4).
 // Nothing but the picked match / slot, the reasons and the typed text is sent; the server checks that the player really was in one of my last matches.
@@ -38,6 +39,8 @@ function createReport({ app, runtime, config, paths, log, send, getWindow, playe
   const I18N = locale.I18N;
   const attachments = [];
   let lastFlush = 0;
+  let lastMatchLogs = 0,
+    matchLogsBusy = false;
 
   const queueDir = () => path.join(runtime.userData, 'report-queue');
 
@@ -101,6 +104,37 @@ function createReport({ app, runtime, config, paths, log, send, getWindow, playe
         );
     } catch (e) {
       log(`Saved bug reports: ${e.message}`);
+    }
+  }
+
+  // Match logs (lib/matchlog.js): every finished per-match game log goes to the update server for the match replay review. Background,
+  // at most one pass every 10 minutes, a few files per pass.
+  async function flushMatchLogs(host) {
+    const gdir = config.values.game_dir;
+    if (!host || matchLogsBusy || Date.now() - lastMatchLogs < 600000 || !game.isGameDir(gdir))
+      return;
+    lastMatchLogs = Date.now();
+    matchLogsBusy = true;
+    try {
+      const name = await player.resolveName().catch(() => ({ name: '' }));
+      const steam = await player.readSteamUser().catch(() => null);
+      const r = await matchlog.run({
+        logDir: path.join(gdir, 'logs'),
+        statePath: path.join(runtime.userData, 'matchlog-state.json'),
+        host,
+        ident: {
+          name: name && name.name,
+          steam: steam ? steam.id : '',
+          version: game.readTrim(path.join(gdir, 't2r-version.txt')),
+          launcher: runtime.launcherVersion,
+        },
+      });
+      if (r.sent.length || r.gaveUp.length)
+        log(`Match logs: sent ${r.sent.length}, given up ${r.gaveUp.length}, waiting ${r.kept}.`);
+    } catch (e) {
+      log(`Match logs: ${e.message}`);
+    } finally {
+      matchLogsBusy = false;
     }
   }
 
@@ -388,6 +422,7 @@ function createReport({ app, runtime, config, paths, log, send, getWindow, playe
     list: () => result([]),
     sendReport,
     flushQueue,
+    flushMatchLogs,
   };
 }
 

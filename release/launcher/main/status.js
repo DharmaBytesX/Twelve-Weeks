@@ -87,6 +87,7 @@ function createStatus({ runtime, config, paths, player, report, jobs, mode, loca
         bytes: bad.reduce((a, file) => a + (file.zurl ? file.zsize : file.size), 0),
       };
       report.flushQueue(host);
+      report.flushMatchLogs(host);
       const launcherVersion = runtime.isLinux ? manifest.launcher_linux : manifest.launcher;
       if (
         launcherVersion &&
