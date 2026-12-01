@@ -56697,11 +56697,12 @@ static void rayd_draw(void) {}
 #endif
 static void mdg_bar_draw(void);          // melee_dodge.c: the dodge cooldown bar
 static void afk_draw(void);              // afk.c: the inactivity warning + countdown
+static void replay_draw(void);           // replay.c: the match replay timeline
 static void marker_draw_hook(void) {
     hud_geom();
     g_marker_tramp();
     LARGE_INTEGER dq0_, dq1_; QueryPerformanceCounter(&dq0_);      // perf30: our HUD draw work (not the engine marker draw above)
-    if (g_frame) { g_draw_frame++; feature_nametags(); feature_notify_draw(); feature_spawn_view(); feature_award_popups(); imm_honours_draw(); feature_armor_hit_icon(); shield_hit_draw(); feature_armor_hud(); feature_melee_free_hud(); feature_wolf_hud(); feature_armor_banner(); feature_supply_counter(); feature_buy_hint(); feature_sub_diag(); feature_spawn_together(); feature_radar_pulses(); sd_radar_draw(); radar_box_frame(); feature_team_figures(); feature_hud_lives(); if (g_draw_frame % 120 == 0) nan_ray_tick(); feature_int_hud(); feature_interrogation_draw(); world_prompt_render("draw"); world_prompt_draw(); world_prompt_grey_draw(); feature_msg_tag_draw(); feature_killfeed_draw(); hc_draw(); feature_lo_warn_draw(); bow_dots_draw(); mdg_bar_draw(); afk_draw(); rayd_draw(); }
+    if (g_frame) { g_draw_frame++; feature_nametags(); feature_notify_draw(); feature_spawn_view(); feature_award_popups(); imm_honours_draw(); feature_armor_hit_icon(); shield_hit_draw(); feature_armor_hud(); feature_melee_free_hud(); feature_wolf_hud(); feature_armor_banner(); feature_supply_counter(); feature_buy_hint(); feature_sub_diag(); feature_spawn_together(); feature_radar_pulses(); sd_radar_draw(); radar_box_frame(); feature_team_figures(); feature_hud_lives(); if (g_draw_frame % 120 == 0) nan_ray_tick(); feature_int_hud(); feature_interrogation_draw(); world_prompt_render("draw"); world_prompt_draw(); world_prompt_grey_draw(); feature_msg_tag_draw(); feature_killfeed_draw(); hc_draw(); feature_lo_warn_draw(); bow_dots_draw(); mdg_bar_draw(); afk_draw(); rayd_draw(); replay_draw(); }
     QueryPerformanceCounter(&dq1_);
     if (g_pl_counting) { int64_t dd_ = dq1_.QuadPart - dq0_.QuadPart; g_pl_dr_sum += dd_; g_pl_dr_n++; if (dd_ > g_pl_dr_max) g_pl_dr_max = dd_; }
 }
@@ -66602,6 +66603,7 @@ static int fc_pad(WORD *b, float *lx, float *ly, float *lt, float *rt) {
     *lt = l > 30 ? (l - 30) / 225.0f : 0.0f; *rt = r > 30 ? (r - 30) / 225.0f : 0.0f;
     return 1;
 }
+#include "replay.c"          // match replay viewer (t2r-replay.txt): drives the free camera below, timeline, follow cam
 static void feature_freecam(void) {
     static int enabled = -1, active, hide_body = 1, lg_ok, goto_init, smooth = 2;
     static uint64_t chk, last_ms, goto_at;
@@ -66612,7 +66614,7 @@ static void feature_freecam(void) {
     if (enabled < 0 || g_frame >= chk) {
         chk = g_frame + 120;
         FILE *f = exe_side_open("t2r-freecam.txt", "r");
-        int e = f != NULL || (g_srv_test_flags & 0x08); if (f) fclose(f);
+        int e = f != NULL || (g_srv_test_flags & 0x08) || rpl_live(); if (f) fclose(f);
         if (e != enabled) { enabled = e; if (e) xlog("freecam: ON (%s; F8 / Scroll Lock / pad L3+R3 toggle, WASD QE / left stick, mouse / right stick, Shift/Ctrl, +/- or RB/LB speed, Z/X or RT/LT fov, C or d-pad left/right smoothing, F9 / R3 save shot, F11 / L3 body; t2r-freecam-goto.txt)", f ? "t2r-freecam.txt" : "test server"); }
     }
     uint64_t now = GetTickCount64();
@@ -66653,7 +66655,8 @@ static void feature_freecam(void) {
         if ((pr & 0x0080) && !l3r3 && !(pb & 0x0040)) pad_shot = 1;
     }
     if (!active) pad_hide = pad_shot = 0;
-    if (!active && (toggle || gn)) {
+    int rpl_go = g_rpl_autostart && rpl_live() && g_frame % 30 == 0;   // replay: the free camera starts by itself (a try every 30 frames)
+    if (!active && (toggle || gn || rpl_go)) {
         uint8_t *m = icam_manager();
         uint64_t none = 0;
         uint64_t rd = dc_call(fnv64("camera-get-dir-through-reticle"), 0, &none);
@@ -66677,7 +66680,7 @@ static void feature_freecam(void) {
         g_fcam_on = 1; g_mcam_watch = 1; active = 1;
         tyaw = yaw; tpitch = pitch; tfov = fov; vel[0] = vel[1] = vel[2] = 0.0f;
         xlog("freecam: ON at %.2f %.2f %.2f yaw %.1f pitch %.1f fov %.1f (smoothing %d, speed x%.2f%s)", p[0], p[1], p[2], yaw, pitch, fov, smooth, speed, pad ? ", pad connected" : "");
-        toggle = 0;
+        toggle = 0; g_rpl_autostart = 0;
     } else if (active && toggle) { active = 0; g_fcam_on = 0; g_fcam_sign = 0; if (!g_xcam_on) g_mcam_watch = 0; fc_hud(0); fc_body_hide(0); xlog("freecam: off (toggle)"); return; }
     if (!active) return;
     float dt = last_ms ? (now - last_ms) / 1000.0f : 0.016f;
@@ -66704,6 +66707,7 @@ static void feature_freecam(void) {
         if (hide_body || g_fc_body_hidden) fc_body_hide(hide_body);
     }
     fc_hud(1);
+    if (rpl_live()) g_text_hide = 0;      // replay: HUD off, but the nametags and the timeline (winmm text draws) stay
     // look: the game's camera direction deltas (mouse, game sensitivity) + arrows
     if (g_fcam_gfwd_ok) {
         float gf[3] = {g_fcam_gfwd[0], g_fcam_gfwd[1], g_fcam_gfwd[2]};
@@ -66755,6 +66759,12 @@ static void feature_freecam(void) {
         float km = TAU_MOVE[smooth] > 0 ? 1.0f - expf(-dt / TAU_MOVE[smooth]) : 1.0f;
         for (int i = 0; i < 3; i++) { vel[i] += (want[i] - vel[i]) * km; p[i] += vel[i] * dt; }
         for (int i = 0; i < 3; i++) { g_fcam_look[i] = fw[i]; g_fcam_pos[i] = p[i]; }
+        float rpl_p[3], rpl_l[3];
+        int rpo = rpl_cam_override(rpl_p, rpl_l, fw);      // replay: follow a player (third person around the body, first person = their camera)
+        if (rpo) {
+            for (int i = 0; i < 3; i++) { p[i] = rpl_p[i]; g_fcam_pos[i] = rpl_p[i]; vel[i] = 0.0f; }
+            if (rpo == 2) for (int i = 0; i < 3; i++) g_fcam_look[i] = rpl_l[i];
+        }
     }
     { uint64_t a = 0; memcpy(&a, &fov, 4); dc_call(fnv64("override-fov"), 1, &a); }
     if (fc_edge(VK_F9) || pad_shot) {
@@ -74259,6 +74269,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(rayd_tick());                               // dev ray diagnostics (Pause/Break; compiled out in release)
     PF(test_clock2_tick());                      // test server: Supply Raid clock x2 (flag 0x10)
     PF(pv_clock_tick());                         // privlobby.c: private match TEAM LIVES / MATCH TIME
+    PF(feature_replay());                        // match replay viewer (off unless t2r-replay.txt and a replay hub answers)
     PF(feature_freecam());                       // free-fly debug camera (off unless t2r-freecam.txt; re/freecam.md)
     PF(downed_hud_tick());                         // downed: full red health bar draining (re/downed-hud.md)
     PF(feature_puppet_anim());
