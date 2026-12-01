@@ -77,8 +77,21 @@ static const uint8_t cg_sig_pathrm[] = {0x48,0x0f,0xbf,0x06, 0x33,0xdb, 0x66,0x8
 #define CG_PATHRM_LOCKRET 0x62        // its return address (exe+1ce23e0)
 #define CG_PATHRM_EXIT 0x80           // test rdi, rdi: manager lock released, return (exe+1ce23fe)
 #define CG_LOCK_READ 0x31             // lock routine: mov rax, [rbx] (exe+1247001)
+// Havok bounds of a broken leaf block. UpdateVolatileTree (exe+24df056) reads a leaf block's entry count from the
+// block's first dword (exe+24df78e, a third reader of the blocks the hk leaf guard covers at 24df28b / 24e11de) and calls this leaf function
+// (exe+2938920) to build the bounds of that many 16-byte entries. A broken block has a huge count, so the walk runs off the heap and faults
+// (exe+2938943, info 0 9086800000; 4 crashes from 4 players on 203, stack exe+24df7b1). The function only reads; on the fault it stores the bounds
+// of the entries it has read so far (exe+2938963) and returns. Signature = the whole function up to that store.
+static const uint8_t cg_sig_hkaabb[] = {0x66,0x0f,0x70,0x12,0xfe, 0x4c,0x8b,0xc9, 0x66,0x0f,0xdd,0x12, 0x66,0x0f,0x71,0xd2,0x01, 0x66,0x0f,0x6f,0xda,
+                                        0x41,0x83,0xf8,0x01, 0x7e,0x28, 0x48,0x8d,0x4a,0x10, 0x41,0x8d,0x50,0xff, 0x66,0x0f,0x70,0x09,0xfe,
+                                        0x66,0x0f,0xdd,0x09, 0x48,0x8d,0x49,0x10, 0x66,0x0f,0x71,0xd1,0x01, 0x66,0x0f,0xea,0xd1, 0x66,0x0f,0xee,0xd9,
+                                        0x48,0x83,0xea,0x01, 0x75,0xe0};
+// an entity update (exe+1b0d1e0) calls a virtual function of its sub-object at +0x4a8 and does not use the result.
+// One frame after `corpse: slot N old body ... removed` the sub-object was freed (vtable -2: read of 0x1e at exe+1b0d231). Skip the call.
+static const uint8_t cg_sig_entsub[] = {0x48,0x8b,0xb9,0xb0,0x01,0x00,0x00, 0x48,0x89,0x4d,0xe0, 0x48,0x8b,0x89,0xa8,0x04,0x00,0x00, 0x4d,0x89,0x63,0xf0,
+                                        0x4d,0x89,0x73,0xe0, 0x48,0x85,0xc9, 0x74,0x06, 0x48,0x8b,0x01, 0xff,0x50,0x20};
 
-#define CG_N 26
+#define CG_N 28
 static const cg_site g_cg_sites[CG_N] = {
     {"relocator", 0x6c5710, cg_sig_reloc, sizeof cg_sig_reloc, {{7, 0}, {0x13, 0}}, 2, CG_SKIP, 0x16, 0x16, 0,
      "AiFullKnowledge::Relocate pool slot with a null / garbage vtable skipped (was exe+6c5723, 8 players)"},
@@ -139,6 +152,10 @@ static const cg_site g_cg_sites[CG_N] = {
     // ---- ----
     {"path remove", 0x1ce237e, cg_sig_pathrm, sizeof cg_sig_pathrm, {{0x20, 0}}, 1, CG_SKIP, CG_PATHRM_EXIT, 0, 0,
      "PathfindManager::RemoveRequest of a stale handle (garbage index): nothing removed, manager lock released (was exe+1ce239e, puppet re-place)"},
+    {"hk leaf bounds", 0x2938920, cg_sig_hkaabb, sizeof cg_sig_hkaabb, {{0x23, 0}, {0x28, 0}}, 2, CG_SKIP, 0x43, 0, 0,
+     "Havok bounds of a broken leaf block (huge entry count): bounds of the entries read so far, walk stopped (was exe+2938943)"},
+    {"entity sub vcall", 0x1b0d20f, cg_sig_entsub, sizeof cg_sig_entsub, {{0x22, 0}}, 1, CG_SKIP, 0x25, 0x25, 0,
+     "entity update: virtual call on a freed sub-object (+0x4a8) skipped, result not used (was exe+1b0d231, after a corpse removal)"},
 };
 static uint64_t g_cg_at[CG_N];          // armed site address (0 = not armed)
 static volatile LONG g_cg_n[CG_N];
