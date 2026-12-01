@@ -165,7 +165,8 @@ const retryable = (e) =>
     String(e.code || e.message || e),
   );
 // 404 / 405: a server without /matchlog yet (the launcher may ship first): kept for later, not given up
-const retryableStatus = (st) => st === 0 || st === 404 || st === 405 || st === 408 || st === 429 || st >= 500;
+const retryableStatus = (st) =>
+  st === 0 || st === 404 || st === 405 || st === 408 || st === 429 || st >= 500;
 
 function postOnce(url, body, headers, timeout) {
   return new Promise((resolve, reject) => {
