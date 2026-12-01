@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Player - Twelve Weeks</title>
+<meta name="description" content="Twelve Weeks player profile: rank, stats, favourite weapon and clan.">
+<meta name="theme-color" content="#c3a566">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Twelve Weeks">
+<meta property="og:title" content="Player - Twelve Weeks">
+<meta property="og:description" content="Twelve Weeks player profile: rank, stats, favourite weapon and clan.">
+<meta property="og:url" content="https://twelve-weeks.com/player.html">
+<meta property="og:image" content="https://twelve-weeks.com/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Twelve Weeks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://twelve-weeks.com/assets/og.jpg">
+<link rel="icon" href="assets/icon-12.png"><link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Narrow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="me">
+<main class="page">
+<div id="p"><p class="empty">Loading...</p></div>
+</main>
+<script src="common.js"></script>
+<script>
+const id = new URLSearchParams(location.search).get('id') || '';
+const stat = (v, k) => `<div class="stat"><div class="v">${v}</div><div class="k">${k}</div></div>`;
+const kv = (k, v) => `<div><div class="k">${k}</div><div class="v">${v}</div></div>`;
+const facKey = (f) => f === 'WLF' ? 'wlf' : f === 'SERAPHITES' ? 'sera' : '';
+const facName = (f) => f === 'WLF' ? 'WLF' : f === 'SERAPHITES' ? 'Seraphites' : '';
+function clanHtml(c, fac) {
+  const fk = facKey(fac);
+  const head = (t) => `<h2>${fk ? `<i class="fi ${fk}"></i>` : ''}${t}</h2>`;
+  if (!c || !c.hasClan) return `<div class="clan ${fk}"><div class="bgimg"></div>${head('No clan yet')}<p class="cl">This survivor has not started a twelve-week run.</p></div>`;
+  const st = { alive: 'Alive', dead: 'Fallen', won: 'Survived all twelve weeks' }[c.status] || c.status;
+  const n = Math.max(1, c.size);
+  const pct = Math.min(100, Math.round(100 * c.daysDone / (c.daysTotal || 83)));
+  let h = `<div class="clan ${fk}"><div class="bgimg"></div>${head(esc(c.factionName || facName(fac) || 'Clan'))}<p class="cl">${st}${c.status === 'alive' ? ` / week ${c.week} of ${c.weeks}, day ${c.dayOfWeek}` : ''}</p>`;
+  h += `<div class="legend"><span><b>${c.size}</b> survivors</span><span><b>${c.healthy}</b> healthy</span><span><b>${c.hungry}</b> hungry</span><span><b>${c.sick}</b> sick</span></div>`;
+  h += `<div class="bar2"><i class="h" style="width:${100 * c.healthy / n}%"></i><i class="u" style="width:${100 * c.hungry / n}%"></i><i class="s" style="width:${100 * c.sick / n}%"></i></div>`;
+  h += '<div class="cgrid">';
+  h += kv('Run progress', `${c.daysDone} / ${c.daysTotal} days<div class="progress"><i style="width:${pct}%"></i></div>`);
+  h += kv('Largest clan', c.maxSize) + kv('Weeks survived (all runs)', c.weeksTotal) + kv('Runs won / lost', `${c.runsWon} / ${c.runsLost}`);
+  if (c.mission) h += kv('Mission', `${esc(c.mission.name)} (${c.mission.daysLeft} day${c.mission.daysLeft === 1 ? '' : 's'} left)`);
+  if (c.event) h += kv('Event', `${esc(c.event.name)}, day ${c.event.dayOfEvent} of ${c.event.length}`);
+  return h + '</div></div>';
+}
+const RANKN = ['Fresh', 'Rookie', 'Scrapper', 'Survivor', 'Blooded', 'Seasoned', 'Veteran', 'Hunter', 'Hardened', 'Ghost'];
+(id ? api('/api/player?id=' + encodeURIComponent(id)) : Promise.reject(new Error('no id'))).then((p) => {
+  document.title = p.name + ' - Twelve Weeks';
+  const fk = facKey(p.faction), r = p.rank, c = p.career || {};
+  const lp = r.alive ? Math.max(0, Math.min(100, Math.round(100 * r.day / Math.max(1, r.runDays)))) : 0;
+  let h = `<div class="pro"><div class="face ${fk}"><img src="${esc(p.portrait)}" alt="" onerror="this.style.visibility='hidden'"><div class="tier">${esc(r.title)}</div></div><div>`;
+  h += `<h1 class="title${p.role === 'lead' ? ' lead' : ''}">${esc(p.name)}</h1><div class="chips"><span class="chip rank">Rank <b>${r.level}</b> / ${r.max}</span><span class="chip rank">Weeks <b>${r.weeks}</b></span><span class="chip rank">Elo <b>${p.elo}</b></span>`;
+  if (fk) h += `<span class="chip ${fk}"><i class="fi ${fk}"></i>${facName(p.faction)}</span>`;
+  h += `<span class="chip">${esc(r.title)}</span></div>`;
+  const left = r.alive ? `Run day ${r.day} / ${r.runDays}` : 'No run in progress';
+  const right = r.next == null ? 'Top rank' : `Rank ${r.next} at the end of ${r.alive ? 'this' : 'a'} run`;
+  h += `<div class="lvl"><div class="row"><span>${left}</span><span>${right}</span></div><div class="progress"><i style="width:${lp}%"></i></div><div class="xphint">Same rank as in the game: every finished 12-week run is one rank up. ${r.runs} run${r.runs === 1 ? '' : 's'} finished, ${r.weeks} week${r.weeks === 1 ? '' : 's'} survived in total.</div></div>`;
+  h += `<div class="meta2">Last seen ${esc(p.lastSeen || 'never')}${p.steamProfile ? ` / <a href="${esc(p.steamProfile)}" target="_blank" rel="noopener">Steam profile</a>` : ''}</div></div></div>`;
+  h += '<h3 class="sec2">Record</h3><div class="stats">' + stat(p.matches, 'Matches') + stat(p.wins, 'Wins') + stat(p.losses, 'Losses') + stat(p.winRate + '%', 'Win rate') + stat(p.weeks, 'Weeks survived') + '</div>';
+  if (p.statsTracked === false) h += '<h3 class="sec2">Combat</h3><p class="note2">Kills, K/D, headshots and favourite weapon start counting with the next game update.</p>';
+  else {
+  h += '<h3 class="sec2">Combat</h3><div class="stats sm">' + stat(c.kills || 0, 'Kills') + stat(c.kd != null ? c.kd.toFixed(2) : '0.00', 'K/D') + stat(c.downs || 0, 'Times downed') +
+    stat(c.headshots || 0, 'Headshots') + stat(c.execs || 0, 'Executions') + stat(c.revives || 0, 'Revives') + stat(c.streak || 0, 'Best streak') + '</div>';
+  if ((c.tracked || 0) < p.matches) h += `<p class="note2">Combat stats count from 12 November 2026 (${c.tracked || 0} of ${p.matches} matches).</p>`;
+  const w = p.favWeapon;
+  h += '<h3 class="sec2">Favourite weapon</h3>' + (w ? `<div class="fav"><div class="ic"><img src="/assets/weapons/${esc(w.key)}.png" alt=""></div><div><div class="v">${esc(w.name)}</div><div class="k">Most downs in ${w.matches} match${w.matches === 1 ? '' : 'es'}</div></div></div>`
+    : '<div class="fav"><div><div class="v">Not yet known</div><div class="k">Shows up after a few matches.</div></div></div>');
+  }
+  h += '<h3 class="sec2">Clan</h3>' + clanHtml(p.clan, p.faction);
+  document.getElementById('p').innerHTML = h;
+}).catch(() => {
+  document.getElementById('p').innerHTML = '<h1 class="title">Not found</h1><p class="sub">No player with this id. If you just logged in, play a match first and your stats will show up here.</p><a class="btn ghost" href="/players.html">Search players</a>';
+});
+</script>
+</body>
+</html>
