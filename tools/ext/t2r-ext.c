@@ -22339,6 +22339,7 @@ static void uc4_rec_add(uint64_t name, uint64_t to, int mode) {
 // lines - the aim grip chain of the Double Barrel (what the aim state really plays) shows up there.
 static int g_ovdbg, g_ovdbg_all;
 static volatile uint64_t g_ovdbg_me;          // our player's overlay state (main thread, every 30 frames)
+static volatile uint64_t g_ovdbg_sp;          // single player (no MP player): the first state that asks a rechamber name = the player, latched
 static uint64_t g_ovdbg_w[96]; static const char *g_ovdbg_n[96]; static int g_ovdbg_nw;
 static void ovdbg_init(void) {
     static const char *st[] = {"stand", "stand-aim", "stand-relaxed", "crouch", "crouch-aim", "prone", "supine"};
@@ -22353,7 +22354,10 @@ static void ovdbg_init(void) {
                               "shotgun-baserri-grip-stand-aim-add", "shotgun-baserri-grip-stand-aim-part", "shotgun-dbl-barrel-grip-stand-aim-add",
                               "shotgun-dbl-barrel-grip-stand-aim-hands", "shotgun-baserri-grip-crouch-aim-add", "shotgun-baserri-grip-crouch-aim-part",
                               "*ellie-player-aim-rifle*", "*ellie-player-aim-rifle-crouch*", "shotgun-remington-pump-reload-aim-start-arms",
-                              "shotgun-remington-pump-reload-aim-mid-arms", "shotgun-remington-pump-reload-aim-end-arms"};
+                              "shotgun-remington-pump-reload-aim-mid-arms", "shotgun-remington-pump-reload-aim-end-arms",
+                              "rechamber-weapon--part", "rechamber-weapon--add", "weapon-anim-rechamber",
+                              "shotgun-remington-pump-stand-rechamber-arms", "shotgun-remington-pump-stand-rechamber-spine",
+                              "shotgun-remington-pump-stand-rechamber-gun", "shotgun-remington-pump-aim-rechamber-gun"};
     for (unsigned i = 0; i < sizeof x / sizeof *x && g_ovdbg_nw < 96; i++) { g_ovdbg_n[g_ovdbg_nw] = x[i]; g_ovdbg_w[g_ovdbg_nw++] = fnv64_rt(x[i]); }
     FILE *f = fopen("t2r-dbg-overlay.txt", "r");
     if (f) { char l[32] = {0}; if (fgets(l, sizeof l, f) && !strncmp(l, "all", 3)) g_ovdbg_all = 1; fclose(f); }
@@ -22364,19 +22368,22 @@ static void ovdbg_tick(void) {                 // main thread
     if ((uint64_t)st != g_ovdbg_me) { g_ovdbg_me = (uint64_t)st; xlog("ovdbg: our overlay state %p (%u layers)", (void *)st, st ? *((uint8_t *)st + 0x24) : 0); }
 }
 static void ovdbg_log(uint64_t name, uint64_t *q, uint64_t *res, uint64_t *st, int ours_synth) {
-    static uint64_t seen[700][2]; static volatile LONG ns;
+    static uint64_t seen[3000][2]; static volatile LONG ns;
     if (!res) return;
     int w = -1;
     for (int i = 0; i < g_ovdbg_nw; i++) if (g_ovdbg_w[i] == name) { w = i; break; }
-    int mine = st && (uint64_t)st == g_ovdbg_me;
+    if (!g_ovdbg_me && !g_ovdbg_sp && st && w >= 0 && g_ovdbg_n[w] && strstr(g_ovdbg_n[w], "rechamber-weapon")) {
+        g_ovdbg_sp = (uint64_t)st; xlog("ovdbg: single player state latched %p (first rechamber query)", (void *)st);
+    }
+    int mine = st && ((uint64_t)st == g_ovdbg_me || (!g_ovdbg_me && (uint64_t)st == g_ovdbg_sp));
     if (w < 0 && !(g_ovdbg_all && mine)) return;
     uint64_t *e = (uint64_t *)res[2];
     uint64_t from = 0, to = 0;
     if (e && !IsBadReadPtr(e, 16)) { from = e[0]; to = e[1]; }
     LONG n = ns;
-    for (LONG i = 0; i < n && i < 700; i++) if (seen[i][0] == name && seen[i][1] == to) return;
+    for (LONG i = 0; i < n && i < 3000; i++) if (seen[i][0] == name && seen[i][1] == to) return;
     LONG k = InterlockedIncrement(&ns) - 1;
-    if (k >= 700) return;
+    if (k >= 3000) return;
     seen[k][0] = name; seen[k][1] = to;
     int layer = (int)(uint32_t)(res[1] & 0xffffffff), qlayer = (int)(q[1] & 0xffffffff);
     uint64_t set = 0;                          // the answering layer's set name sid (state +8 = set per layer, set +0x18 = its name)
@@ -22657,6 +22664,65 @@ static uint64_t *pmiss_answer(uint64_t *out, uint64_t *q, uint64_t *r, uint64_t 
     }
     return r;
 }
+// ---- sprint rack v2 (SP sandbox log of the stock pump / hunting rifle racked mid-sprint): in single player the MOVE layer's set
+// (anim-overlay-player-move-sprint-relaxed, -run, -jog, -walk ...) renames shotgun-remington-pump-stand-rechamber-{arms,gun,spine} to the
+// stand-relaxed-rechamber clips (the pump racked at the hip, made for moving) and rifle-remington-bolt-stand-rechamber-* likewise. MP's sprint set
+// anim-overlay-player-move-sprint-tense has no such rename, so a rack mid-sprint plays the STANDING arms clip on the override layer over the
+// sprint arms (right arm dropped to the hip, left hand off the gun: the Tactical / Frontier sprint rack). While a sprint move set is on the
+// state, a fresh query of those names is answered with the stand-relaxed name, as SP's sprint set does (the clips are in anim-player-gun-ellie,
+// loaded in MP). The bolt names only while the Frontier's set is on the state (the hunting rifle itself racks fine mid-sprint): its set then
+// renames the stand-relaxed variant to its own lever clip. Every body (puppets too). t2r-no-sprint-rack2.txt = off. Log "sprint rack:".
+static const char *const SRK_SPRINT_SETS[] = {"anim-overlay-player-move-sprint-tense", "anim-overlay-player-move-sprint", "anim-overlay-player-move-slow-sprint",
+                                              "anim-overlay-player-move-abby-slow-sprint-tense", "anim-overlay-player-move-abby-sprint-tense"};
+static uint64_t g_srk_sets[8], g_srk_move, g_srk_frl;
+static __attribute__((aligned(16))) uc4_ov_entry g_srk_tab[7];
+static int g_srk_n, g_srk_nsets;
+static volatile LONG g_srk_hits;
+static void srk_init(void) {
+    static const char *const pk[] = {"arms", "gun", "spine"}, *const bk[] = {"arms", "gun", "spine", "sub"};
+    char a[96], b[96];
+    int n = 0;
+    for (int i = 0; i < 3; i++, n++) {
+        snprintf(a, sizeof a, "shotgun-remington-pump-stand-rechamber-%s", pk[i]); snprintf(b, sizeof b, "shotgun-remington-pump-stand-relaxed-rechamber-%s", pk[i]);
+        memset(&g_srk_tab[n], 0, sizeof g_srk_tab[n]); g_srk_tab[n].from = fnv64_rt(a); g_srk_tab[n].to = fnv64_rt(b); g_srk_tab[n].kind = 1;
+    }
+    for (int i = 0; i < 4; i++, n++) {
+        snprintf(a, sizeof a, "rifle-remington-bolt-stand-rechamber-%s", bk[i]); snprintf(b, sizeof b, "rifle-remington-bolt-stand-relaxed-rechamber-%s", bk[i]);
+        memset(&g_srk_tab[n], 0, sizeof g_srk_tab[n]); g_srk_tab[n].from = fnv64_rt(a); g_srk_tab[n].to = fnv64_rt(b); g_srk_tab[n].kind = 1;
+    }
+    for (unsigned i = 0; i < sizeof SRK_SPRINT_SETS / sizeof *SRK_SPRINT_SETS; i++) g_srk_sets[g_srk_nsets++] = fnv64_rt(SRK_SPRINT_SETS[i]);
+    g_srk_move = fnv64_rt("move");
+    g_srk_frl = fnv64_rt("anim-overlay-player-specific-weapon-rifle-lever-action");
+    g_srk_n = GetFileAttributesA("t2r-no-sprint-rack2.txt") != INVALID_FILE_ATTRIBUTES ? 0 : n;
+    xlog("sprint rack: %s", g_srk_n ? "pump + Frontier racked mid-sprint use the stand-relaxed rack (as SP's sprint set)" : "OFF (t2r-no-sprint-rack2.txt)");
+}
+static int srk_sprinting(uint64_t *st) {               // the state's move layer holds a sprint set
+    unsigned n = *((uint8_t *)st + 0x24);
+    uint8_t **sets = (uint8_t **)st[1];
+    if (!sets || IsBadReadPtr(sets, 8 * n)) return 0;
+    for (unsigned i = 0; i < n; i++) {
+        uint8_t *s = sets[i];
+        if (!s || IsBadReadPtr(s + 0x10, 0x10) || *(uint64_t *)(s + 0x10) != g_srk_move) continue;
+        uint64_t nm = *(uint64_t *)(s + 0x18);
+        for (int k = 0; k < g_srk_nsets; k++) if (g_srk_sets[k] == nm) return 1;
+        return 0;
+    }
+    return 0;
+}
+static uint64_t *srk_find(uint64_t *st, uint64_t *out, uint64_t *q) {   // before the engine: a fresh query of a stand rack name mid-sprint
+    if (g_srk_n && st && out && q && !*((uint8_t *)q + 0x18) && !IsBadReadPtr(st, 0x28)) {
+        int32_t layer = (int32_t)(q[1] & 0xffffffff), last = (int32_t)(q[1] >> 32);
+        if (layer <= 0 && last < 0)
+            for (int i = 0; i < g_srk_n; i++) if (g_srk_tab[i].from == q[0]) {
+                if (!srk_sprinting(st) || (i >= 3 && !ovst_has_set(st, g_srk_frl))) break;
+                if (InterlockedIncrement(&g_srk_hits) <= 12)
+                    xlog("sprint rack: state %p%s sprinting, %s stand rack %d -> stand-relaxed", (void *)st, (uint64_t)st == (uint64_t)uc4_pl_ovstate() ? " (ours)" : "",
+                         i < 3 ? "pump" : "Frontier", i);
+                return dbre_synth(out, q, &g_srk_tab[i], i, &g_srk_hits);
+            }
+    }
+    return g_ovfind_tramp(st, out, q);
+}
 static uint64_t *vbl_answer(uint64_t *out, uint64_t *q, uint64_t *r, uint64_t *st) {
     int lv = g_vbl_level;
     if (!T2R_VBL_N || lv <= 0 || lv > 2 || !r || !r[2] || !q || !st || *((uint8_t *)q + 0x18)) return r;
@@ -22899,7 +22965,7 @@ static uint64_t *scar_draw_answer(uint64_t *out, uint64_t *q, uint64_t *r, uint6
 #undef SDRAW_RET
 static uint64_t *ovfind_hook0(uint64_t *st, uint64_t *out, uint64_t *q) {
     if (g_ovdbg && q && out && !g_uc4_own_st) {
-        uint64_t *r = g_ovfind_tramp(st, out, q);
+        uint64_t *r = srk_find(st, out, q);
         uint64_t miss_name = r && !r[2] ? q[0] : 0;
         r = scar_draw_answer(out, q, vbl_answer(out, q, frl_answer(out, q, pmiss_answer(out, q, dbre_answer(out, q, r, st), st), st), st), st);
         ovdbg_log(q[0], q, r, st, miss_name && r && r[2]);
@@ -22925,7 +22991,7 @@ static uint64_t *ovfind_hook0(uint64_t *st, uint64_t *out, uint64_t *q) {
             uc4_rec_add(name, 0, mode);
         }
     }
-    return scar_draw_answer(out, q, vbl_answer(out, q, frl_answer(out, q, pmiss_answer(out, q, dbre_answer(out, q, g_ovfind_tramp(st, out, q), st), st), st), st), st);
+    return scar_draw_answer(out, q, vbl_answer(out, q, frl_answer(out, q, pmiss_answer(out, q, dbre_answer(out, q, srk_find(st, out, q), st), st), st), st), st);
 }
 static uint64_t *ovfind_hook(uint64_t *st, uint64_t *out, uint64_t *q) {      // + the holster tracer: put-away / draw anim lookups of our bodies
     uint64_t *r = ovfind_hook0(st, out, q);
@@ -74271,7 +74337,8 @@ __declspec(dllexport) void t2r_tick(void) {
         dbaim_init();
         sdraw_init();
         pmiss_init();
-        if ((g_uc4_down && g_uc4_own && !g_uc4_own_animate) || g_dbre_n || g_dbaim_n || g_sdraw_n || g_pmiss_n || GetFileAttributesA("t2r-dbg-overlay.txt") != INVALID_FILE_ATTRIBUTES)
+        srk_init();
+        if ((g_uc4_down && g_uc4_own && !g_uc4_own_animate) || g_dbre_n || g_dbaim_n || g_sdraw_n || g_pmiss_n || g_srk_n || GetFileAttributesA("t2r-dbg-overlay.txt") != INVALID_FILE_ATTRIBUTES)
             install_ovfind_hook();
         install_intro_cam_hook();
 #ifndef T2R_RELEASE
