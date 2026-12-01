@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leaderboards - Twelve Weeks</title>
+<meta name="description" content="Global Twelve Weeks leaderboards: Elo rating, K/D and wins.">
+<meta name="theme-color" content="#c3a566">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Twelve Weeks">
+<meta property="og:title" content="Leaderboards - Twelve Weeks">
+<meta property="og:description" content="Global Twelve Weeks leaderboards: Elo rating, K/D and wins.">
+<meta property="og:url" content="https://twelve-weeks.com/leaderboards.html">
+<meta property="og:image" content="https://twelve-weeks.com/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Twelve Weeks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://twelve-weeks.com/assets/og.jpg">
+<link rel="icon" href="assets/icon-12.png"><link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Narrow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="leaderboards">
+<main class="page">
+<h1 class="title">Leaderboards</h1>
+<p class="sub">Top 50 survivors across every match on the official server.</p>
+<div class="tabs" id="tabs"><button data-by="elo">Elo</button><button data-by="kd">K/D</button><button data-by="wins">Wins</button></div>
+<p class="note" id="note"></p>
+<div class="wide"><table class="lb"><thead><tr><th>#</th><th>Player</th><th>Elo</th><th>K/D</th><th>Wins</th><th class="opt">Losses</th><th>Win rate</th><th class="opt">Matches</th></tr></thead><tbody id="rows"><tr><td colspan="8" class="empty">Loading...</td></tr></tbody></table></div>
+</main>
+<script src="common.js"></script>
+<script>
+const COL = { elo: 2, kd: 3, wins: 4 };
+const fac = (f) => f ? `<span class="fac ${f === 'WLF' ? 'wlf' : 'sera'}">${f === 'WLF' ? 'WLF' : 'SERA'}</span>` : '';
+const td = (v, cls) => `<td${cls ? ` class="${cls}"` : ''}>${v}</td>`;
+async function show(by) {
+  history.replaceState(null, '', '?by=' + by);
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.by === by));
+  const rows = document.getElementById('rows');
+  try {
+    const d = await api('/api/leaderboard?by=' + by);
+    const kdOn = d.statsTracked !== false;          // an older live daemon books no kills: no K/D tab or column until it does
+    document.querySelector('#tabs [data-by="kd"]').hidden = !kdOn;
+    document.querySelectorAll('table.lb th')[3].hidden = !kdOn;
+    if (!kdOn && by === 'kd') return show('elo');
+    document.getElementById('note').textContent = by === 'kd' ? `Kills per death, counted from 12 November 2026. Players with at least ${d.minMatches} tracked matches.` : by === 'elo' ? `Team Elo: beating a stronger team gains more, and a rating from few matches counts for less until more matches back it up. Players with at least ${d.minMatches} matches.` : '';
+    const c = (i, v, opt) => td(v, [opt ? 'opt' : '', COL[by] === i ? 'sort' : ''].filter(Boolean).join(' '));
+    rows.innerHTML = d.rows.length ? d.rows.map((p) => '<tr>' + td(p.rank, 'rank') +
+      td(`<a href="/player.html?id=${esc(p.id)}"${p.role === 'lead' ? ' class="lead-name"' : ''}>${esc(p.name)}</a>${fac(p.faction)}`) +
+      c(2, p.elo) + (kdOn ? c(3, p.kd.toFixed(2)) : '') + c(4, p.wins) + c(5, p.losses, 1) + c(6, p.winRate + '%') + c(7, p.matches, 1) + '</tr>').join('')
+      : '<tr><td colspan="8" class="empty">Nobody on this board yet.</td></tr>';
+  } catch (e) { rows.innerHTML = '<tr><td colspan="8" class="empty">Leaderboards could not be loaded right now.</td></tr>'; }
+}
+document.getElementById('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.by); });
+const by0 = new URLSearchParams(location.search).get('by');
+show(['elo', 'kd', 'wins'].includes(by0) ? by0 : 'elo');
+</script>
+</body>
+</html>

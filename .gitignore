@@ -98,3 +98,9 @@ Thumbs.db
 *.h~
 # daemon-rs: private modules (anti-cheat, identity, install check) are never public
 tools/daemon-rs/private/
+# admin-rs: private player-report module and secrets are never public
+tools/admin-rs/private/
+tools/*/target/
+admin-users.txt
+web-admins.txt
+wiki-translators.txt

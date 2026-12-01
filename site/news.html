@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>News - Twelve Weeks</title>
+<meta name="description" content="Every Twelve Weeks update, patch notes and fixes.">
+<meta name="theme-color" content="#c3a566">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Twelve Weeks">
+<meta property="og:title" content="News - Twelve Weeks">
+<meta property="og:description" content="Every Twelve Weeks update, patch notes and fixes.">
+<meta property="og:url" content="https://twelve-weeks.com/news.html">
+<meta property="og:image" content="https://twelve-weeks.com/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Twelve Weeks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://twelve-weeks.com/assets/og.jpg">
+<link rel="icon" href="assets/icon-12.png"><link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Narrow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="news">
+<main class="page">
+<h1 class="title">News</h1>
+<p class="sub">Every update and hotfix, the same notes the launcher shows.</p>
+<div class="tabs" id="tabs"><button data-t="all">All</button><button data-t="big">Big updates</button><button data-t="small">Patches and hotfixes</button></div>
+<div id="news-list" class="news"><p class="empty">Loading news...</p></div>
+</main>
+<script src="common.js"></script>
+<script>
+let ITEMS = [], CUR = 'all';
+function show(t) {
+  CUR = t;
+  history.replaceState(null, '', t === 'all' ? location.pathname : '?t=' + t);
+  document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+  const list = ITEMS.filter((n) => t === 'all' || (t === 'big') === (newsType(n) === 'big'));
+  document.getElementById('news-list').innerHTML = list.length ? list.map((n, i) => newsCard(n, i === 0)).join('') : '<p class="empty">Nothing here yet.</p>';
+  if (typeof NewsAdmin !== 'undefined') NewsAdmin.decorate();
+}
+document.getElementById('tabs').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) show(b.dataset.t); });
+api('/api/news').then((items) => {
+  ITEMS = items;
+  const t0 = new URLSearchParams(location.search).get('t');
+  show(['big', 'small'].includes(t0) ? t0 : 'all');
+  // admins (Steam session on the allowlist) get the news editor: Edit / Delete / New on the cards
+  api('/api/me').then((me) => {
+    if (!me.admin) return;
+    const sc = document.createElement('script');
+    sc.src = 'news-admin.js';
+    sc.onload = () => NewsAdmin.start({ setItems: (it) => { ITEMS = it; }, show, cur: () => CUR });
+    document.head.append(sc);
+  }).catch(() => {});
+}).catch(() => { document.getElementById('news-list').innerHTML = '<p class="empty">News could not be loaded right now.</p>'; });
+</script>
+</body>
+</html>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Players - Twelve Weeks</title>
+<meta name="description" content="Look up any Twelve Weeks player: stats, faction and clan.">
+<meta name="theme-color" content="#c3a566">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Twelve Weeks">
+<meta property="og:title" content="Players - Twelve Weeks">
+<meta property="og:description" content="Look up any Twelve Weeks player: stats, faction and clan.">
+<meta property="og:url" content="https://twelve-weeks.com/players.html">
+<meta property="og:image" content="https://twelve-weeks.com/assets/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Twelve Weeks">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://twelve-weeks.com/assets/og.jpg">
+<link rel="icon" href="assets/icon-12.png"><link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Narrow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="players">
+<main class="page">
+<h1 class="title">Player lookup</h1>
+<p class="sub">Search by in-game name to see stats and clan progress.</p>
+<form class="search" id="f" autocomplete="off"><input id="q" type="search" placeholder="Player name" aria-label="Player name" maxlength="32"><button class="btn main" type="submit">Search</button></form>
+<div class="results" id="res"></div>
+</main>
+<script src="common.js"></script>
+<script>
+const res = document.getElementById('res'), q = document.getElementById('q');
+let t = 0;
+async function run() {
+  const s = q.value.trim();
+  history.replaceState(null, '', s ? '?q=' + encodeURIComponent(s) : location.pathname);
+  if (s.length < 2) { res.innerHTML = '<p class="empty">Type at least 2 letters.</p>'; return; }
+  try {
+    const hits = await api('/api/players?q=' + encodeURIComponent(s));
+    res.innerHTML = hits.length ? hits.map((p) => `<a class="prow" href="/player.html?id=${esc(p.id)}"><b${p.role === 'lead' ? ' class="lead-name"' : ''}>${esc(p.name)}</b><span>${p.wins} wins / ${p.matches} matches / ${p.winRate}% win rate</span><span>${p.faction ? esc(p.faction) : 'No clan yet'}</span><span>Last seen ${esc(p.lastSeen)}</span></a>`).join('') : '<p class="empty">No player with that name.</p>';
+  } catch (e) { res.innerHTML = '<p class="empty">Search is not available right now.</p>'; }
+}
+q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 250); });
+document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); run(); });
+q.value = new URLSearchParams(location.search).get('q') || '';
+if (q.value) run(); else q.focus();
+</script>
+</body>
+</html>

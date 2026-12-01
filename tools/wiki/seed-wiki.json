@@ -1,0 +1,281 @@
+{
+  "public": false,
+  "pages": [
+    {
+      "slug": "home",
+      "title": "Twelve Weeks Wiki",
+      "category": "Start",
+      "preset": "article",
+      "lead": "The player guide to **Twelve Weeks**: game modes, weapons, survival skills, clans and ranks. Every number on these pages comes from the game itself. Values nobody has checked yet carry a {TODO} tag.",
+      "infobox": null,
+      "sections": [
+        {
+          "h": "Start here",
+          "text": "- [[supply-raid]]: the team mode with a shared pool of lives\n- [[vintage-rifle]]: a weapon page\n- [[clans-and-supplies]]: how your clan lives through twelve weeks"
+        },
+        {
+          "h": "Game modes",
+          "text": "[icons: assets/wiki/maps/houses.jpg = Supply Raid, assets/wiki/maps/school.jpg = Interrogation]\n\n[[supply-raid]] and [[interrogation]]."
+        }
+      ],
+      "cats": [],
+      "hidden": false,
+      "home": true,
+      "updated": 1795763420
+    },
+    {
+      "slug": "supply-raid",
+      "title": "Supply Raid",
+      "category": "Game modes",
+      "preset": "mode",
+      "lead": "Supply Raid is the long-form team mode. Each side shares one pool of lives, so every death costs the whole team, and a careful squad can outlast a faster one.",
+      "infobox": {
+        "title": "Supply Raid",
+        "gold": false,
+        "image": "assets/wiki/maps/houses.jpg",
+        "caption": "Team deathmatch with a shared pool of lives",
+        "bands": [
+          {
+            "name": "",
+            "rows": [
+              {
+                "k": "Type",
+                "v": "Team"
+              },
+              {
+                "k": "Teams",
+                "v": "2 × up to 4"
+              },
+              {
+                "k": "Lives",
+                "v": "20 per team"
+              },
+              {
+                "k": "Respawn",
+                "v": "{TODO}"
+              },
+              {
+                "k": "Time limit",
+                "v": "{TODO}"
+              },
+              {
+                "k": "Win",
+                "v": "Enemy pool and players gone, or more lives left at time end"
+              },
+              {
+                "k": "Clan days",
+                "v": "Counts"
+              }
+            ]
+          }
+        ]
+      },
+      "sections": [
+        {
+          "h": "How a match plays",
+          "text": "Two teams of up to four start on opposite sides of the map. Every death takes one life from your team's pool. While lives remain, a downed and finished player comes back after a short wait.\n\n| Value | Ours |\n| Team lives | 20 |\n| Respawn wait | {TODO} |\n| Low-lives warning | {TODO} |\n\n### Sudden death\nWhen a team's pool reaches zero, its remaining players fight on without respawns. {TODO: radar reveal and last-player bonus}"
+        },
+        {
+          "h": "Winning and losing",
+          "text": "Empty the enemy pool and down the last enemy players to win. If the clock runs out, the team with more lives left takes the match. Wins and losses feed your [[clans-and-supplies|clan]] days."
+        },
+        {
+          "h": "Tips",
+          "text": "- **Revive first.** A revive saves a life from the pool; a bleed-out spends one.\n- **Stay together.** Lone players feed the enemy pool lead."
+        },
+        {
+          "h": "Changes from 2013",
+          "text": "- {TODO}"
+        }
+      ],
+      "cats": [
+        "Game modes",
+        "Team modes"
+      ],
+      "hidden": false,
+      "home": false,
+      "updated": 1795763420
+    },
+    {
+      "slug": "vintage-rifle",
+      "title": "Vintage Rifle",
+      "category": "Weapons",
+      "preset": "weapon",
+      "lead": "The **Vintage Rifle** is a large firearm made for Twelve Weeks. It is an old bolt-action rifle with iron sights: two rounds in the magazine, heavy hits, and a damage drop past 15 metres.",
+      "infobox": {
+        "title": "Vintage Rifle",
+        "gold": true,
+        "image": "assets/wiki/weapons/vintage-rifle-large.png",
+        "caption": "",
+        "bands": [
+          {
+            "name": "General information",
+            "rows": [
+              {
+                "k": "Slot",
+                "v": "Large firearm"
+              },
+              {
+                "k": "Loadout points",
+                "v": "2"
+              },
+              {
+                "k": "Starting ammo",
+                "v": "6 {small: (2 loaded + 4)}"
+              },
+              {
+                "k": "Reserve cap",
+                "v": "12"
+              },
+              {
+                "k": "Ammo",
+                "v": "Rifle rounds {small: (shared with the Hunting Rifle, Frontier Rifle, Military Sniper)}"
+              },
+              {
+                "k": "Silencer",
+                "v": "None"
+              },
+              {
+                "k": "Sights",
+                "v": "Iron sights"
+              }
+            ]
+          },
+          {
+            "name": "Statistics",
+            "rows": [
+              {
+                "k": "Fire rate",
+                "v": "{bar: 2}"
+              },
+              {
+                "k": "Reload speed",
+                "v": "{bar: 4}"
+              },
+              {
+                "k": "Damage",
+                "v": "{bar: 8}"
+              },
+              {
+                "k": "Accuracy",
+                "v": "{bar: 6}"
+              }
+            ]
+          }
+        ]
+      },
+      "sections": [
+        {
+          "h": "Overview",
+          "text": "GEAR UP text: *\"An old bolt-action rifle with iron sights. Quick bolt, small magazine. Close to mid range: two body shots to down up close, three at long range.\"*\n\nIt costs **2 loadout points**, the same as the [[frontier-rifle|Frontier Rifle]]. Each shot needs a bolt pull, and the base magazine holds only two rounds. It has no scope and no silenced version."
+        },
+        {
+          "h": "Damage and range",
+          "text": "Full damage out to 15 m. Past that, damage falls to 70 % at 25 m and 52 % from 35 m. Armour is taken off first, then the range drop applies.\n\n| Distance | Body | Head | Body shots to down |\n| 0 - 15 m | 66 | 92 | 2 |\n| 25 m | 46 | 64 | 3 |\n| 35 m and more | 34 | 48 | 3 |\n\nTwo body shots down an unarmoured player out to about 23 m. It never takes more than three."
+        },
+        {
+          "h": "Upgrades",
+          "text": "| Level | Magazine | Bolt cycle | Reload | Parts |\n| Base | 2 | 0.95 s | x1.0 | - |\n| I | 3 | 0.85 s | x1.1 | 300 |\n| II | 4 | 0.75 s | x1.2 | 600 |"
+        },
+        {
+          "h": "Tips",
+          "text": "- **Fight inside 15 m.** That is where two hits down a player.\n- **Count your two rounds.** Before level I, a miss and a hit empty the magazine.\n- **Share the ammo boxes.** It takes rifle rounds, the same pickups as the Hunting Rifle and Frontier Rifle."
+        },
+        {
+          "h": "Similar weapons",
+          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle|Frontier Rifle]] | 2 | Lever action, 64 body, no headshot bonus |\n| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle|Hunting Rifle]] | 2 | Bolt action, 64 body, 110 head |"
+        },
+        {
+          "h": "Behind the scenes",
+          "text": "- 2013 Factions had no Vintage Rifle. Its numbers are our own.\n- The model is a bolt rifle that only enemies carry in the TLOU Part II story. The gunshot is the Part I hunting rifle."
+        }
+      ],
+      "cats": [
+        "Weapons",
+        "Large firearms",
+        "Twelve Weeks originals"
+      ],
+      "hidden": false,
+      "home": false,
+      "updated": 1795763420
+    },
+    {
+      "slug": "clans-and-supplies",
+      "title": "Clans and supplies",
+      "category": "Progression",
+      "preset": "progression",
+      "lead": "> Seattle has been under the boot of the outbreak for years. Food, medicine and ammunition are worth more than anything else, and every group in the city wants the same scraps. You lead a small clan. Keep it fed, keep it healthy, and keep it alive for twelve weeks.",
+      "infobox": {
+        "title": "Clan",
+        "gold": true,
+        "image": "assets/wiki/factions/clan-wlf.jpg",
+        "caption": "A WLF clan",
+        "bands": [
+          {
+            "name": "General information",
+            "rows": [
+              {
+                "k": "Run length",
+                "v": "12 weeks {small: (84 days)}"
+              },
+              {
+                "k": "One day",
+                "v": "One match"
+              },
+              {
+                "k": "Start size",
+                "v": "5 survivors"
+              },
+              {
+                "k": "Factions",
+                "v": "WLF, Seraphites"
+              },
+              {
+                "k": "1 supply",
+                "v": "50 parts"
+              },
+              {
+                "k": "Need per day",
+                "v": "5 + 0.8 × survivors {small: (rounded up)}"
+              },
+              {
+                "k": "Events",
+                "v": "Every 5 days"
+              },
+              {
+                "k": "Boosters",
+                "v": "One per 5 survivors"
+              }
+            ]
+          }
+        ]
+      },
+      "sections": [
+        {
+          "h": "Your clan",
+          "text": "[img: assets/wiki/scenes/wlf-hq.jpg | Strength in numbers. | left]\nPick the **WLF** or the **Seraphites** when you start. Every match you finish counts as **one day**.\n\nAt the start of each match the game tells you how many supplies your clan needs that day. Bring back more than that and the extra feeds the sick and hungry and draws new survivors in. Bring back less and survivors get hungry, then sick, then die.\n\n[icons: assets/wiki/clan/survivor-happy.png = Healthy, assets/wiki/clan/survivor-hungry.png = Hungry, assets/wiki/clan/survivor-sick.png = Sick, assets/wiki/clan/survivor-dead.png = Dead]\n\nA clan that lives through day 83 has won its run. Each finished run is one [[ranks|rank]] up."
+        },
+        {
+          "h": "Supplies",
+          "text": "Supplies are counted from the parts you earn in a match: **50 parts = 1 supply**. Downing or executing an enemy also drops a bag for you worth 1 supply.\n\n| Survivors | Supplies needed per day |\n| 5 | 9 |\n| 10 | 13 |\n| 25 | 25 |\n| 50 | 45 |\n| 100 | 85 |\n\n### Match-end parts\n| Mode | Win | Loss | Survived |\n| Supply Raid | 500 | 250 | 100 |\n| Interrogation | 400 | 260 | {TODO} |"
+        },
+        {
+          "h": "Events and missions",
+          "text": "Every five days something happens to your clan. A mission runs for three matches; how far you get decides the result.\n\n### Growth events\nFriendly Group, Rescued Hostages and Rescue Allies. A full mission adds 10 % to the clan; lower tiers add 7.5 % or 5 %, and a failed one adds nobody.\n\n### Attacks\n| Days | Mission failed | Tier 1 | Tier 2 | Tier 3 |\n| 15, 30 | -60 % | -40 % | -20 % | -10 % |\n| 35, 50, 65, 75, 80 | -100 % | -60 % | -40 % | -20 % |"
+        },
+        {
+          "h": "Boosters",
+          "text": "Every 5 survivors your clan grows to gives you a one-use booster for a match.\n\n- **Starting Ammo Multiplier**\n- **Cheaper Ammo**\n- **Cheaper Armor**\n- **Cheaper Purchased Weapons**: purchased weapons cost 25 % fewer parts for the whole match.\n- **Increased Part Earnings**"
+        }
+      ],
+      "cats": [
+        "Progression",
+        "Clans",
+        "Supplies"
+      ],
+      "hidden": false,
+      "home": false,
+      "updated": 1795763420
+    }
+  ]
+}
