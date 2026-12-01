@@ -71,6 +71,7 @@ const MAP_IMAGES = new Set([
   'jackson-suburbs',
   'outpost',
   'p1-bookstore',
+  'p1-plaza',
   'wilds-houses',
   'capitol-shops',
   'into-the-city',
