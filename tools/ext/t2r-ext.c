@@ -2569,6 +2569,55 @@ static void upgrades_after_spawn(void) {
     // Glock: permanent 3-round burst (no toggle, as 2013's Burst Pistol): weapon-gameplay.bin.
 }
 
+// ---- death-screen store (2013's store while waiting for the respawn; death_ui.c du_store_tick opens the backpack on its store tab).
+// A buy while dead must survive the spawn routine (player-remove-weapons + the spawn kit's set-total-ammo):
+//   upgrade   no pending queue (it would apply the bundles to the dead body and add its ammo on top): upgrades_after_spawn applies
+//             every bought level and the spawn reserve already counts it
+//   armour    plain bookkeeping, kept through the respawn as always
+//   machete   given after the spawn (dead_buys_after_spawn), not to the dead inventory
+//   ammo      the game's buy still runs (its checks and price); what it added to the dead inventory is wiped by the spawn kit, so the
+//             amount is held and added after the spawn (capped by reserve_trim like any reserve)
+//   purchasable gun   winmm's owned flag: the spawn kit gives it
+// t2r-no-dead-store.txt: off (death_ui.c: no prompt). Logs "dead store: ...".
+static struct { uint64_t item; int n; char name[32]; } g_dead_ammo[6];
+static int g_du_store_open;                 // death_ui.c: the death-screen store's player menu is up (no body, no bag: the backpack-open reactions skip it)
+static int g_n_dead_ammo, g_dead_machete;
+static const char *ammo_of_gun(const char *gun);
+static uint64_t inv_qty(uint64_t item);
+static int machete_replace_old(void);
+static void machete_give(void);
+static int shop_dead(void) { return match_substate() == 6 && local_hp() <= 0.0f; }
+static int dead_ammo_mag(const char *gun) {          // fallback amount for one ammo buy: one magazine at the bought level
+    uint64_t b = base_weapon(fnv64(gun));
+    for (size_t q = 0; q < sizeof WEAPON_STATS / sizeof *WEAPON_STATS; q++)
+        if (fnv64(WEAPON_STATS[q].weapon) == b) { int lv = upgrade_level(b); return WEAPON_STATS[q].mag[lv < 0 ? 0 : lv > 2 ? 2 : lv]; }
+    return 5;
+}
+static void dead_ammo_queue(const char *gun, const char *ammo, int n) {
+    uint64_t it = fnv64(ammo);
+    int k = 0;
+    while (k < g_n_dead_ammo && g_dead_ammo[k].item != it) k++;
+    if (k == g_n_dead_ammo) {
+        if (k >= 6) { xlog("dead store: ammo queue full - %d %s dropped", n, ammo); return; }
+        g_dead_ammo[k].item = it; g_dead_ammo[k].n = 0; snprintf(g_dead_ammo[k].name, 32, "%s", ammo); g_n_dead_ammo++;
+    }
+    g_dead_ammo[k].n += n;
+    xlog("dead store: %s ammo bought while dead - %d %s held for the respawn (%d held)", gun, n, ammo, g_dead_ammo[k].n);
+}
+static void dead_buys_after_spawn(void) {             // end of the spawn kit (after the spawn reserve, the purchasable's carried rounds, skills)
+    for (int k = 0; k < g_n_dead_ammo; k++) {
+        int r0 = (int)inv_qty(g_dead_ammo[k].item);
+        dc_direct(0x7258db3b9e03e625ULL /* player-inventory-add-item-quantity */, g_dead_ammo[k].item, (uint64_t)g_dead_ammo[k].n, 0);
+        xlog("dead store: respawn - %s %d -> %d (+%d bought while dead)", g_dead_ammo[k].name, r0, (int)inv_qty(g_dead_ammo[k].item), g_dead_ammo[k].n);
+    }
+    g_n_dead_ammo = 0;
+    if (g_dead_machete) {
+        g_dead_machete = 0;
+        machete_replace_old();
+        machete_give();
+        xlog("dead store: respawn - machete bought while dead given");
+    }
+}
 #define SHOP_MAX 5
 static struct { int slot, weapon, upg, armor; uint64_t wid; char name[64]; const char *icon, *desc; int cost, full, melee, gcost; } g_shop[SHOP_MAX];   // gcost: what the game itself charges for this buy (winmm row price), cost - gcost = the ext adjustment (booster discount, ammo surcharge)
 // One-use boosters (feature_boosters): 'Cheaper X' = 25% off while booster id is the match's.
@@ -2777,7 +2826,8 @@ static uint64_t bridge_call(uint32_t op, uint32_t i) {
         if (g_shop[i].upg) {
             int row = upgrade_row_of(g_shop[i].wid);
             if (row < 0) return 0;
-            if (g_n_upg_pending < 8) {           // applied once the backpack is closed
+            if (shop_dead()) xlog("dead store: upgrade bought while dead - applied by the respawn (upgrades_after_spawn)");
+            else if (g_n_upg_pending < 8) {      // applied once the backpack is closed
                 g_upg_pending[g_n_upg_pending].wid = g_shop[i].wid;
                 g_upg_pending[g_n_upg_pending].row = row;
                 g_upg_pending[g_n_upg_pending].level = g_shop[i].upg;
@@ -2796,9 +2846,12 @@ static uint64_t bridge_call(uint32_t op, uint32_t i) {
         if (g_shop[i].melee) {
             *(int32_t *)(VMA(0x180135388) + 0x2c64) += g_shop[i].cost;      // spend the coins
             g_machete_owned = 1;
-            int drew = machete_replace_old();                            // another melee weapon is replaced, not a reason to refuse the buy
-            machete_give();
-            if (drew) { uint64_t m = fnv64("machete"); dc_call(fnv64("player-instant-draw-weapon-by-name"), 1, &m); }
+            if (shop_dead()) { g_dead_machete = 1; xlog("dead store: machete bought while dead - given at the respawn"); }
+            else {
+                int drew = machete_replace_old();                        // another melee weapon is replaced, not a reason to refuse the buy
+                machete_give();
+                if (drew) { uint64_t m = fnv64("machete"); dc_call(fnv64("player-instant-draw-weapon-by-name"), 1, &m); }
+            }
             xlog("shop buy MACHETE (%d parts, 3 hits, 40 damage)", g_shop[i].cost);
             store_sfx(STORE_SFX_WEAPON);
             shop_refresh();
@@ -2820,12 +2873,20 @@ static uint64_t bridge_call(uint32_t op, uint32_t i) {
         int disc = g_shop[i].gcost - g_shop[i].cost;            // negative = the ammo price rose with earlier buys: charged on top of the game's own price
         int32_t *spent = (int32_t *)(VMA(0x180135388) + 0x2c64);
         *spent -= disc;
+        const char *dgun = NULL, *dammo = NULL; int dq0 = 0;              // ammo bought while dead: held for the respawn (dead_buys_after_spawn)
+        if (!g_shop[i].weapon && shop_dead()) {
+            wpn_info wi = {0}; ((void *(*)(void *, uint32_t))VMA(0x1800189A0))(&wi, (uint32_t)g_shop[i].slot);
+            dgun = wi.id; dammo = dgun ? ammo_of_gun(dgun) : NULL;
+            if (dammo) dq0 = (int)inv_qty(fnv64(dammo));
+            else xlog("dead store: no ammo pool known for slot %d (%s) - the buy goes to the dead inventory", g_shop[i].slot, dgun ? dgun : "?");
+        }
         uint8_t r = g_shop[i].weapon ? ((fn_v8)VMA(0x180018FD0))()
                                      : ((fn_b8)VMA(0x1800196D0))(g_shop[i].slot);
         if (!r) *spent += disc;
         else {
             if (disc) xlog("shop: price adjustment %d applied (paid %d, game price %d, list %d)", disc, g_shop[i].cost, g_shop[i].gcost, g_shop[i].full);
             if (!g_shop[i].weapon && g_shop[i].slot == 2) { wpn_info wi = {0}; ((void *(*)(void *, uint32_t))VMA(0x1800189A0))(&wi, 2); if (wi.id) ammo_buys_add(fnv64(wi.id)); }
+            if (dammo) { int got = (int)inv_qty(fnv64(dammo)) - dq0; dead_ammo_queue(dgun, dammo, got > 0 ? got : dead_ammo_mag(dgun)); }
         }
         xlog("shop buy %s -> %u", g_shop[i].name, r);
         if (r) store_sfx(g_shop[i].weapon ? STORE_SFX_WEAPON : STORE_SFX_AMMO);
@@ -8462,7 +8523,7 @@ static void feature_backpack_prop(void) {
         double now = bp_ms();
         uint8_t *me = bp_me();
         uint8_t *c = bp_ctrl_of(me);
-        int menu = player_menu_active() == 1 || g_tab_open;
+        int menu = (player_menu_active() == 1 && !g_du_store_open) || g_tab_open;   // (not the death-screen store's menu - no body to stop / unbag)
         if (menu != menu_was) {
             if (menu) t_menu_open = now; else t_menu_close = now;
             xlog("bp: own menu %s t %.0f ms; ctrl %p active %d, bag %s", menu ? "OPEN" : "CLOSE", now, (void *)c, c ? c[0x190] : -1,
@@ -12177,6 +12238,33 @@ static void feature_armor_hud(void) {
             uint64_t a[2] = {row, al.u};
             dc_call(0x48d6c1859a4eba13ULL /* gui2-set-widget-alpha */, 2, a);
         }
+        aq[k] = q;
+    }
+}
+// ---------------------------------------------------------------- weapon upgrade level on the HUD (2013)
+// The 2013 HUD showed the upgrade level by the gun picture. Two up-arrows stacked left of the native weapon block (to1/currency-hud
+// upgHud/upgHud0 = level I, upgHud1 = level II; clan_widgets.add_upgrade_hud), shown while an upgradeable gun is in the hand: a
+// bought level at full alpha, the rest dimmed. Hidden with the HUD, for melee / throwables and guns without upgrades (the
+// purchasable). t2r-no-upgrade-hud.txt: off. Logs "upgrade hud: ...".
+#define UPG_HUD_DIM 25                      // alpha (%) of a level not bought yet
+static void feature_upgrade_hud(void) {
+    static uint64_t pg, logged_w; static int vis[2] = {-1, -1}, aq[2] = {-1, -1}, off = -1, retry, logged_lv = -1;
+    static const char *const ROW[2] = {"upgHud0", "upgHud1"};
+    if (off < 0) { FILE *f = exe_side_open("t2r-no-upgrade-hud.txt", "r"); off = f != NULL; if (f) fclose(f); if (off) xlog("upgrade hud: off (t2r-no-upgrade-hud.txt)"); }
+    uint64_t page = *(uint64_t *)VMA(0x180189BA0);
+    if (page != pg) { pg = page; vis[0] = vis[1] = aq[0] = aq[1] = -1; }
+    if (!page) return;
+    if (retry > 0) { retry--; return; }
+    uint64_t w = (!off && !hud_hidden() && match_substate() == 6) ? current_weapon() : 0;
+    int up = w && upgrade_row_of(w) >= 0, lv = up ? upgrade_level(w) : 0;
+    if (up && (w != logged_w || lv != logged_lv)) { xlog("upgrade hud: %llx in the hand, level %d", (unsigned long long)w, lv); logged_w = w; logged_lv = lv; }
+    for (int k = 0; k < 2; k++) {
+        int want = up, q = want ? (k < lv ? 100 : UPG_HUD_DIM) : -1;
+        if (want == vis[k] && q == aq[k]) continue;
+        uint64_t row = hud_widget("upgHud", ROW[k], NULL);
+        if (!row) { if (want) { retry = 60; static int nl; if (LOGCAP(nl, 3)) xlog("upgrade hud: widget %s not found (older widget pak) - no arrows", ROW[k]); } continue; }
+        if (want != vis[k]) { uint64_t a[2] = {row, (uint64_t)want}; dc_call(0xccf99aa7589d1af9ULL /* gui2-set-widget-visible */, 2, a); vis[k] = want; }
+        if (want && q != aq[k]) { union { float f; uint32_t u; } al = {q / 100.0f}; uint64_t a[2] = {row, al.u}; dc_call(0x48d6c1859a4eba13ULL /* gui2-set-widget-alpha */, 2, a); }
         aq[k] = q;
     }
 }
@@ -40358,7 +40446,7 @@ static void pac_after_spawn(void) {
 
 static void feature_keep_track(void) {
     static int carry_done;
-    if (match_substate() != 6) { carry_done = 0; g_pac.valid = 0; kit_carry_take(); g_keep_valid = 0; g_nupg = 0; g_keep_melee = 0; g_keep_melee_hp = 0; melee_track_forget(); g_keep_miss = 0; g_machete_owned = 0; g_armor_buys = 0; memset(g_ammo_buys, 0, sizeof g_ammo_buys); armor_set(0, 0); return; }   // match over: stock + upgrades + armour reset
+    if (match_substate() != 6) { carry_done = 0; g_pac.valid = 0; kit_carry_take(); g_keep_valid = 0; g_nupg = 0; g_keep_melee = 0; g_keep_melee_hp = 0; melee_track_forget(); g_keep_miss = 0; g_machete_owned = 0; g_dead_machete = 0; g_n_dead_ammo = 0; g_armor_buys = 0; memset(g_ammo_buys, 0, sizeof g_ammo_buys); armor_set(0, 0); return; }   // match over: stock + upgrades + armour reset
     pac_track();
     if (g_in_spawn || g_frame % 30) return;
     uint64_t me = SID_PLAYER;
@@ -41137,6 +41225,7 @@ static void spawnkit_hook(void) {
     pac_after_spawn();                          // a bought purchasable keeps the last life's rounds 
     skills_on_spawn();                         // skills.c: shiv, kits, Gunslinger / Second Chance ammo, sync
     wh_check("skills_on_spawn");
+    dead_buys_after_spawn();                    // death-screen store: ammo / machete bought while dead
     if (g_spawn_noside) { noside_strip("after the spawn"); g_noside_until = g_t60 + S60(4.0f); }
 }
 
@@ -56701,7 +56790,7 @@ static void marker_draw_hook(void) {
     hud_geom();
     g_marker_tramp();
     LARGE_INTEGER dq0_, dq1_; QueryPerformanceCounter(&dq0_);      // perf30: our HUD draw work (not the engine marker draw above)
-    if (g_frame) { g_draw_frame++; feature_nametags(); feature_notify_draw(); feature_spawn_view(); feature_award_popups(); imm_honours_draw(); feature_armor_hit_icon(); shield_hit_draw(); feature_armor_hud(); feature_melee_free_hud(); feature_wolf_hud(); feature_armor_banner(); feature_supply_counter(); feature_buy_hint(); feature_sub_diag(); feature_spawn_together(); feature_radar_pulses(); sd_radar_draw(); radar_box_frame(); feature_team_figures(); feature_hud_lives(); if (g_draw_frame % 120 == 0) nan_ray_tick(); feature_int_hud(); feature_interrogation_draw(); world_prompt_render("draw"); world_prompt_draw(); world_prompt_grey_draw(); feature_msg_tag_draw(); feature_killfeed_draw(); hc_draw(); feature_lo_warn_draw(); bow_dots_draw(); mdg_bar_draw(); afk_draw(); rayd_draw(); }
+    if (g_frame) { g_draw_frame++; feature_nametags(); feature_notify_draw(); feature_spawn_view(); feature_award_popups(); imm_honours_draw(); feature_armor_hit_icon(); shield_hit_draw(); feature_armor_hud(); feature_upgrade_hud(); feature_melee_free_hud(); feature_wolf_hud(); feature_armor_banner(); feature_supply_counter(); feature_buy_hint(); feature_sub_diag(); feature_spawn_together(); feature_radar_pulses(); sd_radar_draw(); radar_box_frame(); feature_team_figures(); feature_hud_lives(); if (g_draw_frame % 120 == 0) nan_ray_tick(); feature_int_hud(); feature_interrogation_draw(); world_prompt_render("draw"); world_prompt_draw(); world_prompt_grey_draw(); feature_msg_tag_draw(); feature_killfeed_draw(); hc_draw(); feature_lo_warn_draw(); bow_dots_draw(); mdg_bar_draw(); afk_draw(); rayd_draw(); }
     QueryPerformanceCounter(&dq1_);
     if (g_pl_counting) { int64_t dd_ = dq1_.QuadPart - dq0_.QuadPart; g_pl_dr_sum += dd_; g_pl_dr_n++; if (dd_ > g_pl_dr_max) g_pl_dr_max = dd_; }
 }
