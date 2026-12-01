@@ -445,10 +445,15 @@ impl MMState {
                 continue;
             }
             let holes_free: Vec<usize> = reuse.iter().copied().filter(|i| pl[*i] == hostmig::placeholder(*i)).collect();
-            let slot = if let Some(h) = holes_free.first() {
-                *h
+            let not0 = |i: &usize| !ded || *i != 0;
+            let slot = if let Some(h) = holes_free.iter().copied().find(not0) {
+                h
             } else if !new_idx.is_empty() && new_idx[0] == pl.len() {
                 new_idx[0]
+            } else if let Some(r) = reuse.iter().copied().find(not0) {
+                r
+            } else if let Some(h) = holes_free.first() {
+                *h
             } else if !reuse.is_empty() {
                 reuse[0]
             } else {
