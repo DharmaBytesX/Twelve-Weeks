@@ -1,7 +1,9 @@
 # Level editor -> modding SDK: feasibility plan and roadmap
 
-Status: Phase 1 first cut built (editor Window > Asset Viewer: Weapons, Characters, Sounds; windowless self-test passes).
-Still open in Phase 1: the Customization-row composer (any pick baked on demand) and skin tint. Everything after Phase 1 is plan only.
+Status: Phase 1 built (editor Window > Asset Viewer: Weapons, Characters with the Customization composer, Sounds; windowless
+self-test passes). The composer bakes any CUSTOMIZE combination on demand (a few seconds, cached) and plays every baked clip on it;
+colours follow the CUSTOMIZE card renderer. Still open in Phase 1: the per-look skin tint (look palette), blended hair cards, event
+names per wave. Everything after Phase 1 is plan only.
 
 Question: can the level editor become a full SDK for weapons, sounds, animation previews, customization
 previews and creating new items (weapons, purchasables, outfits) that export into our data build?
@@ -222,6 +224,10 @@ Built only from what the editor already loads.
    Then any part list from the Customization rows baked on demand (F4 items 1-2), tint later in the phase if time allows.
 4. Sounds tab: bank list, events, play via vgmstream-decoded temp WAVs. (F2 S)
 - Done = a modder can pick any purchasable gun or any CUSTOMIZE combination and see it textured, and hear a weapon's shot.
+- Result: weapons, sounds and the composer are built. The composer exports the CUSTOMIZE lists and bakes an outfit with its virtual
+  joints frozen to the stage bake, so no clip bake is needed. Every row of the lists bakes with no missing pak; five naming forms the
+  stage bake never met are handled (heads under head_mesh_grp, sleeves named ..._uparm_lShape, -detach / -crowd paks, submeshes
+  collapsed to no triangle).
 - Not in this phase: weapon in hand, creation, export.
 
 ### Phase 2. Animation (M-L)
