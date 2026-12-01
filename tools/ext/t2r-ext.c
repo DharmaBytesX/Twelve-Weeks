@@ -72624,7 +72624,9 @@ static void own_snap_cross_tick(void) {
         // An execution landed in a different spot (A [62293] knee t 0.95 chest t -1.00 inside pipe-execute-left): a knee-only hit inside our own paired move is a
         // low prop the clip steps past; the travel clamp's low plane already stops the body there. The throw-back left our undriven attacker half 1.13 m off its clip
         // for the whole execution (the weapon met the face, not the neck). Inside the pair only a chest hit throws back. t2r-snapcross-knee-old.txt = the old throw-back.
-        if (hit && on && mine && !(t[1] > 0.02f && t[1] < 1.0f)) {
+        // A released attacker half, then 'knee-only hit inside our paired move - the travel clamp holds it; no teleport back' while the body crossed a 0.6 m
+        // step and a 0.9 m cover onto the far side: the skip is only true while the clamp still holds our body, not once our attacker half is released (ps_own_att_released).
+        if (hit && on && mine && !(t[1] > 0.02f && t[1] < 1.0f) && !ps_own_att_released()) {
             static int kold = -1; static uint64_t kchk; if (kold < 0 || GetTickCount64() - kchk > 3000) { kchk = GetTickCount64(); kold = GetFileAttributesA("t2r-snapcross-knee-old.txt") != INVALID_FILE_ATTRIBUTES; }
             if (!kold) { static int nkn; if (LOGCAP(nkn, 30)) xlog("pair snap check: knee-only hit inside our paired move - a low prop, the travel clamp holds it; no teleport back"); memcpy(prev, jt, 12); hit = 0; }
         }

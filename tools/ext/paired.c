@@ -1600,7 +1600,7 @@ static int tc_pair_off(void) {
     return off;
 }
 static void tc_aps_write(int k, float tx, float tz);
-static struct { uint32_t uid; uint8_t *inst; float base[3], S[2], lun[2][2]; int act[2], bad, n; } g_aps;   // ap shift (see tc_aps_begin)
+static struct { uint32_t uid; uint8_t *inst; float base[3], S[2], lun[2][2]; int act[2], bad, n, rechk; } g_aps;   // ap shift (see tc_aps_begin)
 static void tc_put(int k, const float *t8) {           // put half k's body on t8 (set-object-locator, same bookkeeping as the single-body clamp)
     if (g_tc.owns[k] && g_aps.act[k]) { tc_aps_write(k, t8[0], t8[2]); return; }   // our engine-placed body moves through its ap
     static psync_bf bfc;
@@ -1700,18 +1700,25 @@ static int tc_aps_begin(int k) {
     uint8_t *inst = tc_own_inst();
     if (!inst) return 0;
     float *lp = (float *)(inst + 0x40);
-    if (g_aps.uid != g_ps.uid || g_aps.inst != inst) {
+    // The 'is this our pair's instance' read below used to run ONCE, on the pair's first frame, and its verdict stuck for the whole pair. On that frame the
+    // engine has not started the half's layer yet, so the read can land on the swing / duel clip that was still on our body ('ap 434.92 m from the pair's ap
+    // - NOT our pair's instance', most 400-580 m = a stale instance): the pair then ran with no ap shift AND no stop planes on our body
+    // (tc_eng44), 4 s of planes collected and never applied. While the verdict is 'bad' it is read again on each of the next 15 calls; a pass switches the shift on.
+    if (g_aps.uid != g_ps.uid || g_aps.inst != inst || (g_aps.bad && g_aps.rechk > 0)) {
         int newpair = g_aps.uid != g_ps.uid;
+        int again = !newpair && g_aps.bad;
+        if (newpair) g_aps.rechk = 15; else if (again && g_aps.rechk > 0) g_aps.rechk--;
         g_aps.uid = g_ps.uid; g_aps.inst = inst; memcpy(g_aps.base, lp, 12); g_aps.S[0] = g_aps.S[1] = 0.0f;
-        if (newpair) {
+        if (newpair || again) {
             typedef const float *(*fn_loc)(void *, float *);
             static __attribute__((aligned(32))) uint8_t bf[0x60]; float b[16];
             memcpy(bf, inst + 0x10, 0x50);
             const float *w = ((fn_loc)((uint8_t *)GetModuleHandleW(NULL) + 0x133db30))(bf, b);
             float d = w ? __builtin_sqrtf((w[0] - g_ps.ap[0]) * (w[0] - g_ps.ap[0]) + (w[2] - g_ps.ap[2]) * (w[2] - g_ps.ap[2])) : 99.0f;
-            g_aps.bad = !(d < 0.5f); g_aps.n = 0;
-            xlog("travel clamp: u%08x our %s body - its anim instance's ap %.2f m from the pair's ap (%s)%s", g_ps.uid, k ? "victim" : "attacker", (double)d,
-                 w ? "read" : "unreadable", g_aps.bad ? " - NOT our pair's instance: no ap shift for this pair (ps44 T1 rule)" : " - the clamp moves our body by shifting this ap (the clip keeps playing)");
+            int was_bad = g_aps.bad; g_aps.bad = !(d < 0.5f); g_aps.n = 0;
+            if (newpair || (was_bad && !g_aps.bad) || g_aps.rechk == 0)
+                xlog("travel clamp: u%08x our %s body - its anim instance's ap %.2f m from the pair's ap (%s)%s", g_ps.uid, k ? "victim" : "attacker", (double)d,
+                     w ? "read" : "unreadable", g_aps.bad ? " - NOT our pair's instance: no ap shift for this pair (ps44 T1 rule)" : " - the clamp moves our body by shifting this ap (the clip keeps playing)");
         }
     } else {
         // the engine wrote the ap itself (its local pos is not base + our shift any more): rebase on its value
@@ -1741,6 +1748,11 @@ static int tc_eng44(void) {
     static uint32_t lu;
     if (lu != g_ps.uid) { lu = g_ps.uid; xlog("travel clamp: u%08x our %s body is placed by the engine's align (psync does not drive it) - no stop planes / clamp shift for this pair, both halves stay on the pair's placement (ps44 T1; t2r-tc-engbody-old.txt = old)", g_ps.uid, g_ps.ent_vic == SID_PLAYER ? "victim" : "attacker"); }
     return 1;
+}
+// Our attacker half is released (blend-out / back in locomotion): tc_frame then drops the clamp for it ('no clamp / pair shift on it any more'), the half's layer is gone
+// and the pair's victim half may still play on. own_snap_cross_tick's knee-only skip ('a low prop, the travel clamp holds it') is false in that window.
+static int ps_own_att_released(void) {
+    return g_ps.ent_att == SID_PLAYER && g_ps.out_done[0] && !(g_ps.att_drive_until > psync_ms());
 }
 static void tc_frame(int k) {
     if (k == 0) {                                        // once per frame (k 0 runs first): a new move = a fresh state
