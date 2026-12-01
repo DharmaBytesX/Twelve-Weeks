@@ -332,7 +332,7 @@ function viewMatches(d) {
   for (const m of d.live) {
     const t0 = m.players.filter(p => p.team === 0), t1 = m.players.filter(p => p.team === 1);
     const left = m.clock ? clock(m.clock.left - m.clock.age_s) : null;
-    h += `<div class="match click" data-go="match/${esc(m.id)}"><div class="mh"><b>${esc(m.map ? m.map.name : "Map not chosen yet")}</b><span><span class="pill ${m.state === "running" ? "match" : "queue"}">${m.state === "running" ? "RUNNING" : "LOADING"}</span> ${esc(m.mode ? m.mode.toUpperCase() + " · " : "")}${esc(m.net === "steam-p2p" ? "STEAM P2P" : m.net === "server-relay" ? "SERVER RELAY" : "")} · ${dur(m.age_s)} · ID ${esc(m.id)}</span></div>`;
+    h += `<div class="match click" data-go="match/${esc(m.id)}"><div class="mh"><b>${esc(m.map ? m.map.name : "Map not chosen yet")}</b><span><span class="pill ${m.state === "running" ? "match" : "queue"}">${m.state === "running" ? "RUNNING" : "LOADING"}</span> ${esc(m.mode ? m.mode.toUpperCase() + " · " : "")}${esc(netLabel(m))} · ${dur(m.age_s)} · ID ${esc(m.id)}</span></div>`;
     h += `<div class="team">${teamBlock("TEAM 1", t0, "wlf")}${teamBlock("TEAM 2", t1, "sera")}</div>`;
     h += `<div class="kvs" style="margin:10px 0 0">` + kv("TIME LEFT", left != null ? left : '<span class="faint">no clock report yet</span>') +
       kv("REINFORCEMENTS", m.lives ? `${m.lives.team0} : ${m.lives.team1} <span class="faint">team 1 : team 2</span>` : '<span class="faint">not reported</span>') + "</div></div>";
@@ -343,10 +343,13 @@ function viewMatches(d) {
   for (const m of d.history) {
     h += `<div class="tr click" data-go="match/${esc(m.id)}"><span class="dim">${esc(when(m.started || m.formed))}</span><span>${esc(m.map || "?")}</span>` +
       `<span class="dim" title="${esc(m.team1.join(", ") + " vs " + m.team2.join(", "))}"><span class="wlf">${esc(m.team1.join(", ") || "-")}</span> vs <span class="sera">${esc(m.team2.join(", ") || "-")}</span>${m.left.length ? ` <span class="warn">· ${esc(m.left.join(", "))}</span>` : ""}</span>` +
-      `<span class="${m.state === "ended" ? (m.winner === 2 ? "" : "ok") : "warn"}">${esc(m.result)}</span><span class="dim">${m.secs ? dur(m.secs) : "-"}</span><span class="dim">${m.net === "steam-p2p" ? "P2P" : m.net === "server-relay" ? "RELAY" : "-"}${m.ping_ms != null ? " " + m.ping_ms + "ms" : ""}</span></div>`;
+      `<span class="${m.state === "ended" ? (m.winner === 2 ? "" : "ok") : "warn"}">${esc(m.result)}</span><span class="dim">${m.secs ? dur(m.secs) : "-"}</span><span class="dim">${m.server ? esc(m.server.toUpperCase()) : m.net === "steam-p2p" ? "P2P" : m.net === "server-relay" ? "RELAY" : "-"}${!m.server && m.ping_ms != null ? " " + m.ping_ms + "ms" : ""}</span></div>`;
   }
   return h + "</div></div>";
 }
+
+// the match header's network: a dedicated match names its server region (the daemon still logs "server-relay" for it)
+const netLabel = m => m.server ? "DEDICATED " + m.server.toUpperCase() : m.net === "steam-p2p" ? "STEAM P2P" : m.net === "server-relay" ? "SERVER RELAY" : "";
 
 // one match: live chat log, players, kick / ban / mute buttons
 function viewMatch(d) {
@@ -355,7 +358,7 @@ function viewMatch(d) {
   KICKABLE = d.canKick;
   let h = '<div class="sec"><a href="#matches" class="faint">&lsaquo; MATCHES</a></div>';
   const st = m.live ? `<span class="pill ${m.state === "running" ? "match" : "queue"}">${m.state === "running" ? "RUNNING" : "LOADING"}</span>` : `<span class="pill">${esc(m.result || "ENDED")}</span>`;
-  h += `<div class="match" style="margin-top:10px"><div class="mh"><b>${esc(m.map || "?")}</b><span>${st} ${esc(m.mode ? m.mode.toUpperCase() + " · " : "")}${esc(m.net === "steam-p2p" ? "STEAM P2P" : m.net === "server-relay" ? "SERVER RELAY" : "")} · ID ${esc(m.id)}</span></div>`;
+  h += `<div class="match" style="margin-top:10px"><div class="mh"><b>${esc(m.map || "?")}</b><span>${st} ${esc(m.mode ? m.mode.toUpperCase() + " · " : "")}${esc(netLabel(m))} · ID ${esc(m.id)}</span></div>`;
   const kvs = [];
   if (m.live) {
     kvs.push(kv("RUNNING FOR", dur(m.age_s)));
@@ -365,7 +368,10 @@ function viewMatch(d) {
     kvs.push(kv("STARTED", esc(when(m.started || m.formed))));
     kvs.push(kv("LENGTH", m.secs ? dur(m.secs) : "-"));
   }
-  if (m.host) kvs.push(kv("HOST", esc(m.host) + (m.ping_ms != null ? ` <span class="faint">worst pair ${m.ping_ms} ms</span>` : "")));
+  if (m.server) {
+    const pp = (d.players || []).map(p => p.ping_ms).filter(v => v != null);
+    kvs.push(kv("SERVER", esc(m.server.toUpperCase()) + (pp.length ? ` <span class="faint">player ping ${Math.min(...pp)}-${Math.max(...pp)} ms</span>` : ' <span class="faint">no ping reports</span>')));
+  } else if (m.host) kvs.push(kv("HOST", esc(m.host) + (m.ping_ms != null ? ` <span class="faint">worst pair ${m.ping_ms} ms</span>` : "")));
   if (m.left_log && m.left_log.length) kvs.push(kv("LEFT EARLY", `<span class="warn">${esc(m.left_log.join(", "))}</span>`));
   if (m.joined && m.joined.length) kvs.push(kv("JOINED LATE", esc(m.joined.join(", "))));
   h += `<div class="kvs" style="margin:10px 0 0">${kvs.join("")}</div>`;

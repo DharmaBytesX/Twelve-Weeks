@@ -28,6 +28,7 @@ struct Res {
     left: Regex,
     status_kv: Regex,
     announce: Regex,
+    dedicated: Regex,
 }
 
 fn res() -> &'static Res {
@@ -46,6 +47,7 @@ fn res() -> &'static Res {
             left: re(r"^\S+ (.*?) (left \(0x02\)|timed out|admin kick|jip never loaded|[^|]*?)(?: \||$)"),
             status_kv: re(r"(\w+)=(\d+)"),
             announce: re(r"^ANNOUNCE \(.*?\) (.*)$"),
+            dedicated: re(r"^MATCH dedicated (\w+) region (\S+)"),
         }
     })
 }
@@ -62,6 +64,8 @@ enum Ev {
     End { mid: Box<str>, winner: Option<i64>, secs: Option<i64>, players: Vec<String> },
     Left { mid: Box<str>, rest: Box<str>, removed: bool },
     Close { mid: Box<str>, why: Box<str> },
+    // "MATCH dedicated <mid> region <name>": the match runs on our match server in that region (no player host)
+    Dedicated { mid: Box<str>, region: String },
     Other,
 }
 
@@ -89,6 +93,8 @@ pub struct Match {
     pub host: Option<String>,
     pub net: Option<String>,
     pub ping_ms: Option<Value>,
+    /// region of the dedicated match server, None = a player-hosted match
+    pub server: Option<String>,
     pub winner: Option<i64>,
     pub secs: Option<i64>,
     pub left: Vec<Left>,
@@ -342,6 +348,7 @@ fn new_match(id: &str, ts: f64) -> Match {
         host: None,
         net: None,
         ping_ms: None,
+        server: None,
         winner: None,
         secs: None,
         left: Vec::new(),
@@ -381,13 +388,28 @@ fn derive(events: &VecDeque<Event>) -> Vec<Match> {
                 let m = &mut ms[i];
                 m.formed = ts;
                 m.players = players.clone();
-                if let Some((h, n)) = hostnet {
-                    m.host = Some(h.clone());
-                    m.net = Some(n.clone());
+                if m.server.is_some() {
+                    // the match-formed line still names the first player as host and the player pair pings: not true on a dedicated match
+                } else {
+                    if let Some((h, n)) = hostnet {
+                        m.host = Some(h.clone());
+                        m.net = Some(n.clone());
+                    }
+                    if let Some(p) = ping {
+                        m.ping_ms = p.clone();
+                    }
                 }
-                if let Some(p) = ping {
-                    m.ping_ms = p.clone();
-                }
+            }
+            Ev::Dedicated { mid, region } => {
+                let i = *idx.entry(mid.clone()).or_insert_with(|| {
+                    ms.push(new_match(mid, ts));
+                    ms.len() - 1
+                });
+                let m = &mut ms[i];
+                m.server = Some(region.clone());
+                m.host = None;
+                m.net = Some("dedicated".to_string());
+                m.ping_ms = None;
             }
             Ev::GameStart { mid, map } => {
                 if let Some(&i) = idx.get(mid) {
@@ -591,6 +613,11 @@ impl LogState {
             let (kind, b) = rest.split_once(' ').unwrap_or((rest, ""));
             self.events.push_back(Event { ts, ev: parse_event(kind, b) });
             self.gen += 1;
+        } else if let Some(c) = body.strip_prefix("MATCH dedicated ").and(res().dedicated.captures(body)) {
+            if let (Some(mid), Some(region)) = (c.get(1), c.get(2)) {
+                self.events.push_back(Event { ts, ev: Ev::Dedicated { mid: mid.as_str().into(), region: region.as_str().to_string() } });
+                self.gen += 1;
+            }
         } else if body.starts_with("STATUS ") {
             let mut online = None;
             let mut queue = None;

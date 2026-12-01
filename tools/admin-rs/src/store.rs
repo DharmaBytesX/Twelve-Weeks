@@ -285,6 +285,9 @@ pub struct Admin {
     // one player list / clan list build at a time (see build_once)
     groups_build: Mutex<()>,
     clans_build: Mutex<()>,
+    // pid -> (region -> RTT ms, when seen): the last match server pings each player reported. The daemon keeps a report for
+    // 3 minutes only and players report while they search, so most players in a running match have none left.
+    ping_seen: Mutex<HashMap<String, (HashMap<String, Value>, f64)>>,
 }
 
 pub struct LiveView {
@@ -341,6 +344,7 @@ impl Admin {
             file_lock: Mutex::new(()),
             groups_build: Mutex::new(()),
             clans_build: Mutex::new(()),
+            ping_seen: Mutex::new(HashMap::new()),
         }
     }
 
@@ -543,6 +547,9 @@ impl Admin {
             let counts = json!({"online": arr(&snap, "players").len(), "queue": arr(&snap, "queue").len(),
                                 "matches": arr(&snap, "matches").iter().filter(|m| !ended(m)).count()});
             snap.insert("counts".into(), counts);
+            if lv.src == "live" {
+                self.server_pings(&snap);
+            }
             started = snap.get("started").cloned().unwrap_or(Value::Null);
         } else {
             snap = match &self.log {
@@ -991,6 +998,61 @@ impl Admin {
         }))
     }
 
+    /// pid -> region -> RTT ms of every online player: its current report, else the last one this admin saw (kept 3 hours)
+    /// Every live view calls it, so the pings players report while they search are kept for their match.
+    fn server_pings(&self, snap: &Map<String, Value>) -> HashMap<String, HashMap<String, Value>> {
+        let now = timeutil::now();
+        let mut seen = self.ping_seen.lock().unwrap_or_else(|e| e.into_inner());
+        let mut out = HashMap::new();
+        for p in arr(snap, "players") {
+            let Some(pid) = p.get("pid").filter(|v| py::truthy(v)).map(py::to_str) else { continue };
+            let mut cur: HashMap<String, Value> = p.get("pings").and_then(Value::as_object).map(|o| o.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+            if let (Some(ms), Some(r)) = (p.get("ping").filter(|v| !v.is_null()), p.get("ping_region").filter(|v| py::truthy(v)).map(py::to_str)) {
+                cur.entry(r).or_insert_with(|| ms.clone());
+            }
+            if cur.is_empty() {
+                if let Some((old, _)) = seen.get(&pid) {
+                    out.insert(pid, old.clone());
+                }
+            } else {
+                seen.insert(pid.clone(), (cur.clone(), now));
+                out.insert(pid, cur);
+            }
+        }
+        if seen.len() > 5000 {
+            seen.retain(|_, v| now - v.1 < 3.0 * 3600.0);
+        }
+        out
+    }
+
+    /// A live match's players with their ping to the match server filled in (a dedicated match has no host, so the daemon's
+    /// per-player host ping is empty). Returns the server region when the match is dedicated (from the log, else from the pings).
+    /// `server` = the match server region (from the log, else from the live feed's per-player match region).
+    fn fill_server_pings(players: &mut [Map<String, Value>], sp: &HashMap<String, HashMap<String, Value>>, server: Option<String>) -> Option<String> {
+        let server = server?;
+        for p in players.iter_mut() {
+            p.insert("host".into(), json!(false));
+            let Some(pid) = p.get("pid").filter(|v| py::truthy(v)).map(py::to_str) else { continue };
+            if let Some(ms) = sp.get(&pid).and_then(|m| m.get(&server)) {
+                p.insert("ping_ms".into(), ms.clone());
+                p.insert("ping_region".into(), json!(server));
+            }
+        }
+        Some(server)
+    }
+
+    /// the match server region of a live match: from the log's "MATCH dedicated" line, else the region the live feed names for
+    /// a player in it (a dedicated match only)
+    fn live_server(lv: &LiveView, mid: &str, logged: Option<&str>) -> Option<String> {
+        if let Some(r) = logged {
+            return Some(r.to_string());
+        }
+        arr(&lv.snap, "players")
+            .iter()
+            .find(|p| s_of(p, "match") == mid && p.get("ping_in_match").map(py::truthy).unwrap_or(false))
+            .and_then(|p| p.get("ping_region").filter(|v| py::truthy(v)).map(py::to_str))
+    }
+
     fn online_rows(&self, lv: &LiveView, pg: Option<&Groups>) -> Vec<Value> {
         let sv = &lv.server_version;
         let mut pings: HashMap<String, Value> = HashMap::new();
@@ -1271,8 +1333,24 @@ impl Admin {
 
     pub fn matches(&self) -> Result<Value, String> {
         let lv = self.live_view();
-        let live: Vec<Value> = arr(&lv.snap, "matches").iter().filter(|m| s_of(m, "state") != "ended").cloned().collect();
         let (ms, _, _) = self.matches_now();
+        let sp = self.server_pings(&lv.snap);
+        let live: Vec<Value> = arr(&lv.snap, "matches")
+            .iter()
+            .filter(|m| s_of(m, "state") != "ended")
+            .map(|m| {
+                let mut m = m.as_object().cloned().unwrap_or_default();
+                let mid = m.get("id").map(py::to_str).unwrap_or_default();
+                let logged = ms.iter().find(|x| x.id == mid).and_then(|x| x.server.clone());
+                let mut pl: Vec<Map<String, Value>> = m.get("players").and_then(Value::as_array).map(|a| a.iter().filter_map(|p| p.as_object().cloned()).collect()).unwrap_or_default();
+                if let Some(server) = Self::fill_server_pings(&mut pl, &sp, Self::live_server(&lv, &mid, logged.as_deref())) {
+                    m.insert("net".into(), json!("dedicated"));
+                    m.insert("server".into(), json!(server));
+                }
+                m.insert("players".into(), Value::Array(pl.into_iter().map(Value::Object).collect()));
+                Value::Object(m)
+            })
+            .collect();
         let mut hist = Vec::new();
         for m in ms.iter().rev() {
             if m.closed.is_none() || m.started.is_none() {
@@ -1292,7 +1370,7 @@ impl Admin {
             let left: Vec<String> = m.left.iter().filter(|l| EARLY.contains(&l.why.as_str())).map(|l| format!("{} ({})", l.name, l.why)).collect();
             hist.push(json!({"id": m.id, "formed": m.formed, "started": m.started, "ended": m.ended, "map": pretty_level(m.map.as_deref().unwrap_or("")),
                              "net": m.net, "ping_ms": m.ping_ms, "team1": t0, "team2": t1, "result": res, "winner": m.winner, "secs": m.secs,
-                             "host": m.host, "state": m.state, "left": left, "joined": m.jip}));
+                             "host": m.host, "server": m.server, "state": m.state, "left": left, "joined": m.jip}));
             if hist.len() >= 60 {
                 break;
             }
@@ -2955,6 +3033,12 @@ impl Admin {
         } else {
             Vec::new()
         };
+        let mut src = src;
+        let server = if live.is_some() {
+            Self::fill_server_pings(&mut src, &self.server_pings(&lv.snap), Self::live_server(&lv, mid, lm.and_then(|m| m.server.as_deref())))
+        } else {
+            lm.and_then(|m| m.server.clone())
+        };
         let mut players = Vec::new();
         for mut p in src {
             let name = p.get("name").filter(|v| py::truthy(v)).map(py::to_str).unwrap_or_default();
@@ -3049,6 +3133,13 @@ impl Admin {
             if !info.contains_key("net") {
                 info.insert("net".into(), json!(m.net));
             }
+        }
+        if let Some(server) = server {
+            // dedicated: no player host, and the logged pair pings are between players (no use here)
+            info.insert("server".into(), json!(server));
+            info.insert("net".into(), json!("dedicated"));
+            info.insert("host".into(), Value::Null);
+            info.insert("ping_ms".into(), Value::Null);
         }
         Ok(json!({"ok": true, "match": info, "players": players, "chat": chat, "canKick": lv.source == "live"}))
     }
