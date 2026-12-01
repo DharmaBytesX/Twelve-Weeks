@@ -247,6 +247,16 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             check!(ok, "even: after MM_SIMPLE_ODD_WAIT_S more one player of the 5 leaves the lobby");
             MM.try_form()
         } else {
+            // a lobby of 5 is small (under MM_SIMPLE_SMALL_N): it waits MM_SIMPLE_SMALL_WAIT_S
+            {
+                let mut g = MM.lock.lock();
+                let lids: Vec<String> = g.book.lobbies.keys().cloned().collect();
+                for l in lids {
+                    if let Some(lb) = g.book.lobbies.get_mut(&l) {
+                        lb.last_join -= (*MM_SIMPLE_SMALL_WAIT_S - *MM_SIMPLE_WAIT_S).max(0.0);
+                    }
+                }
+            }
             MM.try_form()
         };
         let lg = crate::log::take_captured().join("\n");
@@ -283,7 +293,7 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             let lids: Vec<String> = g.book.lobbies.keys().cloned().collect();
             for l in lids {
                 if let Some(lb) = g.book.lobbies.get_mut(&l) {
-                    lb.last_join -= *MM_SIMPLE_WAIT_S + 1.0;
+                    lb.last_join -= MM_SIMPLE_WAIT_S.max(*MM_SIMPLE_SMALL_WAIT_S) + 1.0; // (small lobbies wait MM_SIMPLE_SMALL_WAIT_S)
                 }
             }
         };

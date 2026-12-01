@@ -31,7 +31,8 @@ cfg_f!(KEEPALIVE_TTL = "T2R_UNUSED_KEEPALIVE_TTL", 15.0; FILL_WAIT = "T2R_FILL_W
     LOSS_BASE_PCT = "T2R_LOSS_BASE_PCT", 8.0; LOSS_HOLD_S = "T2R_LOSS_HOLD_S", 300.0; LOSS_REPEAT_S = "T2R_LOSS_REPEAT_S", 7200.0;
     SF_CACHE_S = "T2R_SEARCH_CACHE_S", 1.0; MM_SIMPLE_WAIT_S = "T2R_MM_SIMPLE_WAIT_S", 15.0;
     MM_SIMPLE_FAR_MS = "T2R_MM_SIMPLE_FAR_MS", 300.0; MM_SIMPLE_CAPS_S = "T2R_MM_SIMPLE_CAPS_S", 20.0;
-    MM_SIMPLE_ODD_WAIT_S = "T2R_MM_SIMPLE_ODD_WAIT_S", 30.0; JIP_EVEN_WAIT_S = "T2R_JIP_EVEN_WAIT_S", 120.0;);
+    MM_SIMPLE_ODD_WAIT_S = "T2R_MM_SIMPLE_ODD_WAIT_S", 30.0; JIP_EVEN_WAIT_S = "T2R_JIP_EVEN_WAIT_S", 120.0;
+    MM_SIMPLE_SMALL_WAIT_S = "T2R_MM_SIMPLE_SMALL_WAIT_S", 45.0; MM_SIMPLE_SMALL_MAX_S = "T2R_MM_SIMPLE_SMALL_MAX_S", 120.0;);
 // (the `T2R_UNUSED_*` names above: daemon.py:150 KEEPALIVE_TTL = 15.0 and :201 REQUEUE_CAP_S = 60.0 are plain constants there; the env name no
 // deployment sets keeps them at the Python values)
 cfg_on!(JIP_HOST_CAP = "T2R_JIP_HOST_CAP"; WAVE_RESPAWN = "T2R_WAVE_RESPAWN"; REQUEUE = "T2R_REQUEUE"; LOBBY_KEEP = "T2R_LOBBY_KEEP";
@@ -48,6 +49,10 @@ pub static ENGINE_SLOTS: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_
 pub static MATCH_SIZE: LazyLock<i64> = LazyLock::new(|| std::cmp::min(crate::env_parse("T2R_MATCH_SIZE", 8i64), *ENGINE_SLOTS));
 /// seconds a PART I MAPS = ALWAYS searcher waits alone (fewer than 2 Part I owners searching) before he is matched with everybody (0 = never).
 pub static P1_ALWAYS_RELAX_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_P1_ALWAYS_RELAX_S", 120.0));
+// Small simple lobbies: a lobby with fewer than T2R_MM_SIMPLE_SMALL_N (6) players waits MM_SIMPLE_SMALL_WAIT_S without a new player
+// (instead of MM_SIMPLE_WAIT_S) so it grows past a 2 v 2 before it starts; once its longest searcher has been in the queue
+// MM_SIMPLE_SMALL_MAX_S the normal wait applies again. T2R_MM_SIMPLE_SMALL_WAIT_S at or under MM_SIMPLE_WAIT_S turns it off.
+pub static MM_SIMPLE_SMALL_N: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_MM_SIMPLE_SMALL_N", 6));
 pub static MIN_PLAYERS: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_MIN_PLAYERS", std::cmp::min(2, *MATCH_SIZE)));
 /// Full 4 v 4 matches first. A search (or a post-match lobby) does not step its wanted size below this until its
 /// oldest player waited the max wait (fast rule T2R_FAST_MAX_WAIT, else T2R_MAX_WAIT) or nobody else is online; then

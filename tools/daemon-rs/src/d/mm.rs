@@ -700,6 +700,17 @@ impl MMState {
     /// queue), party room, ping limit. A lobby with fewer than MIN_PLAYERS within the ping limit of any region starts on the region that
     /// keeps everybody within MM_SIMPLE_FAR_MS, so far-away players get a match instead of waiting. Left for the old way (`Fallback`): no
     /// healthy region, nobody with a capability report, nobody within MM_SIMPLE_FAR_MS of a region.
+    /// Quiet time (no new player) a simple lobby needs before it starts short: MM_SIMPLE_SMALL_WAIT_S under MM_SIMPLE_SMALL_N players
+    /// (so 4 searchers do not start a 2 v 2 the moment the queue goes quiet), MM_SIMPLE_WAIT_S otherwise or once the longest searcher
+    /// has been in the queue MM_SIMPLE_SMALL_MAX_S.
+    fn simple_wait_s(&self, mem: &[String], now: f64) -> f64 {
+        if (mem.len() as i64) >= *MM_SIMPLE_SMALL_N || *MM_SIMPLE_SMALL_WAIT_S <= *MM_SIMPLE_WAIT_S {
+            return *MM_SIMPLE_WAIT_S;
+        }
+        let longest = mem.iter().map(|t| now - self.queue.get(t).copied().unwrap_or(now)).fold(0.0, f64::max);
+        if longest >= *MM_SIMPLE_SMALL_MAX_S { *MM_SIMPLE_WAIT_S } else { *MM_SIMPLE_SMALL_WAIT_S }
+    }
+
     fn simple_launch(&mut self, lb: &Lobby, now: f64, online: &HashSet<String>) -> SimpleGo {
         let mem = &lb.members;
         let size = *MAX_PLAYERS as usize;
@@ -708,7 +719,7 @@ impl MMState {
         }
         let full = mem.len() >= size;
         let quiet = now - lb.last_join;
-        if !full && !((mem.len() as i64) >= *MIN_PLAYERS && quiet >= *MM_SIMPLE_WAIT_S) {
+        if !full && !((mem.len() as i64) >= *MIN_PLAYERS && quiet >= self.simple_wait_s(mem, now)) {
             return SimpleGo::Wait;
         }
         let split = *MM_SIMPLE_SPLIT;
