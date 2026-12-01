@@ -37,13 +37,15 @@ pub static REGION_LOCK_ON: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R
 pub static DED_ONLY: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_DEDICATED_ONLY", "0") == "1");
 
 /// py: dedicated.py:45 region_area: area (EU / NA / APAC / None) of a T2R_REGIONS name: fra / eu / ams / lon = EU, nyc / sfo / tor / na / us = NA,
-/// sgp / sin / apac / tyo / syd = APAC (the Singapore box)
+/// sgp / sin / apac / tyo / syd = APAC (the Singapore box).
+/// South American boxes (sao / gru / scl / eze / lim / bog) count as NA: the region preference offers only NA / EU / APAC, so a
+/// South American player locks to NA, and an area-less box would only ever host lobbies where every player is ANY.
 pub fn region_area(name: &str) -> Option<&'static str> {
     let n = name.to_lowercase();
     if ["fra", "eu", "ams", "lon"].iter().any(|k| n.contains(k)) {
         return Some("EU");
     }
-    if ["nyc", "sfo", "tor", "na", "us"].iter().any(|k| n.contains(k)) {
+    if ["nyc", "sfo", "tor", "na", "us", "sao", "gru", "scl", "eze", "lim", "bog"].iter().any(|k| n.contains(k)) {
         return Some("NA");
     }
     if ["sgp", "sin", "apac", "tyo", "syd"].iter().any(|k| n.contains(k)) {
@@ -822,3 +824,21 @@ impl Dedicated {
     }
 }
 
+
+#[cfg(test)]
+mod region_area_tests {
+    use super::region_area;
+
+    #[test]
+    fn areas() {
+        assert_eq!(region_area("fra"), Some("EU"));
+        assert_eq!(region_area("nyc"), Some("NA"));
+        assert_eq!(region_area("sfo"), Some("NA"));
+        assert_eq!(region_area("sgp"), Some("APAC"));
+        // South American boxes count as NA (the preference has no SA choice)
+        assert_eq!(region_area("sao"), Some("NA"));
+        assert_eq!(region_area("gru"), Some("NA"));
+        assert_eq!(region_area("scl"), Some("NA"));
+        assert_eq!(region_area("xyz"), None);
+    }
+}
