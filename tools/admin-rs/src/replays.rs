@@ -151,6 +151,26 @@ fn i_of(v: &Value, k: &str) -> i64 {
     v.get(k).and_then(|x| x.as_i64().or_else(|| x.as_f64().map(|f| f as i64))).unwrap_or(0)
 }
 
+/// The daemon's map list (daemon-rs d/maps.rs MAPLIST): the 8 base maps, then the SP maps at fixed indices. Map pack maps come after
+/// (index 25 on) and differ per server, so they show as "map N".
+const MAP_NAMES: [&str; 25] = [
+    "Forest", "Gas Station", "School", "Shipyard", "Resort", "Seraphite Camp", "Houses", "Hospital",
+    "Hardware Store", "Motel", "Hillcrest", "TV Station", "Train Station", "Downtown", "Lodge", "Jackson Suburbs", "Suburbs",
+    "Bookstore (Part I)", "Hillside", "Capitol Hill Shops", "Convention Center", "Overpass", "Chase", "Supermarket", "Plaza (Part I)",
+];
+
+/// The match file's "map": matchd writes the map index (matchd-replay info --json), older or hand-made files a name.
+fn map_label(v: &Value) -> String {
+    match v.get("map") {
+        Some(Value::String(s)) => s.clone(),
+        Some(x) => match x.as_i64() {
+            Some(i) => usize::try_from(i).ok().and_then(|i| MAP_NAMES.get(i)).map(|s| s.to_string()).unwrap_or_else(|| format!("map {}", i)),
+            None => String::new(),
+        },
+        None => String::new(),
+    }
+}
+
 fn roster_names(v: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     if let Some(Value::Object(r)) = v.get("roster") {
@@ -207,12 +227,12 @@ fn rows(root: &Path, now: i64) -> Vec<Row> {
             let is_kept = kept || v.get("kept").and_then(Value::as_bool).unwrap_or(false);
             let value = json!({
                 "id": id, "date": if kept { Value::Null } else { Value::String(dname.clone()) }, "kept": is_kept,
-                "map": s_of(&v, "map"), "mode": s_of(&v, "mode"), "dur_s": i_of(&v, "dur_s"), "start_unix": start,
+                "map": map_label(&v), "mode": s_of(&v, "mode"), "dur_s": i_of(&v, "dur_s"), "start_unix": start,
                 "players": names, "nplayers": names.len(), "nmarks": marks, "nlogs": logs,
                 "ended": v.get("ended").cloned().unwrap_or(Value::Null), "box": s_of(&v, "box"),
                 "size_xz": i_of(&v, "size_xz"),
             });
-            let mut hay = format!("{} {} {}", id, s_of(&v, "map"), s_of(&v, "mode"));
+            let mut hay = format!("{} {} {}", id, map_label(&v), s_of(&v, "mode"));
             for n in names.iter().chain(log_names(&v).iter()) {
                 hay.push(' ');
                 hay.push_str(n);
@@ -295,7 +315,7 @@ pub fn detail(root: &Path, id: &str) -> Value {
     let roster_json: Vec<Value> = roster.iter().map(|(s, n, t)| json!({"slot": s, "name": n, "team": t})).collect();
     json!({
         "ok": true, "id": id, "kept": f.kept || v.get("kept").and_then(Value::as_bool).unwrap_or(false),
-        "sid": s_of(&v, "sid"), "gen": s_of(&v, "gen"), "map": s_of(&v, "map"), "mode": s_of(&v, "mode"), "seed": v.get("seed").cloned().unwrap_or(Value::Null),
+        "sid": s_of(&v, "sid"), "gen": s_of(&v, "gen"), "map": map_label(&v), "mode": s_of(&v, "mode"), "seed": v.get("seed").cloned().unwrap_or(Value::Null),
         "dur_s": i_of(&v, "dur_s"), "length": mmss(i_of(&v, "dur_s")), "start_unix": i_of(&v, "start_unix"), "ended": v.get("ended").cloned().unwrap_or(Value::Null),
         "box": s_of(&v, "box"), "size_raw": i_of(&v, "size_raw"), "size_xz": i_of(&v, "size_xz"),
         "roster": roster_json, "marks": marks, "marks_error": v.get("marks_error").cloned().unwrap_or(Value::Null), "logs": logs,
@@ -565,6 +585,15 @@ mod tests {
         put(&root.join("matchlogs").join(&today).join("up1.log.br"), &br(b"line one\nline two\n"));
         put(&root.join("matchlogs").join(&today).join("up2.log.br"), &br(b"bob log\n"));
         root
+    }
+
+    #[test]
+    fn map_index_names() {
+        assert_eq!(map_label(&json!({"map": 5})), "Seraphite Camp");
+        assert_eq!(map_label(&json!({"map": 12})), "Train Station");
+        assert_eq!(map_label(&json!({"map": 31})), "map 31");
+        assert_eq!(map_label(&json!({"map": "Hometown"})), "Hometown");
+        assert_eq!(map_label(&json!({})), "");
     }
 
     #[test]
