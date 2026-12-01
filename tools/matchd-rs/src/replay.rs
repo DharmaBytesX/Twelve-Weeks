@@ -156,7 +156,11 @@ pub fn info(recs: &[Rec]) -> Result<Info, String> {
     let meta = Meta::parse(&first.data)?;
     let roster_all = meta.roster.clone();
     let mut inf = Info { meta, dur_s: 0.0, slots: BTreeMap::new(), kinds: BTreeMap::new(), srv_events: BTreeMap::new(), ended: None, log: Vec::new(), roster_all };
+    let mut seen_up = false;
     for r in recs {
+        if r.kind == rec::K_UP {
+            seen_up = true;
+        }
         let t = r.t_ms as f64 / 1000.0;
         inf.dur_s = inf.dur_s.max(t);
         let k = inf.kinds.entry(r.kind).or_insert((0, 0));
@@ -179,7 +183,23 @@ pub fn info(recs: &[Rec]) -> Result<Info, String> {
             rec::K_LOG => inf.log.push((t, String::from_utf8_lossy(&r.data).into_owned())),
             rec::K_CTL => {
                 let Ok(req) = json::parse(&String::from_utf8_lossy(&r.data)) else { continue };
-                match req.get("op").map(|o| o.as_string()).unwrap_or_default().as_str() {
+                let op = req.get("op").map(|o| o.as_string()).unwrap_or_default();
+                if op == "create" {
+                    // the daemon's re-syncs (vote winner map, mode at the start): META holds only the first create. Same rules as
+                    // server.rs create-update: the map changes only before the match runs (no player packet yet), mode / spawns always.
+                    if let Some(mi) = req.get("map").and_then(|v| v.as_i64()) {
+                        if !seen_up {
+                            inf.meta.map = mi;
+                        }
+                    }
+                    if let Some(md) = req.get("mode").map(|v| v.as_string()).filter(|s| !s.is_empty()) {
+                        inf.meta.mode = md;
+                    }
+                    if let Some(sp) = req.get("spawns").and_then(|v| v.as_i64()) {
+                        inf.meta.spawns = sp.max(0) as usize;
+                    }
+                }
+                match op.as_str() {
                     "create" | "roster" => {
                         for (s, e) in roster_from_json(req.get("roster")) {
                             let cur = inf.roster_all.entry(s).or_insert(RosterEntry { name: None, team: None });

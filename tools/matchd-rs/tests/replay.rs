@@ -465,3 +465,60 @@ fn log_lines_and_info_json() {
     assert!(j.get("marks_error").is_none());
     assert_eq!(j.get("sid").map(|v| v.as_string().len()), Some(8));
 }
+
+/// The daemon re-syncs a match after the create (vote winner map, then the mode at the start): the recording's facts and the
+/// replay take the map of the last re-sync before the first player packet, and the latest mode. A map re-sync after the match runs
+/// is ignored, as the live server does.
+#[test]
+fn resync_map_and_mode() {
+    let dir = tmpdir("resync");
+    let mut srv = Server::new("s", BTreeMap::new(), Rng::new(7), Log::Null, 30.0);
+    srv.rec_cfg = Some(RecCfg { dir: dir.clone(), keep_h: 6.0, max_total: 1 << 40, max_file: 1 << 30 });
+    let sid: u32 = 0x00BEEF01;
+    let create = |map: i64, mode: &str| {
+        json::parse(&format!(
+            "{{\"op\": \"create\", \"sid\": {}, \"gen\": 9, \"roster\": {{\"0\": {{\"name\": \"P0\", \"team\": 0}}, \"1\": {{\"name\": \"P1\", \"team\": 1}}}}, \"map\": {}, \"spawns\": 8, \"mode\": \"{}\", \"lives\": 20, \"duration\": 300}}",
+            sid, map, mode
+        ))
+        .unwrap()
+    };
+    srv.control(&create(12, ""), 1000.0).unwrap();
+    srv.control(&create(5, ""), 1007.0);
+    srv.control(&create(5, "supply-raid"), 1030.0);
+    let mut ps: Vec<Player> = (0..2).map(|s| Player { slot: s, addr: format!("10.1.0.{}:5000", s).parse().unwrap(), chan: EventChannel::new(), seq: 0, n: 0 }).collect();
+    let mut t = 1030.0;
+    for p in ps.iter_mut() {
+        let mut h = vec![0x00];
+        h.extend_from_slice(&sid.to_le_bytes());
+        h.push(p.slot);
+        srv.datagram(&h, p.addr, t);
+        let mut body = format!("P{}", p.slot).into_bytes();
+        body.resize(64, 0);
+        let d = p.dgram(sid, W::HELLO, &body);
+        srv.datagram(&d, p.addr, t);
+    }
+    while t < 1034.0 {
+        t += 1.0 / 30.0;
+        for p in ps.iter_mut() {
+            let d = p.state(sid, t);
+            srv.datagram(&d, p.addr, t);
+        }
+        srv.tick(t);
+        srv.flush();
+        srv.udp_out.clear();
+    }
+    srv.control(&create(7, ""), t); // after the start: the live match keeps map 5
+    srv.control(&json::parse(&format!("{{\"op\": \"close\", \"sid\": {}}}", sid)).unwrap(), t);
+    let files = rec::find(&dir, sid, Some(9));
+    assert_eq!(files.len(), 1);
+    let b = std::fs::read(&files[0]).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let inf = replay::info(&rec::read_all(&b).unwrap()).unwrap();
+    assert_eq!(inf.meta.map, 5, "vote winner map");
+    assert_eq!(inf.meta.mode, "supply-raid");
+    let j = replay::info_json(&b).unwrap();
+    assert_eq!(j.get("map").and_then(|v| v.as_i64()), Some(5));
+    assert_eq!(j.get("mode").map(|v| v.as_string()).as_deref(), Some("supply-raid"));
+    let rp = Replay::load(&b, None, 0, Log::Null).unwrap();
+    assert_eq!(rp.meta.map, 5, "the replay loads the played map");
+}
