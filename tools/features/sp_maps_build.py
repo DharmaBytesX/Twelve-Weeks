@@ -1408,7 +1408,9 @@ def stage_edits(stage, maps):
     import geoedit                                           # Scene Editor geometry removals (tools/maps/data/<key>-geoedits.json), applied on the original SP paks
     import level_edit
     todo = [(m, m.get("edits", []) + bench.get(m["key"], []) + geoedit.edits_for(m["key"]) + level_edit.prefab_car_edits(m)) for m in maps]
-    todo = [(m, ed + (level_edit.auto_vis_edits(ed, [x for x in m.get("auto_vis_levels", m["levels"]) if x != m["pak"]], grow_rule=m.get("auto_vis_grow_rule")) if m.get("auto_vis", True) and _auto_vis_on(m["key"], m) else [])) for m, ed in todo]      # removed geometry must not keep occluding (VIS_INFO_1); spec "auto_vis_levels" = only these levels (p1-bookstore: the far Part I levels would ship whole for nothing)
+    todo = [(m, ed + ([{"name": "ray vis (removed geometry)", "action": "ray_vis", "key": m["key"]}] if m.get("ray_vis") and ed and _auto_vis_on(m["key"], m) else
+                      level_edit.auto_vis_edits(ed, [x for x in m.get("auto_vis_levels", m["levels"]) if x != m["pak"]], grow_rule=m.get("auto_vis_grow_rule")) if m.get("auto_vis", True) and _auto_vis_on(m["key"], m) else [])) for m, ed in todo]      # removed geometry must not keep occluding (VIS_INFO_1); spec "auto_vis_levels" = only these levels (p1-bookstore: the far Part I levels would ship whole for nothing)
+    # (a map with "ray_vis" gets tools/maps/vis_rays.py instead of the union auto vis: rays through the edited vs the original world, only what the removals uncover is added)
     todo = [(m, ed) for m, ed in todo if ed]
     if not todo:
         return staged

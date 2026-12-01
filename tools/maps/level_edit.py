@@ -2728,7 +2728,9 @@ def edits_for(key, opts):
             edits = edits + extra
         else:
             print("  (no %s)" % os.path.basename(pe))
-    if not os.path.isfile(key) and not opts.get("--no-vis") and next(x for x in json.load(open(SPEC, encoding="utf-8"))["maps"] if x["key"] == key).get("auto_vis", True):
+    if not os.path.isfile(key) and not opts.get("--no-vis") and next(x for x in json.load(open(SPEC, encoding="utf-8"))["maps"] if x["key"] == key).get("ray_vis"):
+        edits = edits + [{"name": "ray vis (removed geometry)", "action": "ray_vis", "key": key}]
+    elif not os.path.isfile(key) and not opts.get("--no-vis") and next(x for x in json.load(open(SPEC, encoding="utf-8"))["maps"] if x["key"] == key).get("auto_vis", True):
         mm_ = next(x for x in json.load(open(SPEC, encoding="utf-8"))["maps"] if x["key"] == key)
         av = auto_vis_edits(edits, map_levels(key), grow_rule=mm_.get("auto_vis_grow_rule"))
         if av:
@@ -2817,7 +2819,9 @@ def build_edits(edits, work_dir=None, out_dir=None, game=None, log=print):
     all_edits = list(edits)
     morph = [e for e in edits if e.get("action") in ("morph", "detach")]       # level_morph.py (Scene Editor Morph / Detach): run after the ordinary edits of their level
     colled = [e for e in edits if e.get("action") == "colledit"]                 # coll_edit.py (Scene Editor Collision edit): last stage
-    edits = [e for e in edits if e not in morph and e not in colled]
+    rayvis = [e for e in edits if e.get("action") == "ray_vis"]                  # vis_rays.py: exact PVS opening on the finished paks (after lightmap_fix)
+    edits = [e for e in edits if e not in morph and e not in colled and e not in rayvis]
+    all_edits = [e for e in all_edits if e not in rayvis]
     todo = []                                       # [(level, level edits, sig, parts)] of the levels whose edited paks are stale
     slot = {}                                       # level -> position in `written` order
     order = []
@@ -2863,6 +2867,10 @@ def build_edits(edits, work_dir=None, out_dir=None, game=None, log=print):
     # baked lightmap atlas (dark patches): rebake the texels that were buried under / inside now-gone geometry (lightmap_fix.py)
     import lightmap_fix
     lightmap_fix.apply(written, all_edits, work_dir, game, log)
+    # exact PVS opening by ray casting (maps with "ray_vis" in sp_maps.json; they get no auto vis): copies in <out_dir>/rayvis
+    for e in rayvis:
+        import vis_rays
+        written = vis_rays.apply_to(written, e, work_dir, out_dir, game, log)
     return written
 
 
