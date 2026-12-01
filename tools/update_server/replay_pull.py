@@ -94,7 +94,7 @@ def rec_list(box, timeout=15.0):
     s = socket.create_connection((host, int(box["port"])), timeout=timeout)
     try:
         s.settimeout(timeout)
-        s.sendall((json.dumps({"auth": secret}) + "\n" + json.dumps({"op": "rec_list"}) + "\n").encode())
+        s.sendall((json.dumps({"auth": secret, "ro": True}) + "\n" + json.dumps({"op": "rec_list"}) + "\n").encode())
         buf = b""
         end = time.time() + timeout
         while time.time() < end:
