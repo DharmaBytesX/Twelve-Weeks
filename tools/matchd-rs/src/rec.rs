@@ -29,6 +29,8 @@ pub const K_SRV: u8 = 3;
 pub const K_CTL: u8 = 4;
 /// END: JSON {why}, the last record
 pub const K_END: u8 = 5;
+/// LOG: one of matchd's own log lines for this match (text, without the "[sid]" prefix; no addresses: the match log has none)
+pub const K_LOG: u8 = 6;
 
 pub struct Recorder {
     w: Option<BufWriter<File>>,
@@ -99,6 +101,11 @@ impl Recorder {
             return;
         }
         self.bytes += (HDR + data.len()) as u64;
+    }
+
+    /// The `now` of the newest record written.
+    pub fn last_now(&self) -> f64 {
+        self.last_now
     }
 
     /// Flush, rename .part -> .t2rr (into keep/ when asked). Returns the final path.

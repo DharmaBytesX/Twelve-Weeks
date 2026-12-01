@@ -436,3 +436,32 @@ fn marks_index_downs_and_executions() {
     let line = rp.marks_line();
     assert!(line.starts_with("T2RM ") && line.matches(':').count() == 9, "{}", line);
 }
+
+#[test]
+fn log_lines_and_info_json() {
+    let b = record_ev(4, 14.0, true);
+    let recs = rec::read_all(&b).unwrap();
+    let inf = replay::info(&recs).unwrap();
+    // matchd's own lines for the match are in the recording, without the "[sid]" prefix, in time order
+    assert!(inf.log.iter().any(|(_, l)| l.starts_with("created: map")), "log {:?}", inf.log);
+    assert!(inf.log.iter().any(|(_, l)| l.contains("joined")), "log {:?}", inf.log);
+    assert!(inf.log.iter().any(|(_, l)| l.starts_with("death: slot 2")), "log {:?}", inf.log);
+    assert!(inf.log.iter().all(|(_, l)| !l.starts_with('[')), "prefix kept: {:?}", inf.log);
+    assert!(inf.log.windows(2).all(|w| w[0].0 <= w[1].0));
+    // the replay ignores them
+    let rp = Replay::load(&b, None, 0, Log::Null).unwrap();
+    assert_eq!(rp.marks.len(), 3);
+    let j = json::parse(&replay::info_json(&b).unwrap().dump()).unwrap();
+    assert_eq!(j.get("roster").and_then(|r| r.get("1")).and_then(|e| e.get("team")).and_then(|t| t.as_i64()), Some(1));
+    assert!(j.get("roster").and_then(|r| r.get("3")).is_some());
+    let marks = match j.get("marks") {
+        Some(json::Json::Arr(v)) => v.clone(),
+        other => panic!("marks {:?}", other.map(|x| x.dump())),
+    };
+    assert_eq!(marks.len(), 3);
+    assert_eq!(marks[1].dump(), json::parse(&marks[1].dump()).unwrap().dump());
+    assert!(j.get("start_unix").and_then(|v| v.as_i64()).unwrap_or(0) > 1_600_000_000);
+    assert!(j.get("log_lines").and_then(|v| v.as_i64()).unwrap_or(0) >= 3);
+    assert!(j.get("marks_error").is_none());
+    assert_eq!(j.get("sid").map(|v| v.as_string().len()), Some(8));
+}

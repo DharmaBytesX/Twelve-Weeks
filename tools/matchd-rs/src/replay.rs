@@ -142,6 +142,10 @@ pub struct Info {
     pub kinds: BTreeMap<u8, (u64, u64)>,
     pub srv_events: BTreeMap<u8, u64>,
     pub ended: Option<String>,
+    /// matchd's own log lines for the match (K_LOG): (recording second, text)
+    pub log: Vec<(f64, String)>,
+    /// everyone who was in the match: the create roster, then later roster / join requests (JIP) on top
+    pub roster_all: Roster,
 }
 
 pub fn info(recs: &[Rec]) -> Result<Info, String> {
@@ -150,7 +154,8 @@ pub fn info(recs: &[Rec]) -> Result<Info, String> {
         return Err("the first record is not META".into());
     }
     let meta = Meta::parse(&first.data)?;
-    let mut inf = Info { meta, dur_s: 0.0, slots: BTreeMap::new(), kinds: BTreeMap::new(), srv_events: BTreeMap::new(), ended: None };
+    let roster_all = meta.roster.clone();
+    let mut inf = Info { meta, dur_s: 0.0, slots: BTreeMap::new(), kinds: BTreeMap::new(), srv_events: BTreeMap::new(), ended: None, log: Vec::new(), roster_all };
     for r in recs {
         let t = r.t_ms as f64 / 1000.0;
         inf.dur_s = inf.dur_s.max(t);
@@ -171,10 +176,86 @@ pub fn info(recs: &[Rec]) -> Result<Info, String> {
             }
             rec::K_SRV if !r.data.is_empty() => *inf.srv_events.entry(r.data[0]).or_insert(0) += 1,
             rec::K_END => inf.ended = Some(String::from_utf8_lossy(&r.data).into_owned()),
+            rec::K_LOG => inf.log.push((t, String::from_utf8_lossy(&r.data).into_owned())),
+            rec::K_CTL => {
+                let Ok(req) = json::parse(&String::from_utf8_lossy(&r.data)) else { continue };
+                match req.get("op").map(|o| o.as_string()).unwrap_or_default().as_str() {
+                    "create" | "roster" => {
+                        for (s, e) in roster_from_json(req.get("roster")) {
+                            let cur = inf.roster_all.entry(s).or_insert(RosterEntry { name: None, team: None });
+                            cur.name = e.name.or(cur.name.take());
+                            cur.team = e.team.or(cur.team);
+                        }
+                    }
+                    "join" => {
+                        let slot = req.get("slot").and_then(|v| v.as_i64()).unwrap_or(-1);
+                        if (0..W::MAX_SLOTS as i64).contains(&slot) {
+                            let cur = inf.roster_all.entry(slot as u8).or_insert(RosterEntry { name: None, team: None });
+                            if let Some(n) = req.get("name").map(|v| v.as_string()).filter(|n| !n.is_empty()) {
+                                cur.name = Some(n);
+                            }
+                            cur.team = req.get("team").and_then(|v| v.as_i64()).or(cur.team).or(Some(slot & 1));
+                        }
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
     }
     Ok(inf)
+}
+
+/// `matchd-replay info --json` (the fra1 pull job's per-match file, the admin MATCHES block): one object
+/// {sid, gen, map, mode, seed, dur_s, start_unix, slots, ended, roster: {slot: {name, team}}, marks: [[t, kind, actor, victim], ...],
+///  log_lines, kinds: {kind: [records, bytes]}}. `marks` is null with `marks_error` when the hub cannot index the file (a full recording
+/// on an 8-slot build: use the build the match ran on).
+pub fn info_json(bytes: &[u8]) -> Result<Json, String> {
+    let recs = rec::read_all(bytes)?;
+    let inf = info(&recs)?;
+    drop(recs);
+    let m = &inf.meta;
+    let roster: Vec<(String, Json)> = inf
+        .roster_all
+        .iter()
+        .map(|(s, e)| {
+            let hello = inf.slots.get(s).map(|x| x.4.clone()).filter(|n| !n.is_empty());
+            let name = e.name.clone().or(hello).map(Json::Str).unwrap_or(Json::Null);
+            (s.to_string(), Json::Obj(vec![("name".into(), name), ("team".into(), Json::Int(e.team.unwrap_or(*s as i64 & 1)))]))
+        })
+        .collect();
+    let (marks, err) = match Replay::load(bytes, None, 0, Log::Null) {
+        Ok(r) => (
+            Json::Arr(
+                r.marks
+                    .iter()
+                    .map(|k| Json::Arr(vec![Json::Num((k.t * 10.0).round() / 10.0), Json::Int(k.kind as i64), Json::Int(k.actor as i64), Json::Int(k.victim as i64)]))
+                    .collect(),
+            ),
+            None,
+        ),
+        Err(e) => (Json::Null, Some(e)),
+    };
+    let kinds: Vec<(String, Json)> = inf.kinds.iter().map(|(k, (n, b))| (k.to_string(), Json::Arr(vec![Json::Int(*n as i64), Json::Int(*b as i64)]))).collect();
+    let mut o = vec![
+        ("sid".to_string(), Json::Str(format!("{:08x}", m.sid))),
+        ("gen".into(), Json::Str(format!("{:08x}", m.gen as u32))),
+        ("map".into(), Json::Int(m.map)),
+        ("mode".into(), Json::Str(m.mode.clone())),
+        ("seed".into(), Json::Str(format!("{:016x}", m.seed))),
+        ("dur_s".into(), Json::Num((inf.dur_s * 10.0).round() / 10.0)),
+        ("start_unix".into(), Json::Int(m.unix)),
+        ("slots".into(), Json::Int(m.raw.get("slots").and_then(|v| v.as_i64()).unwrap_or(8))),
+        ("ended".into(), inf.ended.as_deref().and_then(|e| json::parse(e).ok()).and_then(|j| j.get("why").cloned()).unwrap_or(Json::Null)),
+        ("roster".into(), Json::Obj(roster)),
+        ("marks".into(), marks),
+        ("log_lines".into(), Json::Int(inf.log.len() as i64)),
+        ("kinds".into(), Json::Obj(kinds)),
+    ];
+    if let Some(e) = err {
+        o.push(("marks_error".into(), Json::Str(e)));
+    }
+    Ok(Json::Obj(o))
 }
 
 pub struct Replay {

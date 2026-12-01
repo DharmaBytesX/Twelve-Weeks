@@ -301,7 +301,10 @@ impl Server {
                 let spots = self.itemspots.get(&map_idx).cloned().unwrap_or_default();
                 let seed = self.rng.next_u64();
                 let mrng = Rng::new(seed);
-                let mut m = Match::new(sid, roster, cfg, spots, mrng, self.log.prefixed(format!("[{:08x}]", sid)));
+                let plog = self.log.prefixed(format!("[{:08x}]", sid));
+                // recording on: the match's own log lines go into it too (K_LOG; the tap must be on before Match::new clones the log)
+                let plog = if self.rec_cfg.is_some() { plog.tapped() } else { plog };
+                let mut m = Match::new(sid, roster, cfg, spots, mrng, plog);
                 if let Some(rc) = self.rec_cfg.as_ref() {
                     match crate::rec::Recorder::create(rc, sid, gen, now) {
                         Ok(mut r) => {
@@ -327,7 +330,11 @@ impl Server {
                         Err(e) => self.log.line(&format!("[{:08x}] recording off: {}", sid, e)),
                     }
                 }
-                self.log.line(&format!("[{:08x}] created: map {}, mode '{}', roster {}", sid, m.map_idx, m.mode, roster_line(&m.roster)));
+                let line = format!("created: map {}, mode '{}', roster {}", m.map_idx, m.mode, roster_line(&m.roster));
+                if let Some(r) = m.rec.as_mut() {
+                    r.put(crate::rec::K_LOG, 0, now, line.as_bytes());
+                }
+                self.log.line(&format!("[{:08x}] {}", sid, line));
                 self.matches.insert(sid, m);
                 self.gen.insert(sid, gen);
                 self.created.insert(sid, now);
@@ -479,6 +486,9 @@ impl Server {
         }
         self.drain_match(sid);
         let mut m = self.matches.remove(&sid);
+        if let Some(mm) = m.as_mut() {
+            mm.rec_log(None);
+        }
         if let Some(r) = m.as_mut().and_then(|m| m.rec.as_mut()) {
             match r.finish(why) {
                 Some(p) => self.log.line(&format!("[{:08x}] recording closed: {} ({} B)", sid, p.display(), r.bytes)),

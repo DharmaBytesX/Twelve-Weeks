@@ -1,6 +1,8 @@
 //! matchd-replay: play a match recording (.t2rr, rec.rs) into one game client on this PC, as a local match server.
 //!
-//!   matchd-replay info <file.t2rr>                    facts: map, mode, length, players, bytes per kind
+//!   matchd-replay info <file.t2rr> [--json]           facts: map, mode, length, players, bytes per kind (--json: one object with the
+//!                                                     roster and the timeline marks, replay::info_json, for the fra1 pull job)
+//!   matchd-replay log <file.t2rr>                     matchd's own log lines for the match (K_LOG), "mm:ss.s line"
 //!   matchd-replay play <file.t2rr> [options]          serve it (see replay.rs)
 //!     --bind ADDR        UDP + control address (default 0.0.0.0; the client is pointed at this PC's LAN address)
 //!     --udp PORT         game port (default 7001), the client's relay port
@@ -17,7 +19,7 @@
 
 use matchd::json::{self, Json};
 use matchd::log::Log;
-use matchd::replay::{info, Replay};
+use matchd::replay::{info, info_json, Replay};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::mpsc;
@@ -30,7 +32,7 @@ fn arg_val(args: &[String], k: &str) -> Option<String> {
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (Some(verb), Some(path)) = (args.get(1), args.get(2)) else {
-        eprintln!("usage: matchd-replay info|play <file.t2rr> [--bind A] [--udp P] [--ctl P] [--cmd P] [--slot N] [--team T] [--start S] [--wait]");
+        eprintln!("usage: matchd-replay info|log|play <file.t2rr> [--json] [--bind A] [--udp P] [--ctl P] [--cmd P] [--slot N] [--team T] [--start S] [--wait]");
         std::process::exit(2);
     };
     let bytes = std::fs::read(path).unwrap_or_else(|e| {
@@ -38,7 +40,15 @@ fn main() {
         std::process::exit(2);
     });
     match verb.as_str() {
+        "info" if args.iter().any(|a| a == "--json") => match info_json(&bytes) {
+            Ok(j) => println!("{}", j.dump()),
+            Err(e) => {
+                eprintln!("{}", e);
+                std::process::exit(1);
+            }
+        },
         "info" => print_info(&bytes),
+        "log" => print_log(&bytes),
         "play" => play(&bytes, &args),
         _ => {
             eprintln!("unknown command '{}'", verb);
@@ -69,12 +79,28 @@ fn print_info(bytes: &[u8]) {
             3 => "SRV",
             4 => "CTL",
             5 => "END",
+            6 => "LOG",
             _ => "?",
         };
         println!("  {:5} {} records, {} bytes", name, n, b);
     }
     let ev: Vec<String> = inf.srv_events.iter().map(|(t, n)| format!("0x{:02x} x{}", t, n)).collect();
     println!("  server events: {}", ev.join(", "));
+}
+
+fn print_log(bytes: &[u8]) {
+    let recs = matchd::rec::read_all(bytes).unwrap_or_else(|e| {
+        eprintln!("{}", e);
+        std::process::exit(1);
+    });
+    let inf = info(&recs).unwrap_or_else(|e| {
+        eprintln!("{}", e);
+        std::process::exit(1);
+    });
+    let mut o = std::io::stdout().lock();
+    for (t, l) in &inf.log {
+        let _ = writeln!(o, "{:02}:{:04.1} {}", (*t as u64) / 60, t % 60.0, l);
+    }
 }
 
 enum Ctl {

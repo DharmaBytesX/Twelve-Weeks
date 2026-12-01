@@ -25,19 +25,45 @@ impl Log {
 
     /// A child log that prefixes every line (the match's "[sid]").
     pub fn prefixed(&self, prefix: String) -> PLog {
-        PLog { log: self.clone(), prefix }
+        PLog { log: self.clone(), prefix, tap: None }
     }
 }
+
+/// Lines held for the match recording at most (a match that logs faster than it ticks drops the excess, never grows).
+pub const TAP_MAX: usize = 4096;
 
 #[derive(Clone)]
 pub struct PLog {
     log: Log,
     prefix: String,
+    /// a copy of every line (without the prefix) for the match recording (K_LOG), shared by the clones the match hands to its loot and
+    /// spawn pickers; drained by the match on each tick
+    tap: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl PLog {
     pub fn line(&self, s: &str) {
         self.log.line(&format!("{} {}", self.prefix, s));
+        if let Some(t) = &self.tap {
+            let mut v = t.lock().unwrap();
+            if v.len() < TAP_MAX {
+                v.push(s.to_string());
+            }
+        }
+    }
+
+    /// This log with a tap (set before the log is cloned into the match's parts, so every clone shares it).
+    pub fn tapped(mut self) -> PLog {
+        self.tap = Some(Arc::new(Mutex::new(Vec::new())));
+        self
+    }
+
+    /// The lines since the last call (empty without a tap).
+    pub fn drain_tap(&self) -> Vec<String> {
+        match &self.tap {
+            Some(t) => std::mem::take(&mut *t.lock().unwrap()),
+            None => Vec::new(),
+        }
     }
 }
 
