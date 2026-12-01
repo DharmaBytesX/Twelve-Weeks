@@ -80,7 +80,7 @@ LOADOUTS = {
     "infobox": {
         "title": "Loadout",
         "gold": False,
-        "image": "assets/wiki/weapons/frontier.png",
+        "image": "assets/wiki/weapons/frontier-hd.png",
         "caption": "",
         "bands": [{"name": "", "rows": [
             {"k": "Budget", "v": "13 LP"},

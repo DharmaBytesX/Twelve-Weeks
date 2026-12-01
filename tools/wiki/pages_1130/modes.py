@@ -256,7 +256,7 @@ MATCHMAKING = {
     "infobox": {
         "title": "Matchmaking",
         "gold": False,
-        "image": "assets/wiki/ui/person.png",
+        "image": "assets/wiki/ui/person-hd.png",
         "caption": "",
         "bands": [{"name": "", "rows": [
             {"k": "Match size", "v": "Up to 8 (4 v 4)"},

@@ -28,7 +28,7 @@ HOME = {
             "- [[supply-box|Supply boxes]]"
         )},
         {"h": "Combat", "text": (
-            "[icons: assets/wiki/ui/fist.png = BRAWL, assets/wiki/weapons/frontier.png = Weapons, "
+            "[icons: assets/wiki/ui/fist-hd.png = BRAWL, assets/wiki/weapons/frontier-hd.png = Weapons, "
             "assets/wiki/supplies/molotov.png = Crafting, assets/wiki/skills/jack.png = Skills]\n\n"
             "- [[brawl|BRAWL (melee)]]: swings, dodges, counters, pins, shivs, executions\n"
             "- [[weapons]]: every gun, its LP, damage and ammo\n"

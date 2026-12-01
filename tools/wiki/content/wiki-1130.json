@@ -19,7 +19,7 @@
         },
         {
           "h": "Combat",
-          "text": "[icons: assets/wiki/ui/fist.png = BRAWL, assets/wiki/weapons/frontier.png = Weapons, assets/wiki/supplies/molotov.png = Crafting, assets/wiki/skills/jack.png = Skills]\n\n- [[brawl|BRAWL (melee)]]: swings, dodges, counters, pins, shivs, executions\n- [[weapons]]: every gun, its LP, damage and ammo\n- [[store-and-armor]]: spending parts in a match, armor, earning parts\n- [[crafting]]: recipes and throwables\n- [[survival-skills]] (a page per skill) and [[loadouts]]\n- [[marking-and-radar]], [[movement-and-health]], [[armor]]"
+          "text": "[icons: assets/wiki/ui/fist-hd.png = BRAWL, assets/wiki/weapons/frontier-hd.png = Weapons, assets/wiki/supplies/molotov.png = Crafting, assets/wiki/skills/jack.png = Skills]\n\n- [[brawl|BRAWL (melee)]]: swings, dodges, counters, pins, shivs, executions\n- [[weapons]]: every gun, its LP, damage and ammo\n- [[store-and-armor]]: spending parts in a match, armor, earning parts\n- [[crafting]]: recipes and throwables\n- [[survival-skills]] (a page per skill) and [[loadouts]]\n- [[marking-and-radar]], [[movement-and-health]], [[armor]]"
         },
         {
           "h": "Clans and progression",
@@ -283,7 +283,7 @@
         },
         {
           "h": "Similar weapons",
-          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle]] | 2 | Lever action, 64 body, no headshot bonus |\n| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle]] | 2 | Bolt action, 64 body, 110 head |"
+          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle]] | 2 | Lever action, 64 body, no headshot bonus |\n| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle]] | 2 | Bolt action, 64 body, 110 head |"
         },
         {
           "h": "Behind the scenes",
@@ -381,7 +381,7 @@
             },
             {
               "h": "Похожее оружие",
-              "text": "| Оружие| ОС | Примечание |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle|Фронтир]] | 2 | Винтовка рычажного действия, 64 урона в тело, 1х урона за хедшот |\n| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle|Охотничя винтовка]] | 2 | винтовка с затвором, 64 урона в тело, 110 в голову |"
+              "text": "| Оружие| ОС | Примечание |\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle|Фронтир]] | 2 | Винтовка рычажного действия, 64 урона в тело, 1х урона за хедшот |\n| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle|Охотничя винтовка]] | 2 | винтовка с затвором, 64 урона в тело, 110 в голову |"
             },
             {
               "h": "За сценой",
@@ -556,7 +556,7 @@
       "lead": "The Frontier Rifle is a large firearm in Twelve Weeks.",
       "infobox": {
         "title": "frontier rifle",
-        "image": "assets/wiki/weapons/frontier.png",
+        "image": "assets/wiki/weapons/frontier-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -724,7 +724,7 @@
         },
         {
           "h": "Similar weapons",
-          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/vintage-rifle-large.png} | hunting rifle | idk what to put here\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle]] | {TODO} | {TODO} |"
+          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/vintage-rifle-large.png} | hunting rifle | idk what to put here\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle]] | {TODO} | {TODO} |"
         },
         {
           "h": "Behind the scenes",
@@ -812,7 +812,7 @@
             },
             {
               "h": "Похожее оружие",
-              "text": "| Оружие | ОС | примечание |\n| {icon: assets/wiki/weapons/vintage-rifle-large.png} | hunting rifle | idk what to put here\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle|Frontier Rifle]] | {TODO} | {TODO} |"
+              "text": "| Оружие | ОС | примечание |\n| {icon: assets/wiki/weapons/vintage-rifle-large.png} | hunting rifle | idk what to put here\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle|Frontier Rifle]] | {TODO} | {TODO} |"
             },
             {
               "h": "За кадром",
@@ -832,7 +832,7 @@
       "lead": "The **Snubby** is a small firearm in Twelve Weeks. It is quicker than a revolver, but has lower damage and increased recoil.",
       "infobox": {
         "title": "Snubby",
-        "image": "assets/wiki/weapons/snubby.png",
+        "image": "assets/wiki/weapons/snubby-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -907,7 +907,7 @@
         },
         {
           "h": "Similar weapons",
-          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/revolver-brl.png} | Revolver |slower but deadlier|\n| {icon: assets/wiki/weapons/colt.png} | 9MM pistol | high fire rate low damage|"
+          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/revolver-brl.png} | Revolver |slower but deadlier|\n| {icon: assets/wiki/weapons/colt-hd.png} | 9MM pistol | high fire rate low damage|"
         },
         {
           "h": "Behind the scenes",
@@ -999,7 +999,7 @@
             },
             {
               "h": "Похожее оружие",
-              "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/revolver-brl.png} | Revolver |slower but deadlier|\n| {icon: assets/wiki/weapons/colt.png} | 9MM pistol | high fire rate low damage|"
+              "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/revolver-brl.png} | Revolver |slower but deadlier|\n| {icon: assets/wiki/weapons/colt-hd.png} | 9MM pistol | high fire rate low damage|"
             },
             {
               "h": "За сценой",
@@ -1186,7 +1186,7 @@
             },
             {
               "h": "Похожее оружие",
-              "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle|Frontier Rifle]] | {TODO} | {TODO} |"
+              "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle|Frontier Rifle]] | {TODO} | {TODO} |"
             },
             {
               "h": "За сценой",
@@ -1400,7 +1400,7 @@
       "lead": "The Enforcer is a small firearm in Twelve Weeks.",
       "infobox": {
         "title": "Enforcer",
-        "image": "assets/wiki/weapons/cz75.png",
+        "image": "assets/wiki/weapons/cz75-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -1497,7 +1497,7 @@
       "lead": "The Shorty is a small firearm in Twelve Weeks.",
       "infobox": {
         "title": "Shorty",
-        "image": "assets/wiki/weapons/shorty.png",
+        "image": "assets/wiki/weapons/shorty-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -1796,7 +1796,7 @@
       "lead": "The Full-Auto Rifle is a large firearm in Twelve Weeks.",
       "infobox": {
         "title": "Full-Auto Rifle",
-        "image": "assets/wiki/weapons/mpx5-nocan.png",
+        "image": "assets/wiki/weapons/mpx5-nocan-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -1893,7 +1893,7 @@
       "lead": "The Semi-Auto Rifle is a large firearm in Twelve Weeks.",
       "infobox": {
         "title": "Semi-Auto Rifle",
-        "image": "assets/wiki/weapons/m14.png",
+        "image": "assets/wiki/weapons/m14-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -1990,7 +1990,7 @@
       "lead": "The **Burst Rifle** is a large firearm in Twelve Weeks.",
       "infobox": {
         "title": "Burst Rifle",
-        "image": "assets/wiki/weapons/burst-rifle.png",
+        "image": "assets/wiki/weapons/burst-rifle-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -2087,7 +2087,7 @@
       "lead": "The **Military Sniper** is a purchasable weapon in Twelve Weeks.",
       "infobox": {
         "title": "Military Sniper",
-        "image": "assets/wiki/weapons/milsniper.png",
+        "image": "assets/wiki/weapons/milsniper-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -2184,7 +2184,7 @@
       "lead": "The **Machete** is a purchasable weapon in Twelve Weeks.",
       "infobox": {
         "title": "Machete",
-        "image": "assets/wiki/weapons/machete.png",
+        "image": "assets/wiki/weapons/machete-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -2239,7 +2239,7 @@
         },
         {
           "h": "Similar weapons",
-          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle]] | {TODO} | {TODO} |"
+          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle]] | {TODO} | {TODO} |"
         },
         {
           "h": "Behind the scenes",
@@ -2261,7 +2261,7 @@
       "lead": "The **Tactical Shotgun** is fuckin' OP in Twelve Weeks.",
       "infobox": {
         "title": "Tactical Shotgun",
-        "image": "assets/wiki/weapons/tac-shotgun-supp.png",
+        "image": "assets/wiki/weapons/tac-shotgun-supp-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -2530,7 +2530,7 @@
         },
         {
           "h": "Similar weapons",
-          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle]] | {TODO} | {TODO} |"
+          "text": "| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle]] | {TODO} | {TODO} |"
         },
         {
           "h": "Behind the scenes",
@@ -2717,7 +2717,7 @@
       "lead": "How FIND MATCH puts players together: modes, lobbies, parties, regions, ping and joining a match in progress.",
       "infobox": {
         "title": "Matchmaking",
-        "image": "assets/wiki/ui/person.png",
+        "image": "assets/wiki/ui/person-hd.png",
         "caption": "",
         "gold": false,
         "bands": [
@@ -2910,7 +2910,7 @@
         },
         {
           "h": "Weapons and durability",
-          "text": "[icons: assets/wiki/ui/fist.png = Fists, assets/wiki/loot/crowbar.png = Crowbar, assets/wiki/loot/hammer.png = Hammer, assets/wiki/loot/pipe.png = Lead pipe, assets/wiki/loot/hatchet.png = Hatchet, assets/wiki/weapons/machete.png = Machete]\n\nMelee weapons come from **supply boxes**: crowbars, hatchets, tomahawks, two-by-fours, baseball bats, lead pipes, pipe wrenches, hammers and clubs. Each connecting blow costs one point, shown as dashes on the HUD; at zero the weapon breaks and you drop it. Parry, clash and counter blows never wear a weapon.\n\n- A hatchet or tomahawk lasts **4 hits: one kill's worth**. The killing blow breaks it.\n- The [[machete]] is the only melee weapon you buy. It never breaks, downs in 3 hits, and comes back on every respawn once bought.\n- The fireman's axe is out of the game."
+          "text": "[icons: assets/wiki/ui/fist-hd.png = Fists, assets/wiki/loot/crowbar.png = Crowbar, assets/wiki/loot/hammer.png = Hammer, assets/wiki/loot/pipe.png = Lead pipe, assets/wiki/loot/hatchet.png = Hatchet, assets/wiki/weapons/machete-hd.png = Machete]\n\nMelee weapons come from **supply boxes**: crowbars, hatchets, tomahawks, two-by-fours, baseball bats, lead pipes, pipe wrenches, hammers and clubs. Each connecting blow costs one point, shown as dashes on the HUD; at zero the weapon breaks and you drop it. Parry, clash and counter blows never wear a weapon.\n\n- A hatchet or tomahawk lasts **4 hits: one kill's worth**. The killing blow breaks it.\n- The [[machete]] is the only melee weapon you buy. It never breaks, downs in 3 hits, and comes back on every respawn once bought.\n- The fireman's axe is out of the game."
         },
         {
           "h": "Pins and wall takedowns",
@@ -2955,15 +2955,15 @@
       "sections": [
         {
           "h": "Large firearms",
-          "text": "| Weapon | LP | Silencer | Damage body / head | Magazine | Starting ammo | Upgrades I / II |\n| {icon: assets/wiki/weapons/vepr.png} [[variable-rifle]] | 2 | yes | 32 / 64 | 10 | 10 | 300 / 700 |\n| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle]] | 2 | yes | 64 / 110 | {TODO} | {TODO} | 300 / 600 |\n| {icon: assets/wiki/weapons/bow.png} [[bow]] | 3 | no | 55 / 110 | 1 | 7 | 300 / 600 |\n| {icon: assets/wiki/weapons/mpx5-nocan.png} [[full-auto-rifle]] | 2 | yes | 20 / 52 | 12 | 12 | 300 / 600 |\n| {icon: assets/wiki/weapons/m14.png} [[semi-auto-rifle]] | 2 | yes | 34 / 68 | 8 | 8 | 400 / 600 |\n| {icon: assets/wiki/weapons/tac-shotgun.png} [[tactical-shotgun]] | 3 | yes | pellets, 2 shots up close | 3 | 6 | 400 / 800 |\n| {icon: assets/wiki/weapons/frontier.png} [[frontier-rifle]] | 2 | yes | 66 / 92 | 4 | 8 | 300 / 600 |\n| {icon: assets/wiki/weapons/burst-rifle.png} [[burst-rifle]] | 2 | yes | 20 / 60 | 9 | 15 | 300 / 600 |\n| {icon: assets/wiki/weapons/vintage-rifle.png} [[vintage-rifle]] | 2 | no | 66 / 92 {small: (less past 15 m)} | 2 | 6 | 300 / 600 |\n\n{small: The [[tactical-shotgun|Tactical Shotgun]] is limited to one per team. A suppressed large gun costs +2 LP.}"
+          "text": "| Weapon | LP | Silencer | Damage body / head | Magazine | Starting ammo | Upgrades I / II |\n| {icon: assets/wiki/weapons/vepr.png} [[variable-rifle]] | 2 | yes | 32 / 64 | 10 | 10 | 300 / 700 |\n| {icon: assets/wiki/weapons/remington-bolt-scp.png} [[hunting-rifle]] | 2 | yes | 64 / 110 | {TODO} | {TODO} | 300 / 600 |\n| {icon: assets/wiki/weapons/bow.png} [[bow]] | 3 | no | 55 / 110 | 1 | 7 | 300 / 600 |\n| {icon: assets/wiki/weapons/mpx5-nocan-hd.png} [[full-auto-rifle]] | 2 | yes | 20 / 52 | 12 | 12 | 300 / 600 |\n| {icon: assets/wiki/weapons/m14-hd.png} [[semi-auto-rifle]] | 2 | yes | 34 / 68 | 8 | 8 | 400 / 600 |\n| {icon: assets/wiki/weapons/tac-shotgun-hd.png} [[tactical-shotgun]] | 3 | yes | pellets, 2 shots up close | 3 | 6 | 400 / 800 |\n| {icon: assets/wiki/weapons/frontier-hd.png} [[frontier-rifle]] | 2 | yes | 66 / 92 | 4 | 8 | 300 / 600 |\n| {icon: assets/wiki/weapons/burst-rifle-hd.png} [[burst-rifle]] | 2 | yes | 20 / 60 | 9 | 15 | 300 / 600 |\n| {icon: assets/wiki/weapons/vintage-rifle-hd.png} [[vintage-rifle]] | 2 | no | 66 / 92 {small: (less past 15 m)} | 2 | 6 | 300 / 600 |\n\n{small: The [[tactical-shotgun|Tactical Shotgun]] is limited to one per team. A suppressed large gun costs +2 LP.}"
         },
         {
           "h": "Small firearms",
-          "text": "| Weapon | LP | Silencer | Damage body / head | Magazine | Starting ammo | Upgrades I / II |\n| {icon: assets/wiki/weapons/colt.png} [[9mm-pistol]] | 0 | yes | 20 / 60 | 7 | 10 | 250 / 500 |\n| {icon: assets/wiki/weapons/revolver-brl.png} [[revolver]] | 0 | no | 34 / 68 | 6 | 7 | 300 / 500 |\n| {icon: assets/wiki/weapons/snubby.png} [[snubby]] | 0 | no | 25 / 34 {small: (full to 8 m)} | 5 | 7 | 300 / 500 |\n| {icon: assets/wiki/weapons/glock.png} [[burst-pistol]] | 1 | yes | 22 / 44 | 9 | 9 | 300 / 500 |\n| {icon: assets/wiki/weapons/cz75.png} [[enforcer]] | 1 | yes | 25 / 50 | 7 | 8 | 300 / 500 |\n| {icon: assets/wiki/weapons/shorty.png} [[shorty]] | 1 | no | 2 shots up close | 2 | 5 | 300 / 500 |\n\n{small: A suppressed small gun costs +1 LP. Snubby: three headshots to down.}"
+          "text": "| Weapon | LP | Silencer | Damage body / head | Magazine | Starting ammo | Upgrades I / II |\n| {icon: assets/wiki/weapons/colt-hd.png} [[9mm-pistol]] | 0 | yes | 20 / 60 | 7 | 10 | 250 / 500 |\n| {icon: assets/wiki/weapons/revolver-brl.png} [[revolver]] | 0 | no | 34 / 68 | 6 | 7 | 300 / 500 |\n| {icon: assets/wiki/weapons/snubby-hd.png} [[snubby]] | 0 | no | 25 / 34 {small: (full to 8 m)} | 5 | 7 | 300 / 500 |\n| {icon: assets/wiki/weapons/glock.png} [[burst-pistol]] | 1 | yes | 22 / 44 | 9 | 9 | 300 / 500 |\n| {icon: assets/wiki/weapons/cz75-hd.png} [[enforcer]] | 1 | yes | 25 / 50 | 7 | 8 | 300 / 500 |\n| {icon: assets/wiki/weapons/shorty-hd.png} [[shorty]] | 1 | no | 2 shots up close | 2 | 5 | 300 / 500 |\n\n{small: A suppressed small gun costs +1 LP. Snubby: three headshots to down.}"
         },
         {
           "h": "Purchasables",
-          "text": "Pick one in your loadout, then buy it with parts in the match. Once bought it comes back on every respawn. Purchasables cannot be upgraded or silenced. Each ammo buy for the same gun costs 40 parts more than the last (up to four steps).\n\n| Weapon | LP | Price | Starting ammo | Ammo pack |\n| {icon: assets/wiki/weapons/pump-shotgun.png} [[pump-shotgun]] | 4 | 400 | {TODO} | 2 for 400 |\n| {icon: assets/wiki/weapons/hunting-pistol.png} [[hunting-pistol]] | 3 | {TODO} | {TODO} | {TODO} |\n| {icon: assets/wiki/weapons/specter.png} [[specter|Specter]] | 3 | 350 | 15 | 14 for 420 |\n| {icon: assets/wiki/weapons/crossbow.png} [[crossbow|Crossbow]] | 3 | 350 | 4 bolts | 4 for 380 |\n| {icon: assets/wiki/weapons/el-diablo.png} [[el-diablo|El Diablo]] | 3 | 270 | 3 | 3 for 450 |\n| {icon: assets/wiki/weapons/machete.png} [[machete]] | 3 | 550 | - | - |\n| {icon: assets/wiki/weapons/milsniper.png} [[military-sniper]] | 3 | 440 | 4 | 4 for 320 |\n| {icon: assets/wiki/weapons/double-barrel.png} [[double-barrel|Double Barrel]] | 1 | 240 | 4 | 4 for 280 |\n| {icon: assets/wiki/weapons/assault-rifle.png} [[assault-rifle|Assault Rifle]] | 3 | 350 | 10 | 10 for 420 |\n| {icon: assets/wiki/weapons/flamethrower.png} [[flamethrower|Flamethrower]] | 2 | 240 | 30 | 30 for 360 |\n| {icon: assets/wiki/weapons/dragon-buckshot.png} [[dragons-buckshot|Dragon's Buckshot]] | 2 | 300 | 4 | 4 for 340 |\n| [[combat-rifle|Combat Rifle]] | 3 | 450 | {TODO} | 6 for 300 |\n\n- **Specter**: silenced full-auto. **Crossbow**: bolts stick and bleed the target, bolts in scenery can be picked up. **El Diablo**: scoped revolver, its own ammo. **Military Sniper**: a headshot downs and executes. **Flamethrower**: short stream that kills outright. **Dragon's Buckshot**: a double barrel with fire shells.\n- **Combat Rifle**: a semi-automatic rifle, three body shots to down.\n- A purchasable's magazine and spare ammo carry over between lives."
+          "text": "Pick one in your loadout, then buy it with parts in the match. Once bought it comes back on every respawn. Purchasables cannot be upgraded or silenced. Each ammo buy for the same gun costs 40 parts more than the last (up to four steps).\n\n| Weapon | LP | Price | Starting ammo | Ammo pack |\n| {icon: assets/wiki/weapons/pump-shotgun.png} [[pump-shotgun]] | 4 | 400 | {TODO} | 2 for 400 |\n| {icon: assets/wiki/weapons/hunting-pistol.png} [[hunting-pistol]] | 3 | {TODO} | {TODO} | {TODO} |\n| {icon: assets/wiki/weapons/specter.png} [[specter|Specter]] | 3 | 350 | 15 | 14 for 420 |\n| {icon: assets/wiki/weapons/crossbow.png} [[crossbow|Crossbow]] | 3 | 350 | 4 bolts | 4 for 380 |\n| {icon: assets/wiki/weapons/el-diablo-hd.png} [[el-diablo|El Diablo]] | 3 | 270 | 3 | 3 for 450 |\n| {icon: assets/wiki/weapons/machete-hd.png} [[machete]] | 3 | 550 | - | - |\n| {icon: assets/wiki/weapons/milsniper-hd.png} [[military-sniper]] | 3 | 440 | 4 | 4 for 320 |\n| {icon: assets/wiki/weapons/double-barrel-hd.png} [[double-barrel|Double Barrel]] | 1 | 240 | 4 | 4 for 280 |\n| {icon: assets/wiki/weapons/assault-rifle.png} [[assault-rifle|Assault Rifle]] | 3 | 350 | 10 | 10 for 420 |\n| {icon: assets/wiki/weapons/flamethrower.png} [[flamethrower|Flamethrower]] | 2 | 240 | 30 | 30 for 360 |\n| {icon: assets/wiki/weapons/dragon-buckshot-hd.png} [[dragons-buckshot|Dragon's Buckshot]] | 2 | 300 | 4 | 4 for 340 |\n| [[combat-rifle|Combat Rifle]] | 3 | 450 | {TODO} | 6 for 300 |\n\n- **Specter**: silenced full-auto. **Crossbow**: bolts stick and bleed the target, bolts in scenery can be picked up. **El Diablo**: scoped revolver, its own ammo. **Military Sniper**: a headshot downs and executes. **Flamethrower**: short stream that kills outright. **Dragon's Buckshot**: a double barrel with fire shells.\n- **Combat Rifle**: a semi-automatic rifle, three body shots to down.\n- A purchasable's magazine and spare ammo carry over between lives."
         },
         {
           "h": "Upgrades",
@@ -3180,7 +3180,7 @@
       "lead": "A loadout is one large firearm, one small firearm, one purchasable and four survival skills, all paid from **13 loadout points**. Build your own or start from one of eight ready classes.",
       "infobox": {
         "title": "Loadout",
-        "image": "assets/wiki/weapons/frontier.png",
+        "image": "assets/wiki/weapons/frontier-hd.png",
         "caption": "",
         "gold": false,
         "bands": [
@@ -7178,7 +7178,7 @@
       "lead": "El Diablo is a bought, scoped revolver: two body shots or one headshot to down.",
       "infobox": {
         "title": "El Diablo",
-        "image": "assets/wiki/weapons/el-diablo.png",
+        "image": "assets/wiki/weapons/el-diablo-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -7268,7 +7268,7 @@
       "lead": "The Double Barrel is the cheapest purchasable: 1 LP and 240 parts for two shells that down up close.",
       "infobox": {
         "title": "Double Barrel",
-        "image": "assets/wiki/weapons/double-barrel.png",
+        "image": "assets/wiki/weapons/double-barrel-hd.png",
         "caption": "",
         "gold": true,
         "bands": [
@@ -7538,7 +7538,7 @@
       "lead": "Dragon's Buckshot is a bought double barrel with fire shells: every hit sets the target alight.",
       "infobox": {
         "title": "Dragon's Buckshot",
-        "image": "assets/wiki/weapons/dragon-buckshot.png",
+        "image": "assets/wiki/weapons/dragon-buckshot-hd.png",
         "caption": "",
         "gold": true,
         "bands": [

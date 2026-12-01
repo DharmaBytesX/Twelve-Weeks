@@ -89,12 +89,12 @@ PURCH = [  # slug, title, pic, lp, price, start, pack, mag, body, head, bars(rof
      [("Overview", "Each hit lodges a bolt that bleeds the target 1 health every 0.58 s. A bolt never knocks a player "
                    "down by itself; the bleeding and your next shot do. Bolts that hit the scenery can be picked up again."),
       ("Tips", "- Hit, then hunt: a bleeding enemy has to heal or go down.\n- Pick up your missed bolts.")]),
-    ("el-diablo", "El Diablo", "el-diablo.png", 3, 270, "3", "3 for 450", "6", 65, 110, (2, 4, 9, 9),
+    ("el-diablo", "El Diablo", "el-diablo-hd.png", 3, 270, "3", "3 for 450", "6", 65, 110, (2, 4, 9, 9),
      "El Diablo is a bought, scoped revolver: two body shots or one headshot to down.",
      [("Overview", "A heavy revolver with a scope and its own ammo. One shot a second. Cheap to buy at 270 parts, "
                    "but ammo costs 450 for 3."),
       ("Behind the scenes", "- The ammo price was raised from the 2013 value of 315 to 450.")]),
-    ("double-barrel", "Double Barrel", "double-barrel.png", 1, 240, "4", "4 for 280", "2", None, None, (2, 3, 10, 2),
+    ("double-barrel", "Double Barrel", "double-barrel-hd.png", 1, 240, "4", "4 for 280", "2", None, None, (2, 3, 10, 2),
      "The Double Barrel is the cheapest purchasable: 1 LP and 240 parts for two shells that down up close.",
      [("Overview", "Two shells, two shots to down at close range, 0.9 s between shots."),
       ("Tips", "- Costs only 1 LP: a good fit for skill-heavy loadouts.")]),
@@ -107,7 +107,7 @@ PURCH = [  # slug, title, pic, lp, price, start, pack, mag, body, head, bars(rof
      "The Flamethrower is a bought short-range weapon. Its stream reaches about 6 m and kills outright instead of downing.",
      [("Overview", "Fuel comes in a tank of up to 100. The flame never downs: a player caught in it dies."),
       ("Tips", "- Corners and doorways. Out in the open you are an easy target past 6 m.")]),
-    ("dragons-buckshot", "Dragon's Buckshot", "dragon-buckshot.png", 2, 300, "4", "4 for 340", "2", None, None, (2, 3, 10, 2),
+    ("dragons-buckshot", "Dragon's Buckshot", "dragon-buckshot-hd.png", 2, 300, "4", "4 for 340", "2", None, None, (2, 3, 10, 2),
      "Dragon's Buckshot is a bought double barrel with fire shells: every hit sets the target alight.",
      [("Overview", "Works like the Double Barrel, but each hit burns. A Twelve Weeks weapon with no 2013 original.")]),
     ("combat-rifle", "Combat Rifle", "", 3, 450, "{TODO}", "6 for 300", "13", 34, 68, (6, 5, 5, 7),
@@ -510,7 +510,7 @@ def draft_sections(slug, sections, titles):
             t = "\n".join("- " + x for x in g["tips"])
         elif h == "Behind the scenes" and t.strip() == "- {TODO}" and g["bts"]:
             t = "\n".join("- " + x for x in g["bts"])
-        elif h == "Similar weapons" and t.strip() == ("| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier.png} "
+        elif h == "Similar weapons" and t.strip() == ("| Weapon | LP | Note |\n| {icon: assets/wiki/weapons/frontier-hd.png} "
                                                        "[[frontier-rifle]] | {TODO} | {TODO} |") and same:
             t = "| Weapon | LP | Body shots to down |\n" + "\n".join(
                 "| [[%s]] | %d | %s |" % (x, GUNS[x]["lp"], GUNS[x]["down"] or "{TODO}") for x in same)
