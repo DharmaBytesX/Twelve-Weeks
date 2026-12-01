@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <cstdio>
 
+namespace proclimit { void Apply(); }
 #if T2R_LEVEL_HEAP
 namespace levelheap { void Apply(); }
 #endif
@@ -54,6 +55,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
 #if T2R_LEVEL_HEAP
 		levelheap::Apply();         // before anything of the engine runs (memory map rows; checks the exe itself)
 #endif
+		proclimit::Apply();         // engine process limit 10000 -> 16000 before the boot code reads it (src/loader/proc-limit.cpp)
 		winmm_proxy::ResolveReal();
 		Initialize(hModule);
 	}
