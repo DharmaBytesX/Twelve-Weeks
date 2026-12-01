@@ -324,7 +324,7 @@ static uint64_t isp_bag_spawn(int si, const float *pos) {
 }
 static void isp_bag_kill(int si) {
     uint64_t o = g_isp.bag[si]; g_isp.bag[si] = 0;
-    if (o) dc_call(fnv64("kill-entity"), 1, &o);
+    if (o) sk_kill(o, "item spot bag");
 }
 // we won a satchel claim: the clan's supplies (see ISP_SATCHEL)
 static void isp_sat_grant(int si, int n) {
@@ -471,8 +471,8 @@ static int sd_due(int vic, uint64_t added_t60) {
 }
 static void sd_finish(int i) {         // the pickup and the bag go (a grant, a timeout)
     typeof(g_sd[0]) *e = &g_sd[i];
-    if (e->h && drops_alive(e->h)) dc_call(fnv64("kill-entity"), 1, &e->h);
-    if (e->bag) dc_call(fnv64("kill-entity"), 1, &e->bag);
+    if (e->h && drops_alive(e->h)) sk_kill(e->h, "item spot pickup");
+    if (e->bag) sk_kill(e->bag, "item spot bag");
     e->h = e->bag = 0; e->st = SD_DONE; e->done_ms = GetTickCount64();
 }
 static void sd_bags_replace(void) { for (int i = 0; i < SD_MAX; i++) if (g_sd[i].on && g_sd[i].bag) isp_bag_place(g_sd[i].bag, g_sd[i].p4); }
@@ -851,7 +851,7 @@ static void isp_tick(void) {
         if (c->kill) {
             c->kill = 0;
             uint64_t h = c->h; c->h = 0;
-            if (h && drops_alive(h)) dc_call(fnv64("kill-entity"), 1, &h);
+            if (h && drops_alive(h)) sk_kill(h, "item spot pickup");
         }
         if (g_isp.bag[i] && c->st != ISP_HOLD) isp_bag_kill(i);                  // the pickup is gone / claimed / re-rolling: the bag goes with it
         if (c->st == ISP_COOL) { if (now >= c->due) c->st = ISP_WAIT; else continue; }
