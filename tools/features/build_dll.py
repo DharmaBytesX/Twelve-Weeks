@@ -3227,8 +3227,10 @@ def stage_frontier(paths, order, wa, wg, mdata):
         wjobs = [("wedge|add-rech", wclips["add-rech"], "add", wev_rech), ("wedge|gun-rech", wclips["gun-rech"], "gun", None)]
         # the per-level lever speed is a per-body choice of CLIP (the def's +0x2c never moved the lever clips): carriers for level 1 / 2 (same keys
         # and events, fps scaled) - t2r-ext answers our own body's lookup of the level-0 carrier with the level's (frontier_lever_built.h)
+        wjobs.append(("wedge|null-rech", wclips["null-rech"], "add", wev_rech))
         for lv_ in (1, 2):
-            wjobs += [(f"wedge|add-rech{lv_}", wclips[f"add-rech{lv_}"], "add", wev_rech), (f"wedge|gun-rech{lv_}", wclips[f"gun-rech{lv_}"], "gun", None)]
+            wjobs += [(f"wedge|add-rech{lv_}", wclips[f"add-rech{lv_}"], "add", wev_rech), (f"wedge|gun-rech{lv_}", wclips[f"gun-rech{lv_}"], "gun", None),
+                      (f"wedge|null-rech{lv_}", wclips[f"null-rech{lv_}"], "add", wev_rech)]
         gx3 = _gunexec_third(D.FRONTIER_NPC_ANIM_PAK)
         # (the Vintage bolt's rifle-base gun copies ride this pak too: same build, after the lever's jobs - see the body carriers above)
         vjobs = _VBL_EXTRA.pop(D.FRONTIER_NPC_ANIM_PAK, [])
@@ -3256,7 +3258,11 @@ def stage_frontier(paths, order, wa, wg, mdata):
             for kind in ("arms", "spine", "gun", "sub"):
                 renames[f"rifle-remington-bolt-{v}rechamber-{kind}"] = "bindpose-null-add"
             # the lever: arms (the NPC --add with the lever sounds + weapon-rechamber / abort-out) and gun layers of the rechamber state
-            renames[f"rifle-remington-bolt-{v}rechamber-arms"] = wn["wedge|add-rech"]
+            # the lever's arms offset is baked for the aim pose, so it goes on the AIMED variants only (on the others it bent the arms into the body after
+            # aim -> run); the hip / run / relaxed / supine ones get the motion-free twin with the same events (frontier_anims.bake_rech_null).
+            # T2R_FRONTIER_ARMS_ALL=1 = the old (every variant)
+            aimed = v in ("", "blocked-", "blocked-crouch-aim-", "crouch-aim-", "prone-aim-") or os.environ.get("T2R_FRONTIER_ARMS_ALL") == "1"
+            renames[f"rifle-remington-bolt-{v}rechamber-arms"] = wn["wedge|add-rech" if aimed else "wedge|null-rech"]
             renames[f"rifle-remington-bolt-{v}rechamber-gun"] = wn["wedge|gun-rech"]
         print(f"frontier lever: every rechamber-arms -> {wn['wedge|add-rech']}, rechamber-gun -> {wn['wedge|gun-rech']}")
         frontier_anims.write_ext_header(wn)
