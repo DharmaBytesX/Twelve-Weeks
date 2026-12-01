@@ -35,7 +35,7 @@ cfg_f!(KEEPALIVE_TTL = "T2R_UNUSED_KEEPALIVE_TTL", 15.0; FILL_WAIT = "T2R_FILL_W
 // deployment sets keeps them at the Python values)
 cfg_on!(JIP_HOST_CAP = "T2R_JIP_HOST_CAP"; WAVE_RESPAWN = "T2R_WAVE_RESPAWN"; REQUEUE = "T2R_REQUEUE"; LOBBY_KEEP = "T2R_LOBBY_KEEP";
     LOBBY_BOOK = "T2R_LOBBY_BOOK"; MM_REGION_ON = "T2R_MM_REGION"; MM_PING_GATE = "T2R_MM_PING_GATE"; PARTY_CARRY = "T2R_PARTY_CARRY"; MM_SIMPLE = "T2R_MM_SIMPLE";
-    MM_SIMPLE_SPLIT = "T2R_MM_SIMPLE_SPLIT";);
+    MM_SIMPLE_SPLIT = "T2R_MM_SIMPLE_SPLIT"; REGION_LOCK_SERVER = "T2R_REGION_LOCK_SERVER";);
 pub static JIP: LazyLock<bool> = LazyLock::new(|| crate::env_is1("T2R_JIP", true));
 pub static ENGINE_SLOTS: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_ENGINE_SLOTS", 8i64));
 pub static MATCH_SIZE: LazyLock<i64> = LazyLock::new(|| std::cmp::min(crate::env_parse("T2R_MATCH_SIZE", 8i64), *ENGINE_SLOTS));
@@ -464,13 +464,15 @@ pub fn searching_frame(self_tok: Option<&str>) -> Vec<u8> {
             // party mates that are not searching yet are listed too (waiting for FIND MATCH)
             let qs: HashSet<&String> = ents.iter().map(|(t, _, _)| t).collect();
             for t in PARTIES.members(st) {
-                if t != st && !qs.contains(&t) {
+                // a mate already listed (a post-match lobby's " (summary)" row) is not listed twice
+                if t != st && !qs.contains(&t) && !seen_tok.contains(&t) {
                     let nm = get_name(&t);
                     let nm = if nm.is_empty() { "PLAYER".to_string() } else { nm };
                     let mut n = nm.into_bytes();
                     n.truncate(24);
                     n.extend_from_slice(if PARTIES.is_leader(&t) { b" (party lead - not searching)" } else { b" (party - not searching)" });
                     if !seen_nm.contains(&n) {
+                        seen_tok.insert(t.clone());
                         seen_nm.insert(n.clone());
                         names.push(n);
                     }
@@ -478,8 +480,19 @@ pub fn searching_frame(self_tok: Option<&str>) -> Vec<u8> {
             }
         }
     }
-    // user 11-03: YOUR OWN TEAM is always on top, the enemy below: a stable sort on the relative marker
-    names.sort_by_key(|n| if contains_bytes(n, b" [T1]") { 0 } else if contains_bytes(n, b" [T2]") { 1 } else { 2 });
+    // YOUR OWN TEAM is always on top, the enemy below: a stable sort on the relative marker. Our party mates who are not
+    // searching come right after our team, before the enemy (the page shows 7 rows: a full lobby pushed them off the list)
+    names.sort_by_key(|n| {
+        if contains_bytes(n, b" [T1]") {
+            0
+        } else if contains_bytes(n, b"not searching)") {
+            1
+        } else if contains_bytes(n, b" [T2]") {
+            2
+        } else {
+            3
+        }
+    });
     names.truncate(20);
     let mut body = vec![names.len() as u8];
     for n in &names {

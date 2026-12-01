@@ -88,9 +88,23 @@ impl MMState {
                 why_not.push(format!("{}: other PART I MAPS preference", mid));
                 continue;
             }
-            if !in_pl && !region_lock_fits(&[std::iter::once(token.to_string()).chain(mates.iter().filter(|m| m.as_str() != token).cloned()).collect()], &pl.iter().filter(|t| !self.departed.get(&mid).is_some_and(|d| d.contains(*t))).map(|t| vec![t.clone()]).collect::<Vec<_>>(), true) {
-                why_not.push(format!("{}: region preference", mid));
-                continue;
+            if !in_pl {
+                let unit: Vec<String> = std::iter::once(token.to_string()).chain(mates.iter().filter(|m| m.as_str() != token).cloned()).collect();
+                // (region_lock_by_server) a dedicated match runs on a server of a known area; a locked joiner needs that area, an ANY
+                // joiner may join whatever its home area (the RTT gate to the server still applies). A player-hosted match keeps the per-player rule.
+                let area = if *MM_SIMPLE && *REGION_LOCK_SERVER && DED.caps_ok(&unit) {
+                    DED.region_of(match_sid(&pl)).and_then(|r| crate::ded_client::region_area(&r.name))
+                } else {
+                    None
+                };
+                let ok = match area {
+                    Some(a) => region_lock_of(&unit).is_none_or(|l| l == a),
+                    None => region_lock_fits_x(&[unit], &pl.iter().filter(|t| !self.departed.get(&mid).is_some_and(|d| d.contains(*t))).map(|t| vec![t.clone()]).collect::<Vec<_>>(), true, false),
+                };
+                if !ok {
+                    why_not.push(format!("{}: region preference", mid));
+                    continue;
+                }
             }
             if !in_pl && !PRIV.jip_ok(token, &mid) {
                 why_not.push(format!("{}: private match / private lobby", mid));

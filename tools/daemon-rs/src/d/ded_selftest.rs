@@ -69,7 +69,7 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
     let ops = |op: &str| -> Vec<Value> { lines.lock().iter().filter(|v| v.get("op").and_then(|o| o.as_str()) == Some(op)).cloned().collect() };
     // (before the first use of DED: it reads these when it is built)
     std::env::set_var("T2R_DEDICATED", "2");
-    std::env::set_var("T2R_REGIONS", format!("loc=127.0.0.1:17999:{}", port));
+    std::env::set_var("T2R_REGIONS", format!("loceu=127.0.0.1:17999:{}", port));
     std::env::set_var("T2R_MATCHD_SECRET", "s3cret");
     std::env::set_var("T2R_DED_ALLOW_LOOPBACK", "1");
     let _ = crate::log::take_captured();
@@ -95,12 +95,12 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
     let sid = match_sid(&players);
     check!(!DED.is_dedicated(&players), "a formed match is not dedicated before assign");
     DED.assign(sid, &DED.regions[0]);
-    check!(DED.is_dedicated(&players) && DED.region_of(sid).is_some_and(|r| r.name == "loc"), "assign: the per-match flag + its region");
+    check!(DED.is_dedicated(&players) && DED.region_of(sid).is_some_and(|r| r.name == "loceu"), "assign: the per-match flag + its region");
 
     // push_peers: no Steam P2P for a dedicated match
     push_peers(&players);
     let lg = crate::log::take_captured().join("\n");
-    check!(match_p2p_get(&key_of(&players)) == Some(false) && lg.contains("MATCH-NET dedicated loc"), "push_peers: dedicated -> no Steam P2P, logged with the region");
+    check!(match_p2p_get(&key_of(&players)) == Some(false) && lg.contains("MATCH-NET dedicated loceu"), "push_peers: dedicated -> no Steam P2P, logged with the region");
     check!(lg.contains("dedicated voice: fewer than 2 Steam helpers"), "push_peers: no helpers -> no voice table");
 
     // the 0x04 record: relay = the region's (ip, udp), the slot is the list index (slot 0 included), every player listed
@@ -332,6 +332,33 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             }
             for t in &four {
                 caps(t, 50);
+            }
+            let _ = crate::log::take_captured();
+        }
+        // server region lock: with a match server up in the lock's area (loceu = EU), an EU-locked player may share a match with an ANY
+        // player of unknown / other home area; two different locks still never mix; T2R_REGION_LOCK_SERVER=0 / no simple = the per-player rule
+        if *MM_SIMPLE && *REGION_LOCK_SERVER && *crate::ded_client::REGION_LOCK_ON {
+            let pref = |t: &str, p: u8| {
+                let mut b = vec![1u8, 1, 0];
+                b.extend_from_slice(&50u16.to_le_bytes());
+                b.push(p);
+                DED.caps_report(t, &b);
+            };
+            let (eu, any, na) = (sim[7].clone(), sim[8].clone(), sim[9].clone());
+            for t in [&eu, &any, &na] {
+                PARTIES.leave(t); // (pref_of reads a party lead's preference)
+            }
+            pref(&eu, 2);
+            pref(&any, 0);
+            pref(&na, 1);
+            check!(DED.area_up("EU") && !DED.area_up("NA"), "server lock: area_up EU (loceu) and not NA");
+            check!(region_lock_ok(&[eu.clone()], &[any.clone()], None), "server lock: EU-locked + ANY player of unknown area share a match (EU server up)");
+            check!(!region_lock_ok_x(&[eu.clone()], &[any.clone()], None, false), "server lock: the per-player rule (player-hosted JIP) still refuses them");
+            check!(!region_lock_ok(&[eu.clone()], &[na.clone()], None), "server lock: EU-locked + NA-locked never share a match");
+            check!(!region_lock_ok(&[na.clone()], &[any.clone()], None), "server lock: NA-locked + ANY of unknown area refused (no NA server up)");
+            check!(region_lock_filter(&[eu.clone(), any.clone(), na.clone()]) == vec![eu.clone(), any.clone()], "server lock: region_lock_filter keeps the EU lock + ANY, drops NA");
+            for t in [&eu, &any, &na] {
+                pref(t, 0);
             }
             let _ = crate::log::take_captured();
         }
