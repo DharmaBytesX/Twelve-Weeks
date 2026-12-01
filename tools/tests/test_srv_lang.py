@@ -67,8 +67,11 @@ def notes_on(t, fn):
     return d[3:2 + int.from_bytes(d[:2], "little")].decode("utf-8") if d[2:3] == b"\x11" else None
 
 # ---- language plumbing
-check([daemon.norm_lang(x) for x in (None, b"", 0, b"\x00", 1, b"\x01", "pl", "pl-PL", "en", 7, "xx")] == ["en", "en", "en", "en", "pl", "pl", "pl", "pl", "en", "en", "en"],
-      "norm_lang: 1 / pl is Polish, everything else English")
+check([daemon.norm_lang(x) for x in (None, b"", 0, b"\x00", 1, b"\x01", "pl", "pl-PL", "en", 200, "xx", "en-GB")] == ["en", "en", "en", "en", "pl", "pl", "pl", "pl", "en", "en", "en", "en"],
+      "norm_lang: 1 / pl is Polish, unknown is English")
+check([daemon.norm_lang(x) for x in (2, 3, b"\x13", "fr-FR", "pt_BR", "pt-PT", "zh-TW", "zh-CN", "es-MX", "es-ES", "ru", "ja-JP")] ==
+      ["es", "fr", "pt-BR", "fr", "pt-BR", "pt", "zh-Hant", "zh-Hans", "es-419", "es", "ru", "ja"], "norm_lang: every wire byte and locale of the game's languages")
+check(all(daemon.norm_lang(i) == c and daemon.norm_lang(c) == c for i, c in enumerate(daemon.LANG_WIRE)), "norm_lang: byte i and code LANG_WIRE[i] round-trip")
 check(daemon.lang_of(EN) == "en" and daemon.lang_of(NEW) == "en", "an unknown token is English")
 poll(PL, 1)
 check(daemon.lang_of(PL) == "pl" and daemon.lang_of(EN) == "en", "op 0xBA with language 1 records Polish for that token only")
@@ -104,10 +107,25 @@ check(daemon.lang_of(PL) == "pl", "reloaded table keeps the language across a re
 
 # ---- string table
 check(daemon.srv_text("banned", "pl") != daemon.srv_text("banned", "en") and daemon.srv_text("banned") == "You are banned from the server.", "srv_text: English default, Polish on request")
-bad = [k for k, (en, pl) in daemon.SRV_TEXT.items() if not en or not pl or en == pl or " / " in en or " / " in pl]
+# bilingual = one form carries the other language ("English / Polish" in one note): Polish letters in the English form, or the English
+# sentence inside the Polish one. A slash between two button names ("Verify / Repair", the launcher's own label) is not bilingual.
+PL_LETTERS = set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
+bad = [k for k, (en, pl) in daemon.SRV_TEXT.items() if not en or not pl or en == pl or PL_LETTERS & set(en) or en[:24] in pl]
 check(not bad, "every string has an English and a Polish form, none of them bilingual: %s" % bad)
 import re
 check(all(sorted(re.findall(r"\{(\w+)\}", en)) == sorted(re.findall(r"\{(\w+)\}", pl)) for en, pl in daemon.SRV_TEXT.values()), "both forms of a string use the same placeholders")
+# more languages: SRV_TEXT_X (tools/loc/srv/<code>.txt); a language / key without a text is English; es-419 / pt-BR borrow es / pt
+_x = dict(daemon.SRV_TEXT_X)
+daemon.SRV_TEXT_X.clear(); daemon.SRV_TEXT_X.update({"fr": {"banned": "Tu es banni du serveur.", "warn": "Avertissement : {t}"}, "es": {"banned": "Estás vetado."}})
+check(daemon.srv_text("banned", "fr") == "Tu es banni du serveur." and daemon.srv_text("warn", 3, t="x") == "Avertissement : x"
+      and daemon.srv_text("kicked", "fr") == daemon.srv_text("kicked", "en") and daemon.srv_text("banned", "es-419") == "Estás vetado."
+      and daemon.srv_text("banned", "de") == daemon.srv_text("banned"), "srv_text: N languages, English for a missing text")
+daemon.SRV_TEXT_X.clear(); daemon.SRV_TEXT_X.update(_x)
+_t = "ab" * 32
+daemon.CLIENT_VERSIONS[_t] = "new"; daemon.note_lang(_t, 19)
+check(daemon.lang_of(_t) == "pt-BR", "note_lang stores any wire language (19 = pt-BR)")
+daemon.note_lang(_t, 0)
+check(_t not in daemon.CLIENT_LANGS, "back to English drops the entry")
 check("Dostępna" in daemon.srv_text("update_refusal", "pl") and "available" in daemon.srv_text("update_refusal", "en"), "the update refusal is ONE language per player")
 check("Dostepna" not in daemon.UPDATE_REFUSAL_NOTE and "/" not in daemon.UPDATE_REFUSAL_NOTE, "UPDATE_REFUSAL_NOTE is no longer 'English / Polish'")
 

@@ -15,18 +15,34 @@
   // core.tables: language code -> dictionary; '*' = entries without a language; core.dict = '*' + the table of the current language
   const core = { lang: 'en', dict: {}, pats: null, tables: {} };
   const esc = (s) => s.replace(/[.*+?^$()|[\]\\]/g, '\\$&');
-  // plural form index per language (templates are {n|one|few|many}; en / es: one|other)
+  // plural form index by rule (templates are {n|one|few|many}; the rule ids of tools/loc/langs.py PLURAL_FORMS, named here; the language ->
+  // rule map is src/i18n/languages.js pluralRule)
   const pluralRules = {
-    en: (n) => (n === 1 ? 0 : 1),
-    es: (n) => (n === 1 ? 0 : 1),
+    en: (n) => (n === 1 ? 0 : 1), // one | other
+    fr: (n) => (n <= 1 ? 0 : 1), // 0 and 1 are "one" (French, Brazilian Portuguese)
     pl: (n) => {
       if (n === 1) return 0;
       const a = n % 10,
         b = n % 100;
       return a >= 2 && a <= 4 && (b < 12 || b > 14) ? 1 : 2;
     },
+    ru: (n) => {
+      const a = n % 10,
+        b = n % 100;
+      if (a === 1 && b !== 11) return 0;
+      return a >= 2 && a <= 4 && (b < 12 || b > 14) ? 1 : 2;
+    },
+    cs: (n) => (n === 1 ? 0 : n >= 2 && n <= 4 ? 1 : 2),
+    none: () => 0, // Japanese, Korean, Chinese, Thai: one form
   };
-  const plural = (n, lang) => (pluralRules[lang] || pluralRules.en)(Math.abs(n));
+  // the registry, looked up when first needed (in the page src/i18n/languages.js may load after this file)
+  const langs = () => (typeof module !== 'undefined' && module.exports && typeof require === 'function' ? require('./i18n/languages') : root.I18N_LANGS);
+  const ruleOf = (lang) => {
+    const R = langs();
+    const l = R && R.LANG_MAP && R.LANG_MAP[lang];
+    return (l && pluralRules[l.pluralRule]) || pluralRules[lang] || pluralRules.en;
+  };
+  const plural = (n, lang) => ruleOf(lang)(Math.abs(n));
   const rebuild = () => {
     core.dict = Object.assign({}, core.tables['*'], core.tables[core.lang]);
     core.pats = null;
@@ -65,12 +81,17 @@
     core.tables[k] = Object.assign({}, core.tables[k], dict);
     rebuild();
   };
-  // 'pl', 'pl-PL', 'es_ES' -> the base code; a language nobody loaded a table for simply stays English text
+  // 'pl', 'pl-PL', 'es_ES', 'pt_BR', 'zh-TW' -> the registry's code (src/i18n/languages.js canonical: pt-BR, zh-Hant and es-419 keep their region);
+  // a language nobody loaded a table for simply stays English text
   core.setLang = (l) => {
+    const R = langs();
+    const c = R && R.canonical ? R.canonical(l) : '';
     core.lang =
+      c ||
       String(l || '')
         .toLowerCase()
-        .split(/[-_]/)[0] || 'en';
+        .split(/[-_]/)[0] ||
+      'en';
     rebuild();
   };
   core.T = (s, vars) => {

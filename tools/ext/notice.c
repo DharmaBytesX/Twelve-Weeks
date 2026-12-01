@@ -2,7 +2,7 @@
 // the final "Server is shutting down", and free text from the admin site. Included from t2r-ext.c next to gunlimit.c.
 //
 // Wire (tools/notices.py): every ~6 s, in a match and in the menus, on its own short TCP connection (like op 0xDE):
-//   ext -> server  0xBA [64B token][u8 ver=1][u8 lang 0 en / 1 pl][u8 flags: 1 = this game has the in-game FRIENDS panel (friends13.c): request / invite lines then say "Press P"]
+//   ext -> server  0xBA [64B token][u8 ver=1][u8 lang: tools/loc/langs.py WIRE, 0 en / 1 pl / 2 es ...][u8 flags: 1 = this game has the in-game FRIENDS panel (friends13.c): request / invite lines then say "Press P"]
 //   server -> ext  0xBB "n=<k>\n<id>|<kind>|<param>|<text>\n..."   kind u update (id 0) / r restart (param = seconds left) / s shutting down / t free text / p friends + party line (param = seconds on screen)
 // The client renders its own text from kind + param (English, or Polish when the game language is Polish - loc.c g_loc_cur); free text is shown as-is.
 // Shown with ntf_push(NTF_SERVER) = the styled toast (notify.c) in a match AND on the menu pages, info icon + a sound; msg_tag() only
@@ -47,7 +47,7 @@ static DWORD WINAPI nt_worker(LPVOID arg) {
     return 0;
 }
 
-static int nt_pl(void) { return g_loc_cur >= 0 && g_loc_cur < LOC_NLANG && LOC_LANGS[g_loc_cur].code[0] == 'p'; }
+static int nt_pl(void) { return loc_is_pl(); }     // (was code[0] == 'p': Portuguese counted as Polish)
 
 // text of one notice in the game's language; free text (kind t) and a reason on a restart pass through
 static void nt_render(char kind, int param, const char *text, int pl, char *out, size_t n) {
@@ -184,7 +184,7 @@ static void nt_tick(void) {
     if (!tok[0] && !clan_token(tok)) { tok[0] = 0; return; }
     static uint8_t req[67];
     memcpy(req, tok, 64);
-    req[64] = 1; req[65] = (uint8_t)nt_pl(); req[66] = fr13_enabled() ? 1 : 0;      // byte 66: this client has the in-game FRIENDS panel (the server words request / invite lines "press P")
+    req[64] = 1; req[65] = (uint8_t)loc_wire(); req[66] = fr13_enabled() ? 1 : 0;      // byte 66: this client has the in-game FRIENDS panel (the server words request / invite lines "press P")
     next_ask = now + 6000;
     if (streak >= 2) next_ask = now + t2r_backoff_ms(streak - 1, 6000, 30000);
     InterlockedExchange(&g_nt_busy, 1);

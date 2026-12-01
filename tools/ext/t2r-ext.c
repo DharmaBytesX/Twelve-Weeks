@@ -618,10 +618,17 @@ static void award_revive(uint32_t reviver);
 #include "vox_lines_female.h"     // the same kinds in the 4 + 4 female voices + effort kinds (vox_lines.py genf; female player characters, T2R_FEMALE)
 #include "vox_words.h"             // wording hash per team line (tools/features/gen_vox_words.py): no wording repeated across voices / speakers
 #include "vox_avail.h"             // which of our speech keys have audio in each non-English voice language (vox_lines.py genavail)
-// a stale vox_avail.h indexes past its tables: rerun `vox_lines.py genavail` after any line table change
-_Static_assert(sizeof VXA_POLISH_M == sizeof VX_LINES / sizeof *VX_LINES, "vox_avail.h stale (male): run vox_lines.py genavail");
-_Static_assert(sizeof VXA_POLISH_F == sizeof VXF_LINES / sizeof *VXF_LINES, "vox_avail.h stale (female): run vox_lines.py genavail");
-_Static_assert(sizeof VXA_POLISH_E == sizeof VXE_LINES / sizeof *VXE_LINES, "vox_avail.h stale (efforts): run vox_lines.py genavail");
+// a stale vox_avail.h indexes past its tables: rerun `vox_lines.py genavail` after any line table change. Every language the header lists is checked
+// (VXA_EACH = the X-macro list genavail writes, one entry per speech1/*.psarc it found), so a header regenerated with more voice packs needs no edit here.
+#define VXA_FRESH(L) _Static_assert(sizeof VXA_##L##_M == sizeof VX_LINES / sizeof *VX_LINES, "vox_avail.h stale (male, " #L "): run vox_lines.py genavail"); \
+                     _Static_assert(sizeof VXA_##L##_F == sizeof VXF_LINES / sizeof *VXF_LINES, "vox_avail.h stale (female, " #L "): run vox_lines.py genavail"); \
+                     _Static_assert(sizeof VXA_##L##_E == sizeof VXE_LINES / sizeof *VXE_LINES, "vox_avail.h stale (efforts, " #L "): run vox_lines.py genavail");
+#ifndef VXA_EACH                   // (a vox_avail.h written before genavail emitted the list: its two languages - rerun genavail to get the list)
+#define VXA_EACH(X) X(ENGLISH) X(POLISH)
+#endif
+VXA_EACH(VXA_FRESH)
+#undef VXA_FRESH
+_Static_assert(__builtin_offsetof(__typeof__(VXA_LANGS[0]), name) == 0, "vx_lang_index: the language name must be the first member");
 // Voice language ("Stop them!" played in ENGLISH in a Polish game): speech1/<language>.psarc lacks some TLOU2 enemy bark
 // variants and the engine then plays the English stream. The engine's language object (exe RVA 0x36b56c0, built by the init at 0x14dc330):
 // 27 language entries of 0x68 bytes from its start ([+8] enum, [+0x38] -> the speech archive name, e.g. "polish"), the current language
@@ -639,9 +646,15 @@ static void install_ic_watch(void);        // crash triage (defined with the hol
 static void install_cm_watch(void);        // heap compaction watch
 static void comp_owner_check(const char *when);   // R-OWN2FD8 (exe+1b01fd0): the Player component at +0x2fd8 must still name its Player
 static void hk_tick(void);                 // Havok body scan
-static const char *g_vx_lang_nm;                                   // the voice language's name once vx_lang_tab latched it (exec_beg.c)
+// The engine's voice language = its speech archive name ("english", "polish", "french" ...), ANY language, once vx_lang_tab latched it (NULL = not known yet).
+// Each availability table (VXA_LANGS team lines, VXG_LANGS execution / interrogation takes, VXP_LANGS faction picker takes, CPV_LANGS clan perk barks) is looked
+// up by this name with vx_lang_index: a language a table has no entry for (its pack was not installed when the table was generated) is not filtered - `say`
+// plays the game's own stream, which the game ships in every voiced language - and that is logged once per table.
+static char g_vx_lang_buf[32];
+static const char *g_vx_lang_nm;
+static int g_vx_lang_k = -1;                                       // index in VXA_LANGS, -1 = none
 static const uint8_t *vx_lang_tab(int which) {                  // 0 male team lines, 1 female team lines, 2 female efforts
-    static const char *lang; static int init;
+    static int init;
     if (!init) {                                                    // (latched once the engine's language object is filled in)
         uint8_t *g = (uint8_t *)GetModuleHandleW(NULL) + 0x36b56c0;
         if (!IsBadReadPtr(g, 0xce0)) {
@@ -650,18 +663,36 @@ static const uint8_t *vx_lang_tab(int which) {                  // 0 male team l
                 const char *nm = *(const char **)(g + i * 0x68 + 0x38);
                 if (*(int *)(g + i * 0x68 + 8) != e || !nm || IsBadReadPtr(nm, 24)) continue;
                 init = 1;
-                for (int k = 0; k < (int)(sizeof VXA_LANGS / sizeof *VXA_LANGS); k++)
-                    if (!_stricmp(nm, VXA_LANGS[k].name)) { lang = (const char *)(uintptr_t)(k + 1); g_vx_lang_nm = VXA_LANGS[k].name; }
-                xlog("vox+: voice language enum %d '%.20s' (cats text %d tts %d voice %d tts2 %d)%s", e, nm, *(int *)(g + 0xcc0), *(int *)(g + 0xcc4), e,
-                     *(int *)(g + 0xccc), lang ? ": lines without audio in it are skipped" : "");
+                size_t n = 0;
+                while (n < 24 && n < sizeof g_vx_lang_buf - 1 && nm[n]) { g_vx_lang_buf[n] = nm[n]; n++; }
+                g_vx_lang_buf[n] = 0;
+                if (n) g_vx_lang_nm = g_vx_lang_buf;
+                for (int k = 0; n && k < (int)(sizeof VXA_LANGS / sizeof *VXA_LANGS); k++)
+                    if (!_stricmp(g_vx_lang_buf, VXA_LANGS[k].name)) g_vx_lang_k = k;
+                xlog("vox+: voice language enum %d '%s' (cats text %d tts %d voice %d tts2 %d)%s", e, g_vx_lang_buf, *(int *)(g + 0xcc0), *(int *)(g + 0xcc4), e,
+                     *(int *)(g + 0xccc), g_vx_lang_k >= 0 ? ": lines without audio in it are skipped"
+                                                           : ": vox_avail.h has no table for it (pack not installed when genavail ran) - team lines unfiltered, `say` plays the game's own streams");
                 break;
             }
         }
     }
-    if (!lang) return NULL;
-    int k = (int)(uintptr_t)lang - 1;
+    if (g_vx_lang_k < 0) return NULL;
+    int k = g_vx_lang_k;
     return which == 0 ? VXA_LANGS[k].m : which == 1 ? VXA_LANGS[k].f : VXA_LANGS[k].e;
 }
+// index of the voice language in a generated {name, ...} language table (name = the first member), -1 = not latched yet / no entry for it. `what` names the table
+// for the one log line per table and language: 'vox lang: <what> has no table for <language> - unfiltered'. (*logged is the caller's static flag.)
+static int vx_lang_index_of(const void *tab, size_t stride, size_t n, const char *what, int *logged) {
+    vx_lang_tab(0);
+    if (!g_vx_lang_nm) return -1;
+    for (size_t i = 0; i < n; i++) {
+        const char *nm = *(const char *const *)(const void *)((const char *)tab + i * stride);
+        if (nm && !_stricmp(nm, g_vx_lang_nm)) return (int)i;
+    }
+    if (logged && !*logged) { *logged = 1; xlog("vox lang: %s has no table for voice language '%s' (its pack was not installed when the table was generated) - unfiltered, `say` plays the game's own stream", what, g_vx_lang_nm); }
+    return -1;
+}
+#define VX_LANG_INDEX(T, what, logged) vx_lang_index_of((T), sizeof *(T), sizeof(T) / sizeof *(T), (what), (logged))
 static void vx_event_ex(int kind, const char *why, int force);
 static uint64_t g_int_quiet_until;                  // GetTickCount64 ms: an interrogation runs / just ended - our team lines (kill taunt "Nasty fucker!", callouts) stay quiet (intvox.c sets it; otherwise lines like "come here.." / "you proud?" land between the interrogation's own lines)
 static void vx_rapid_call(void);                    // the rapid-kill team call (defined with the vox kinds)
@@ -50567,10 +50598,18 @@ static void side_vox(int focus) {       // focus 0 = WLF, 1 = Seraphites
     int n = fac ? (int)(sizeof SIDE_VOX_WLF / sizeof *SIDE_VOX_WLF) : (int)(sizeof SIDE_VOX_SER / sizeof *SIDE_VOX_SER);
     if (v < 0) v = (int)(t2r_rand() & 3u);
     if (!ms_player_exists()) { xlog("clan page: voice skipped - no player object in the menu world yet"); return; }
-    int k;
-    do k = (int)(t2r_rand() % (uint32_t)n); while (n > 1 && k == last[fac]);
+    // only pool lines with audio in the voice language for this voice (vx_lang_ok: the engine would play a missing one in English); never the previous one while another is left
+    int cand[16], nc = 0, nprev = -1;
+    for (int c = 0; c < n && nc < 16; c++) {
+        if (P[c][1] < 1 || P[c][1] > VX_RANGE[fac][P[c][0]][1]) continue;
+        if (!vx_lang_ok(0, VX_RANGE[fac][P[c][0]][0] + P[c][1] - 1, v)) continue;
+        if (c == last[fac]) { nprev = c; continue; }
+        cand[nc++] = c;
+    }
+    if (!nc && nprev >= 0) cand[nc++] = nprev;
+    if (!nc) { xlog("clan page: voice %s voice %c - no pool line with audio in the voice language '%s', quiet", fac ? "WLF" : "Seraphites", 'a' + v, g_vx_lang_nm ? g_vx_lang_nm : "?"); return; }
+    int k = cand[t2r_rand() % (uint32_t)nc];
     last[fac] = k;
-    if (P[k][1] > VX_RANGE[fac][P[k][0]][1]) return;
     int j = VX_RANGE[fac][P[k][0]][0] + P[k][1] - 1;
     vox_stop(SID_PLAYER);
     uint64_t a[4] = {SID_PLAYER, (uint64_t)VX_LINES[j].h[v], 2, 0};
@@ -50976,10 +51015,7 @@ static void feed_alpha(uint64_t w, float a) {       // (w_alpha logs every near-
 // shows during seconds [i * 20, i * 20 + 20) of that slot - the same line at the same moment on both. The batch is asked 2 s into each slot.
 #define FEED_SLOT_S 60
 #define FEED_LINE_S 20
-static int feed_lang(void) {                       // the language byte of op 0xB4: 1 = the game's text language is Polish, else 0 (English)
-    int l = g_loc_cur;
-    return l >= 0 && l < LOC_NLANG && !strcmp(LOC_LANGS[l].code, "pl") ? 1 : 0;
-}
+static int feed_lang(void) { return loc_wire(); }  // the language byte of op 0xB4 (loc.c loc_wire: the game's text language, langs.WIRE)
 static void feed_fade(uint64_t grp, uint64_t shade, uint64_t txt, float a) { feed_alpha(grp, a); feed_alpha(shade, a); feed_alpha(txt, a); }
 // the feed does not reset on a tab switch. All state (line index, phase, timers, current text) is global to the process; a new
 // page instance just gets the widgets looked up again and the current phase re-applied (a line mid-hold shows at full alpha at once, a fade

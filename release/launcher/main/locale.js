@@ -17,8 +17,8 @@ function discoverLanguages(rootDir) {
   const langs = new Set(SUPPORTED_LANGS);
   try {
     for (const f of fs.readdirSync(path.join(rootDir, 'src', 'i18n'))) {
-      const m = /^(?:game-)?([a-z]{2,3})\.json$/.exec(f);
-      if (m) langs.add(m[1]);
+      const m = /^(?:game-)?([a-z]{2,3}(?:-[A-Za-z0-9]{2,4})?)\.json$/.exec(f);
+      if (m && isSupported(m[1])) langs.add(m[1]); // pt-BR.json, zh-Hans.json, es-419.json: the registry's codes
     }
   } catch {
     /* the registry alone */
@@ -35,8 +35,9 @@ function createLocale({ app, config, rootDir }) {
   // the saved choice when it is a registered language, else the system language, else English
   function langNow() {
     const lang = config.values.lang;
-    if (lang && isSupported(lang)) return lang;
-    return normalizeLanguage(app.getLocale());
+    const av = discoverLanguages(rootDir);
+    if (lang && isSupported(lang) && av.includes(lang)) return lang;
+    return normalizeLanguage(app.getLocale(), av);
   }
 
   function load() {

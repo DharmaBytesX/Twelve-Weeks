@@ -1,17 +1,30 @@
-"""Builds src/i18n/game-pl.json: the Polish text of the game data the launcher shows (skill / weapon / class / mission / booster names and descriptions),
-taken from the mod's own Polish table tools/loc/pl/*.txt ("EN => PL" lines, {1} {2} placeholders) - the same strings the in-game GEAR UP shows.
-Prints the strings of src/gamedata.js that have no Polish line yet (those must be added to src/i18n/pl.json by hand).  Run from release/launcher."""
+"""Builds src/i18n/game-<code>.json: the text of the game data the launcher shows (skill / weapon / class / mission / booster names and
+descriptions) in one language, taken from the mod's own table tools/loc/<code>/*.txt ("EN => text" lines, {1} {2} placeholders) - the same
+strings the in-game GEAR UP shows.  Run from release/launcher:
+    python scripts/gen-i18n.py            Polish (game-pl.json)
+    python scripts/gen-i18n.py fr pt-BR   those languages (every code with a tools/loc/<code> folder: --all)
+Prints the strings of src/gamedata.js that have no line yet (for Polish those must be added to src/i18n/pl.json by hand)."""
 import glob, json, os, re, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
-LOC = os.path.join(os.environ.get("T2R_SRC_ROOT") or os.path.join(HERE, "..", "..", ".."), "tools", "loc", "pl")   # T2R_SRC_ROOT: as gen-gamedata.py
+SRC_ROOT = os.environ.get("T2R_SRC_ROOT") or os.path.join(HERE, "..", "..", "..")   # T2R_SRC_ROOT: as gen-gamedata.py
+_args = [a for a in sys.argv[1:] if not a.startswith("-")]
+if "--all" in sys.argv:
+    _args = sorted(os.path.basename(os.path.dirname(f)) for f in glob.glob(os.path.join(SRC_ROOT, "tools", "loc", "*", "*.txt")))
+    _args = sorted(set(a for a in _args if a not in ("srv", "en")))
+CODES = _args or ["pl"]
+if len(CODES) > 1:
+    import subprocess
+    sys.exit(max(subprocess.call([sys.executable, os.path.abspath(__file__), c]) for c in CODES))
+CODE = CODES[0]
+LOC = os.path.join(SRC_ROOT, "tools", "loc", CODE)
 loc = {}
 for f in sorted(glob.glob(os.path.join(LOC, "*.txt"))):
     for line in open(f, encoding="utf-8"):
         line = line.rstrip("\n")
         if not line or line.startswith("##") or " => " not in line:
             continue
-        en, pl = line.split(" => ", 1)
-        loc.setdefault(en, pl)
+        en, tr = line.split(" => ", 1)
+        loc.setdefault(en, tr)
 def norm(s):
     return s.replace("|gen:flashlight|", "the mark button").replace("|gen:jump|", "jump").replace("  ", " ").strip()
 nloc = {norm(k): v for k, v in loc.items()}
@@ -52,13 +65,13 @@ for slot in G["weapons"].values():                      # "SUPPRESSED HUNTING RI
             k = "SUPPRESSED " + w["name"]
             if k in loc: out[k] = loc[k]
 # a string the Polish table no longer has keeps the line the launcher shipped before (the game shows English for it then)
-_prev = os.path.join(HERE, "..", "src", "i18n", "game-pl.json")
+_prev = os.path.join(HERE, "..", "src", "i18n", "game-%s.json" % CODE)
 if os.path.exists(_prev):
     _old = json.load(open(_prev, encoding="utf-8"))
     for m in list(missing):
         if m in _old: out[m] = _old[m]; missing.remove(m)
 os.makedirs(os.path.join(HERE, "..", "src", "i18n"), exist_ok=True)
-json.dump(out, open(os.path.join(HERE, "..", "src", "i18n", "game-pl.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
-print(len(out), "game strings with Polish;", len(missing), "missing:")
+json.dump(out, open(os.path.join(HERE, "..", "src", "i18n", "game-%s.json" % CODE), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+print("game-%s.json:" % CODE, len(out), "game strings;", len(missing), "missing:")
 for m in missing:
     print("  -", m)

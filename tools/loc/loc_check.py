@@ -83,6 +83,36 @@ def check_pair(lang, key, tr):
     return ""
 
 
+_NAMED = re.compile(r"\{(\w+)(!?)((?:\|[^{}|]*)*)\}")
+
+
+def check_named(lang, key, tr):
+    """check_pair for {name} templates (server texts, the launcher): '' = fine, else what is wrong"""
+    if tr.count("{") != tr.count("}"):
+        return "unbalanced braces"
+    if re.search(r"\{[^{}]*\}", _NAMED.sub("", tr)):
+        return "malformed {..}"
+    want = {m.group(1) + m.group(2) for m in _NAMED.finditer(key) if not m.group(3)} | {m.group(1) for m in _NAMED.finditer(key) if m.group(3)}
+    got = set()
+    for m in _NAMED.finditer(tr):
+        if m.group(3):
+            forms = m.group(3)[1:].split("|")
+            if lang.plural == 5:
+                return "plural forms in a language without them"
+            if len(forms) != len(lang.forms):
+                return "{%s|..} has %d forms, %s needs %d (%s)" % (m.group(1), len(forms), lang.code, len(lang.forms), "|".join(lang.forms))
+            if m.group(1) not in {x.group(1) for x in _NAMED.finditer(key)}:
+                return "plural on {%s}, which the key does not have" % m.group(1)
+        else:
+            got.add(m.group(1) + m.group(2))
+    plural_only = {m.group(1) for m in _NAMED.finditer(key) if m.group(3)}
+    if (got | plural_only) - want - plural_only or (want - plural_only) - got:
+        return "placeholders %s, the key has %s" % (sorted(got), sorted(want - plural_only))
+    if key.count("\n") != tr.count("\n"):
+        return "line breaks differ from the key"
+    return ""
+
+
 # ---------------------------------------------------------------- width
 
 _fonts = {}
@@ -239,6 +269,12 @@ def main():
     p = os.path.join(TOOLS, "ext", "loc_langs.h")
     if not os.path.exists(p) or open(p, encoding="utf-8").read() != gen_loc.render_langs(locdata.codes()):
         errors.append("tools/ext/loc_langs.h is stale: run python tools/loc/gen_loc.py")
+    # server texts in more languages (tools/loc/srv/<code>.txt -> the Rust daemon's texts_x.rs)
+    import gen_srv
+    srv_text, _, srv_bad = gen_srv.render()
+    errors += ["srv: " + b for b in srv_bad]
+    if not os.path.exists(gen_srv.RS_OUT) or open(gen_srv.RS_OUT, encoding="utf-8").read() != srv_text:
+        errors.append("tools/daemon-rs/src/d/texts_x.rs is stale: run python tools/loc/gen_srv.py")
     # pseudo language
     for _, k in translate.catalog():
         ps = gen_loc.pseudo(k)

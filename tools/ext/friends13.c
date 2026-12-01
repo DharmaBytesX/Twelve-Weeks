@@ -118,7 +118,7 @@ static int fr_start(int sub, const char *arg) {       // 1 = a request went out
     if (g_fr_busy) return 0;
     if (!tok[0] && !clan_token(tok)) { tok[0] = 0; return 0; }
     memcpy(g_fr_job.pl, tok, 64);
-    g_fr_job.pl[64] = 1; g_fr_job.pl[65] = (uint8_t)nt_pl(); g_fr_job.pl[66] = (uint8_t)sub;
+    g_fr_job.pl[64] = 1; g_fr_job.pl[65] = (uint8_t)loc_wire(); g_fr_job.pl[66] = (uint8_t)sub;
     size_t al = arg ? strlen(arg) : 0;
     if (al > FR_ARGMAX) al = FR_ARGMAX;
     if (al) memcpy(g_fr_job.pl + 67, arg, al);

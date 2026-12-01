@@ -718,6 +718,11 @@ def female_records():
 AVAIL_HEADER = os.path.join(ROOT, "tools", "ext", "vox_avail.h")
 
 
+def cid(lang):
+    """a speech archive name as a C identifier part (VXA_<LANG>_M, VXG_AVAIL_<LANG> ...): upper case, anything but letters / digits -> '_'"""
+    return re.sub(r"[^A-Za-z0-9]", "_", lang).upper()
+
+
 def psarc_names(path):
     """the set of stream names (16 hex digits) of a plain big-endian zlib PSARC (the speech archives)"""
     import zlib
@@ -771,13 +776,15 @@ def gen_avail():
                     else:
                         miss += 1
                 vals.append(m)
-            o.append("static const uint8_t VXA_%s_%s[] = {%s};" % (lang.upper(), t, ",".join(str(x) for x in vals)))
+            o.append("static const uint8_t VXA_%s_%s[] = {%s};" % (cid(lang), t, ",".join(str(x) for x in vals)))
             rep.append((lang, t, len(rows), miss))
-        langs.append((lang, ["VXA_%s_%s" % (lang.upper(), t) for t, _ in tabs]))
+        langs.append((lang, ["VXA_%s_%s" % (cid(lang), t) for t, _ in tabs]))
     o.append("static const struct { const char *name; const uint8_t *m, *f, *e; } VXA_LANGS[] = {")
     for lang, ns in langs:
         o.append('    {"%s", %s},' % (lang, ", ".join(ns)))
     o.append("};")
+    # the language list as an X-macro: t2r-ext.c checks every language's tables against the line tables (one _Static_assert set per language, no names in the C)
+    o.append("#define VXA_EACH(X) %s" % " ".join("X(%s)" % cid(lang) for lang, _ in langs))
     open(AVAIL_HEADER, "w", newline="\n").write("\n".join(o) + "\n")
     for r in rep:
         print("%s %s: %d lines, %d voice records without audio" % r)
@@ -840,10 +847,10 @@ def gen_burn():
             e = idx.get(r["speech"])
             vals.append(1 if e and e[0] in have else 0)
         langs.append((lang, vals))
-        o.append("static const uint8_t VXB_AVAIL_%s[] = {%s};" % (lang.upper(), ",".join(map(str, vals))))
+        o.append("static const uint8_t VXB_AVAIL_%s[] = {%s};" % (cid(lang), ",".join(map(str, vals))))
     o.append("static const struct { const char *name; const uint8_t *tab; } VXB_LANGS[] = {")
     for lang, _ in langs:
-        o.append('    {"%s", VXB_AVAIL_%s},' % (lang, lang.upper()))
+        o.append('    {"%s", VXB_AVAIL_%s},' % (lang, cid(lang)))
     o.append("};")
     open(BHEADER, "w", newline="\n").write("\n".join(o) + "\n")
     for lang, vals in langs: print("  %s: %d of %d burn takes have a stream" % (lang, sum(vals), len(vals)))
@@ -997,10 +1004,10 @@ def gen_beg():
         o.append("  },")
     o.append("};")
     for lang, vals in langs:
-        o.append("static const uint8_t VXG_AVAIL_%s[] = {%s};" % (lang.upper(), ",".join(map(str, vals))))
+        o.append("static const uint8_t VXG_AVAIL_%s[] = {%s};" % (cid(lang), ",".join(map(str, vals))))
     o.append("static const struct { const char *name; const uint8_t *tab; } VXG_LANGS[] = {")
     for lang, _ in langs:
-        o.append('    {"%s", VXG_AVAIL_%s},' % (lang, lang.upper()))
+        o.append('    {"%s", VXG_AVAIL_%s},' % (lang, cid(lang)))
     o.append("};")
     open(BEGHEADER, "w", newline="\n").write("\n".join(o) + "\n")
     open(os.path.join(ROOT, "tools", "ext", "vox_beg_keys.h"), "w", newline="\n").write(
@@ -1162,10 +1169,10 @@ def gen_pick():
         have = eng if lang == "english" else psarc_names(os.path.join(sd, fn))
         vals = [1 if (r["speech"] in idx and idx[r["speech"]][0] in have) else 0 for r in recs]
         langs.append((lang, vals))
-        o.append("static const uint8_t VXP_AVAIL_%s[] = {%s};" % (lang.upper(), ",".join(map(str, vals))))
+        o.append("static const uint8_t VXP_AVAIL_%s[] = {%s};" % (cid(lang), ",".join(map(str, vals))))
     o.append("static const struct { const char *name; const uint8_t *tab; } VXP_LANGS[] = {")
     for lang, _ in langs:
-        o.append('    {"%s", VXP_AVAIL_%s},' % (lang, lang.upper()))
+        o.append('    {"%s", VXP_AVAIL_%s},' % (lang, cid(lang)))
     o.append("};")
     open(PHEADER, "w", newline="\n").write("\n".join(o) + "\n")
     for t in takes:

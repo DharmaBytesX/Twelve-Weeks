@@ -97,7 +97,7 @@ static int ivx_pick(int w, int kind, uint32_t salt) {
     for (int pass = 0; pass < 2 && !nc; pass++) {       // pass 0 skips the lines of the match history, pass 1 (pool exhausted) allows them
         for (int i = 0; i < n && nc < 32; i++) {
             int r = first + i, dup = 0;
-            if (av && !av[r] && !VXG_PCM[r].n) continue;          // (a PCM clip is the English stream: no voice-language stream needed)
+            if (av && !av[r]) continue;          // every take plays through `say` (also those with a VXG_PCM clip: the clip is the dev probe's only): a stream in the voice language is needed, else the engine plays English
             if (g_ivx.cap_ms && (int)VXG_DUR[r] > g_ivx.cap_ms) { if (!pass) ncap++; continue; }
             if ((VXG_FLAG[r] & 1) && g_ivx.fuck) continue;
             for (int u = 0; u < g_ivx.nused; u++) if (g_ivx.used[u] == VXG_SRC[r]) dup = 1;
@@ -259,7 +259,7 @@ static void ivx_say(int w, int kind, int step, double ems, int rec) {
     uint64_t r = ~0ULL;
     static int nl;
     if (rec < 0 && (kind == 12 || kind == 15 || kind == 16)) return;      // optional slots: nothing to say in this voice set
-    if (rec >= 0 && !VXG_PCM[rec].n && g_ivx.refused) rec = -1;           // dialogue refused on a paired body (learned THIS interrogation only): the effort events (a PCM line does not use the dialogue system)
+    if (rec >= 0 && g_ivx.refused) rec = -1;           // dialogue refused on a paired body (learned THIS interrogation only): the effort events (every line goes through the dialogue system now, VXG_PCM ones too)
     if (rec < 0) {                  // no take for this voice set / language: the effort event of the same moment
         static const char *const EV[2][2] = {{"vox-eff-gen-fight-give-lrg-short", "vox-eff-gen-fight-give-hvy-short"}, {"vox-eff-gen-begs-for-life-stun", "vox-eff-gen-fight-take-hvy"}};
         for (int i = 0; i < 2 && r == ~0ULL; i++) {

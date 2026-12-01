@@ -3121,25 +3121,47 @@ def parse_version_request(pl):
 
 # ---------------------------------------------------------------- per-player language for every server -> player text
 # The server used to send one string to everybody ("English / Polish" in one note). Now each text is rendered for the token's LAST KNOWN game
-# language: the game's TEXT language arrives in ops 0xB4 / 0xB6 / 0xBA (u8, 0 en / 1 pl) and the launcher's UI language in the same 0xBA poll.
-# Only Polish is stored (absent = English, the default for an unknown token); kept next to client_versions.json and loaded at start.
+# language: the game's TEXT language arrives in ops 0xB4 / 0xB6 / 0xBA (u8, LANG_WIRE: 0 en / 1 pl / 2 es ...) and the launcher's UI language in
+# the same 0xBA poll. Only languages other than English are stored (absent = English, the default for an unknown token); kept next to
+# client_versions.json and loaded at start.
 LANGS_PATH = os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "client_langs.json")
-CLIENT_LANGS = {}         # token -> "pl" (English tokens have no entry)
+# the language byte on the wire = index here (tools/loc/langs.py WIRE; append only; tools/tests/test_lang_wire.py keeps the copies in step)
+LANG_WIRE = ("en", "pl", "es", "fr", "it", "de", "da", "pt", "nl", "ja", "ko", "fi", "no", "sv", "zh-Hant", "zh-Hans", "th", "ru",
+             "es-419", "pt-BR", "el", "cs", "tr", "hr", "hu")
+_LANG_ALIAS = {"pol": "pl", "polish": "pl", "polski": "pl", "eng": "en", "english": "en", "en-gb": "en", "uke": "en", "spanish": "es",
+               "french": "fr", "german": "de", "italian": "it", "russian": "ru", "japanese": "ja", "nb": "no", "nn": "no", "pt-pt": "pt"}
+CLIENT_LANGS = {}         # token -> language code ("pl", "fr", "pt-BR" ...; English tokens have no entry)
 CLIENT_LANGS_MAX = 2000
 try:
     with open(LANGS_PATH, "r", encoding="utf-8") as _f:
-        CLIENT_LANGS.update({str(k): "pl" for k, v in json.load(_f).items() if v == "pl"})
+        CLIENT_LANGS.update({str(k): v for k, v in json.load(_f).items() if v in LANG_WIRE[1:]})
 except Exception:
     pass
 
 def norm_lang(x):
-    """A language in any form (None / b'' / 0 = English, 1 / b'\\x01' / "pl" / "pl-PL" = Polish) -> "en" | "pl"."""
+    """A language in any form -> its code in LANG_WIRE ("en" for anything unknown): a wire byte (None / b'' / 0 = English, 1 / b'\\x01' =
+    Polish, 2 = Spanish ...), or a code / locale ("pl", "pl-PL", "polish", "pt_BR", "zh-Hans", "es-MX")."""
     if isinstance(x, (bytes, bytearray)):
         x = x[0] if x else 0
     if isinstance(x, int):
-        return "pl" if x == 1 else "en"
+        return LANG_WIRE[x] if 0 <= x < len(LANG_WIRE) else "en"
     s = str(x or "").strip().lower().replace("_", "-")
-    return "pl" if s in ("1", "pl", "pol", "polish") or s.startswith("pl-") else "en"
+    if s.isdigit():
+        return norm_lang(int(s))
+    if s in _LANG_ALIAS:
+        return _LANG_ALIAS[s]
+    for c in LANG_WIRE:
+        if s == c.lower():
+            return c
+    base = s.split("-")[0]
+    if base in ("es", "pt", "zh") and s != base:
+        reg = s.split("-", 1)[1]
+        if base == "zh":
+            return "zh-Hant" if reg in ("hant", "tw", "hk", "mo") else "zh-Hans"
+        if base == "pt":
+            return "pt-BR" if reg == "br" else "pt"
+        return "es" if reg == "es" else "es-419"
+    return base if base in LANG_WIRE else "en"
 
 def lang_of(token):
     """The language texts for this token are rendered in: its last known one, English when unknown."""
@@ -3154,10 +3176,10 @@ def note_lang(token, lang):
         return
     if token not in CLIENT_LANGS and token not in CLIENT_VERSIONS and not token_known(token):
         return
-    if lang == "pl":
+    if lang != "en":
         if token not in CLIENT_LANGS and len(CLIENT_LANGS) >= CLIENT_LANGS_MAX:
             CLIENT_LANGS.pop(next(iter(CLIENT_LANGS)), None)           # oldest entry out
-        CLIENT_LANGS[token] = "pl"
+        CLIENT_LANGS[token] = lang
     else:
         CLIENT_LANGS.pop(token, None)
     _save_soon()
@@ -3227,10 +3249,46 @@ SRV_TEXT = {
     "load_named": ("{n} could not load the map - the match was called off", "{n} nie mógł wczytać mapy - mecz został odwołany"),
 }
 
+def _load_srv_text_x():
+    """tools/loc/srv/<code>.txt (written by python tools/loc/translate.py --surface srv, or by hand): 'key => text' per line, '#' comments.
+    A translation is used only while it has the same {placeholders} as the English text (a stale one falls back to English)."""
+    out = {}
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "loc", "srv")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    for fn in names:
+        code = norm_lang(fn[:-4]) if fn.endswith(".txt") else "en"
+        if code in ("en", "pl") or fn[:-4].lower() != code.lower():
+            continue
+        t = {}
+        try:
+            for line in open(os.path.join(d, fn), encoding="utf-8"):
+                line = line.rstrip("\r\n")
+                if not line.strip() or line.startswith("#") or " => " not in line:
+                    continue
+                k, v = line.split(" => ", 1)
+                k, v = k.strip(), v.strip()
+                if k in SRV_TEXT and v and sorted(re.findall(r"\{(\w+)\}", v)) == sorted(re.findall(r"\{(\w+)\}", SRV_TEXT[k][0])):
+                    t[k] = v
+        except Exception as e:
+            log("srv texts %s not loaded: %s" % (fn, e))
+            continue
+        if t:
+            out[code] = t
+    return out
+
+
+SRV_TEXT_X = _load_srv_text_x()      # language code -> {key: text} for the languages beyond English / Polish
+
+
 def srv_text(key, lang="en", **kw):
-    """One text of SRV_TEXT in a language ("en" | "pl" | anything norm_lang takes); {placeholders} filled from kw (values are never re-parsed)."""
+    """One text of SRV_TEXT in a language (anything norm_lang takes; Polish from SRV_TEXT, other languages from SRV_TEXT_X, English when
+    a language has no text for the key); {placeholders} filled from kw (values are never re-parsed)."""
     en, pl = SRV_TEXT[key]
-    t = pl if norm_lang(lang) == "pl" else en
+    c = norm_lang(lang)
+    t = pl if c == "pl" else SRV_TEXT_X.get(c, {}).get(key) or (SRV_TEXT_X.get(c[:2], {}).get(key) if c in ("es-419", "pt-BR") else None) or en
     return t.format(**kw) if kw else t
 
 def srv_note(key, token, **kw):

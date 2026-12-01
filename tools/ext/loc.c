@@ -38,6 +38,10 @@ volatile unsigned g_loc_gen;                // bumped on every language change
 volatile int g_loc_probed;                  // 1 once loc_detect has decided the language at least once
 static unsigned g_ui_gen;                   // (defined with ui_text: a language change starts the ui_text caches over)
 static int g_loc_built = -2;                // language the lookup tables below were built for
+// the active language as the daemon's language byte (tools/loc/langs.py WIRE: 0 English, 1 Polish, 2 Spanish, ...; an older daemon reads
+// anything but 1 as English) / "is the active language Polish" (texts the ext words itself in Polish only)
+static int loc_wire(void) { int l = g_loc_cur; return l >= 0 && l < LOC_NLANG ? LOC_LANGS[l].wire : 0; }
+static int loc_is_pl(void) { int l = g_loc_cur; return l >= 0 && l < LOC_NLANG && !strcmp(LOC_LANGS[l].code, "pl"); }
 
 typedef struct { uint8_t kind; const char *lit; } loc_part_t;      // kind 0 literal, 1 number capture, 2 text capture
 typedef struct { loc_part_t *p; int np, ncap; const char *tr; int litlen; } loc_tpl_t;

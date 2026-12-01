@@ -246,7 +246,7 @@ static int ch_rpc(int sub, const char *arg) {        // 1 = a request went out
     if (g_ch_busy) return 0;
     if (!tok[0] && !clan_token(tok)) { tok[0] = 0; return 0; }
     memcpy(g_ch_job.pl, tok, 64);
-    g_ch_job.pl[64] = 1; g_ch_job.pl[65] = (uint8_t)nt_pl(); g_ch_job.pl[66] = (uint8_t)sub;
+    g_ch_job.pl[64] = 1; g_ch_job.pl[65] = (uint8_t)loc_wire(); g_ch_job.pl[66] = (uint8_t)sub;
     size_t al = arg ? strlen(arg) : 0;
     if (al > CH_BUF) al = CH_BUF;
     if (al) memcpy(g_ch_job.pl + 67, arg, al);

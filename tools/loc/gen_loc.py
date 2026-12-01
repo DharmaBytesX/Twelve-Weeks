@@ -194,20 +194,20 @@ def render_langs(tables):
     h.append("#ifdef T2R_LOC_PSEUDO")
     h.append('#include "loc_qps.h"')
     h.append("#endif")
-    h += ["// code = the mod's language code (tools/loc/<code>, the t2r-lang.txt override), engine = text2/<engine>.common, plural = loc_plural rule,",
+    h += ["// code = the mod's language code (tools/loc/<code>, the t2r-lang.txt override), engine = text2/<engine>.common, plural = loc_plural rule, wire = the language byte to the daemon (langs.WIRE),",
           "// script: 0 latin, 1 cyrillic, 2 greek, 3 japanese, 4 korean, 5 chinese (simplified), 6 chinese (traditional), 7 thai",
-          "typedef struct { const char *code, *engine; const loc_ent_t *e; int n; const loc_probe_t *pr; int npr; int plural, script; } loc_lang_t;",
+          "typedef struct { const char *code, *engine; const loc_ent_t *e; int n; const loc_probe_t *pr; int npr; int plural, script, wire; } loc_lang_t;",
           "static const loc_lang_t LOC_LANGS[] = {"]
     order = [l for l in langs.TARGETS if l.code in tables] + [l for l in langs.TARGETS if l.code not in tables]
     for l in order:
         sc = langs.SCRIPTS.index(l.script)
         if l.code in tables:
             U = l.cid.upper()
-            h.append('    {"%s", "%s", LOC_%s, LOC_%s_N, LOC_%s_PROBES, LOC_%s_NPROBES, %d, %d},' % (l.code, l.engine, U, U, U, U, l.plural, sc))
+            h.append('    {"%s", "%s", LOC_%s, LOC_%s_N, LOC_%s_PROBES, LOC_%s_NPROBES, %d, %d, %d},' % (l.code, l.engine, U, U, U, U, l.plural, sc, l.wire))
         else:
-            h.append('    {"%s", "%s", 0, 0, 0, 0, %d, %d},' % (l.code, l.engine, l.plural, sc))
+            h.append('    {"%s", "%s", 0, 0, 0, 0, %d, %d, %d},' % (l.code, l.engine, l.plural, sc, l.wire))
     h.append("#ifdef T2R_LOC_PSEUDO")
-    h.append('    {"qps", "", LOC_QPS, LOC_QPS_N, LOC_QPS_PROBES, 0, 0, 0},')
+    h.append('    {"qps", "", LOC_QPS, LOC_QPS_N, LOC_QPS_PROBES, 0, 0, 0, 0},')
     h.append("#endif")
     h.append("};")
     nd = load_nd_ids()

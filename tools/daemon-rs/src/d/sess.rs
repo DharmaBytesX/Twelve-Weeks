@@ -576,13 +576,19 @@ pub static LINUX_CLIENTS: LazyLock<Mutex<IndexSet<String>>> = LazyLock::new(|| {
     }
     Mutex::new(s)
 });
-/// daemon.py:3293 CLIENT_LANGS: token -> "pl" (English tokens have no entry)
+/// The language byte on the wire = index here (tools/loc/langs.py WIRE, daemon.py LANG_WIRE; append only; tools/tests/test_lang_wire.py
+/// keeps the copies in step). 0 en and 1 pl are what every older client sends.
+pub const LANG_WIRE: [&str; 25] = [
+    "en", "pl", "es", "fr", "it", "de", "da", "pt", "nl", "ja", "ko", "fi", "no", "sv", "zh-Hant", "zh-Hans", "th", "ru", "es-419", "pt-BR", "el", "cs", "tr",
+    "hr", "hu",
+];
+/// daemon.py CLIENT_LANGS: token -> language code ("pl", "fr", "pt-BR" ...; English tokens have no entry)
 pub static CLIENT_LANGS: LazyLock<Mutex<IndexMap<String, String>>> = LazyLock::new(|| {
     let mut m = IndexMap::new();
     if let Some(serde_json::Value::Object(o)) = load_json(&LANGS_PATH) {
         for (k, v) in o {
-            if v.as_str() == Some("pl") {
-                m.insert(k, "pl".to_string());
+            if let Some(c) = v.as_str().and_then(|c| LANG_WIRE[1..].iter().find(|w| **w == c)) {
+                m.insert(k, c.to_string());
             }
         }
     }
@@ -658,8 +664,8 @@ pub fn norm_lang_in(x: LangIn) -> &'static str {
     match x {
         LangIn::Bytes(b) => norm_lang_in(LangIn::Int(b.first().copied().unwrap_or(0) as i64)),
         LangIn::Int(i) => {
-            if i == 1 {
-                "pl"
+            if (0..LANG_WIRE.len() as i64).contains(&i) {
+                LANG_WIRE[i as usize]
             } else {
                 "en"
             }
@@ -667,10 +673,37 @@ pub fn norm_lang_in(x: LangIn) -> &'static str {
         LangIn::None => "en",
         LangIn::Str(s) => {
             let s = py::strip(s).to_lowercase().replace('_', "-");
-            if matches!(s.as_str(), "1" | "pl" | "pol" | "polish") || s.starts_with("pl-") {
-                "pl"
-            } else {
-                "en"
+            if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
+                return norm_lang_in(LangIn::Int(s.parse::<i64>().unwrap_or(-1)));
+            }
+            let alias = match s.as_str() {
+                "pol" | "polish" | "polski" => Some("pl"),
+                "eng" | "english" | "en-gb" | "uke" => Some("en"),
+                "spanish" => Some("es"),
+                "french" => Some("fr"),
+                "german" => Some("de"),
+                "italian" => Some("it"),
+                "russian" => Some("ru"),
+                "japanese" => Some("ja"),
+                "nb" | "nn" => Some("no"),
+                "pt-pt" => Some("pt"),
+                _ => None,
+            };
+            if let Some(a) = alias {
+                return a;
+            }
+            if let Some(c) = LANG_WIRE.iter().find(|c| c.to_lowercase() == s) {
+                return c;
+            }
+            let (base, reg) = match s.split_once('-') {
+                Some((b, r)) => (b, r),
+                None => (s.as_str(), ""),
+            };
+            match (base, reg) {
+                ("zh", r) if !r.is_empty() => if matches!(r, "hant" | "tw" | "hk" | "mo") { "zh-Hant" } else { "zh-Hans" },
+                ("pt", r) if !r.is_empty() => if r == "br" { "pt-BR" } else { "pt" },
+                ("es", r) if !r.is_empty() => if r == "es" { "es" } else { "es-419" },
+                (b, _) => LANG_WIRE.iter().find(|c| **c == b).copied().unwrap_or("en"),
             }
         }
     }
@@ -693,8 +726,8 @@ pub fn note_lang(token: &str, lang: u8) {
     }
     let lang = norm_lang_in(LangIn::Int(lang as i64));
     {
-        let cur = CLIENT_LANGS.lock().get(token).map(|s| s.as_str() == "pl").unwrap_or(false);
-        if lang == if cur { "pl" } else { "en" } {
+        let same = CLIENT_LANGS.lock().get(token).map(|s| s.as_str() == lang).unwrap_or(lang == "en");
+        if same {
             return;
         }
     }
@@ -704,11 +737,11 @@ pub fn note_lang(token: &str, lang: u8) {
     }
     {
         let mut l = CLIENT_LANGS.lock();
-        if lang == "pl" {
+        if lang != "en" {
             if !l.contains_key(token) && l.len() >= CLIENT_LANGS_MAX {
                 l.shift_remove_index(0); // oldest entry out
             }
-            l.insert(token.to_string(), "pl".to_string());
+            l.insert(token.to_string(), lang.to_string());
         } else {
             l.shift_remove(token);
         }
@@ -720,7 +753,20 @@ pub fn note_lang(token: &str, lang: u8) {
 // py: daemon.py:3402 srv_text(key, lang, **kw): kw = [(name, value)]; {placeholders} filled from kw (values are never re-parsed)
 pub fn srv_text(key: &str, lang: &str, kw: &[(&str, String)]) -> String {
     let Some((_, en, pl)) = texts::SRV_TEXT.iter().find(|r| r.0 == key) else { return String::new() };
-    let t = if norm_lang(lang) == "pl" { *pl } else { *en };
+    let c = norm_lang(lang);
+    // more languages: texts_x::SRV_TEXT_X (generated by tools/loc/gen_srv.py from tools/loc/srv/<code>.txt); es-419 / pt-BR borrow es / pt;
+    // English when a language has no text for the key
+    let x = |c: &str| texts_x::SRV_TEXT_X.iter().find(|r| r.0 == c && r.1 == key).map(|r| r.2);
+    let t = if c == "pl" {
+        *pl
+    } else {
+        x(c).or_else(|| match c {
+            "es-419" => x("es"),
+            "pt-BR" => x("pt"),
+            _ => None,
+        })
+        .unwrap_or(*en)
+    };
     if kw.is_empty() {
         return t.to_string();
     }

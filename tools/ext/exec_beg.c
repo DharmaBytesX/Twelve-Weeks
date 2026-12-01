@@ -31,14 +31,16 @@ static struct {
     int speaking;                    // a line of ours may still be playing on the victim (stop-vox at the next shot)
 } g_eb;
 static int eb_off(void) { static uint64_t at; static int off; return feel_flag("t2r-no-exec-beg.txt", &at, &off, 120); }
-// takes with a stream in the active voice language (NULL table = English / unknown language: no filtering)
+// takes with a stream in the active voice language: VXG_AVAIL_<language> of whichever language the engine latched (vx_lang_index over VXG_LANGS, every
+// speech1/*.psarc genbeg saw). NULL = not latched yet (retried at the next execution) / a language the table has no entry for (unfiltered, logged once).
+_Static_assert(__builtin_offsetof(__typeof__(VXG_LANGS[0]), name) == 0, "vx_lang_index: the language name must be the first member");
 static const uint8_t *eb_avail(void) {
-    static const uint8_t *tab; static int done;
+    static const uint8_t *tab; static int done, logged;
     if (!done) {
-        vx_lang_tab(0);                                             // (latches the engine's language into g_vx_lang_nm once it is up)
+        int k = VX_LANG_INDEX(VXG_LANGS, "vox_beg.h (execution / interrogation takes)", &logged);
         if (!g_vx_lang_nm) return NULL;                             // not known yet: retried at the next execution
         done = 1;
-        for (size_t i = 0; i < sizeof VXG_LANGS / sizeof *VXG_LANGS; i++) if (!_stricmp(VXG_LANGS[i].name, g_vx_lang_nm)) tab = VXG_LANGS[i].tab;
+        if (k >= 0) tab = VXG_LANGS[k].tab;
         xlog("exec beg: voice language '%s' - takes without a stream in it are skipped%s", g_vx_lang_nm, tab ? "" : " (language not in the table: unfiltered)");
     }
     return tab;

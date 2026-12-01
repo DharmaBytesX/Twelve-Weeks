@@ -278,7 +278,30 @@ async function initLang() {
   STR = await f2.i18n();
   // one table per language (main/locale.js): a language never overwrites another one's entries
   for (const [code, table] of Object.entries((STR && STR.langs) || {})) I18N.load(table, code);
+  addLangButtons((STR && STR.available) || []);
   setLang(cfg.resolved.lang, true);
+}
+/**
+ * A picker button for every language with a table that index.html has no flag button for (src/i18n/<code>.json added later, main/locale.js).
+ * @param {string[]} codes
+ * @returns {void}
+ */
+function addLangButtons(codes) {
+  const pick = $('lang-pick');
+  const R = window.I18N_LANGS;
+  if (!pick || !R) return;
+  for (const code of codes) {
+    if (code === 'en' || pick.querySelector('[data-lang="' + code + '"]')) continue;
+    const b = document.createElement('button');
+    b.className = 'fopt flagbtn';
+    b.dataset.lang = code;
+    b.dataset.snd = 'click';
+    b.textContent = R.getLanguage(code).name.toUpperCase();
+    b.addEventListener('click', () => {
+      if (b.dataset.lang !== I18N.lang) setLang(b.dataset.lang);
+    });
+    pick.appendChild(b);
+  }
 }
 /**
  * Switch the renderer language and refresh translated UI.

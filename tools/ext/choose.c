@@ -37,7 +37,7 @@ static void ch_pad_hint(int *last) {
 // Takes = VXP_TAKE (vox_pick.h; REQUIRED: the Seraphite "No matter what... you're going to hell." and the WLF "Doesn't matter how far you run... we'll find you...",
 // played first for a camp), records = one vox-info record per voice set (militia / scar x male / female x a..d) in the mod's vox module, played through the same
 // `say` on the menu world's player as the old hover voice (side_vox). A record without a stream in the voice language is skipped (the engine would play English):
-// a take with no usable record is not played, the next one is; a language the table does not know stays silent. Never the previous take again; a take that is
+// a take with no usable record is not played, the next one is; a language the table does not know is unfiltered (logged once). Never the previous take again; a take that is
 // still playing is not restarted and nothing stacks; a switch to the other camp cuts the old take (vox_stop) and plays that camp's. t2r-no-choose-vox.txt = off
 // (the old hover voice comes back).
 static uint64_t vox_stop(uint64_t ent);
@@ -46,7 +46,8 @@ static struct { int pend, playing, last[2], seen[2]; uint64_t until, wait_at; ui
 // Voice lines did not play: `say` on the menu world's player is said on the OWN body, and the own body's dialogue is never heard on the own
 // screen (deathreact.c: say answers 0, is-speaking? 1, nothing audible). The takes now play as clips of the same streams in the active voice language
 // (choose_vox.pcm: every voice language the take tables know) through the ext mixer at the Dialogue volume, panned to the camp's side (WLF left, Seraphites
-// right). t2r-choose-vox-say.txt = the old `say` route.
+// right). t2r-choose-vox-say.txt = the old `say` route. A voice language choose_vox.pcm has no clips for (CVX_LANG: only the packs installed when it was made) takes the
+// `say` route automatically - never silence, never an English clip; en / pl keep the clips (the say route on the own body was not heard on the own screen).
 static int ch_vox_say(void) {
     static int on = -1; static uint64_t chk;
     uint64_t n = GetTickCount64();
@@ -80,27 +81,39 @@ static void ch_vox_req(int focus) {                                 // focus 0 =
     }
     CHV.pend = fac + 1; CHV.wait_at = 0;
 }
+_Static_assert(__builtin_offsetof(__typeof__(VXP_LANGS[0]), name) == 0, "vx_lang_index: the language name must be the first member");
+// the clip column of the voice language in choose_vox.pcm, -1 = no clips for it (or the language is not latched yet)
+static int ch_vox_clip_col(void) {
+    static int logged;
+    vx_lang_tab(0);
+    int cl = -1;
+    for (int c = 0; g_vx_lang_nm && c < CVX_NLANG && cl < 0; c++) if (!_stricmp(CVX_LANG[c], g_vx_lang_nm)) cl = c;     // (by name: the clip columns need not follow VXP_LANGS' order)
+    if (cl < 0 && g_vx_lang_nm && !logged) { logged = 1; xlog("choose vox: no clips in voice language '%s' - the takes play through `say` (native, the game's own stream)", g_vx_lang_nm); }
+    return cl;
+}
 static void ch_vox_tick(uint64_t now) {
     if (!CHV.pend) return;
     int fac = CHV.pend - 1;
-    if (ch_vox_say() && !ms_player_exists()) {
+    vx_lang_tab(0);                                                 // latches the voice language (g_vx_lang_nm)
+    if (!g_vx_lang_nm) { CHV.pend = 0; xlog("choose vox: voice language not known yet - %s take dropped", fac ? "WLF" : "Seraphites"); return; }
+    int cl = ch_vox_clip_col(), use_say = ch_vox_say() || cl < 0;
+    if (use_say && !ms_player_exists()) {
         if (!CHV.wait_at) CHV.wait_at = now;
         if (now - CHV.wait_at > 8000) { CHV.pend = 0; xlog("choose vox: no player object in the menu world after 8 s - %s take dropped", fac ? "WLF" : "Seraphites"); }
         return;
     }
     CHV.pend = 0;
-    vx_lang_tab(0);                                                 // latches the voice language (g_vx_lang_nm)
-    int li = -1;
-    if (g_vx_lang_nm) for (int k = 0; k < (int)(sizeof VXP_LANGS / sizeof *VXP_LANGS); k++) if (!_stricmp(g_vx_lang_nm, VXP_LANGS[k].name)) li = k;
-    if (li < 0) { xlog("choose vox: voice language '%s' has no availability table - silent (never English in another language)", g_vx_lang_nm ? g_vx_lang_nm : "?"); return; }
-    const uint8_t *av = VXP_LANGS[li].tab;
+    static int nolog;
+    int li = VX_LANG_INDEX(VXP_LANGS, "vox_pick.h (faction picker takes)", &nolog);
+    const uint8_t *av = li >= 0 ? VXP_LANGS[li].tab : NULL;         // NULL: a language the table does not know - every record (say plays the game's own stream)
+    const char *lname = g_vx_lang_nm;
     int nrec = (int)(sizeof VXP_REC / sizeof *VXP_REC), nt = VXP_NTAKES[fac], avail[VXP_NTAKE], na = 0;
     for (int t = 0; t < nt; t++) {
         int have = 0;
-        for (int i = 0; i < nrec && !have; i++) have = VXP_REC[i].fac == fac && VXP_REC[i].take == t && av[i];
+        for (int i = 0; i < nrec && !have; i++) have = VXP_REC[i].fac == fac && VXP_REC[i].take == t && (!av || av[i]);
         if (have) avail[na++] = t;
     }
-    if (!na) { xlog("choose vox: %s - no take has a stream in %s, silent", fac ? "WLF" : "Seraphites", VXP_LANGS[li].name); return; }
+    if (!na) { xlog("choose vox: %s - no take has a stream in %s, silent", fac ? "WLF" : "Seraphites", lname); return; }
     // a shuffle bag of LINES: no line repeats until every line of the camp (with a stream in this language) has played; inside a line a bag of VOICES: no voice repeats until
     // every kept voice of that line has played. The Seraphites open with their REQUIRED line on the first hover (the user deleted the WLF required line).
     int take = -1, left = 0;
@@ -114,16 +127,15 @@ static void ch_vox_tick(uint64_t now) {
     }
     CHV.seen[fac] = 1; CHV.last[fac] = take; CHV.take_done[fac][take] = 1;
     int cand[8], nc = 0, nleft = 0;
-    for (int i = 0; i < nrec && nc < 8; i++) if (VXP_REC[i].fac == fac && VXP_REC[i].take == take && av[i]) { cand[nc++] = i; if (!CHV.rec_done[i]) nleft++; }
+    for (int i = 0; i < nrec && nc < 8; i++) if (VXP_REC[i].fac == fac && VXP_REC[i].take == take && (!av || av[i])) { cand[nc++] = i; if (!CHV.rec_done[i]) nleft++; }
     if (!nleft) { for (int k = 0; k < nc; k++) CHV.rec_done[cand[k]] = 0; nleft = nc; }          // every kept voice of the line played: a new round
     int pick = (int)(t2r_rand() % (uint32_t)nleft), i = cand[0];
     for (int k = 0; k < nc; k++) if (!CHV.rec_done[cand[k]] && pick-- == 0) { i = cand[k]; break; }
     CHV.rec_done[i] = 1;
     ch_vox_cut();
-    if (!ch_vox_say()) {                                            // the clip route (default)
-        int cl = li < CVX_NLANG && !_stricmp(CVX_LANG[li], VXP_LANGS[li].name) ? li : -1;
-        int n = cl >= 0 ? CVX_CLIP[cl][i].n : 0;
-        if (!n) { xlog("choose vox: %s take %d - no clip in %s, silent", fac ? "WLF" : "Seraphites", take + 1, VXP_LANGS[li].name); return; }
+    if (!use_say) {                                                 // the clip route (default; cl >= 0: choose_vox.pcm has this language)
+        int n = (int)CVX_CLIP[cl][i].n;
+        if (!n) { xlog("choose vox: %s take %d - no clip in %s, silent", fac ? "WLF" : "Seraphites", take + 1, lname); return; }
         const int16_t *src = cvx_blob + CVX_CLIP[cl][i].off;
         float g = 0.85f * ch_dlg_gain(), pan = fac ? -0.35f : 0.35f;   // (fac 1 = WLF: the left camp)
         int ok = pcm_play_lr(src, n, g * (pan > 0 ? 1.0f - pan : 1.0f), g * (pan < 0 ? 1.0f + pan : 1.0f), CVX_RATE);
@@ -132,7 +144,7 @@ static void ch_vox_tick(uint64_t now) {
         CHV.playing = fac; CHV.until = now + ms + 150;
         xlog("choose vox: %s take %d of %d%s \"%s\" - %s %s voice %c, language %s, %d ms clip, gain %.2f pan %+.2f -> %s", fac ? "WLF" : "Seraphites", take + 1, nt,
              VXP_TAKE[fac][take].req ? " (REQUIRED)" : "", VXP_TAKE[fac][take].text, fac ? "mlt" : "scr", VXP_REC[i].g ? "female" : "male", 'a' + VXP_REC[i].v,
-             VXP_LANGS[li].name, ms, (double)g, (double)pan, ok ? "playing" : "NOT played (mixer off)");
+             lname, ms, (double)g, (double)pan, ok ? "playing" : "NOT played (mixer off)");
         return;
     }
     // the engine's own dialogue path in the ACTIVE voice language (`say` on the menu world's player body: a world-positioned voice, same treatment in every language).
@@ -144,7 +156,7 @@ static void ch_vox_tick(uint64_t now) {
     int ms = VXP_TAKE[fac][take].ms;
     CHV.playing = fac; CHV.until = now + ms + 250;
     xlog("choose vox: %s take %d of %d%s \"%s\" - %s %s voice %c, language %s, ~%d ms, say -> %llx", fac ? "WLF" : "Seraphites", take + 1, nt, VXP_TAKE[fac][take].req ? " (REQUIRED)" : "",
-         VXP_TAKE[fac][take].text, fac ? "mlt" : "scr", VXP_REC[i].g ? "female" : "male", 'a' + VXP_REC[i].v, VXP_LANGS[li].name, ms, (unsigned long long)r);
+         VXP_TAKE[fac][take].text, fac ? "mlt" : "scr", VXP_REC[i].g ? "female" : "male", 'a' + VXP_REC[i].v, lname, ms, (unsigned long long)r);
 }
 // ---- the screen's states: NOTHING focused = all 8 figures framed like the key art's own composition, the title and the two logos with the two camp names as small
 // tab labels under them, no description / warning. Focusing a camp (a click on its side, pad / keys left / right; hovering only highlights it) zooms the camera so THAT half fills the whole screen

@@ -7,6 +7,8 @@
   python tools/loc/translate.py collect [--batch ID] --key-file PATH [--wait]        fetch finished batches into the cache
   python tools/loc/translate.py write   [--lang ..]                                  cache -> tools/loc/<code>/80-machine.txt
   python tools/loc/translate.py status                                               batches sent and not collected yet
+  --surface srv | launcher   the same for the server texts (-> tools/loc/srv/<code>.txt, then gen_srv.py) or the launcher's strings
+                             (-> release/launcher/src/i18n/<code>.json, then release/launcher/scripts/gen-i18n.py <code>)
 
 What is sent: every English key of the catalog (tools/loc/<code>/*.txt of the human-made languages, grouped as there) that the target
 language does not define in a hand-made file, minus the keys of tools/loc/nd-ids.txt (the game's own translation is shown for those).
@@ -72,11 +74,47 @@ def catalog():
 
 def nd_keys():
     import gen_loc
-    return {k for k, _, _ in gen_loc.load_nd_ids()}
+    return {k for k, _, _ in gen_loc.load_nd_ids()} if SURFACE == "ext" else set()
+
+
+# ---------------------------------------------------------------- other surfaces (--surface): same cache / prompt / batch machinery
+#   srv       the daemons' server -> player texts (English of tools/daemon-rs/src/d/texts.rs SRV_TEXT; {name} placeholders)
+#             -> tools/loc/srv/<code>.txt  (then python tools/loc/gen_srv.py)
+#   launcher  the launcher's own strings (release/launcher/src/i18n/en.json; {name} placeholders, {n|..} plurals)
+#             -> release/launcher/src/i18n/<code>.json  (a language whose table is hand-made there, pl / es, is never sent)
+SURFACE = "ext"
+ROOT = os.path.dirname(os.path.dirname(HERE))
+LAUNCHER_I18N = os.path.join(ROOT, "release", "launcher", "src", "i18n")
+LAUNCHER_HAND = ("pl", "es")
+SURFACE_GROUP = {"srv": "Server message shown to one player in the game (a toast or a kick box)",
+                 "launcher": "The game's launcher window (desktop app: play, update, clan, loadout, settings, news)"}
+
+
+def _srv_english():
+    import gen_srv
+    return gen_srv.english()
+
+
+def surface_catalog():
+    if SURFACE == "srv":
+        return [(SURFACE_GROUP["srv"], en) for en, _ in _srv_english().values()]
+    if SURFACE == "launcher":
+        en = json.load(open(os.path.join(LAUNCHER_I18N, "en.json"), encoding="utf-8"))
+        return [(SURFACE_GROUP["launcher"], k) for k in (en if isinstance(en, list) else en.keys()) if re.search(r"[A-Za-z]{2}", k)]
+    return catalog()
+
+
+def cache_name(code):
+    return code if SURFACE == "ext" else "%s-%s" % (SURFACE, code)
 
 
 def human_keys(code):
     """keys the language defines in its hand-made files (everything but OUT_FILE)"""
+    if SURFACE == "srv":
+        return set()                # tools/loc/srv/<code>.txt is the output (a hand-edited line there is kept by write)
+    if SURFACE == "launcher":
+        p = os.path.join(LAUNCHER_I18N, code + ".json")
+        return set(json.load(open(p, encoding="utf-8"))) if code in LAUNCHER_HAND and os.path.exists(p) else set()
     keys = set()
     for f in sorted(glob.glob(os.path.join(HERE, code, "*.txt"))):
         if os.path.basename(f) == OUT_FILE:
@@ -92,22 +130,24 @@ def khash(key):
 
 
 def load_cache(code):
-    p = os.path.join(STATE, code + ".json")
+    p = os.path.join(STATE, cache_name(code) + ".json")
     return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
 
 
 def save_cache(code, c):
     os.makedirs(STATE, exist_ok=True)
-    p = os.path.join(STATE, code + ".json")
+    p = os.path.join(STATE, cache_name(code) + ".json")
     json.dump(c, open(p + ".tmp", "w", encoding="utf-8"), ensure_ascii=False, indent=0, sort_keys=True)
     os.replace(p + ".tmp", p)
 
 
 def pending(code, limit=None):
     """[(group, key)] still to translate for a language"""
+    if (SURFACE == "launcher" and code in LAUNCHER_HAND) or (SURFACE == "srv" and code == "pl"):
+        return []
     cache, hk, nd = load_cache(code), human_keys(code), nd_keys()
     out = []
-    for g, k in catalog():
+    for g, k in surface_catalog():
         if k in nd or k.replace("%u", "%d") in hk or khash(k) in cache or not re.search(r"[A-Za-z]{2}", k):
             continue
         out.append((g, k))
@@ -119,7 +159,9 @@ def pending(code, limit=None):
 # ---------------------------------------------------------------- prompt
 
 def source_form(key):
-    """English key -> the form the model sees: printf captures as {1} {2} .. (in order), %% as %"""
+    """English key -> the form the model sees: printf captures as {1} {2} .. (in order), %% as %  (srv / launcher keys: as they are)"""
+    if SURFACE != "ext":
+        return key, len(set(re.findall(r"\{(\w+)", key)))
     n = [0]
 
     def rep(m):
@@ -148,12 +190,25 @@ def system_prompt(lang):
         "English is upper case, Title Case where the language uses it for titles, sentence case otherwise." % (lang.name, lang.name),
         "- Use the game's own official %s names from the term list below for every weapon, item, skill, faction, mode, menu and action "
         "that appears there. Do not invent another name for a listed term." % lang.name,
-        "- {1} {2} ... are values filled in at run time (numbers or names). Keep each one exactly once (unless the English uses it "
-        "only as an English plural ending, see below); you may move them to fit the grammar.",
-        "- A {N} that directly follows a word (\"Point{2}\", \"round{2}\") is the English plural ending \"s\": drop it and use a plural form instead.",
-        "- Plural forms: where the word next to number {N} must agree with it, write {N|%s} - the %s forms of that word for the number "
-        "in this order (example: \"{1} {1|%s}\"). %s" % (forms, lang.name, "|".join("form-" + f for f in lang.forms),
-                                                         "This language has no plural forms: never write {N|...}." if lang.plural == 5 else ""),
+    ]
+    if SURFACE == "ext":
+        t += [
+            "- {1} {2} ... are values filled in at run time (numbers or names). Keep each one exactly once (unless the English uses it "
+            "only as an English plural ending, see below); you may move them to fit the grammar.",
+            "- A {N} that directly follows a word (\"Point{2}\", \"round{2}\") is the English plural ending \"s\": drop it and use a plural form instead.",
+            "- Plural forms: where the word next to number {N} must agree with it, write {N|%s} - the %s forms of that word for the number "
+            "in this order (example: \"{1} {1|%s}\"). %s" % (forms, lang.name, "|".join("form-" + f for f in lang.forms),
+                                                             "This language has no plural forms: never write {N|...}." if lang.plural == 5 else ""),
+        ]
+    else:
+        t += [
+            "- {name} placeholders ({v}, {n}, {size}, {name!} ...) are values filled in at run time. Keep every one exactly as written (same name, "
+            "same marks); you may move them to fit the grammar. Never translate the name inside the braces.",
+            "- Plural forms: where a word must agree with the number {n}, write {n|%s} - the %s forms of that word in this order (an English "
+            "{n|..} template: give your language's forms). %s" % (forms, lang.name,
+                                                                "This language has no plural forms: never write {n|...}." if lang.plural == 5 else ""),
+        ]
+    t += [
         "- Keep rich-text tags (<font ...>, </font>, |icon|), the text \\n (a line break) and leading / trailing spaces exactly as in the English.",
         "- Keep as they are: Twelve Weeks, THE LAST OF US, player and clan names, key names (E, Esc, F1, LMB), weapon model names "
         "(SPECTER, ENFORCER, EL DIABLO, MPX5, VEPR, GALIL), WLF, file names, numbers.",
@@ -193,7 +248,7 @@ def requests_for(lang, rows):
             "messages": [{"role": "user", "content": "Translate these strings into %s:\n%s" % (lang.name, user)}],
             "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
         }
-        cid = "%s-%d-%s" % (lang.cid, i // CHUNK, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
+        cid = "%s%s-%d-%s" % ("" if SURFACE == "ext" else SURFACE[0] + "-", lang.cid, i // CHUNK, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
         out.append((cid, params, items))
     return out
 
@@ -203,6 +258,8 @@ def requests_for(lang, rows):
 def check(lang, key, tr):
     """'' = fine, else the reason the translation is rejected"""
     import loc_check
+    if SURFACE != "ext":
+        return loc_check.check_named(lang, key, from_model(key, tr))
     return loc_check.check_pair(lang, key, from_model(key, tr))
 
 
@@ -293,7 +350,7 @@ def cmd_submit(a):
     for l, rr in todo:
         for cid, params, items in rr:
             reqs.append(Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**params)))
-            meta[cid] = {"lang": l.code, "items": items}
+            meta[cid] = {"lang": l.code, "items": items, "surface": SURFACE}
     b = c.messages.batches.create(requests=reqs)
     bs = load_batches()
     bs.append({"id": b.id, "created": time.strftime("%Y-%m-%d %H:%M"), "requests": meta, "collected": False})
@@ -318,24 +375,28 @@ def cmd_collect(a):
         if st.processing_status != "ended":
             print("translate: batch %s still %s" % (b["id"], st.processing_status))
             continue
+        global SURFACE
         caches, rej, n = {}, {}, {}
         for r in c.messages.batches.results(b["id"]):
             m = b["requests"].get(r.custom_id)
             if not m:
                 continue
             l = langs.get(m["lang"])
-            cache = caches.setdefault(l.code, load_cache(l.code))
-            rj = rej.setdefault(l.code, [])
+            SURFACE = m.get("surface", "ext")
+            ck = (SURFACE, l.code)
+            cache = caches.setdefault(ck, load_cache(l.code))
+            rj = rej.setdefault(ck, [])
             if r.result.type != "succeeded":
                 rj.append(("*", "%s %s" % (r.custom_id, r.result.type)))
                 continue
             if r.result.message.stop_reason == "refusal":
                 rj.append(("*", "refused (%s)" % r.custom_id))
                 continue
-            n[l.code] = n.get(l.code, 0) + take(l, [tuple(x) for x in m["items"]], text_of(r.result.message), cache, rj)
-        for code, cache in caches.items():
+            n[ck] = n.get(ck, 0) + take(l, [tuple(x) for x in m["items"]], text_of(r.result.message), cache, rj)
+        for (surf, code), cache in caches.items():
+            SURFACE = surf
             save_cache(code, cache)
-            report(langs.get(code), n.get(code, 0), rej.get(code, []))
+            report(langs.get(code), n.get((surf, code), 0), rej.get((surf, code), []))
         b["collected"] = True
         save_batches(bs)
 
@@ -346,10 +407,58 @@ def report(lang, n, rej):
         print("   - %s: %s" % (k[:60], why[:160]))
 
 
+def write_srv(l, cache):
+    en = _srv_english()
+    d = os.path.join(HERE, "srv")
+    p = os.path.join(d, l.code + ".txt")
+    old = {}
+    if os.path.exists(p):                   # a line a reviewer edited (marked "# reviewed" at its end) is kept as it is
+        for line in open(p, encoding="utf-8"):
+            if " => " in line and line.rstrip().endswith("# reviewed"):
+                old[line.split(" => ", 1)[0].strip()] = line.rstrip("\n")
+    lines = ["# Server texts in %s - machine translation (%s, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends" % (l.name, MODEL),
+             "# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py", ""]
+    n = 0
+    for key, (e, _) in en.items():
+        if key in old:
+            lines.append(old[key])
+            n += 1
+            continue
+        c = cache.get(khash(e))
+        if c:
+            lines.append("%s => %s" % (key, c["tr"].replace("\n", " ")))
+            n += 1
+    os.makedirs(d, exist_ok=True)
+    open(p, "w", encoding="utf-8", newline="\n").write("\n".join(lines) + "\n")
+    print("translate: tools/loc/srv/%s.txt: %d of %d texts" % (l.code, n, len(en)))
+
+
+def write_launcher(l, cache):
+    if l.code in LAUNCHER_HAND:
+        return
+    p = os.path.join(LAUNCHER_I18N, l.code + ".json")
+    out = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+    n = 0
+    for _, k in surface_catalog():
+        c = cache.get(khash(k))
+        if c and k not in out:
+            out[k] = c["tr"]
+            n += 1
+    json.dump(out, open(p, "w", encoding="utf-8", newline="\n"), ensure_ascii=False, indent=1)
+    print("translate: release/launcher/src/i18n/%s.json: %d strings (%d new); game names: python release/launcher/scripts/gen-i18n.py %s"
+          % (l.code, len(out), n, l.code))
+
+
 def cmd_write(a):
     for l in a.langs:
         cache = load_cache(l.code)
         if not cache:
+            continue
+        if SURFACE == "srv":
+            write_srv(l, cache)
+            continue
+        if SURFACE == "launcher":
+            write_launcher(l, cache)
             continue
         hk, nd = human_keys(l.code), nd_keys()
         by = {}
@@ -410,7 +519,11 @@ def main():
     ap.add_argument("--batch", help="collect only this batch id")
     ap.add_argument("--wait", action="store_true", help="collect: wait until the batches end")
     ap.add_argument("--show", action="store_true", help="plan: print the first request of each language")
+    ap.add_argument("--surface", default="ext", choices=("ext", "srv", "launcher"),
+                    help="ext = the in-game text (default), srv = the server's texts, launcher = the launcher's strings")
     a = ap.parse_args()
+    global SURFACE
+    SURFACE = a.surface
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     a.langs = langs.TARGETS if a.lang == "all" else [langs.get(x.strip()) for x in a.lang.split(",") if x.strip()]

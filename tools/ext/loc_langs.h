@@ -5,36 +5,36 @@
 #ifdef T2R_LOC_PSEUDO
 #include "loc_qps.h"
 #endif
-// code = the mod's language code (tools/loc/<code>, the t2r-lang.txt override), engine = text2/<engine>.common, plural = loc_plural rule,
+// code = the mod's language code (tools/loc/<code>, the t2r-lang.txt override), engine = text2/<engine>.common, plural = loc_plural rule, wire = the language byte to the daemon (langs.WIRE),
 // script: 0 latin, 1 cyrillic, 2 greek, 3 japanese, 4 korean, 5 chinese (simplified), 6 chinese (traditional), 7 thai
-typedef struct { const char *code, *engine; const loc_ent_t *e; int n; const loc_probe_t *pr; int npr; int plural, script; } loc_lang_t;
+typedef struct { const char *code, *engine; const loc_ent_t *e; int n; const loc_probe_t *pr; int npr; int plural, script, wire; } loc_lang_t;
 static const loc_lang_t LOC_LANGS[] = {
-    {"pl", "pol", LOC_PL, LOC_PL_N, LOC_PL_PROBES, LOC_PL_NPROBES, 2, 0},
-    {"fr", "fre", 0, 0, 0, 0, 1, 0},
-    {"it", "ita", 0, 0, 0, 0, 0, 0},
-    {"de", "ger", 0, 0, 0, 0, 0, 0},
-    {"es", "spa", 0, 0, 0, 0, 0, 0},
-    {"da", "dan", 0, 0, 0, 0, 0, 0},
-    {"pt", "por", 0, 0, 0, 0, 0, 0},
-    {"nl", "dut", 0, 0, 0, 0, 0, 0},
-    {"ja", "jpn", 0, 0, 0, 0, 5, 3},
-    {"ko", "kor", 0, 0, 0, 0, 5, 4},
-    {"fi", "fin", 0, 0, 0, 0, 0, 0},
-    {"no", "nor", 0, 0, 0, 0, 0, 0},
-    {"sv", "swe", 0, 0, 0, 0, 0, 0},
-    {"zh-Hant", "chi", 0, 0, 0, 0, 5, 6},
-    {"zh-Hans", "chs", 0, 0, 0, 0, 5, 5},
-    {"th", "th", 0, 0, 0, 0, 5, 7},
-    {"ru", "rus", 0, 0, 0, 0, 3, 1},
-    {"es-419", "sas", 0, 0, 0, 0, 0, 0},
-    {"pt-BR", "bra", 0, 0, 0, 0, 1, 0},
-    {"el", "gre", 0, 0, 0, 0, 0, 2},
-    {"cs", "cze", 0, 0, 0, 0, 4, 0},
-    {"tr", "tur", 0, 0, 0, 0, 0, 0},
-    {"hr", "hrv", 0, 0, 0, 0, 3, 0},
-    {"hu", "hun", 0, 0, 0, 0, 0, 0},
+    {"pl", "pol", LOC_PL, LOC_PL_N, LOC_PL_PROBES, LOC_PL_NPROBES, 2, 0, 1},
+    {"fr", "fre", 0, 0, 0, 0, 1, 0, 3},
+    {"it", "ita", 0, 0, 0, 0, 0, 0, 4},
+    {"de", "ger", 0, 0, 0, 0, 0, 0, 5},
+    {"es", "spa", 0, 0, 0, 0, 0, 0, 2},
+    {"da", "dan", 0, 0, 0, 0, 0, 0, 6},
+    {"pt", "por", 0, 0, 0, 0, 0, 0, 7},
+    {"nl", "dut", 0, 0, 0, 0, 0, 0, 8},
+    {"ja", "jpn", 0, 0, 0, 0, 5, 3, 9},
+    {"ko", "kor", 0, 0, 0, 0, 5, 4, 10},
+    {"fi", "fin", 0, 0, 0, 0, 0, 0, 11},
+    {"no", "nor", 0, 0, 0, 0, 0, 0, 12},
+    {"sv", "swe", 0, 0, 0, 0, 0, 0, 13},
+    {"zh-Hant", "chi", 0, 0, 0, 0, 5, 6, 14},
+    {"zh-Hans", "chs", 0, 0, 0, 0, 5, 5, 15},
+    {"th", "th", 0, 0, 0, 0, 5, 7, 16},
+    {"ru", "rus", 0, 0, 0, 0, 3, 1, 17},
+    {"es-419", "sas", 0, 0, 0, 0, 0, 0, 18},
+    {"pt-BR", "bra", 0, 0, 0, 0, 1, 0, 19},
+    {"el", "gre", 0, 0, 0, 0, 0, 2, 20},
+    {"cs", "cze", 0, 0, 0, 0, 4, 0, 21},
+    {"tr", "tur", 0, 0, 0, 0, 0, 0, 22},
+    {"hr", "hrv", 0, 0, 0, 0, 3, 0, 23},
+    {"hu", "hun", 0, 0, 0, 0, 0, 0, 24},
 #ifdef T2R_LOC_PSEUDO
-    {"qps", "", LOC_QPS, LOC_QPS_N, LOC_QPS_PROBES, 0, 0, 0},
+    {"qps", "", LOC_QPS, LOC_QPS_N, LOC_QPS_PROBES, 0, 0, 0, 0},
 #endif
 };
 // English key -> the game's own text id (its text in the current language is looked up once per language change); up = upper-case it

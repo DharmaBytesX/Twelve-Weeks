@@ -52,7 +52,21 @@ static void cp_match_reset(void) {               // the match is being armed (lo
     g_cp_bad = 0; g_cp_armed = 1; g_cp_grant_ms = 0;
 }
 static int cp_polish_text(void) { return g_loc_cur >= 0 && !strcmp(LOC_LANGS[g_loc_cur].code, "pl"); }
-static int cp_polish_voice(void) { vx_lang_tab(0); return g_vx_lang_nm && !_stricmp(g_vx_lang_nm, "polish"); }
+// The bark's language: one CPV_LINE column per voiced language rip_clan_perk_voice.py ripped (CPV_LANGS = the speech archive names, the column order). The
+// barks are companion lines with no character in the match to `say` them, so a voice language without its own column (or a slot without a take in it) plays NO
+// bark - the card alone - never another language's take.
+#ifndef CPV_NLANG                  // (a perkvoice.h from before the language list: its two columns are {English, Polish})
+#define CPV_NLANG 2
+static const char *const CPV_LANGS[CPV_NLANG] = {"english", "polish"};
+#endif
+_Static_assert(sizeof CPV_LINE[0][0][0][0] / sizeof CPV_LINE[0][0][0][0][0] == CPV_NLANG, "perkvoice.h: one CPV_LINE column per CPV_LANGS entry");
+static int cp_voice_col(void) {    // the voice language's column, -1 = none (no bark)
+    static int logged;
+    vx_lang_tab(0);
+    for (int c = 0; g_vx_lang_nm && c < CPV_NLANG; c++) if (!_stricmp(CPV_LANGS[c], g_vx_lang_nm)) return c;
+    if (!logged) { logged = 1; xlog("clanperk: voice language '%s' has no bark column in perkvoice.h - the perk card plays without its voice line", g_vx_lang_nm ? g_vx_lang_nm : "(not known yet)"); }
+    return -1;
+}
 // a perk fired: card + stinger + (queued) voice. i = perk index 0..4
 static void cp_announce(const cp_perk_t *p, int i) {
     static const int KIND[CP_N] = {NTF_HEAL, NTF_CRAFT, NTF_CRAFT, NTF_MOVE, NTF_HEAL};
@@ -91,18 +105,19 @@ static void cp_voice_tick(void) {
     clan_t c = clan_get();
     int fac = c.fac == 1 ? 1 : c.fac == 2 ? 0 : -1;
     if (fac < 0) return;
-    int pol = cp_polish_voice(), start = (int)(t2r_rand() % CPV_PER);
+    int col = cp_voice_col(), start = (int)(t2r_rand() % CPV_PER);
+    if (col < 0) return;
     for (int q = 0; q < CPV_PER; q++) {
         int k = (start + q) % CPV_PER;
-        unsigned en = CPV_LINE[fac][g_cp_voice_fem ? 1 : 0][i][k][0], pw = CPV_LINE[fac][g_cp_voice_fem ? 1 : 0][i][k][1];
-        unsigned w = pol && pw != 0xFFFF ? pw : en;
+        unsigned w = CPV_LINE[fac][g_cp_voice_fem ? 1 : 0][i][k][col];      // 0xFFFF = no take of this line in the language: another line of the slot, never English
         if (w == 0xFFFF || w >= CPV_N) continue;
         if (pcm_play_rate(cpv_blob + CPV_WAVE[w].off, (int)CPV_WAVE[w].n, 0.5f, CPV_RATE)) {
             g_cp_voice_ms = now;
-            xlog("clanperk: voice line %d/%d of perk %d (%s%s, wave %u, %.1f s)", k + 1, CPV_PER, i, fac ? "WLF" : "Seraphite", g_cp_voice_fem ? " woman" : " man", w, (double)CPV_WAVE[w].n / CPV_RATE);
+            xlog("clanperk: voice line %d/%d of perk %d (%s%s, %s, wave %u, %.1f s)", k + 1, CPV_PER, i, fac ? "WLF" : "Seraphite", g_cp_voice_fem ? " woman" : " man", CPV_LANGS[col], w, (double)CPV_WAVE[w].n / CPV_RATE);
         }
         return;
     }
+    if (g_cp_voice_log++ < 6) xlog("clanperk: voice skipped (perk %d: no take in %s)", i, CPV_LANGS[col]);
 }
 // the per-frame tick (from skills_tick, only in a match)
 static void cp_tick(void) { cp_voice_tick(); }

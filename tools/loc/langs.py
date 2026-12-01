@@ -56,6 +56,13 @@ LANGS = [
     ("hun", "hu",      "Hungarian",              "english",     0, "latin",    ()),
 ]
 
+# The language byte on the wire (ext / launcher -> daemon, ops 0xB4 / 0xB6 / 0xBA ...): index in this tuple. Append only: a byte, once
+# used, keeps its language (0 en and 1 pl are what every older client sends, 2 es is the launcher's community Spanish). UK English
+# sends 0. Kept in step with tools/daemon.py LANG_WIRE, tools/daemon-rs/src/d/sess.rs LANG_WIRE and release/launcher/src/i18n/
+# languages.js WIRE by tools/tests/test_lang_wire.py.
+WIRE = ("en", "pl", "es", "fr", "it", "de", "da", "pt", "nl", "ja", "ko", "fi", "no", "sv", "zh-Hant", "zh-Hans", "th", "ru",
+        "es-419", "pt-BR", "el", "cs", "tr", "hr", "hu")
+
 SOURCE = "en"                                   # the catalog key language (English text = key)
 ENGLISH = ("eng", "uke")                        # engine languages that show the English source text
 SCRIPTS = ("latin", "cyrillic", "greek", "ja", "ko", "zh-Hans", "zh-Hant", "thai")
@@ -75,6 +82,11 @@ class Lang:
     def cid(self):
         """C identifier part: pt-BR -> pt_br (header tools/ext/loc_<cid>.h, table LOC_<CID>)"""
         return self.code.lower().replace("-", "_")
+
+    @property
+    def wire(self):
+        """the language byte sent to the daemon (WIRE)"""
+        return WIRE.index(self.code) if self.code in WIRE else 0
 
     @property
     def forms(self):
@@ -105,3 +117,5 @@ def get(x):
 def engine_to_code():
     """engine code -> mod code, the target languages only"""
     return {l.engine: l.code for l in TARGETS}
+
+assert sorted(WIRE) == sorted(l.code for l in ALL if l.code != "en-GB"), "langs.WIRE must list every language once (en-GB sends en)"

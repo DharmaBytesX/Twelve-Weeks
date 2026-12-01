@@ -6,7 +6,7 @@
 //   0x15 (empty) -> 0x16 [u32 online count] (Presence.count: players with a keepalive inside KEEPALIVE_TTL; the in-game ONLINE number)
 //   0xB4 [64B token][u8 language, optional: 0 = English, 1 = Polish] -> 0xB5 "n=<k>\n<id>|<text>\n.." (clan feed lines for the menu notification, feed_op; <= 3 lines per call)
 const net = require('net');
-const { DAEMON_LANG_BYTES } = require('../src/i18n/languages');
+const { DAEMON_LANG_BYTES, canonical } = require('../src/i18n/languages');
 
 /**
  * Build a daemon protocol frame.
@@ -72,8 +72,8 @@ async function onlineCount(host, port) {
   return p && p.length >= 4 ? p.readUInt32LE(0) : null;
 }
 
-// Language byte on the wire: the registry's daemonByte (src/i18n/languages.js: en 0, pl 1, es 2); a number is sent as it is, anything unknown is English (0).
-// The daemon renders Polish (1) and treats every other value as English until it learns a language.
+// Language byte on the wire: the registry's daemonByte (src/i18n/languages.js WIRE: en 0, pl 1, es 2, fr 3 ...); a number is sent as it is, anything
+// unknown is English (0). The daemon renders each language it has texts for and English for the rest (an older daemon: Polish for 1, else English).
 /**
  * Map a launcher language to the daemon's language byte.
  * @param {string|number} lang 'en' | 'pl' | 'es' | ... or a byte
@@ -81,9 +81,7 @@ async function onlineCount(host, port) {
  */
 function langByte(lang) {
   if (typeof lang === 'number') return lang & 0xff;
-  const code = String(lang || '')
-    .toLowerCase()
-    .split(/[-_]/)[0];
+  const code = canonical(lang);
   return DAEMON_LANG_BYTES[code] != null ? DAEMON_LANG_BYTES[code] : 0;
 }
 
