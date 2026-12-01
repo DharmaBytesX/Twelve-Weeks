@@ -231,6 +231,9 @@ pub struct Stats {
     /// 72: Bundle datagrams sent, and the States in them
     pub bundles: u64,
     pub bundled: u64,
+    /// events the guard dropped / rewrote (guard.rs)
+    pub guard_dropped: u64,
+    pub guard_rewritten: u64,
     pub ev: BTreeMap<String, u64>,
 }
 
@@ -285,6 +288,9 @@ pub struct Match {
     pub out: Vec<(u8, Vec<u8>)>,
     /// (winner, info) results for the daemon; drained by the server.
     pub results: Vec<(i64, Json)>,
+    /// the event guard (src/guard_stub.rs: passes everything) and its notes for the daemon, drained by the server
+    pub guard: crate::guard::Guard,
+    pub notes: Vec<crate::guard::Note>,
 }
 
 pub struct MatchCfg {
@@ -342,6 +348,8 @@ impl Match {
             last_any: 0.0,
             out: Vec::new(),
             results: Vec::new(),
+            guard: crate::guard::Guard::new(),
+            notes: Vec::new(),
         }
     }
 
@@ -624,6 +632,7 @@ impl Match {
 
     fn drop_peer(&mut self, slot: u8, why: &str) {
         if self.peers.remove(&slot).is_some() {
+            self.guard.on_leave(slot);
             self.thin.forget(slot);
             self.log.line(&format!("slot {} dropped ({}), {} connected", slot, why, self.peers.len()));
             self.broadcast_roster();
@@ -692,6 +701,7 @@ impl Match {
             p.fwd_pending = true;
         }
         self.picker.note_position(slot, pos, now);
+        self.guard.on_state(slot, pos, hp, sp.weapon, now);
         if due {
             let carry = if self.fmt == W::Fmt::Netpack { Some(sp.carry) } else { None };
             self.forward_state(slot, carry, frame, now);
@@ -722,6 +732,17 @@ impl Match {
             }
             // rule 8: target 0xFF = processed here AND relayed; target 0 = the host's: consumed here if the server handles that kind,
             // else it is for player 0; any other target is relayed to that player only
+            let data = match self.guard.on_event(slot, etype, target, &data, now) {
+                crate::guard::Verdict::Pass => data,
+                crate::guard::Verdict::Drop => {
+                    self.stats.guard_dropped += 1;
+                    continue;
+                }
+                crate::guard::Verdict::Replace(d) => {
+                    self.stats.guard_rewritten += 1;
+                    d
+                }
+            };
             let consume = target == W::SERVER_SLOT && is_target0_consumed(etype, &data);
             if target == W::BROADCAST || consume {
                 self.on_event(slot, etype, &data, now);
@@ -747,6 +768,7 @@ impl Match {
             W::EV_DEATH if data.len() >= W::DEATH_LEN => {
                 let (victim, killer) = (data[9], data[10]);
                 if victim == s {
+                    self.guard.on_death(s, now);
                     self.ss[s as usize].dead = true;
                     self.stats.deaths += 1;
                     self.credit(s, killer);
@@ -808,6 +830,8 @@ impl Match {
             p.down_ep_at = now;
         }
         let state = d[0];
+        self.guard.on_downed(s, state != 0, now);
+        let Some(p) = self.peers.get_mut(&s) else { return };
         if state != 0 {
             p.down = state;
             p.down_at = now;
@@ -935,6 +959,7 @@ impl Match {
         let sid = W::fnv64(&format!("to1-spawn-point-{}", pick));
         self.ss[s as usize].cooldown = GRANT_COOLDOWN_S;
         self.send_event(W::EV_RESPAWN_GRANT, &W::grant(sid, s, (team == 1) as u8), W::BROADCAST, now);
+        self.guard.on_spawn(s, now);
         if charge {
             self.ss[s as usize].dead = false;
             self.lives[team as usize] = (self.lives[team as usize] - 1).max(0);
@@ -1195,6 +1220,10 @@ impl Match {
             Some(t) => (now - t).clamp(0.0, 0.5),
         };
         self.last_tick = Some(now);
+        for n in self.guard.drain(now) {
+            self.log.line(&format!("guard: slot {} {} n={} v1={:.1} v2={:.1} w={} act={} {}", n.slot, n.kind, n.n, n.v1, n.v2, n.w, n.act, n.detail));
+            self.notes.push(n);
+        }
         let silent: Vec<u8> = self.peers.iter().filter(|(_, p)| now - p.last_recv > PEER_TIMEOUT_S).map(|(s, _)| *s).collect();
         for s in silent {
             self.drop_peer(s, &format!("silent {:.0} s", PEER_TIMEOUT_S));

@@ -11,6 +11,7 @@ publish = false
 
 [features]
 slots9 = []   # 9-slot winmm (T2R_SLOTS=9): 9 players in slots 0..8, protocol 43
+private = []  # ./private (not in this repository): an event guard with the same API as src/guard_stub.rs
 
 [profile.release]
 opt-level = 3

@@ -288,6 +288,8 @@ pub struct StateParts {
     pub events: Vec<u8>,
     /// protocol 72 only: camera, aim flag, must-forward facts (thin.rs)
     pub view: Option<crate::wire_s3::View>,
+    /// the held weapon id when this State carries it (None = not carried / unchanged)
+    pub weapon: Option<u64>,
 }
 
 impl Fmt {
@@ -305,16 +307,17 @@ impl Fmt {
             Fmt::Full => {
                 let (pos, hp) = state_info(body)?;
                 let fixed = state_strip_events(body).to_vec();
-                Some(StateParts { pos, hp, carry: fixed.clone(), fixed, events: state_events(body).to_vec(), view: None })
+                let weapon = if body.len() >= 49 { Some(rd_u64(body, 41)) } else { None }; // pos 12, rot 16, 13 flag bytes -> weaponId at 41
+                Some(StateParts { pos, hp, carry: fixed.clone(), fixed, events: state_events(body).to_vec(), view: None, weapon })
             }
             Fmt::Packed => {
                 let (pos, hp) = crate::wire_s2::state_info(body)?;
                 let fixed = crate::wire_s2::state_strip_events(body);
-                Some(StateParts { pos, hp, carry: fixed.clone(), fixed, events: crate::wire_s2::state_events(body).to_vec(), view: None })
+                Some(StateParts { pos, hp, carry: fixed.clone(), fixed, events: crate::wire_s2::state_events(body).to_vec(), view: None, weapon: None })
             }
             Fmt::Netpack => {
                 let p = crate::wire_s3::parts(body)?;
-                Some(StateParts { pos: p.pos, hp: p.hp, fixed: p.fixed, carry: p.carry, events: p.events, view: Some(p.view) })
+                Some(StateParts { pos: p.pos, hp: p.hp, fixed: p.fixed, carry: p.carry, events: p.events, weapon: p.view.weapon, view: Some(p.view) })
             }
         }
     }

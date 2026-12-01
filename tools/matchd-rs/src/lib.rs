@@ -4,6 +4,12 @@
 
 pub mod channel;
 pub mod game;
+#[cfg(not(feature = "private"))]
+#[path = "guard_stub.rs"]
+pub mod guard;
+#[cfg(feature = "private")]
+#[path = "../private/guard.rs"]
+pub mod guard;
 pub mod json;
 pub mod log;
 pub mod loot;

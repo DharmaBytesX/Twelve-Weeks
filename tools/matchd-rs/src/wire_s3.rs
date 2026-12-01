@@ -156,6 +156,8 @@ pub struct View {
     pub shots: bool,
     /// the anim section is a keyframe (K or raw K): the deltas after it are encoded against it
     pub anim_key: bool,
+    /// weaponId when the State carries it in full (Some(0) = no weapon); None = "same" (the sender's last full value stands)
+    pub weapon: Option<u64>,
 }
 
 /// Parse a State3 body; None if malformed (the same rules as the C++ Unpack: anything else is dropped, never relayed).
@@ -212,9 +214,10 @@ pub fn parse(body: &[u8]) -> Option<Parsed> {
     match bs.get(2)? {
         3 => return None,
         2 => {
-            bs.skip(64)?;
+            view.weapon = Some(bs.get(64)?);
             view.slow_full = true;
         }
+        0 => view.weapon = Some(0),
         _ => {}
     }
     if bs.get(2)? == 2 {

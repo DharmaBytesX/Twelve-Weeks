@@ -211,6 +211,7 @@ impl Server {
         let Some(m) = self.matches.get_mut(&sid) else { return };
         let out = std::mem::take(&mut m.out);
         let results = std::mem::take(&mut m.results);
+        let notes = std::mem::take(&mut m.notes);
         for (slot, payload) in out {
             if let Some(&a) = self.addr.get(&(sid, slot)) {
                 let mut d = Vec::with_capacity(7 + payload.len());
@@ -226,6 +227,21 @@ impl Server {
         let gen = self.gen.get(&sid).copied().unwrap_or(0);
         for (winner, info) in results {
             self.emit(Json::obj(vec![("ev", Json::str("result")), ("sid", Json::Int(sid as i64)), ("gen", Json::Int(gen)), ("winner", Json::Int(winner)), ("info", info)]));
+        }
+        for n in notes {
+            self.emit(Json::obj(vec![
+                ("ev", Json::str("ac")),
+                ("sid", Json::Str(format!("{:08x}", sid))),
+                ("gen", Json::Int(gen)),
+                ("slot", Json::Int(n.slot as i64)),
+                ("kind", Json::str(n.kind)),
+                ("n", Json::Int(n.n as i64)),
+                ("v1", Json::Num(n.v1)),
+                ("v2", Json::Num(n.v2)),
+                ("w", Json::Str(n.w)),
+                ("act", Json::str(n.act)),
+                ("detail", Json::Str(n.detail)),
+            ]));
         }
     }
 
