@@ -156,24 +156,65 @@ def xz_test(cfg, path):
     return r.returncode == 0
 
 
+DED_LINE = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\] MATCH dedicated ([0-9a-f]{8}) region \S+ sid ([0-9a-f]{8})")
+
+
+def _match_lines(ld, since):
+    for p in daemon_lines._sources(ld, since):
+        for line in daemon_lines._lines(p):
+            if not daemon_lines.SKIP.match(line):
+                yield line
+
+
+def _word(h):
+    return re.compile(r"(?<![0-9a-f])" + re.escape(h) + r"(?![0-9a-f])")
+
+
 def sid_lines(cfg, sid, start_unix, now=None):
-    """daemon.log lines that name the match id (daemon_lines style: no dumps/pings, IPv4 addresses masked)."""
+    """daemon.log lines of this match (daemon_lines style: no dumps/pings, IPv4 addresses masked).
+
+    The sid is a hash of the lineup, so the same players' earlier and later matches share it. The daemon names the match by its own
+    match id ("MATCH dedicated <mid> region <r> sid <sid>", logged when matchd creates the recording): the line of that kind nearest
+    the recording's start (within 2 minutes, by its UTC time of day) gives the mid. Kept: every line with that mid (formation,
+    GAME-START, MATCH-END, results, clan day), and the sid's lines from that line until "matchd closed <sid>". Without such a line
+    (an older daemon) every sid line is kept, as before."""
     ld = cfg.get("daemon_log_dir")
     if not ld or not os.path.isdir(ld):
         return []
-    pat = re.compile(r"(?<![0-9a-f])" + re.escape(sid) + r"(?![0-9a-f])")
     since = (start_unix or time.time()) - 600
+    sid_pat = _word(sid)
+    want = int(start_unix or 0) % 86400
+    best = None  # (distance s, index, mid)
+    close_at = {}  # index of a "MATCH dedicated" line -> index of the next "matchd closed <sid>"
+    open_idx = []
+    for i, line in enumerate(_match_lines(ld, since)):
+        if not sid_pat.search(line):
+            continue
+        m = DED_LINE.match(line)
+        if m and m.group(5) == sid and start_unix:
+            t = int(m.group(1)) * 3600 + int(m.group(2)) * 60 + int(m.group(3))
+            dist = min((t - want) % 86400, (want - t) % 86400)
+            if dist <= 120 and (best is None or dist < best[0]):
+                best = (dist, i, m.group(4))
+            open_idx.append(i)
+        elif "matchd closed " + sid in line:
+            for j in open_idx:
+                close_at.setdefault(j, i)
+            open_idx = []
+    mid_pat = _word(best[2]) if best else None
+    lo = best[1] if best else -1
+    hi = close_at.get(lo, float("inf")) if best else float("inf")
     out, size = [], 0
-    for p in daemon_lines._sources(ld, since):
-        for line in daemon_lines._lines(p):
-            if daemon_lines.SKIP.match(line) or not pat.search(line):
-                continue
-            line = daemon_lines.IPV4.sub("IP", line)
-            size += len(line)
-            if size > daemon_lines.MAX_OUT:
-                out.append("# ... cut\n")
-                return out
-            out.append(line)
+    for i, line in enumerate(_match_lines(ld, since)):
+        keep = (mid_pat is not None and mid_pat.search(line)) or (sid_pat.search(line) and lo <= i <= hi)
+        if not keep:
+            continue
+        line = daemon_lines.IPV4.sub("IP", line)
+        size += len(line)
+        if size > daemon_lines.MAX_OUT:
+            out.append("# ... cut\n")
+            return out
+        out.append(line)
     return out
 
 

@@ -281,6 +281,50 @@ REAL = os.environ.get("T2R_TEST_MATCHD_REPLAY")
 REC = os.environ.get("T2R_TEST_REC")
 
 
+class DaemonLines(unittest.TestCase):
+    def test_lines_of_this_match_only(self):
+        """The same lineup's matches share the sid: the "MATCH dedicated <mid> ... sid <sid>" line nearest the start picks the match."""
+        t = tempfile.mkdtemp(prefix="rp-dl-")
+        try:
+            start = int(time.time()) - 3000
+
+            def ts(off):
+                s = (start + off) % 86400
+                return "[%02d:%02d:%02d]" % (s // 3600, s // 60 % 60, s % 60)
+
+            sid = "f099c005"
+            lines = [
+                ts(-900) + " MATCH formed aaaa1111 ['B', 'A'] supply-raid",
+                ts(-900) + " MATCH dedicated aaaa1111 region loc sid " + sid,
+                ts(-899) + " DEDICATED sync " + sid + " loc map 5 mode - roster {}",
+                ts(-860) + " DEDICATED matchd closed " + sid + " (daemon)",
+                ts(-850) + " CLAN day B mid aaaa1111 parts 0",
+                ts(0) + " MATCH formed bbbb2222 ['B', 'A'] supply-raid",
+                ts(0) + " MATCH dedicated bbbb2222 region loc sid " + sid,
+                ts(7) + " DEDICATED sync " + sid + " loc map 3 mode supply-raid roster {}",
+                ts(30) + " EVT game-start bbbb2222 map to1-shipyard from 10.1.2.3:5000",
+                ts(330) + " MATCH-END (dedicated) bbbb2222 winner team 2 why time up",
+                ts(333) + " DEDICATED matchd closed " + sid + " (daemon)",
+                ts(338) + " CLAN day A mid bbbb2222 parts 0",
+                ts(400) + " MATCH dedicated cccc3333 region loc sid " + sid,
+                ts(401) + " DEDICATED sync " + sid + " loc map 9 mode - roster {}",
+            ]
+            with open(os.path.join(t, "daemon.log"), "w") as f:
+                f.write("\n".join(lines) + "\n")
+            got = "".join(replay_pull.sid_lines({"daemon_log_dir": t}, sid, start))
+            for want in ("MATCH formed bbbb2222", "map 3 mode supply-raid", "game-start bbbb2222", "MATCH-END (dedicated) bbbb2222", "CLAN day A mid bbbb2222"):
+                self.assertIn(want, got)
+            self.assertEqual(got.count("matchd closed"), 1, got)
+            for gone in ("aaaa1111", "cccc3333", "map 5", "map 9", "10.1.2.3"):
+                self.assertNotIn(gone, got)
+            # no "MATCH dedicated" line near the start (an older daemon): every sid line, as before
+            got_old = "".join(replay_pull.sid_lines({"daemon_log_dir": t}, sid, start - 20000))
+            self.assertIn("map 5", got_old)
+            self.assertIn("map 9", got_old)
+        finally:
+            shutil.rmtree(t, ignore_errors=True)
+
+
 @unittest.skipUnless(HAVE_XZ and REAL and REC, "set T2R_TEST_MATCHD_REPLAY and T2R_TEST_REC for the real-recording test")
 class Real(unittest.TestCase):
     def test_real_recordings(self):
