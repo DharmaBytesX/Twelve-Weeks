@@ -12,7 +12,8 @@
 //!                          {"op": "intstate", "sid", "stages": [s0, s1], "progress": [p0, p1], "need": 5}   interrogation progress
 //!                          {"op": "ping", "t"} | {"op": "status"}
 //!                          {"op": "rec_keep", "sid", "gen"?} keep the match's recording (a player report: moved into <rec dir>/keep,
-//!                          never swept) | {"op": "rec_list"} the recordings on disk (rec.rs, T2R_MATCHD_REC_DIR)
+//!                          never swept) | {"op": "rec_list"} the recordings on disk (rec.rs, T2R_MATCHD_REC_DIR); a link whose
+//!                          auth line has "ro": true is a reader (the replay pull job): rec_list only, never the daemon's queued lines
 //!        matchd -> daemon: {"ev": "result", "sid", "gen", "winner", "info"} | {"ev": "closed", "sid", "gen", "why"} | {"ev": "pong", "t", "matches"}
 //!                          {"ev": "status", "matches": [...]}
 //!        Results wait for a daemon link (kept until one is connected and has read them).

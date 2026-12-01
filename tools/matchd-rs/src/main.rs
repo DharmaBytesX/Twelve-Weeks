@@ -26,7 +26,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 enum Ctl {
-    Link(u64, TcpStream),
+    /// a linked control connection; `ro` = read-only (the fra1 replay pull job): replies only, no queued or pushed daemon lines
+    Link(u64, TcpStream, bool),
     Req(u64, Result<Json, String>),
     Gone(u64),
 }
@@ -53,17 +54,20 @@ fn link_thread(id: u64, stream: TcpStream, secret: String, tx: mpsc::Sender<Ctl>
         Err(_) => return,
     });
     let mut first = String::new();
-    let ok = match rd.by_ref().take(64 * 1024).read_line(&mut first) {
-        Ok(n) if n > 0 => json::parse(first.trim()).ok().and_then(|j| j.get("auth").map(|a| a.as_string())).map(|a| !secret.is_empty() && same_secret(&a, &secret)).unwrap_or(false),
-        _ => false,
+    let hello = match rd.by_ref().take(64 * 1024).read_line(&mut first) {
+        Ok(n) if n > 0 => json::parse(first.trim()).ok(),
+        _ => None,
     };
+    let ok = hello.as_ref().and_then(|j| j.get("auth").map(|a| a.as_string())).map(|a| !secret.is_empty() && same_secret(&a, &secret)).unwrap_or(false);
     if !ok {
         log.line(&format!("control: bad auth from {}", peer));
         return;
     }
-    log.line(&format!("control: daemon linked from {}", peer));
+    // {"auth", "ro": true}: a reader (the replay pull job), never the daemon: it must not take the daemon's queued lines (match results)
+    let ro = hello.as_ref().and_then(|j| j.get("ro")).map_or(false, |v| matches!(v, Json::Bool(true)));
+    log.line(&format!("control: {} linked from {}", if ro { "reader" } else { "daemon" }, peer));
     let _ = stream.set_read_timeout(None);
-    if tx.send(Ctl::Link(id, stream)).is_err() {
+    if tx.send(Ctl::Link(id, stream, ro)).is_err() {
         return;
     }
     loop {
@@ -161,6 +165,7 @@ fn main() {
     let t0 = Instant::now();
     let clock = || 1000.0 + t0.elapsed().as_secs_f64();
     let mut links: HashMap<u64, TcpStream> = HashMap::new();
+    let mut readers: HashMap<u64, TcpStream> = HashMap::new();
     let mut buf = vec![0u8; 65536];
     let period = 1.0 / TICK_HZ;
     let mut next_tick = clock();
@@ -189,11 +194,30 @@ fn main() {
         // control link
         while let Ok(c) = rx.try_recv() {
             match c {
-                Ctl::Link(id, s) => {
+                Ctl::Link(id, s, true) => {
+                    readers.insert(id, s);
+                }
+                Ctl::Link(id, s, false) => {
                     links.insert(id, s);
                     srv.linked = true;
                     let lines: Vec<String> = srv.outbox.drain(..).collect();
                     write_lines(&mut links, Some(id), &lines);
+                }
+                Ctl::Req(id, r) if readers.contains_key(&id) => {
+                    // a reader may only list recordings
+                    let rep = match r {
+                        Ok(req) if req.get("op").map(|o| o.as_string()).as_deref() == Some("rec_list") => {
+                            let now = clock();
+                            let mut rep = None;
+                            guard(&mut srv, "control", &mut |s| rep = s.control(&req, now));
+                            rep
+                        }
+                        Ok(_) => Some(Json::obj(vec![("ev", Json::str("error")), ("why", Json::str("read-only link: rec_list only"))])),
+                        Err(e) => Some(Json::obj(vec![("ev", Json::str("error")), ("why", Json::Str(e))])),
+                    };
+                    if let Some(r) = rep {
+                        write_lines(&mut readers, Some(id), &[r.dump()]);
+                    }
                 }
                 Ctl::Req(id, r) => {
                     let now = clock();
@@ -208,6 +232,7 @@ fn main() {
                 }
                 Ctl::Gone(id) => {
                     links.remove(&id);
+                    readers.remove(&id);
                 }
             }
             srv.linked = !links.is_empty();
