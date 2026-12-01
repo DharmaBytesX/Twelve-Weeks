@@ -8289,6 +8289,87 @@ static uint64_t lsh_attach_hook(void *w, const char *file, int line, const char 
     }
     return ((fn_bp_attach)(exe + BP_RVA_ATTACH))(w, file, line, func, owner, ap, offset);
 }
+// ---- Wall tuck on the swapped shoulder. Against a wall the non-swapped shoulder switches to a more tucked-in hold; the swapped shoulder kept the
+// free-space hold. The tuck is the engine's aim-block layer, driven by a probe from a shoulder joint (0x140A88780 -> 0x140A88130). The probe origin is
+// r_shoulder, switched to l_shoulder (and its side offsets negated) only when the probe's anim instance answers vfunc 0x10 ("mirrored") - exe 0x140a8838c.
+// The MP shoulder swap (winmm hk_TryShoulderSwap) mirrors the whole player through SetMirrored (anim ctrl +0x17D, read by exe 0x140DAB150) +
+// MotionMatchMirror; when that instance flag stays false, the probe keeps casting from the RIGHT shoulder while the gun sits on the left, so a wall in
+// front of the gun never tucks it. The call is wrapped: mirrored = instance flag || player mirrored. t2r-no-swap-wallprobe.txt = the engine's flag only.
+// Log "wallprobe:".
+static volatile int g_wprobe_on = 1;
+static volatile LONG g_wprobe_n;
+static char wprobe_mirror_hook(void *inst, uint8_t *player) {
+    char r = ((char (*)(void *))(*(void ***)inst)[2])(inst);
+    if (!g_wprobe_on || r || !player) return r;
+    char m = ((char (*)(void *))((uint8_t *)GetModuleHandleW(NULL) + 0xDAB150))(player);
+    if (m && InterlockedIncrement(&g_wprobe_n) <= 12)
+        xlog("wallprobe: player %p is mirrored (shoulder swap) but the probe instance is not - probe from l_shoulder", (void *)player);
+    return m ? 1 : r;
+}
+static void install_wprobe_hook(void) {
+    uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *s = exe + 0xa88386;
+    static const uint8_t want[9] = {0x48, 0x8b, 0xc8, 0x48, 0x8b, 0x10, 0xff, 0x52, 0x10};   // mov rcx,rax / mov rdx,[rax] / call [rdx+0x10]
+    if (GetFileAttributesA("t2r-no-swap-wallprobe.txt") != INVALID_FILE_ATTRIBUTES) { g_wprobe_on = 0; xlog("wallprobe: off (t2r-no-swap-wallprobe.txt)"); return; }
+    if (memcmp(s, want, 9)) { hook_fail("wallprobe: aim probe mirror check (exe+a88386) differs - not hooked"); return; }
+    uint8_t *stub = alloc_near(s, 32);
+    if (!stub) { hook_fail("wallprobe: no stub memory"); return; }
+    DWORD old;
+    int k = 0;
+    stub[k++] = 0x48; stub[k++] = 0x89; stub[k++] = 0xC1;                  // mov rcx, rax   (the instance)
+    stub[k++] = 0x4C; stub[k++] = 0x89; stub[k++] = 0xF2;                  // mov rdx, r14   (the player)
+    stub[k++] = 0x48; stub[k++] = 0xB8; *(uint64_t *)(stub + k) = (uint64_t)(uintptr_t)wprobe_mirror_hook; k += 8;
+    stub[k++] = 0xFF; stub[k++] = 0xE0;                                    // jmp rax (returns to the call site's next instruction)
+    VirtualProtect(stub, 32, PAGE_EXECUTE_READ, &old);
+    VirtualProtect(s, 9, PAGE_EXECUTE_READWRITE, &old);
+    s[0] = 0xE8; *(int32_t *)(s + 1) = (int32_t)(stub - (s + 5));
+    s[5] = s[6] = s[7] = s[8] = 0x90;
+    VirtualProtect(s, 9, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), s, 9);
+    xlog("wallprobe: aim probe mirror check wrapped (exe+a88386): a mirrored (shoulder-swapped) player probes the wall from l_shoulder");
+}
+// Crouch <-> stand while shoulder-swapped, aiming and against a wall: a stance change re-resolves the tuck clip (crouch / stand overlays differ), so the
+// aim-block update requests a NEW instance (fade-to-anim 0x1415f8850 at exe+a89ae1; buddy-block at exe+a897e6) with params +0x1b (mirror) = 0. It played
+// unmirrored until swap_tuck_mirror's tick flipped it. Both calls now go through tuckreq_hook, which sets params +0x1b from the player's mirror state
+// first (rsi = the player at both sites), so the new instance starts mirrored. Log "swap tuck:".
+static LONG g_tuckreq_n;
+static char tuckreq_hook(void *layer, uint64_t anim, uint8_t *params, uint8_t *player) {
+    uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+    if (params && player) {
+        char m = ((char (*)(void *))(exe + 0xDAB150))(player) ? 1 : 0;
+        params[0x1b] = (uint8_t)m;
+        // A near-zero blend time (0.02 s) on the new clip removed the roll, but crouch <-> stand and reaching / leaving the wall then snapped. So:
+        // - a tuck already showing (layer active, weight > 0.3, an instance in it) on a mirrored player: the stance change does NOT swap the clip. The current
+        //   tuck clip stays (no crossfade = no 45 deg roll), and the stance change itself stays the engine's smooth one. The update asks again every frame;
+        //   each ask is answered "done" until the wall is left (layer fades out) or the shoulder is unswapped.
+        // - otherwise (reaching the wall, weapon reset, unswapped): the engine's own blend time, as before.
+        uint8_t *l = (uint8_t *)layer;
+        if (m && l && !IsBadReadPtr(l, 0x98) && !l[0x3D] && *(float *)(l + 0x44) > 0.3f && *(uint32_t *)(l + 0x94)) {
+            if (InterlockedIncrement(&g_tuckreq_n) <= 10) xlog("swap tuck: stance change on a mirrored player %p keeps its tuck clip (new clip %llx not swapped in, no crossfade)", (void *)player, (unsigned long long)anim);
+            return 1;
+        }
+    }
+    return ((char (*)(void *, uint64_t, void *))(exe + 0x15f8850))(layer, anim, params);
+}
+static void install_tuckreq_hooks(void) {
+    uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+    static const uint32_t sites[2] = {0xa89ae1 /* aim-block */, 0xa897e6 /* buddy-block */};
+    for (int i = 0; i < 2; i++) {
+        uint8_t *s = exe + sites[i];
+        if (s[0] != 0xE8 || s + 5 + *(int32_t *)(s + 1) != exe + 0x15f8850) { hook_fail("swap tuck: tuck request call differs - not hooked"); continue; }
+        uint8_t *stub = alloc_near(s, 32);
+        if (!stub) { hook_fail("swap tuck: no stub memory"); continue; }
+        DWORD old; int k = 0;
+        stub[k++] = 0x49; stub[k++] = 0x89; stub[k++] = 0xF1;                  // mov r9, rsi   (the player)
+        stub[k++] = 0x48; stub[k++] = 0xB8; *(uint64_t *)(stub + k) = (uint64_t)(uintptr_t)tuckreq_hook; k += 8;
+        stub[k++] = 0xFF; stub[k++] = 0xE0;                                    // jmp rax
+        VirtualProtect(stub, 32, PAGE_EXECUTE_READ, &old);
+        VirtualProtect(s, 5, PAGE_EXECUTE_READWRITE, &old);
+        *(int32_t *)(s + 1) = (int32_t)(stub - (s + 5));
+        VirtualProtect(s, 5, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), s, 5);
+    }
+    xlog("swap tuck: aim-block / buddy-block tuck requests wrapped (exe+a89ae1, exe+a897e6): a new tuck clip on a mirrored player starts mirrored");
+}
 static void install_lshoulder_hook(void) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL), *s = exe + 0xbabf2b;
     if (lsh_off() && swh_off()) { xlog("lshoulder: off (t2r-no-lshoulder-supp.txt + t2r-no-swap-hammer-fix.txt)"); return; }
@@ -8477,6 +8558,8 @@ static void feature_backpack_prop(void) {
         installed = 1;
         install_backpack_prop_hook();
         install_lshoulder_hook();
+        install_wprobe_hook();
+        install_tuckreq_hooks();
         install_swap_hammer_hook();
         // t2r-bp-no-hooks.txt next to the exe: none of the engine hooks (enter / leave vtable, weapon reparent / attach
         // sites) - the per-frame poll swaps the bag one frame late - to A/B anything weapon-related against stock
@@ -9589,6 +9672,35 @@ static void wallpose_trace(uint8_t *exe, uint8_t *me, uint8_t *ctl) {
     xlog("wallpose: f %llu aim %d crouch %d gunside %d mirrored player %d probe-inst %d | blocked %d w aim-block %.2f buddy %.2f lean %.2f | gun fwd.cam %.3f right.cam %.3f up.y %.2f lens %.3f m side %+.3f | swap evt %lld ms ago | gun %llx",
          (unsigned long long)g_frame, aiming, crouch, gside, pmir, imir, blocked, wb, wf, wl, dot, rt, up, dist, side, g_swap_evt_ms ? (long long)(GetTickCount64() - g_swap_evt_ms) : -1LL, (unsigned long long)base_weapon(current_weapon()));
 }
+// The swapped shoulder never switched to the tucked-in pose at a wall (the wall was found, but the gun swung up and across the body): the aim-block
+// update (exe+a89ac4) requests its tuck clip with fresh anim params (0x1415f6e60) whose mirror byte +0x1b stays 0, so the AnimSimpleInstance (vtable
+// exe+2e60070) is never mirrored (+0xa8 bit 0, set by 0x141631650 from params +0x1b, read by vfunc 0x10). The winmm shoulder swap mirrors only the anim
+// control (+0x17d), so the right-hand tuck additive lands on a mirrored body. Here: while the player is mirrored, every instance of the aim-block /
+// buddy-block layers (layer +0x58 array, count +0x94) gets bit 0 set, and cleared again when not mirrored.
+// Off: t2r-no-swap-tuck-mirror.txt. Log "swap tuck:".
+static void swap_tuck_mirror(uint8_t *exe, uint8_t *me) {
+    static int off = -1, nl; static uint64_t chk; static int last = -1;
+    if (off < 0 || g_frame >= chk) { FILE *ff = exe_side_open("t2r-no-swap-tuck-mirror.txt", "r"); int o = ff != NULL; if (ff) fclose(ff); if (o != off) xlog("swap tuck: mirror of the aim-block tuck on the swapped shoulder %s", o ? "OFF (t2r-no-swap-tuck-mirror.txt)" : "on"); off = o; chk = g_frame + 120; }
+    if (off) return;
+    int mir = ((char (*)(void *))(exe + 0xDAB150))(me) ? 1 : 0;
+    static const uint64_t sids[2] = {0x787aa69170353436ULL /* aim-block */, 0x3707101b16c4222fULL /* buddy-block */};
+    void *vt = exe + 0x2e60070;
+    int changed = 0;
+    for (int k = 0; k < 2; k++) {
+        uint8_t *l = cant_layer(exe, me, sids[k]);
+        if (!l || IsBadReadPtr(l + 0x58, 0x40)) continue;
+        uint32_t cnt = *(uint32_t *)(l + 0x94);
+        if (cnt > 7) cnt = 7;
+        for (uint32_t i = 0; i < cnt; i++) {
+            uint8_t *in = *(uint8_t **)(l + 0x58 + 8 * i);
+            if (!in || IsBadWritePtr(in, 0xb0) || *(void **)in != vt) continue;
+            uint8_t f = in[0xa8], want = (uint8_t)((f & ~1u) | (unsigned)mir);
+            if (f != want) { in[0xa8] = want; changed++; }
+        }
+    }
+    if (changed && (mir != last || nl < 6) && nl < 40) { nl++; xlog("swap tuck: player %p mirrored %d -> %d aim-block / buddy-block instance(s) set to %s", (void *)me, mir, changed, mir ? "mirrored" : "unmirrored"); }
+    last = mir;
+}
 static void feature_aim_unstick(void) {
     typedef uint8_t *(*fn_me)(void);
     typedef void (*fn_reset)(void *, void *);
@@ -9623,6 +9735,7 @@ static void feature_aim_unstick(void) {
     }
     // perf: every 6th frame (was 3rd; 0.15-0.25 ms a frame avg in the perf30 log = the top feature): the 500 ms / 600 ms thresholds below
     // and the step-3 gate (every 6th frame already) are unchanged in effect
+    swap_tuck_mirror(exe, me);
     wallpose_trace(exe, me, ctl);
     if (g_frame % 6) return;
     SUBT0(au);
