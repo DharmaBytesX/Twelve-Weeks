@@ -5060,7 +5060,7 @@ static uint64_t rgq_run(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint
     rgq_note((uint32_t)a1, asked, path);
     return r;
 }
-// 11-27 crash sweep (re/crashes-1127.md): puppet grants too. R-P8AC exe+eccf27 on the frame of 'respawn: grant for slot N' (a puppet), R-9BFM null rip one
+// Puppet grants too: exe+eccf27 on the frame of 'respawn: grant for slot N' (a puppet), a null rip one
 // frame after a puppet was replaced: the same race as the own grant (the old puppet killed and the new one spawned from the tick beside the jobs that update
 // it). Both callers return right after the grant (0x1800336d1: epilogue; 0x180036c2a: tail jump), so a puppet grant can run at the compaction point with
 // the same arguments, one queue entry per slot (a newer grant for the slot replaces a waiting one). t2r-no-puppet-defer.txt = puppets at once (as before).
@@ -9839,7 +9839,7 @@ static void ck_cm_overdue(void) {                        // tick: a queued body 
     }
 }
 // Safe kill (re/crashes-1127.md): our other in-match kill-entity calls (item spot pickups and bags, container / medkit / stock pickups, placed bombs,
-// puppet backpack props) go through the same point as the corpse kill above. 11-27 crash sweep: R-N3DU exe+242258c (rcx 0) one frame after
+// puppet backpack props) go through the same point as the corpse kill above. Crashes seen: exe+242258c (rcx 0) one frame after
 // 'item spots: ... granted to slot 1 - our copy removed', and the supply box / pickup crashes (exe+2872b0b memcpy in the anim job's pose copy, 7 players)
 // 10-50 frames after a pickup / satchel / container kill of ours. The kill came from t2r_tick, which is one of the frame's process updates, so the
 // jobs updating that object run beside it. cm_hook's entry is the one point where no process update runs (respawn defer and czs_kill_drain use it).
