@@ -102,6 +102,25 @@ static void rq_disarm(const char *why) {
     if (g_rq.armed) xlog("requeue: %s", why);
     g_rq.armed = 0; g_rq.menu_since = 0; g_rq.asked = 0;
 }
+// The search was pushed 0.6 s after the supply counter closed, before the clan event
+// screen and the mission picker came up (neither came at all, and the match ran the server's auto mission). Held while ms_requeue_hold says
+// so; at most RQ_MS_HOLD_MS of MP menu time per match end (a picker that never comes up must not stop the requeue).
+#define RQ_MS_HOLD_MS 15000
+static int rq_ms_hold(uint64_t now) {
+    static uint64_t for_end, held, last_t; static const char *last; static int gave;
+    const char *why = NULL;
+    if (for_end != g_rq.end_at) { for_end = g_rq.end_at; held = 0; last_t = 0; last = NULL; gave = 0; }
+    if (!ms_requeue_hold(&why)) {
+        if (last && !gave) xlog("requeue: %s done - the search goes on", last);
+        last = NULL; last_t = 0; return 0;
+    }
+    if (gave) return 0;
+    if (last_t && now - last_t < 250) held += now - last_t;      // (MP menu time only: the event / mission pages in between do not count)
+    last_t = now;
+    if (held > RQ_MS_HOLD_MS) { gave = 1; xlog("requeue: still waiting for %s after %d s on the MP menu - searching anyway", why, RQ_MS_HOLD_MS / 1000); return 0; }
+    if (why != last) { last = why; xlog("requeue: search held for %s", why); }
+    return 1;
+}
 static void requeue_tick(void) {
     static uint64_t P_MM, P_FM;
     if (!P_MM) { P_MM = page_id("main-menu"); P_FM = page_id("find-match-menu"); }
@@ -159,6 +178,7 @@ static void requeue_tick(void) {
     if (off) { rq_disarm("off"); return; }
     if (sub == 6 || top != P_MM || st != 2 || g_pm.pending || cl13_post_active() || g_ev.pending || g_lo_state != LO_NONE || g_mm_back
         || ms_world_busy()) { g_rq.menu_since = 0; g_rq.asked = 0; return; }      // (not before a side pick's scene reload - its level load drops the session)
+    if (rq_ms_hold(now)) { g_rq.menu_since = 0; return; }       // the clan event screen + the mission picker come first (ms_requeue_hold)
     if (g_steam_only && !steam_connected()) { g_rq.menu_since = 0; return; }           // (FIND MATCH is refused then anyway)
     if (fr_in_party() && !g_f13.me_leader) { rq_disarm("party member - the leader's search takes us along (ready state kept)"); return; }
     if (!g_rq.menu_since) { g_rq.menu_since = now; return; }

@@ -49812,6 +49812,11 @@ static void meta_parse(const char *t) {
 // that reply's m.mi decides (set: done; 0: the pick never reached the server, the picker comes back). Given up after 5 min (the old behaviour).
 static volatile LONG g_meta_rx;                  // 0xE9 replies received
 static int g_ms_sent_day = -1; static LONG g_ms_sent_rx; static uint64_t g_ms_sent_at;
+// The requeue's search went on 0.6 s after the supply counter, before the clan event screen and the mission picker could come up; the next
+// match then ran the server's auto mission. ms_requeue_hold (requeue.c) now holds the
+// search until they are done. g_ms_day_rx = g_meta_rx when a new day came in (the mission data of that day is the next 0xE9 reply);
+// g_ms_offer_day = the clan day the picker was last put up for.
+static LONG g_ms_day_rx = -1; static int g_ms_offer_day = -1;
 // R-BWRS ('INTRO LOOPING') / R-Z6PM ('kicked back to picking my faction repeatedly'): the same lost reply for the side pick. The daemon took it
 // ('CLAN side ... WLF ok', then 12 x 'refused (clan alive)'), every 0xE4 reply was lost ('op e4 try 3/3 failed ... 0 reply bytes'), the clan state
 // stayed st 0 and CHOOSE YOUR SIDE came back 8 s later with its unskippable intro, again and again. Now a sent side holds the page until a clan
@@ -51698,6 +51703,20 @@ static int ev_wanted(const clan_t *c) {
     return 0;
 }
 static int ev_due(const clan_t *c) { return g_ev.pending || ev_wanted(c) != 0; }   // for the mission offer: the event screen goes first
+// What the requeue's search waits for on the MP menu after a match (requeue.c rq_ms_hold): the clan event screen, then the mission picker
+// of an event's three matches (as in the original: the mission is chosen in the post-match flow, before the next match). 1 = hold, *why = what for.
+static int ms_requeue_hold(const char **why) {
+    if (g_no_clan) return 0;
+    clan_t c = clan_get();
+    if (!c.ok || c.st != 1 || !c.fac || c.rc) return 0;           // (no living clan: no event, nothing to pick)
+    if (ev_due(&c)) { *why = "the clan event screen"; return 1; }
+    if (ev_win_start(c.day) < 0) return 0;                       // no event in its three matches: no mission to choose
+    if (g_ms_day_rx >= 0 && g_meta_rx == g_ms_day_rx) { *why = "the mission data of the new day"; return 1; }
+    meta_t m = meta_get();
+    if (!m.ok) { *why = "the mission data"; return 1; }
+    if (m.mi || g_ms_offer_day == c.day || ms_pick_unconfirmed(c.day)) return 0;   // running, already offered today, or a pick on its way
+    *why = "the mission pick"; return 1;
+}
 static int g_lds_hold, g_ent_st;
 #include "launchnote.c"        // the unfinished-state notice once per game start: to1/launch-notice under the TWELVE WEEKS title
 #include "kicknote.c"          // the kick text as a box on the MP menu that stays until closed: to1/kick-notice
@@ -52444,7 +52463,7 @@ static void feature_clan(void) {
         if (last_lday != -2 && ((c.lday != last_lday && c.lday >= 0) || (last_lmh >= 0 && c.lmh != last_lmh))) fresh = 1;   // a new day resolved (or a match that did not count as a day)
         last_lday = c.lday; last_lmh = c.lmh;
     }
-    if (fresh) meta_at = now + 300;                     // the mission / booster state moved with the day
+    if (fresh) { meta_at = now + 300; g_ms_day_rx = g_meta_rx; }   // the mission / booster state moved with the day (ms_requeue_hold waits for it)
     uint64_t top = top_page();
     int entered = top != last_top;
     last_top = top;
@@ -58830,7 +58849,7 @@ static void feature_missions(void) {
                       ev_win_start(c.day) >= 0 && last_offer_day != c.day && !ms_wait;
             int wait_data = (!c.ok || !m.ok) && now - g_ms_main_pending_at < 3000;
             if (due && now - push_at >= 700) {
-                push_page(on_clan ? "to1/clan13" : "to1/mission-choose"); push_at = now; pushes++; last_offer_day = c.day;
+                push_page(on_clan ? "to1/clan13" : "to1/mission-choose"); push_at = now; pushes++; last_offer_day = c.day; g_ms_offer_day = c.day;
                 xlog("missions: to1/mission-choose pushed first after the scene switch (day %d) - MP menu after it", c.day);
             } else if (!due && !wait_data && now - push_at >= 700) {
                 push_page("to1/main-menu"); mp_push_at = now; mp_pushes++; if (mp_pushes == 1) g_ms_gen++;   // (pending stays until main-menu is on the stack)
@@ -58854,7 +58873,7 @@ static void feature_missions(void) {
         if (!offer && f3 && game_focused()) xlog("missions: F3 outside an event window (day %d) - no mission to choose", c.day);
         if (offer && !g_clan_busy) {
             push_page(on_clan ? "to1/clan13" : "to1/mission-choose");
-            push_at = now; pushes++; last_offer_day = c.day;
+            push_at = now; pushes++; last_offer_day = c.day; g_ms_offer_day = c.day;
             xlog("missions: to1/mission-choose pushed (day %d)", c.day);
         }
         return;
