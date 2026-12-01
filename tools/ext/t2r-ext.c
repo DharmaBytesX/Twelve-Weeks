@@ -22456,6 +22456,37 @@ static uint64_t *frl_answer(uint64_t *out, uint64_t *q, uint64_t *r, uint64_t *s
 static __attribute__((aligned(16))) uc4_ov_entry g_vbl_pool[64];
 static int g_vbl_np;
 static volatile LONG g_vbl_hits;
+// ---- Pump / Tactical Shotgun sprint rack: the Tactical had no sprint pump clip, which also broke the gun's pose. The bolt rifle has a
+// 'fast-' rechamber variant (rifle-remington-bolt-fast-rechamber-*, the rack while running); the pump has none in anim-player-gun-ellie and no overlay
+// renames one, so a rack that runs into a sprint asks a name with no clip and the arms / gun layers lose the pump. A miss of those names is answered
+// with the pump's aim rack (the clip player-overlays.bin gives its stand / stand-relaxed variants), for our body and every puppet. The Tactical is the
+// pump's anims (dc_data_patches TAC), so both guns get it. t2r-no-pump-sprint-rack.txt = off. Log "pump rack:".
+static const char *const PMISS_KIND[] = {"arms", "gun", "spine", "sub"};
+static __attribute__((aligned(16))) uc4_ov_entry g_pmiss_tab[4];
+static int g_pmiss_n;
+static volatile LONG g_pmiss_hits;
+static void pmiss_init(void) {
+    char a[96], b[96];
+    for (int i = 0; i < 4; i++) {
+        snprintf(a, sizeof a, "shotgun-remington-pump-fast-rechamber-%s", PMISS_KIND[i]);
+        snprintf(b, sizeof b, "shotgun-remington-pump-aim-rechamber-%s", PMISS_KIND[i]);
+        memset(&g_pmiss_tab[i], 0, sizeof g_pmiss_tab[i]);
+        g_pmiss_tab[i].from = fnv64_rt(a); g_pmiss_tab[i].to = fnv64_rt(b); g_pmiss_tab[i].kind = 1;
+    }
+    g_pmiss_n = GetFileAttributesA("t2r-no-pump-sprint-rack.txt") != INVALID_FILE_ATTRIBUTES ? 0 : 4;
+    xlog("pump rack: sprint rack names (fast-rechamber) of the pump / Tactical %s", g_pmiss_n ? "answer with the aim rack on a miss" : "OFF (t2r-no-pump-sprint-rack.txt)");
+}
+static uint64_t *pmiss_answer(uint64_t *out, uint64_t *q, uint64_t *r, uint64_t *st) {
+    if (!g_pmiss_n || !r || r[2] || !q || *((uint8_t *)q + 0x18)) return r;
+    int32_t layer = (int32_t)(q[1] & 0xffffffff), last = (int32_t)(q[1] >> 32);
+    if (layer > 0 || last >= 0) return r;                    // a fresh query only (a continuation after our answer finds nothing, as dbre)
+    for (int i = 0; i < g_pmiss_n; i++) if (g_pmiss_tab[i].from == q[0]) {
+        if (InterlockedIncrement(&g_pmiss_hits) <= 8)
+            xlog("pump rack: state %p asked shotgun-remington-pump-fast-rechamber-%s (no clip) -> aim rack", (void *)st, PMISS_KIND[i]);
+        return dbre_synth(out, q, &g_pmiss_tab[i], i, &g_pmiss_hits);
+    }
+    return r;
+}
 static uint64_t *vbl_answer(uint64_t *out, uint64_t *q, uint64_t *r, uint64_t *st) {
     int lv = g_vbl_level;
     if (!T2R_VBL_N || lv <= 0 || lv > 2 || !r || !r[2] || !q || !st || *((uint8_t *)q + 0x18)) return r;
@@ -22700,7 +22731,7 @@ static uint64_t *ovfind_hook0(uint64_t *st, uint64_t *out, uint64_t *q) {
     if (g_ovdbg && q && out && !g_uc4_own_st) {
         uint64_t *r = g_ovfind_tramp(st, out, q);
         uint64_t miss_name = r && !r[2] ? q[0] : 0;
-        r = scar_draw_answer(out, q, vbl_answer(out, q, frl_answer(out, q, dbre_answer(out, q, r, st), st), st), st);
+        r = scar_draw_answer(out, q, vbl_answer(out, q, frl_answer(out, q, pmiss_answer(out, q, dbre_answer(out, q, r, st), st), st), st), st);
         ovdbg_log(q[0], q, r, st, miss_name && r && r[2]);
         return r;
     }
@@ -22724,7 +22755,7 @@ static uint64_t *ovfind_hook0(uint64_t *st, uint64_t *out, uint64_t *q) {
             uc4_rec_add(name, 0, mode);
         }
     }
-    return scar_draw_answer(out, q, vbl_answer(out, q, frl_answer(out, q, dbre_answer(out, q, g_ovfind_tramp(st, out, q), st), st), st), st);
+    return scar_draw_answer(out, q, vbl_answer(out, q, frl_answer(out, q, pmiss_answer(out, q, dbre_answer(out, q, g_ovfind_tramp(st, out, q), st), st), st), st), st);
 }
 static uint64_t *ovfind_hook(uint64_t *st, uint64_t *out, uint64_t *q) {      // + the holster tracer: put-away / draw anim lookups of our bodies
     uint64_t *r = ovfind_hook0(st, out, q);
@@ -74069,7 +74100,8 @@ __declspec(dllexport) void t2r_tick(void) {
         dbre_init();                // (before the hook: the Double Barrel reload / hold renames are answered from its first call)
         dbaim_init();
         sdraw_init();
-        if ((g_uc4_down && g_uc4_own && !g_uc4_own_animate) || g_dbre_n || g_dbaim_n || g_sdraw_n || GetFileAttributesA("t2r-dbg-overlay.txt") != INVALID_FILE_ATTRIBUTES)
+        pmiss_init();
+        if ((g_uc4_down && g_uc4_own && !g_uc4_own_animate) || g_dbre_n || g_dbaim_n || g_sdraw_n || g_pmiss_n || GetFileAttributesA("t2r-dbg-overlay.txt") != INVALID_FILE_ATTRIBUTES)
             install_ovfind_hook();
         install_intro_cam_hook();
 #ifndef T2R_RELEASE
