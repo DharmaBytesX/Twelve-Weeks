@@ -2,10 +2,10 @@
 // Twelve Weeks admin: single page, polls the local API every 3 s; a view is only re-rendered when its HTML changed (no flicker).
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const TABS = ["overview", "players", "matches", "teams", "clans", "reports", "chat", "logs", "notes", "wiki"];
-const TITLES = { overview: "OVERVIEW", players: "PLAYERS", matches: "MATCHES", teams: "TEAMS", clans: "CLANS", reports: "REPORTS", chat: "CHAT", logs: "LOGS", notes: "PATCH NOTES", wiki: "WIKI" };
+const TABS = ["overview", "players", "matches", "teams", "clans", "reports", "chat", "logs", "notes", "wiki", "replays"];
+const TITLES = { overview: "OVERVIEW", players: "PLAYERS", matches: "MATCHES", teams: "TEAMS", clans: "CLANS", reports: "REPORTS", chat: "CHAT", logs: "LOGS", notes: "PATCH NOTES", wiki: "WIKI", replays: "REPLAYS" };
 const POLL_MS = 3000;
-const S = { route: { tab: "overview", arg: "" }, paused: false, q: "", logQ: "", logLevel: "all", logFile: "0", logQuiet: true, logFollow: true, chatQ: "", chatKind: "", last: {}, ov: null, timer: null, busy: 0, ovp: null, gen: 0, fileView: {} };
+const S = { route: { tab: "overview", arg: "" }, paused: false, q: "", logQ: "", logLevel: "all", logFile: "0", logQuiet: true, logFollow: true, chatQ: "", chatKind: "", rq: "", rpage: 1, last: {}, ov: null, timer: null, busy: 0, ovp: null, gen: 0, fileView: {} };
 
 function dur(s) {
   if (s == null) return "-";
@@ -289,6 +289,7 @@ function viewPlayer(p) {
     (p.matches === 0 ? "" : "") + "</div>" +
     (p.kills || p.deaths ? "" : '<div class="faint" style="font-size:11.5px;margin-top:8px;line-height:1.5">Kills, deaths and executions are not recorded by the server (the engine keeps them in the match).</div>') +
     '</div><div class="sec"><h3>CLAN</h3>' + clanBlock(p.clan, p.morale) + "</div></div>";
+  h += `<div class="sec"><a class="btn sm" href="#replays/${encodeURIComponent(p.name)}">RECORDED MATCHES OF ${esc(p.name)}</a></div>`;
   h += sanctionsBlock(p.sanctions);
   if (p.playerReports && p.playerReports.length) h += `<div class="sec"><h3>PLAYER REPORTS AGAINST THEM (${p.playerReports.length})</h3>${prepTable(p.playerReports, true)}</div>`;
   if (p.clan && p.clan.status) h += `<div class="sec"><h3>CLAN, AS THE PLAYER SEES IT <span class="faint">(the launcher's CLAN tab, read-only; EN / PL button inside)</span></h3><iframe class="clanframe" title="clan" src="/clan.html?id=${encodeURIComponent(p.id)}"></iframe></div>`;
@@ -346,6 +347,68 @@ function viewMatches(d) {
       `<span class="${m.state === "ended" ? (m.winner === 2 ? "" : "ok") : "warn"}">${esc(m.result)}</span><span class="dim">${m.secs ? dur(m.secs) : "-"}</span><span class="dim">${m.net === "steam-p2p" ? "P2P" : m.net === "server-relay" ? "RELAY" : "-"}${m.ping_ms != null ? " " + m.ping_ms + "ms" : ""}</span></div>`;
   }
   return h + "</div></div>";
+}
+
+// ---------------------------------------------------------------- recorded matches (REPLAYS tab): list, search, one match with its marks and downloads
+function bytesTxt(n) { return n == null ? "-" : n >= 1 << 30 ? (n / (1 << 30)).toFixed(2) + " GB" : n >= 1 << 20 ? (n / (1 << 20)).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1024)) + " KB"; }
+function viewReplays(d) {
+  if (!d.ok) return note(d.error || "Recordings are not available.", true);
+  let h = `<div class="sec"><h3>RECORDED MATCHES (${d.total}) <span class="faint">last ${d.days} days, plus kept ones; every dedicated match is recorded</span></h3>`;
+  if (!d.matches.length) return h + `<div class="empty">NO RECORDED MATCH${S.rq ? " MATCHING" : ""}</div></div>`;
+  h += '<div class="tbl" style="--cols:120px 1fr 90px 80px minmax(0,2fr) 90px"><div class="tr th"><span>WHEN</span><span>MAP</span><span>MODE</span><span>LENGTH</span><span>PLAYERS</span><span>LOGS</span></div>';
+  for (const m of d.matches) {
+    h += `<div class="tr click" data-go="replay/${esc(m.id)}" title="${esc(m.id)}"><span class="dim">${esc(when(m.start_unix))}</span><span>${esc(m.map || "?")}${m.kept ? ' <span class="pill ok">KEPT</span>' : ""}</span>` +
+      `<span class="dim">${esc(m.mode || "-")}</span><span class="dim">${m.dur_s ? clock(m.dur_s) : "-"}</span>` +
+      `<span class="dim" title="${esc(m.players.join(", "))}">${esc(m.players.join(", ") || "-")}</span><span class="dim">${m.nlogs}</span></div>`;
+  }
+  h += "</div>";
+  if (d.pages > 1) {
+    h += `<div class="row-in" style="margin-top:12px;gap:8px;display:flex;align-items:center">` +
+      `<button class="btn sm" data-rpage="${d.page - 1}" ${d.page <= 1 ? "disabled" : ""}>&lsaquo; NEWER</button><span class="dim">PAGE ${d.page} / ${d.pages}</span>` +
+      `<button class="btn sm" data-rpage="${d.page + 1}" ${d.page >= d.pages ? "disabled" : ""}>OLDER &rsaquo;</button></div>`;
+  }
+  return h + "</div>";
+}
+const MARK_KIND = { 1: ["\u270A", "DOWN", "warn"], 2: ["\u2620\uFE0E", "EXECUTION", "bad"], 3: ["\u2716", "DEATH", ""] };
+function viewReplay(d) {
+  const back = '<div class="sec"><button class="back" data-go="replays">&lt; REPLAYS</button></div>';
+  if (!d.ok) return back + note(d.error || "Recording not found.", true);
+  const dl = (kind, label, size) => `<a class="btn sm" href="/api/replay-dl?id=${encodeURIComponent(d.id)}&kind=${kind}" download>${label}${size != null ? ` <span class="faint">${bytesTxt(size)}</span>` : ""}</a>`;
+  let h = back + `<div class="match" style="margin-top:10px"><div class="mh"><b>${esc(d.map || "?")}</b><span>${d.kept ? '<span class="pill ok">KEPT</span> ' : ""}${esc((d.mode || "").toUpperCase())} · ID ${esc(d.id)}</span></div>`;
+  h += '<div class="kvs" style="margin:10px 0 0">' + kv("STARTED", esc(when(d.start_unix))) + kv("LENGTH", d.dur_s ? clock(d.dur_s) : "-") + kv("ENDED", esc(d.ended || "-")) +
+    kv("BOX", esc(d.box || "-")) + kv("RECORDING", d.size_raw ? bytesTxt(d.size_raw) + ' <span class="faint">raw</span>' : "-") + "</div>";
+  h += '<div class="row-in" style="margin-top:12px;gap:8px;display:flex;flex-wrap:wrap">';
+  h += d.files.rec != null ? dl("rec", "RECORDING .t2rr.xz", d.files.rec) : '<span class="faint">recording file missing</span>';
+  if (d.files.daemon != null) h += dl("daemon", "DAEMON LINES", d.files.daemon);
+  if (d.files.matchd != null) h += dl("matchd", "MATCHD LINES", d.files.matchd);
+  const nlog = d.logs.filter(l => l.present).length;
+  if (nlog) h += dl("logs", `ALL PLAYER LOGS (ZIP, ${nlog})`);
+  h += "</div></div>";
+  const team = (n, cls, t) => {
+    const ps = d.roster.filter(p => p.team === t);
+    return `<div class="sec"><h3><span class="${cls}">${n}</span> (${ps.length})</h3><div class="tbl" style="--cols:50px minmax(0,1fr) max-content">` +
+      (ps.map(p => `<div class="tr"><span class="dim">${p.slot}</span><span>${esc(p.name)}</span><span class="acts"><a class="faint" href="#replays/${encodeURIComponent(p.name)}">THEIR MATCHES</a></span></div>`).join("") || '<div class="empty">-</div>') + "</div></div>";
+  };
+  const other = d.roster.filter(p => p.team !== 0 && p.team !== 1);
+  h += `<div class="team mteams">${team("TEAM 1", "wlf", 0)}${team("TEAM 2", "sera", 1)}</div>`;
+  if (other.length) h += `<div class="sec"><h3>OTHER (${other.length})</h3><div class="faint">${esc(other.map(p => p.name).join(", "))}</div></div>`;
+  h += `<div class="sec"><h3>MARKS (${d.marks.length}) <span class="faint">downs, executions and other deaths, by match time</span></h3>`;
+  if (d.marks_error) h += note("The recording could not be indexed: " + d.marks_error, true);
+  else if (!d.marks.length) h += '<div class="empty">NO MARKS IN THIS RECORDING</div>';
+  else {
+    h += '<div class="tbl" style="--cols:70px 140px minmax(0,1fr)"><div class="tr th"><span>TIME</span><span>KIND</span><span>WHO</span></div>';
+    for (const m of d.marks) {
+      const k = MARK_KIND[m.kind] || ["?", "KIND " + m.kind, ""];
+      h += `<div class="tr"><span class="dim">${esc(m.at)}</span><span class="${k[2]}">${k[0]} ${k[1]}</span><span>${m.actor_name == null ? '<span class="faint">no player</span>' : esc(m.actor_name)} <span class="faint">&rarr;</span> ${esc(m.victim_name == null ? "-" : m.victim_name)}</span></div>`;
+    }
+    h += "</div>";
+  }
+  h += "</div>";
+  h += `<div class="sec"><h3>PLAYER LOGS (${d.logs.length}) <span class="faint">uploaded by the players' launchers</span></h3>`;
+  if (!d.logs.length) h += '<div class="empty">NO PLAYER LOG LINKED TO THIS MATCH</div>';
+  else h += '<div class="tbl" style="--cols:50px minmax(0,1fr) 110px"><div class="tr th"><span>SLOT</span><span>PLAYER</span><span>SIZE</span></div>' +
+    d.logs.map(l => `<div class="tr"><span class="dim">${esc(l.slot == null ? "-" : l.slot)}</span><span>${esc(l.name || "-")}</span><span class="${l.present ? "dim" : "faint"}">${l.present ? bytesTxt(l.size_br) : "gone"}</span></div>`).join("") + "</div>";
+  return h + "</div>";
 }
 
 // one match: live chat log, players, kick / ban / mute buttons
@@ -632,9 +695,9 @@ window.addEventListener("beforeunload", e => { if (notesDirty()) { e.preventDefa
 function parseRoute() {
   const h = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
   const [tab, ...rest] = h.split("/");
-  return { tab: TABS.includes(tab) || tab === "player" || tab === "report" || tab === "preport" || tab === "match" ? tab : "overview", arg: rest.join("/") };
+  return { tab: TABS.includes(tab) || tab === "player" || tab === "report" || tab === "preport" || tab === "match" || tab === "replay" ? tab : "overview", arg: rest.join("/") };
 }
-function mainTab(r) { return r.tab === "player" ? "players" : r.tab === "report" || r.tab === "preport" ? "reports" : r.tab === "match" ? "matches" : r.tab; }
+function mainTab(r) { return r.tab === "player" ? "players" : r.tab === "report" || r.tab === "preport" ? "reports" : r.tab === "match" ? "matches" : r.tab === "replay" ? "replays" : r.tab; }
 function go(p) { location.hash = "#" + p; }
 
 function renderToolbar() {
@@ -651,11 +714,12 @@ function renderToolbar() {
       `<select class="tool-in" id="ll">${[["all", "ALL LINES"], ["evt", "EVENTS"], ["warn", "WARNINGS + ERRORS"], ["err", "ERRORS ONLY"]].map(([v, n]) => `<option value="${v}" ${S.logLevel === v ? "selected" : ""}>${n}</option>`).join("")}</select>` +
       `<select class="tool-in" id="lf"></select><span class="tg ${S.logQuiet ? "on" : ""}" id="lquiet"><i></i>HIDE NOISE</span><span class="tg ${S.logFollow ? "on" : ""}" id="lfollow"><i></i>FOLLOW</span>`;
   }
+  if (t === "replays") h = `<input class="tool-in" id="rq" placeholder="SEARCH PLAYER, MAP OR MATCH ID" value="${esc(S.rq)}" autocomplete="off">`;
   const tb = $("#toolbar");
   if (S.last.toolbar !== h + t) { S.last.toolbar = h + t; tb.innerHTML = h; }
   document.querySelectorAll(".mi").forEach(b => b.classList.toggle("active", b.dataset.tab === mainTab(r)));
-  $("#ph-title").textContent = t === "player" ? "PLAYER" : t === "report" ? "BUG REPORT " + r.arg : t === "preport" ? "PLAYER REPORT R" + r.arg : t === "match" ? "MATCH " + r.arg : TITLES[t];
-  document.title = (t === "player" ? "Player" : t === "report" ? "Report " + r.arg : t === "preport" ? "Player report R" + r.arg : t === "match" ? "Match " + r.arg : TITLES[t].charAt(0) + TITLES[t].slice(1).toLowerCase()) + " - Twelve Weeks admin";
+  $("#ph-title").textContent = t === "player" ? "PLAYER" : t === "report" ? "BUG REPORT " + r.arg : t === "preport" ? "PLAYER REPORT R" + r.arg : t === "match" ? "MATCH " + r.arg : t === "replay" ? "RECORDED MATCH" : TITLES[t];
+  document.title = (t === "player" ? "Player" : t === "report" ? "Report " + r.arg : t === "preport" ? "Player report R" + r.arg : t === "match" ? "Match " + r.arg : t === "replay" ? "Recorded match" : TITLES[t].charAt(0) + TITLES[t].slice(1).toLowerCase()) + " - Twelve Weeks admin";
 }
 
 // The tab's own data (fetched in parallel with the top bar's overview + online, not after them)
@@ -670,6 +734,8 @@ function tabUrl(r) {
     case "preport": return "/api/preport?id=" + encodeURIComponent(r.arg);
     case "report": return "/api/report?code=" + encodeURIComponent(r.arg);
     case "match": return "/api/match?id=" + encodeURIComponent(r.arg);
+    case "replays": return "/api/replays?q=" + encodeURIComponent(S.rq) + "&page=" + S.rpage;
+    case "replay": return "/api/replay?id=" + encodeURIComponent(r.arg);
     case "chat": return `/api/chat?q=${encodeURIComponent(S.chatQ)}&kind=${S.chatKind}&id=${encodeURIComponent(r.arg)}&n=300`;
     case "logs": return `/api/logs?q=${encodeURIComponent(S.logQ)}&level=${S.logLevel}&file=${S.logFile}&quiet=${S.logQuiet ? 1 : 0}&n=400`;
     case "overview": return "/api/notices";
@@ -714,6 +780,8 @@ async function refresh(force) {
     else if (r.tab === "players") { const all = await tp; html = viewPlayers(on, all); }
     else if (r.tab === "player") html = viewPlayer(await tp);
     else if (r.tab === "matches") html = viewMatches(await tp);
+    else if (r.tab === "replays") html = viewReplays(await tp);
+    else if (r.tab === "replay") html = viewReplay(await tp);
     else if (r.tab === "clans") html = viewClans(await tp);
     else if (r.tab === "teams") {
       const d = await tp;
@@ -778,6 +846,7 @@ function onRoute() {
   if (S.route.tab === "notes" && nxt.tab === "notes" && $("#nwframe")) return;
   if (S.route.tab === "wiki" && nxt.tab === "wiki" && $("#wkframe")) return;
   if (S.route.tab === "notes" && nxt.tab !== "notes" && notesDirty() && !confirm("The patch notes have unsaved changes. Leave and lose them?")) { location.hash = "#notes"; return; }
+  if (nxt.tab === "replays" && nxt.arg && nxt.arg !== S.rq) { S.rq = nxt.arg; S.rpage = 1; }   // (a link from a player / roster row searches that name)
   S.route = nxt;
   S.gen++;
   $("#body").classList.toggle("flush", nxt.tab === "notes" || nxt.tab === "wiki");
@@ -963,6 +1032,8 @@ document.addEventListener("click", async e => {
   if (hd) { const r = await post("/api/report-handled", { code: hd.dataset.handled, handled: hd.dataset.to === "1" }); if (!r.ok) flash(r.error, true); return refresh(true); }
   const fl = t.closest("[data-file]");
   if (fl) { const f = await api(`/api/report-file?code=${encodeURIComponent(fl.dataset.code)}&name=${encodeURIComponent(fl.dataset.file)}`); S.fileView[fl.dataset.code] = f; S.last.body = null; return refresh(true); }
+  const rpg = t.closest("[data-rpage]");
+  if (rpg && !rpg.disabled) { S.rpage = Math.max(1, +rpg.dataset.rpage || 1); S.last.body = null; return refresh(true); }
   const tg = t.closest(".tg");
   if (tg) {
     if (tg.id === "lquiet") S.logQuiet = !S.logQuiet; else S.logFollow = !S.logFollow;
@@ -972,6 +1043,7 @@ document.addEventListener("click", async e => {
 document.addEventListener("input", e => {
   if (e.target.id === "q") { S.q = e.target.value; clearTimeout(S.dq); S.dq = setTimeout(() => refresh(true), 200); }
   if (e.target.id === "cq") { S.chatQ = e.target.value; clearTimeout(S.dq); S.dq = setTimeout(() => refresh(true), 250); }
+  if (e.target.id === "rq") { S.rq = e.target.value; S.rpage = 1; clearTimeout(S.dq); S.dq = setTimeout(() => refresh(true), 250); }
   if (e.target.id === "lq") { S.logQ = e.target.value; clearTimeout(S.dq); S.dq = setTimeout(() => refresh(true), 250); }
 });
 document.addEventListener("change", e => {
@@ -982,10 +1054,10 @@ document.addEventListener("change", e => {
 document.addEventListener("keydown", e => {
   const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName);
   if (e.key === "Enter" && document.activeElement.id === "msay-text") { e.preventDefault(); if (e.repeat) return; const b = $("[data-msay]"); if (b) sendSay(b.dataset.msay); return; }
-  if (e.key === "Escape") { if (typing) document.activeElement.blur(); else if (S.route.tab === "player") go("players"); else if (S.route.tab === "report") go("reports"); else if (S.route.tab === "match") go("matches"); return; }
+  if (e.key === "Escape") { if (typing) document.activeElement.blur(); else if (S.route.tab === "player") go("players"); else if (S.route.tab === "report") go("reports"); else if (S.route.tab === "match") go("matches"); else if (S.route.tab === "replay") go("replays"); return; }
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.key >= "1" && e.key <= "9") go(TABS[+e.key - 1]);
-  else if (e.key === "/") { e.preventDefault(); const q = $("#q") || $("#cq") || $("#lq"); if (q) q.focus(); }
+  else if (e.key === "/") { e.preventDefault(); const q = $("#q") || $("#cq") || $("#lq") || $("#rq"); if (q) q.focus(); }
   else if (e.key.toLowerCase() === "p") { S.paused = !S.paused; flash(S.paused ? "Auto refresh paused" : "Auto refresh on"); }
   else if (e.key.toLowerCase() === "r") refresh(true);
 });

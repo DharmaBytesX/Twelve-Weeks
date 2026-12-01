@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+brotli = { version = "7", default-features = false, features = ["std"] }
 bytes = "1"
 hmac = "0.12"
 http-body-util = "0.1"

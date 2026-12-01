@@ -2404,6 +2404,11 @@ impl Admin {
         Ok(r)
     }
 
+    /// The update-data folder (recordings and player logs live under it), when the site was started with --update-data.
+    pub fn update_data_dir(&self) -> Option<PathBuf> {
+        (!self.update_data.is_empty()).then(|| PathBuf::from(&self.update_data))
+    }
+
     fn news_path(&self) -> Option<PathBuf> {
         (!self.update_data.is_empty()).then(|| Path::new(&self.update_data).join("news.json"))
     }

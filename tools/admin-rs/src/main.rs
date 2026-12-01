@@ -14,6 +14,7 @@ mod privstub;
 #[cfg(not(feature = "private"))]
 use privstub as private;
 mod py;
+mod replays;
 mod store;
 mod timeutil;
 
@@ -149,6 +150,29 @@ fn stream_file(path: PathBuf, start: u64, len: u64) -> RespBody {
     RespBody::Stream(rx)
 }
 
+struct ChanWriter(mpsc::Sender<Bytes>);
+
+impl std::io::Write for ChanWriter {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.0.blocking_send(Bytes::copy_from_slice(b)).map_err(|_| std::io::Error::new(std::io::ErrorKind::BrokenPipe, "client gone"))?;
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A body made by a function writing into a pipe (the length is not known up front: sent chunked).
+fn stream_gen(f: http::GenFn) -> RespBody {
+    let (tx, rx) = mpsc::channel::<Bytes>(2);
+    tokio::task::spawn_blocking(move || {
+        let mut w = std::io::BufWriter::with_capacity(64 * 1024, ChanWriter(tx));
+        let _ = f(&mut w);
+        let _ = std::io::Write::flush(&mut w);
+    });
+    RespBody::Stream(rx)
+}
+
 async fn serve(app: Arc<App>, peer: SocketAddr, req: Request<Incoming>) -> Result<Response<RespBody>, Infallible> {
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
@@ -199,8 +223,9 @@ async fn serve(app: Arc<App>, peer: SocketAddr, req: Request<Incoming>) -> Resul
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     let (len, rb) = match resp.body {
-        Body::Bytes(b) => (b.len() as u64, if head { RespBody::Full(None) } else { RespBody::Full(Some(Bytes::from(b))) }),
-        Body::File { path, start, len } => (len, if head { RespBody::Full(None) } else { stream_file(path, start, len) }),
+        Body::Bytes(b) => (Some(b.len() as u64), if head { RespBody::Full(None) } else { RespBody::Full(Some(Bytes::from(b))) }),
+        Body::File { path, start, len } => (Some(len), if head { RespBody::Full(None) } else { stream_file(path, start, len) }),
+        Body::Gen(f) => (None, if head { RespBody::Full(None) } else { stream_gen(f) }),
     };
     let mut out = Response::new(rb);
     *out.status_mut() = hyper::StatusCode::from_u16(resp.code).unwrap_or(hyper::StatusCode::INTERNAL_SERVER_ERROR);
@@ -210,7 +235,7 @@ async fn serve(app: Arc<App>, peer: SocketAddr, req: Request<Incoming>) -> Resul
             h.append(k, v);
         }
     }
-    if let Ok(v) = hyper::header::HeaderValue::from_str(&len.to_string()) {
+    if let Some(Ok(v)) = len.map(|l| hyper::header::HeaderValue::from_str(&l.to_string())) {
         h.insert(hyper::header::CONTENT_LENGTH, v);
     }
     Ok(out)

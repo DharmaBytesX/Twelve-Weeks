@@ -10,6 +10,7 @@ use serde_json::{json, Map, Value};
 use sha2::Sha256;
 
 use crate::py;
+use crate::replays;
 use crate::store::Admin;
 use crate::timeutil;
 
@@ -57,9 +58,13 @@ impl Req {
     }
 }
 
+/// A body produced by a function that writes into the response (length unknown, sent chunked).
+pub type GenFn = Box<dyn FnOnce(&mut dyn std::io::Write) -> std::io::Result<()> + Send>;
+
 pub enum Body {
     Bytes(Vec<u8>),
     File { path: PathBuf, start: u64, len: u64 },
+    Gen(GenFn),
 }
 
 pub struct Resp {
@@ -637,6 +642,35 @@ impl App {
         Resp { code, headers: h, body: Body::File { path, start, len: n }, delay: false }
     }
 
+    /// Recordings and player logs from the update-data folder (admin only: the caller passed `auth`).
+    fn replays(&self, r: &Req, a: &Admin, p: &str, q: &HashMap<String, String>) -> Resp {
+        let Some(root) = a.update_data_dir() else {
+            return self.json(200, &json!({"ok": false, "error": "the admin site was started without --update-data, so it cannot find the recordings"}));
+        };
+        let qs = |k: &str| q.get(k).map(String::as_str).unwrap_or("");
+        match p {
+            "/api/replays" => {
+                let page = qs("page").parse().unwrap_or(1);
+                let per = qs("per").parse().unwrap_or(30);
+                self.json(200, &replays::list(&root, qs("q").trim(), page, per, timeutil::now() as i64))
+            }
+            "/api/replay" => self.json(200, &replays::detail(&root, qs("id"))),
+            _ => match replays::download(&root, qs("id"), qs("kind")) {
+                Some(replays::Dl::File(f)) => {
+                    let mut resp = self.range(r, f.path, f.ctype, f.size);
+                    resp.headers.push(("Content-Disposition".into(), format!("attachment; filename=\"{}\"", f.name)));
+                    resp
+                }
+                Some(replays::Dl::Zip { name, entries }) => {
+                    let mut resp = self.bytes(200, Vec::new(), "application/zip", vec![("Content-Disposition", format!("attachment; filename=\"{}\"", name))]);
+                    resp.body = Body::Gen(Box::new(move |w| replays::write_zip(&entries, w)));
+                    resp
+                }
+                None => self.text(404, "no such file"),
+            },
+        }
+    }
+
     fn get(&self, r: &Req) -> Resp {
         if !self.host_ok(r) {
             return self.text(403, "bad host");
@@ -701,6 +735,7 @@ impl App {
                 None => self.text(404, "no such video"),
             },
             "/api/match" => self.result(a.match_detail(&qs("id", ""))),
+            "/api/replays" | "/api/replay" | "/api/replay-dl" => self.replays(r, a, p, &q),
             "/api/preports" => self.result(a.preports_list()),
             "/api/preport" => self.result(a.preport_detail(&qs("id", ""))),
             "/api/preport-demo" => match a.preport_demo(&qs("id", ""), &qs("demo", "")) {
