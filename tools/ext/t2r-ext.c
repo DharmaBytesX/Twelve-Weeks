@@ -60720,6 +60720,24 @@ static void lbnr_note(uint64_t w, const char *t);     // lbnr.c: the leaderboard
 static const char *sbt_name_swap(uint64_t w, const char *t);   // sbteam.c: winmm's rewrite of a scoreboard block name -> the faction name we put there
 static void sbt_note(uint64_t w, const char *t);      // sbteam.c: the scoreboards' rows / team names / banner lives (team totals, own row, lives)
 static void nrim_note(uint64_t w, const char *t);     // namerim.c: the text each lobby row's name widget shows (the lead dev's pink rim copies it)
+static int fr_row_mate(const char *name);             // friends13.c: a searching page row name is one of our party mates
+// The daemon's row suffixes after a searcher's name (searching_frame): " (party lead)", " (party)", " (party - not searching)", " (lobby)", " (new)", " (summary)".
+// srch_bare = the name alone (party marks + rank badges match it against names; a suffix made them miss every party / post-match row). A name's own " (" stays.
+static void srch_bare(const char *t, char *out, size_t n) {
+    static const char *const SUF[] = {"party", "lobby)", "new)", "summary)", "not searching"};
+    size_t cut = strlen(t);
+    for (const char *p = strstr(t, " ("); p; p = strstr(p + 1, " (")) {
+        for (int i = 0; i < 5; i++) if (!strncmp(p + 2, SUF[i], strlen(SUF[i]))) { cut = (size_t)(p - t); break; }
+        if (cut != strlen(t)) break;
+    }
+    snprintf(out, n, "%.*s", (int)cut, t);
+}
+// the row text without " (party lead)" / " (party)" (our own party's rows: the amber bar + PARTY LEAD / PARTY tag already say it)
+static void srch_drop_party(const char *t, char *out, size_t n) {
+    const char *p = strstr(t, " (party lead)"), *q = p ? p + 13 : NULL;
+    if (!p) { p = strstr(t, " (party)"); q = p ? p + 8 : NULL; }
+    if (p) snprintf(out, n, "%.*s%s", (int)(p - t), t, q); else snprintf(out, n, "%s", t);
+}
 static void srch_name_write(uint64_t w, const char **tp) {
     static uint64_t nh[8], nat;
     static char buf[96];
@@ -60767,7 +60785,14 @@ static void srch_name_write(uint64_t w, const char **tp) {
         if (!lob && r >= 1 && g_lobby_ui && (!strcmp(*tp, "SEARCHING") || !strcmp(*tp, "SZUKANIE")))      // an empty row of a lobby: an open seat
             *tp = "";                                 // (design A: no name, a small grey OPEN in the status column - friends13.c lbSt)
     }
-    snprintf(g_srch_name[r], sizeof g_srch_name[r], "%s", *tp);
+    {   // the bare name for the matchers (party marks: a searching mate's row kept " (party lead)" and got no bar); a searching mate of OUR
+        // party shows no party suffix (the amber bar + PARTY LEAD / PARTY tag say it)
+        static char sh[96];
+        char bare[48];
+        srch_bare(*tp, bare, sizeof bare);
+        if (tab != 3 && fr_row_mate(bare)) { srch_drop_party(*tp, sh, sizeof sh); *tp = sh; }
+        snprintf(g_srch_name[r], sizeof g_srch_name[r], "%s", bare);
+    }
     g_srch_tab[r] = tab;
 }
 static volatile int g_rq_waiting;        // requeue.c: our search waits for the other players of the last match (still on their post-match screens)
