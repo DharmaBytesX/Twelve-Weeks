@@ -40353,7 +40353,43 @@ static void pac_after_spawn(void) {
             }
         }
     }
-    xlog("purchasable ammo: %s carried over - clip %d -> %d (carried %d), %s", g_pac.name, c0, c1, g_pac.clip, rs);
+    char ts[128] = "";
+    if (an && c1 >= 0 && strcmp(id, EXPBOW_ID) && strcmp(id, LAUNCHER_ID)) {
+        uint8_t *def = wg_firearm_def(id);
+        int mag = def && !IsBadReadPtr(def - 8, 0xa8) && *(uint64_t *)(def - 8) == fnv64("firearm-gameplay-def") ? *(int32_t *)(def + 0x98) : 0;
+        uint64_t pool = fnv64(an);
+        int have = (int)inv_qty(pool), need = mag - c1;
+        if (mag > 0 && mag <= 500 && need > 0 && have > 0) {
+            int take = need < have ? need : have;
+            if (g_settotal_orig) {
+                uint64_t args[2] = {pool, (uint64_t)(have - take)}, ret[64] = {0};
+                g_settotal_orig(ret, 2, args, 0);
+            }
+            int left = (int)inv_qty(pool);
+            if (left > have - take) {
+                dc_direct(fnv64("player-inventory-consume-item"), pool, (uint64_t)(left - (have - take)), 0);
+                left = (int)inv_qty(pool);
+            }
+            if (have - left > take) {
+                dc_direct(fnv64("player-inventory-add-item-quantity"), pool, (uint64_t)(have - left - take), 0);
+                left = (int)inv_qty(pool);
+            }
+            int moved = have - left;
+            if (moved > take) moved = take;
+            if (moved > 0) {
+                uint64_t ta[2] = {(uint64_t)(uint32_t)(c1 + moved), g_pac.gun};
+                dc_call(fnv64("set-player-weapon-clip-ammo"), 2, ta);
+                int c2 = pac_clip(g_pac.gun), lost = c2 >= 0 ? c1 + moved - c2 : 0;
+                if (lost > 0) {
+                    dc_direct(fnv64("player-inventory-add-item-quantity"), pool, (uint64_t)lost, 0);
+                    left = (int)inv_qty(pool);
+                }
+                for (int i = 0; i < g_spawnres_n; i++) if (g_spawnres_item[i] == pool) g_spawnres_want[i] = left;
+                snprintf(ts, sizeof ts, ", magazine topped up %d -> %d of %d from the reserve (%d -> %d)", c1, c2, mag, have, left);
+            } else snprintf(ts, sizeof ts, ", magazine top-up skipped: the reserve did not go down (%d)", left);
+        }
+    }
+    xlog("purchasable ammo: %s carried over - clip %d -> %d (carried %d), %s%s", g_pac.name, c0, c1, g_pac.clip, rs, ts);
 }
 
 static void feature_keep_track(void) {
