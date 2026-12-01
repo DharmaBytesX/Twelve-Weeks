@@ -3122,8 +3122,18 @@ def stage_frontier(paths, order, wa, wg, mdata):
     isgun = lambda k: k == "gun" or k.startswith("rgun-")
     # (the rechamber GUN layer is the NPC's own clip, loaded from anim-npc-m-lg: the mechanism of the first Frontier build, the one whose lever
     # joint moved in game; the baked gun.clip is not shipped)
+    # (with Wedge's lever on, every rechamber arms / spine rename is replaced below, so the old per-variant arms-* / spine clips are not carried:
+    # their Ellie-body carrier slots hold the hip lever arms instead)
+    _wedge_on = os.environ.get("T2R_FRONTIER_WEDGE", "1") == "1"
     jobs = [(f"frontier|{k}", c, "gun" if isgun(k) else ("add" if k == "spine" else "part"), None if (k == "spine" or isgun(k)) else ev)
-            for k, c in clips.items() if k != "gun" or D.FRONTIER_FIREGUN]
+            for k, c in clips.items() if (k != "gun" or D.FRONTIER_FIREGUN) and not (_wedge_on and (k.startswith("arms-") or k == "spine"))]
+    # the Frontier had no regular (non-aim) lever: the hip / relaxed lever arms (frontier_anims.bake_rech_hip, absolute
+    # partial layers on the Wedge rechamber time map, the same events as add-rech) + their level 1 / 2 copies, on Ellie-body carriers
+    _wc, _wf, _wev_rech = frontier_anims.split_wedge()
+    for _hk in frontier_anims.HIP_VARIANTS:
+        _hc = open(os.path.join(frontier_anims.DATA, f"wedge-hip-{_hk}-rech.clip"), "rb").read()
+        for _lv in (0, 1, 2):
+            jobs.append((f"frontier|hip-{_hk}-rech{'' if _lv == 0 else _lv}", frontier_anims.level_clip(_hc, _lv), "part", _wev_rech))
     # reload arms: the hunting rifle's own clips with the RIGHT arm on the lever (frontier_reload.bake_right), the bolt clips' own anim events
     pk_player = p1_carrier.game_pak(frontier_reload.fa.PLAYER_PAK)
     for key, c in frontier_reload.load_right().items():
@@ -3197,8 +3207,9 @@ def stage_frontier(paths, order, wa, wg, mdata):
         D.patch_frontier_fire_gun(wa, cnames["frontier|gun"])         # the direct path: the lever cycle as the gun layer of every shot
     renames = {c: D.FRONTIER_RECHAMBER_GUN for c in D.FRONTIER_GUN_CLIPS}
     for v in D.FRONTIER_VARIANTS:
-        renames[f"rifle-remington-bolt-{v}rechamber-arms"] = cnames["frontier|arms-" + ((v or "aim-").rstrip("-"))]
-        renames[f"rifle-remington-bolt-{v}rechamber-spine"] = cnames["frontier|spine"]
+        if not _wedge_on:                   # (Wedge's lever replaces both below)
+            renames[f"rifle-remington-bolt-{v}rechamber-arms"] = cnames["frontier|arms-" + ((v or "aim-").rstrip("-"))]
+            renames[f"rifle-remington-bolt-{v}rechamber-spine"] = cnames["frontier|spine"]
     for st in D.FRONTIER_RELOAD_STANCES:
         for seg in ("start", "mid", "end"):
             renames[f"ellie-sniper-bolt-reload-{st}-{seg}-arms"] = cnames[f"rarm|{st}-{seg}"]
@@ -3262,10 +3273,16 @@ def stage_frontier(paths, order, wa, wg, mdata):
             # aim -> run); the hip / run / relaxed / supine ones get the motion-free twin with the same events (frontier_anims.bake_rech_null).
             # T2R_FRONTIER_ARMS_ALL=1 = the old (every variant)
             aimed = v in ("", "blocked-", "blocked-crouch-aim-", "crouch-aim-", "prone-aim-") or os.environ.get("T2R_FRONTIER_ARMS_ALL") == "1"
-            renames[f"rifle-remington-bolt-{v}rechamber-arms"] = wn["wedge|add-rech" if aimed else "wedge|null-rech"]
+            hip = {"stand-": "stand", "stand-relaxed-": "relaxed", "fast-": "relaxed"}.get(v) if os.environ.get("T2R_FRONTIER_HIP", "1") == "1" else None
+            renames[f"rifle-remington-bolt-{v}rechamber-arms"] = (wn["wedge|add-rech"] if aimed else cnames[f"frontier|hip-{hip}-rech"] if hip
+                                                                   else wn["wedge|null-rech"])
             renames[f"rifle-remington-bolt-{v}rechamber-gun"] = wn["wedge|gun-rech"]
         print(f"frontier lever: every rechamber-arms -> {wn['wedge|add-rech']}, rechamber-gun -> {wn['wedge|gun-rech']}")
-        frontier_anims.write_ext_header(wn)
+        wn_h = dict(wn)
+        for _hk in frontier_anims.HIP_VARIANTS:
+            for _lv in ("", "1", "2"):
+                wn_h[f"wedge|hip-{_hk}-rech{_lv}"] = cnames[f"frontier|hip-{_hk}-rech{_lv}"]
+        frontier_anims.write_ext_header(wn_h)
         for kind in ("arms", "spine", "gun"):
             renames[f"sniper-bolt-rechamber-mirror--{kind}"] = "bindpose-null-add"
     n, ch, add = p1_overlay.rewrite(os.path.join(ROOT, "re", "gamebin", "dc1", *rel.split("/")), host, D.FRONTIER_OVERLAY_HOST[1],
