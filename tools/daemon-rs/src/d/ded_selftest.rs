@@ -251,6 +251,90 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             check!(f.is_none() && apart, "simple: a member over the limit to the region is not in the others' lobby, no start");
             caps(&sim[7], 50);
         }
+        // split (T2R_MM_SIMPLE_SPLIT): a lobby of 6 where 2 changed their game mode after they were placed: the 2 leave the lobby,
+        // the 4 left start on the next pass, without the 2
+        let age = || {
+            let mut g = MM.lock.lock();
+            let lids: Vec<String> = g.book.lobbies.keys().cloned().collect();
+            for l in lids {
+                if let Some(lb) = g.book.lobbies.get_mut(&l) {
+                    lb.last_join -= *MM_SIMPLE_WAIT_S + 1.0;
+                }
+            }
+        };
+        if *MM_SIMPLE_SPLIT && !crate::modeq::forced() {
+            let six: Vec<String> = sim[4..10].to_vec();
+            for t in &six {
+                MODEQ.set(t, 0);
+            }
+            reset(&six);
+            let f = MM.try_form();
+            check!(f.is_none(), "split: a lobby of 6 does not start right away");
+            MODEQ.set(&six[4], 1);
+            MODEQ.set(&six[5], 1);
+            age();
+            let f = MM.try_form();
+            let lg = crate::log::take_captured().join("\n");
+            let apart = {
+                let g = MM.lock.lock();
+                g.book.lobby_of(&six[4]).map(|s| s.to_string()) != g.book.lobby_of(&six[0]).map(|s| s.to_string())
+            };
+            let ok = f.is_none() && apart && lg.contains("searches another game mode");
+            if !ok {
+                let _ = writeln!(out, "     formed {:?} apart {} log: {}", f.as_ref().map(|x| x.1.len()), apart, lg.replace('\n', "\n     log: "));
+            }
+            check!(ok, "split: the 2 searching another mode leave the lobby, no start in that pass");
+            age();
+            let f = MM.try_form();
+            let lg = crate::log::take_captured().join("\n");
+            let ok = f.as_ref().is_some_and(|(_, p)| p.len() == 4 && !p.contains(&six[4]) && !p.contains(&six[5]));
+            if !ok {
+                let _ = writeln!(out, "     formed {:?} log: {}", f.as_ref().map(|x| x.1.clone()), lg.replace('\n', "\n     log: "));
+            }
+            check!(ok, "split: the 4 of one mode start on the next pass");
+            if let Some((mid, _)) = &f {
+                MM.lock.lock().forget_locked(mid);
+            }
+            for t in &six {
+                MODEQ.set(t, 0);
+            }
+        }
+        // relaxed: 4 players all over the ping limit to every region (but within MM_SIMPLE_FAR_MS) start there instead of never
+        if let Some(lim) = dedicated_limit_ms().filter(|l| *MM_SIMPLE_SPLIT && (*MM_SIMPLE_FAR_MS as i64) > *l + 20) {
+            let four: Vec<String> = sim[4..8].to_vec();
+            for t in &four {
+                caps(t, (lim + 20) as u16);
+            }
+            reset(&four);
+            let _ = MM.try_form();
+            age();
+            let f = MM.try_form();
+            let lg = crate::log::take_captured().join("\n");
+            let ok = f.as_ref().is_some_and(|(_, p)| p.len() == 4 && DED.is_dedicated(p)) && lg.contains("ping limit relaxed");
+            if !ok {
+                let _ = writeln!(out, "     lim {} formed {:?} log: {}", lim, f.as_ref().map(|x| x.1.len()), lg.replace('\n', "\n     log: "));
+            }
+            check!(ok, "relaxed: 4 players all over the limit to every region start there with the limit relaxed");
+            if let Some((mid, _)) = &f {
+                MM.lock.lock().forget_locked(mid);
+            }
+            // over MM_SIMPLE_FAR_MS too: no dedicated start
+            for t in &four {
+                caps(t, (*MM_SIMPLE_FAR_MS as i64 + 30) as u16);
+            }
+            reset(&four);
+            let _ = MM.try_form();
+            age();
+            let f = MM.try_form();
+            check!(f.as_ref().is_none_or(|(_, p)| !DED.is_dedicated(p)), "relaxed: players over MM_SIMPLE_FAR_MS to every region get no dedicated start");
+            if let Some((mid, _)) = &f {
+                MM.lock.lock().forget_locked(mid);
+            }
+            for t in &four {
+                caps(t, 50);
+            }
+            let _ = crate::log::take_captured();
+        }
         // a lead that cancelled (search page leave): the party stays queued but is not carried, no start
         reset(&who);
         MM.dequeue_search(&sim[0]);
