@@ -606,6 +606,42 @@ def config(m):
     return cfg
 
 
+def _lmfixed(dst, stock):
+    """dst = stock + the lightmap fix injection of an earlier run (its <pak>.lmfix.json record): keep it, lightmap_fix sees it up to date"""
+    try:
+        r = json.load(open(dst + ".lmfix.json", encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    full = lambda f: __import__("hashlib").sha1(open(f, "rb").read()).hexdigest()
+    return r.get("before") == full(stock) and r.get("after") == full(dst)
+
+
+def passthrough(written, e, work_dir, out_dir, game=None, log=print):
+    """build stage (level_edit.build_edits, before the ghost sweep / shadow caps / lightmap fix): every ray_vis level that no edit wrote gets a
+    stock copy in <out_dir>/rayvis-pass, so the later stages treat it like before (the auto vis wrote every vis level: lightmap_fix repairs
+    their texels next to removed geometry of the other levels) and apply_to writes its ray PVS"""
+    key = e["key"]
+    m = next(x for x in json.load(open(le.SPEC, encoding="utf-8"))["maps"] if x["key"] == key)
+    cfg = config(m)
+    have = {os.path.basename(f)[:-4] for f in written if f.endswith(".pak")}
+    pdir = os.path.join(out_dir, "rayvis-pass")
+    out = list(written)
+    for lv in cfg.get("levels", []):
+        if lv in have:
+            continue
+        s = le.fetch(lv, os.path.join(work_dir, "src"), game, ("",))
+        os.makedirs(pdir, exist_ok=True)
+        dst = os.path.join(pdir, lv + ".pak")
+        if not (os.path.exists(dst) and (file_digest(dst) == file_digest(s[""]) or _lmfixed(dst, s[""]))):
+            import shutil
+            tmp = dst + ".%d.tmp" % os.getpid()
+            shutil.copyfile(s[""], tmp)
+            os.replace(tmp, dst)
+        out.append(dst)
+        log("  vis rays %s: %s passes through (stock copy) for the later stages" % (key, lv))
+    return out
+
+
 def apply_to(written, e, work_dir, out_dir, game=None, log=print):
     """build stage (level_edit.build_edits, after lightmap_fix): e = {"action": "ray_vis", "key": map}.  Every written render pak of a vis level
     is copied to <out_dir>/rayvis/ with the ray PVS written; that path replaces it in `written`.  Cached by the digests of all inputs."""

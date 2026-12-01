@@ -2859,6 +2859,9 @@ def build_edits(edits, work_dir=None, out_dir=None, game=None, log=print):
         import coll_edit
         written = coll_edit.apply_all(colled, written, work_dir, out_dir, game, log)
     # ghost shadow proxies (dark patches = shadows of removed things): cut orphan proxy triangles in every removal / morph box, fail if any is left
+    for e in rayvis:                                # ray_vis levels no edit wrote: stock copies, so the sweep / caps / lightmap fix see them as before
+        import vis_rays
+        written = vis_rays.passthrough(written, e, work_dir, out_dir, game, log)
     import ghost_shadow_audit
     written = ghost_shadow_audit.sweep_to(written, all_edits, out_dir, log)      # (cut copies in <out_dir>/swept: the cached stage outputs are never edited in place)
     # roof shadow caps (sun through the Supermarket ceiling with door sun on): casters under the roofs SP never shadow-capped
