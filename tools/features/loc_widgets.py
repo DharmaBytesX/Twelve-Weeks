@@ -33,9 +33,12 @@ def fnv64(name):
     return h
 
 
-def apply(wdir, code="pl"):
-    """cipherId for every Text widget whose text is a (non-pattern) translation key. Returns the number of widgets changed."""
-    keys = {k for _, k, v, _, _ in locdata.load(code) if "%" not in k and "{" not in k}
+def apply(wdir, code=None):
+    """cipherId for every Text widget whose text is a (non-pattern) translation key of any language (code = one language only).
+    Returns the number of widgets changed."""
+    keys = set()
+    for c in ([code] if code else (locdata.codes() or ["pl"])):
+        keys |= {k for _, k, v, _, _ in locdata.load(c) if "%" not in k and "{" not in k}
     n = 0
     for f in glob.glob(os.path.join(wdir, "**", "*.widget.json"), recursive=True):
         try:

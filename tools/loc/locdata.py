@@ -17,6 +17,19 @@ def _un(s):
     return s.replace("\\n", "\n")
 
 
+def codes():
+    """every language that has a source folder tools/loc/<code>/ with *.txt files (codes from tools/loc/langs.py)"""
+    import sys
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    import langs
+    out = []
+    for l in langs.TARGETS:
+        if glob.glob(os.path.join(HERE, l.code, "*.txt")):
+            out.append(l.code)
+    return out
+
+
 def load(code):
     """-> [(group, key, value, raw_key, raw_value)] (first definition of a key wins)"""
     out, seen = [], set()

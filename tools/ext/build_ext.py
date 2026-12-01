@@ -3,8 +3,13 @@
 
     cd tools/ext && gcc -std=gnu2x -O2 -s -shared -static -o OUT t2r-ext.c
 
-usage:  python tools/ext/build_ext.py OUT.dll [--mode release|fast|dev|lto] [--jobs N] [--no-cache] [--src t2r-ext.c]
+usage:  python tools/ext/build_ext.py OUT.dll [--mode release|fast|dev|lto] [--jobs N] [--no-cache] [--src t2r-ext.c] [--pseudo]
         env T2R_EXT_MODE sets the default mode (argument wins).  Exit code = gcc's.
+
+translations: before the compile, tools/loc/loc_check.py checks the translation tables (stale keys, placeholders, text width, generated
+headers up to date); a failed check stops the build (T2R_EXT_NO_LOC_CHECK=1 skips it).  --pseudo also builds the pseudo language
+(gen_loc.py --pseudo, -DT2R_LOC_PSEUDO): with t2r-lang.txt = qps every translated text shows as [Àççéñtéd~~~], so English that
+skips the translation layer stands out.  Never ship a --pseudo DLL.
 
 modes
   release  today's exact flags (-O2).  The default.  Output is the same bytes the raw gcc line gives.
@@ -108,6 +113,21 @@ def check_built_headers(src):
     return 2
 
 
+def check_loc(pseudo):
+    loc = os.path.join(HERE, "..", "loc")
+    if pseudo:
+        rc = subprocess.call([sys.executable, os.path.join(loc, "gen_loc.py"), "--pseudo"])
+        if rc:
+            return rc
+    if os.environ.get("T2R_EXT_NO_LOC_CHECK") == "1":
+        print("build_ext: WARNING translation checks skipped (T2R_EXT_NO_LOC_CHECK=1)")
+        return 0
+    rc = subprocess.call([sys.executable, os.path.join(loc, "loc_check.py")])
+    if rc:
+        print("build_ext: ERROR the translation checks failed (above). Fix tools/loc/<code>/*.txt and run python tools/loc/gen_loc.py.")
+    return 2 if rc else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
@@ -117,8 +137,9 @@ def main():
     ap.add_argument("--src", default="t2r-ext.c")
     ap.add_argument("--exe", default=os.environ.get("T2R_EXE", "steam"), choices=("steam", "l"),
                     help="game exe the DLL is for: steam = tlou-ii.exe (default), l = tlou-ii-l.exe (no AVX2; exe_l_build.py rewrites the addresses)")
+    ap.add_argument("--pseudo", action="store_true", help="also build the pseudo language qps (test build only, never shipped)")
     a = ap.parse_args()
-    rc = check_built_headers(a.src)
+    rc = check_built_headers(a.src) or check_loc(a.pseudo)
     if rc:
         return rc
     cwd = HERE
@@ -129,7 +150,7 @@ def main():
     bindir = find_bindir()
     gcc = os.path.join(bindir, "gcc.exe")
     env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
-    flags = BASE + MODES[a.mode] + (["-DT2R_EXE_L=1", "-iquote", HERE] if a.exe == "l" else [])
+    flags = BASE + MODES[a.mode] + (["-DT2R_EXE_L=1", "-iquote", HERE] if a.exe == "l" else []) + (["-DT2R_LOC_PSEUDO"] if a.pseudo else [])
     slots = int(os.environ.get("T2R_SLOTS", "8") or "8")        # the winmm's slot count N (tools/features/slots8.py, re/winmm-nslots.md); 8 = the default compile, unchanged
     if slots != 8:
         flags += [f"-DT2R_MAX_PEERS={slots}"]                   # the ext's per-slot arrays / loops hold N slots (the DLL's own N is read from its descriptor at run time)

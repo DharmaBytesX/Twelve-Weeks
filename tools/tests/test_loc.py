@@ -49,11 +49,11 @@ def check_entries():
     print("entries ok:", len(rows))
 
 
-def build_harness():
-    exe = os.path.join(tempfile.gettempdir(), "t2r_loc_harness.exe")
+def build_harness(flags=()):
+    exe = os.path.join(tempfile.gettempdir(), "t2r_loc_harness%s.exe" % ("_qps" if flags else ""))
     env = dict(os.environ)
     env["PATH"] = os.path.dirname(GCC) + os.pathsep + env["PATH"] if os.path.dirname(GCC) else env["PATH"]
-    subprocess.run([GCC, "-std=gnu2x", "-O1", "-o", exe, os.path.join(HERE, "loc_harness.c")], check=True, env=env)
+    subprocess.run([GCC, "-std=gnu2x", "-O1"] + list(flags) + ["-o", exe, os.path.join(HERE, "loc_harness.c")], check=True, env=env)
     return exe
 
 
@@ -129,6 +129,86 @@ def check_layer():
     assert folded[0] == "ZABITY PRZEZ" and folded[2] == "CZUŁY SŁUCH".replace("Ł", "L").replace("Ó", "O").replace("Ś", "S").replace("Ć", "C"), folded
     assert run(exe, ["KILLED BY"], "en") == ["KILLED BY"]       # English: untouched
     print("C layer ok:", len(CASES), "cases")
+    check_langs(exe)
+
+
+def check_langs(exe):
+    """N languages: plural rules, Latin folding, the game's own texts (LOC_ND) for a language without a table, pseudo mapping"""
+    import langs
+    import gen_loc
+    # plural rules (tools/loc/langs.py PLURAL_FORMS order)
+    P = [(0, 1, 0, 0), (0, 0, 0, 1), (0, 2, 0, 1), (0, 1, 1, 1),
+         (1, 0, 0, 0), (1, 1, 0, 0), (1, 2, 0, 1),
+         (2, 1, 0, 0), (2, 3, 0, 1), (2, 5, 0, 2), (2, 12, 0, 2), (2, 22, 0, 1), (2, 21, 0, 2), (2, 2, 1, 2),
+         (3, 1, 0, 0), (3, 21, 0, 0), (3, 11, 0, 2), (3, 3, 0, 1), (3, 13, 0, 2), (3, 25, 0, 2),
+         (4, 1, 0, 0), (4, 3, 0, 1), (4, 5, 0, 2), (4, 22, 0, 2),
+         (5, 1, 0, 0), (5, 7, 0, 0)]
+    got = run(exe, ["%d %d %d" % p[:3] for p in P], "plural")
+    bad = [(p, g) for p, g in zip(P, got) if int(g) != p[3]]
+    assert not bad, "plural rules: %r" % bad
+    assert all(len(l.forms) == {0: 2, 1: 2, 2: 3, 3: 3, 4: 3, 5: 1}[l.plural] for l in langs.ALL)
+    # folding: Latin letters to ASCII, punctuation kept, other scripts flagged (the raw draw then keeps English)
+    F = [("ąćęłńóśźż ĄĆĘŁŃÓŚŹŻ", "acelnoszz ACELNOSZZ | ok"), ("Über Ça été", "Uber Ca ete | ok"), ("„cytat” …", "„cytat” … | ok"),
+         ("Привет", "Привет | keep"), ("Γεια", "Γεια | keep"), ("日本", "日本 | keep"), ("plain", "plain | ok")]
+    got = run(exe, [f[0] for f in F], "fold")
+    assert got == [f[1] for f in F], got
+    # a language without a table: only the LOC_ND keys translate (the engine's text of the id, trimmed / upper-cased), the rest stays English
+    nd = gen_loc.load_nd_ids()
+    assert nd, "tools/loc/nd-ids.txt is empty"
+    sample = nd[:6] + [x for x in nd if x[2]][:3] + [x for x in nd if not x[2]][:3]
+    want = []
+    for k, sid, up in sample:
+        t = "nd é%04x" % (sid & 0xffff)
+        want.append(t.upper().replace("É", "É") if up else t)
+    for code in ("fr", "ru", "ja"):
+        got = run(exe, [x[0] for x in sample] + ["Player123", "WEEK 3: DAY 5"], "lang=" + code)
+        assert got[:len(sample)] == want, (code, list(zip([x[0] for x in sample], got, want)))
+        assert got[len(sample):] == ["Player123", "WEEK 3: DAY 5"], got
+    # Polish keeps its own table first (its own wording wins over the game's)
+    k0 = [x for x in nd if x[0] in {r[1] for r in locdata.load("pl")}][0]
+    assert run(exe, [k0[0]], "lang=pl")[0] == {r[1]: r[2] for r in locdata.load("pl")}[k0[0]]
+    # pseudo mapping keeps the captures
+    assert gen_loc.pseudo("%d / %d MATCHES") == "[{1} / {2} MÀTÇHÉS~~~~]", gen_loc.pseudo("%d / %d MATCHES")
+    assert gen_loc.pseudo("100%% DONE %s") == "[100% DÖÑÉ {1}~~~]", gen_loc.pseudo("100%% DONE %s")
+    print("languages ok: %d plural cases, %d fold cases, %d ND ids x 3 languages" % (len(P), len(F), len(sample)))
+    check_pseudo()
+
+
+def check_pseudo():
+    """the pseudo build (build_ext.py --pseudo): t2r-lang.txt = qps shows every text of the catalog accented and bracketed"""
+    import gen_loc
+    gen_loc.write_pseudo()
+    exe = build_harness(["-DT2R_LOC_PSEUDO"])
+    keys = [r[1] for r in locdata.load("pl")]
+    exact = [k for k in keys if "%" not in k and "\n" not in k and "|" not in k and "<" not in k][:5]
+    got = run(exe, exact + ["Player123"], "lang=qps")
+    assert got[:-1] == [gen_loc.pseudo(k) for k in exact], list(zip(exact, got))
+    assert got[-1] == "Player123", got
+    tagged = [k for k in keys if "|gen:" in k][:1]
+    if tagged:
+        g = run(exe, tagged, "lang=qps")[0]
+        assert "|gen:" in g and "[" in g, g
+    print("pseudo ok:", len(exact) + len(tagged), "texts")
+
+
+def check_checks():
+    """tools/loc/loc_check.py: placeholder rules per language, and the full check passes on the committed tables"""
+    import langs
+    import loc_check
+    fr, pl, ja, ru = (langs.get(c) for c in ("fr", "pl", "ja", "ru"))
+    ok = [(fr, "%d KILLS", "{1} ÉLIMINATIONS"), (fr, "%d Point%s", "{1} {1|point|points}"), (pl, "%d Point%s", "{1} {1|punkt|punkty|punktów}"),
+          (ja, "%d KILLS", "{1}キル"), (fr, "Press |gen:flashlight| to mark", "Appuyez sur |gen:flashlight| pour marquer"),
+          (fr, "Killed by %s", "Tué par {=1}"), (ru, "%d rounds", "{1} {1|патрон|патрона|патронов}")]
+    bad = [(fr, "%d KILLS", "%d ÉLIMINATIONS"), (fr, "%d KILLS", "{2} ÉLIMINATIONS"), (fr, "%d Point%s", "{1} {1|point|points|pointes}"),
+           (ja, "%d Point%s", "{1} {1|ポイント|ポイント}"), (fr, "Killed by %s", "Tué"), (fr, "Press |gen:flashlight|", "Appuyez"),
+           (fr, "A\nB", "A B"), (fr, "%s: %d", "{1|a|b}: {2}"), (fr, "%d", "{1")]
+    for l, k, t in ok:
+        assert loc_check.check_pair(l, k, t) == "", (l.code, k, t, loc_check.check_pair(l, k, t))
+    for l, k, t in bad:
+        assert loc_check.check_pair(l, k, t), (l.code, k, t)
+    r = subprocess.run([sys.executable, os.path.join(TOOLS, "loc", "loc_check.py")], capture_output=True, text=True, encoding="utf-8")
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+    print("checks ok: %d good / %d bad pairs, loc_check passes" % (len(ok), len(bad)))
 
 
 def check_tables():
@@ -148,4 +228,5 @@ if __name__ == "__main__":
     check_entries()
     check_layer()
     check_tables()
+    check_checks()
     print("ALL OK")

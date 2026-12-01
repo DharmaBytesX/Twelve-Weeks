@@ -76,6 +76,10 @@ __pycache__/
 .build_cache/
 tools/local/
 .scratch/
+# loc: the pseudo-language table (gen_loc.py --pseudo, test builds only) and the game-derived caches (probe ids, extern texts)
+tools/ext/loc_qps.h
+tools/loc/*.probes.json
+tools/loc/extern.txt
 
 # --- editors / OS ---
 .vscode/

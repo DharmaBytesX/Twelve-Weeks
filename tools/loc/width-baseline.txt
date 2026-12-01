@@ -1,0 +1,29 @@
+# Translations wider than loc_check.RATIO x English + SLACK em that are accepted (language<TAB>key): checked in game, or (pl)
+# shipped before this check existed. A long word in a wide box is fine; a label in a fixed box is not.
+# Rewritten by python tools/loc/loc_check.py --baseline; a new entry over the limit fails the ext build until it is shortened or added here.
+pl	BATON
+pl	EXPLOITING
+pl	FED
+pl	Give Crafting Items
+pl	HENLEY, HARNESS
+pl	HOODIE
+pl	LEATHER RAINCOAT
+pl	LONG SLEEVE, HARNESS
+pl	MAP VOTE
+pl	MOLOTOV KILL
+pl	MULTI-KILL
+pl	Molotov Kill
+pl	Multi-Kill
+pl	NAIL BOMB KILL
+pl	NEXT TAB
+pl	NO TIER REACHED
+pl	NOT IN MULTIPLAYER YET
+pl	Nail Bomb Kill
+pl	Rifle rounds for your MPX5.
+pl	Rifle rounds for your Mpx5.
+pl	SHELL JACKET, HARNESS
+pl	SHIV KILL
+pl	SNUBBY
+pl	TAN RAINCOAT
+pl	THERMAL, HARNESS
+pl	VOICE ABUSE

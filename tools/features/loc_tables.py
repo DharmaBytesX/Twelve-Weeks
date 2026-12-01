@@ -18,8 +18,12 @@ TOOLS = os.path.dirname(HERE)
 ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, os.path.join(TOOLS, "loc"))
 
-# engine language code (text2/<code>.common) -> mod language key (tools/loc/<key>/*.txt); other languages get English text for our ciphers
-LANGS = {"pol": "pl"}
+import langs as _langs  # noqa: E402  (tools/loc/langs.py)
+import locdata as _locdata  # noqa: E402
+
+# engine language code (text2/<code>.common) -> mod language key (tools/loc/<key>/*.txt), every language that has a source folder;
+# the other languages get English text for our ciphers
+LANGS = {_langs.get(c).engine: c for c in _locdata.codes()}
 
 
 def load(path):
@@ -58,11 +62,14 @@ def selected_langs(available):
 def _translations(code):
     import locdata
     rows = locdata.load(code)
+    seen = {r[1] for r in rows}
+    for fb in _langs.get(code).fallback:          # the fallback languages fill the keys this one lacks (as gen_loc does)
+        rows += [r for r in locdata.load(fb) if r[1] not in seen]
     return {k: v for _, k, v, _, _ in rows}, {rk: rv for _, _, _, rk, rv in rows}
 
 
-def apply_game_text(pol, eng_orig, pairs, fallback):
-    """The Polish table gets our rewritten texts in Polish: dc_data_patches.RECIPE_TEXTS applied to the ORIGINAL English table
+def apply_game_text(pol, eng_orig, pairs, fallback, code="pol"):
+    """A translated language's table (pol = the table, any language) gets our rewritten texts in that language: dc_data_patches.RECIPE_TEXTS applied to the ORIGINAL English table
     in order (as the in-place patch does), every sid it rewrites gets the translation of the new English text."""
     import dc_data_patches
     work = {s: t.decode("utf-8") for s, t in eng_orig.items()}
@@ -70,7 +77,7 @@ def apply_game_text(pol, eng_orig, pairs, fallback):
     for old, new in dc_data_patches.RECIPE_TEXTS:
         tr = pairs.get(new) or fallback.get(new.strip())
         if tr is None:
-            print(f"loc: no Polish text for the rewritten game string: {new[:60]}")
+            print(f"loc: no {code} text for the rewritten game string: {new[:60]}")
             continue
         if new.endswith(" ") and not tr.endswith(" "):
             tr += " "
@@ -82,7 +89,7 @@ def apply_game_text(pol, eng_orig, pairs, fallback):
                     n += 1
     # the tail of the impaled prompt ("..., by ją wyjąć" refers to a feminine arrow): our bolt is masculine
     tail = 0x7ee65fee446c872d
-    if tail in pol and eng_orig.get(tail, b"").strip() == b"to remove it":
+    if code == "pol" and tail in pol and eng_orig.get(tail, b"").strip() == b"to remove it":
         pol[tail] = ", by go wyjąć".encode("utf-8")
         n += 1
     return n
@@ -142,13 +149,13 @@ def finish_language_tables(stage, paths, order, game, registry):
             if key and s in tr:
                 out = text.replace(s, tr[s])
             tab[cdir[name]] = out.encode("utf-8")
-        if code == "pol":
+        if key:
             if eng_orig is None:
                 orig_path = os.path.join(stage, "text2", "_eng.orig.tmp")
                 open(orig_path, "wb").write(arch.get("text2/eng.common"))
                 eng_orig = load(orig_path)
                 os.remove(orig_path)
-            n = apply_game_text(tab, eng_orig, raw_pairs, tr)
+            n = apply_game_text(tab, eng_orig, raw_pairs, tr, code)
         else:
             n = 0
         save(dst, tab)
