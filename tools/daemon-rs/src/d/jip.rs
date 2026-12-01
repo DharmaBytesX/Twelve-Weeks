@@ -265,7 +265,7 @@ impl MMState {
             if active.len() as i64 + if back { 1 } else { need } > (if ded { *MAX_PLAYERS } else { *MATCH_SIZE }) {
                 continue;
             }
-            if !back && *JIP_HOST_CAP && hostcap::mode() >= 2 {
+            if !back && !ded && *JIP_HOST_CAP && hostcap::mode() >= 2 {
                 let (rk, txt) = jip_host_verdict(&host, active.len() as i64 + need);
                 if rk >= 2 {
                     why_not.push(format!("{}: host {} cannot carry {} players ({})", mid, tag(&host), active.len() as i64 + need, txt));
