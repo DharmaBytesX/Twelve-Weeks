@@ -27,6 +27,8 @@ use std::collections::BTreeMap;
 
 /// sequence gap the reviewer's client sees for a sender after a seek (a short loss, well inside its 1024 wrap window)
 pub const SEEK_GAP: u32 = 8;
+/// the anim clock step (ms) the reviewer's client sees for a sender after a seek (about one sender frame)
+pub const SEEK_GAP_MS: u32 = 33;
 /// ext faction look (t2r-ext.c MSG_FACTION_LOOK): the outfit of a player's current life
 pub const MSG_FACTION_LOOK: u8 = 0x58;
 
@@ -42,6 +44,20 @@ pub struct Hooks {
     last_out: [Option<u32>; W::MAX_SLOTS],
     off: [u32; W::MAX_SLOTS],
     rebase: [bool; W::MAX_SLOTS],
+    /// the recording's own truth per slot up to the cursor (noted quiet or not): its last respawn grant, its death since that grant,
+    /// its downed state (1 downed / 2 dying) since then. A seek re-sends it (Replay::resync): the client's puppets only change life
+    /// state on these events, and a seek skips them.
+    pub grant: [Option<Vec<u8>>; W::MAX_SLOTS],
+    pub dead: [Option<Vec<u8>>; W::MAX_SLOTS],
+    pub down: [Option<Vec<u8>>; W::MAX_SLOTS],
+    /// anim section clock (anim-codec2: u16 sendMs low at 1, a keyframe's u16 high at 8): the recording's full value per slot, and the
+    /// offset / last value the reviewer got (renumbered after a seek like the sequence)
+    ms_rec: [Option<u32>; W::MAX_SLOTS],
+    ms_off: [u32; W::MAX_SLOTS],
+    ms_last_out: [Option<u32>; W::MAX_SLOTS],
+    ms_rebase: [bool; W::MAX_SLOTS],
+    /// after a seek: no anim section goes out for that slot until its next keyframe
+    ms_need_k: [bool; W::MAX_SLOTS],
 }
 
 impl Hooks {
@@ -54,7 +70,95 @@ impl Hooks {
             last_out: [None; W::MAX_SLOTS],
             off: [0; W::MAX_SLOTS],
             rebase: [false; W::MAX_SLOTS],
+            grant: Default::default(),
+            dead: Default::default(),
+            down: Default::default(),
+            ms_rec: [None; W::MAX_SLOTS],
+            ms_off: [0; W::MAX_SLOTS],
+            ms_last_out: [None; W::MAX_SLOTS],
+            ms_rebase: [false; W::MAX_SLOTS],
+            ms_need_k: [false; W::MAX_SLOTS],
         }
+    }
+
+    /// A recorded frame's anim section: its full sender clock (a keyframe carries it all; a delta's low 16 bits unwrap against the last).
+    pub fn anim_note(&mut self, slot: u8, sec: &[u8]) {
+        let i = slot as usize;
+        if i >= W::MAX_SLOTS || sec.len() < 3 {
+            return;
+        }
+        let lo = u16::from_le_bytes([sec[1], sec[2]]);
+        let kind = sec[0] & 3;
+        self.ms_rec[i] = if (kind == 1 || kind == 3) && sec.len() >= 10 {
+            Some(((u16::from_le_bytes([sec[8], sec[9]]) as u32) << 16) | lo as u32)
+        } else {
+            self.ms_rec[i].map(|last| last.wrapping_add((lo.wrapping_sub(last as u16) as i16) as i32 as u32))
+        };
+    }
+
+    /// The frame going to the reviewer: its anim clock moved by the slot's offset (set at the first frame after a seek so the clock
+    /// goes on SEEK_GAP_MS after the last value the reviewer got). false = leave this frame's anim section out (a delta before the
+    /// first keyframe after a seek).
+    pub fn anim_out(&mut self, slot: u8, sec: &mut [u8]) -> bool {
+        let i = slot as usize;
+        if i >= W::MAX_SLOTS || sec.len() < 3 {
+            return true;
+        }
+        let kind = sec[0] & 3;
+        let key = kind == 1 || kind == 3;
+        if self.ms_need_k[i] {
+            if !key {
+                return false;
+            }
+            self.ms_need_k[i] = false;
+        }
+        let Some(full) = self.ms_rec[i] else { return true };
+        if self.ms_rebase[i] {
+            self.ms_rebase[i] = false;
+            self.ms_off[i] = match self.ms_last_out[i] {
+                Some(l) => l.wrapping_add(SEEK_GAP_MS).wrapping_sub(full),
+                None => 0,
+            };
+        }
+        let o = full.wrapping_add(self.ms_off[i]);
+        self.ms_last_out[i] = Some(o);
+        sec[1..3].copy_from_slice(&(o as u16).to_le_bytes());
+        if key && sec.len() >= 10 {
+            sec[8..10].copy_from_slice(&((o >> 16) as u16).to_le_bytes());
+        }
+        true
+    }
+
+    /// a recorded respawn grant (server event 12): that slot lives again
+    pub fn note_grant(&mut self, data: &[u8]) {
+        if data.len() >= W::GRANT_LEN && (data[8] as usize) < W::MAX_SLOTS {
+            let s = data[8] as usize;
+            self.grant[s] = Some(data.to_vec());
+            self.dead[s] = None;
+            self.down[s] = None;
+        }
+    }
+
+    /// a recorded player's broadcast event: its own death (4) or its downed state (ext 0x43)
+    pub fn note_player(&mut self, sender: u8, etype: u8, data: &[u8]) {
+        let s = sender as usize;
+        if s >= W::MAX_SLOTS {
+            return;
+        }
+        if etype == W::EV_DEATH && data.len() >= W::DEATH_LEN && data[9] == sender {
+            self.dead[s] = Some(data.to_vec());
+            self.down[s] = None;
+        } else if etype == crate::game::MSG_DOWNED && !data.is_empty() && data[0] <= 2 && self.dead[s].is_none() {
+            self.down[s] = if data[0] == 0 { None } else { Some(data.to_vec()) };
+        }
+    }
+
+    /// a backward seek feeds from the start again
+    pub fn reset_life(&mut self) {
+        self.grant = Default::default();
+        self.dead = Default::default();
+        self.down = Default::default();
+        self.ms_rec = [None; W::MAX_SLOTS];
     }
 
     /// The sequence the reviewer gets for `slot`'s recorded `seq`, or None when nothing may go out (seeking, or after a seek until a
@@ -82,6 +186,8 @@ impl Hooks {
     pub fn seek_begin(&mut self) {
         self.quiet = true;
         self.rebase = [true; W::MAX_SLOTS];
+        self.ms_rebase = [true; W::MAX_SLOTS];
+        self.ms_need_k = [true; W::MAX_SLOTS];
         self.held.clear();
         self.held_srv.clear();
     }
@@ -301,8 +407,18 @@ pub struct Replay {
     pub out: Vec<Vec<u8>>,
     /// the timeline events of the whole recording (downs, executions, deaths), built once at load by a silent pass
     pub marks: Vec<Mark>,
+    /// per slot: a grant of that slot from anywhere in the recording (the spawner for a resync before the slot's first recorded grant)
+    any_grant: [Option<Vec<u8>>; W::MAX_SLOTS],
+    /// resync events still to go after a seek: (due wall time, sender, type, data)
+    resync_due: Vec<(f64, u8, u8, Vec<u8>)>,
+    /// seeks done (status "seek="): the viewer resets its own per-puppet state (downed flags, epochs) when it changes
+    pub seeks: u32,
     log: Log,
 }
+
+/// after a seek's respawn grants, the deaths / downs wait this long (wall s): the fresh body spawns at the spawner and the next State
+/// frames move it to the recorded pose, so a death then leaves the corpse where the player really lay
+pub const RESYNC_DELAY: f64 = 0.35;
 
 impl Replay {
     /// `spectator`: the reviewer's slot (None = the lowest slot the recording never uses; a full recording needs one given, and that
@@ -321,7 +437,33 @@ impl Replay {
         let hidden = if used.contains(&sp) { Some(sp) } else { None };
         let meta = inf.meta.clone();
         let m = new_match(&meta, sp, team, &Log::Null);
-        let mut r = Replay { recs, meta, m, spectator: sp, team, hidden, cursor: 0.0, dur: inf.dur_s, idx: 1, paused: false, speed: 1.0, last_up: [-1.0; W::MAX_SLOTS], out: Vec::new(), marks: Vec::new(), log };
+        let mut any_grant: [Option<Vec<u8>>; W::MAX_SLOTS] = Default::default();
+        for r in recs.iter().filter(|r| r.kind == rec::K_SRV && r.data.len() >= 2 + W::GRANT_LEN && r.data[0] == W::EV_RESPAWN_GRANT) {
+            let g = &r.data[2..];
+            if (g[8] as usize) < W::MAX_SLOTS && any_grant[g[8] as usize].is_none() {
+                any_grant[g[8] as usize] = Some(g.to_vec());
+            }
+        }
+        let mut r = Replay {
+            recs,
+            meta,
+            m,
+            spectator: sp,
+            team,
+            hidden,
+            cursor: 0.0,
+            dur: inf.dur_s,
+            idx: 1,
+            paused: false,
+            speed: 1.0,
+            last_up: [-1.0; W::MAX_SLOTS],
+            out: Vec::new(),
+            marks: Vec::new(),
+            any_grant,
+            resync_due: Vec::new(),
+            seeks: 0,
+            log,
+        };
         r.index_marks();
         r.m = new_match(&r.meta, sp, team, &r.log);
         Ok(r)
@@ -367,7 +509,54 @@ impl Replay {
             }
         }
         self.feed_to(self.cursor, now);
+        self.resync_send(now);
         self.drain();
+    }
+
+    /// After a seek: every recorded player on the field gets a respawn grant (its own last recorded one, else its first, else another
+    /// slot's spawner with its slot and team): the client then clears its dead flag and spawns a fresh body, which the next State frames
+    /// put in the recorded pose. Its death since that grant, or else its downed state, follows RESYNC_DELAY later.
+    fn resync(&mut self, now: f64) {
+        self.resync_due.clear();
+        let sp = self.spectator;
+        let slots: Vec<u8> = self.m.peers.keys().copied().filter(|&s| s != sp).collect();
+        let Some(h) = self.m.replay.as_ref() else { return };
+        let fallback = self.any_grant.iter().flatten().next().cloned();
+        let mut grants = Vec::new();
+        for s in slots {
+            let i = s as usize;
+            let g = h.grant[i].clone().or_else(|| self.any_grant[i].clone()).or_else(|| {
+                fallback.clone().map(|mut g| {
+                    g[8] = s;
+                    g[9] = (self.m.team_of(s) == 1) as u8;
+                    g
+                })
+            });
+            if let Some(g) = g {
+                grants.push(g);
+            }
+            if let Some(d) = h.dead[i].clone() {
+                self.resync_due.push((now + RESYNC_DELAY, s, W::EV_DEATH, d));
+            } else if let Some(d) = h.down[i].clone() {
+                self.resync_due.push((now + RESYNC_DELAY, s, crate::game::MSG_DOWNED, d));
+            }
+        }
+        for g in grants {
+            self.m.inject_event(W::EV_RESPAWN_GRANT, &g, W::BROADCAST, now);
+        }
+    }
+
+    fn resync_send(&mut self, now: f64) {
+        if self.resync_due.is_empty() {
+            return;
+        }
+        let due: Vec<(f64, u8, u8, Vec<u8>)> = self.resync_due.iter().filter(|e| e.0 <= now).cloned().collect();
+        self.resync_due.retain(|e| e.0 > now);
+        for (_, sender, etype, data) in due {
+            if self.m.peers.contains_key(&sender) {
+                self.m.inject_player_event(etype, sender, W::BROADCAST, &data, now);
+            }
+        }
     }
 
     fn feed_to(&mut self, t: f64, now: f64) {
@@ -463,10 +652,14 @@ impl Replay {
             }
             self.idx = 1;
             self.last_up = [-1.0; W::MAX_SLOTS];
+            if let Some(h) = self.m.replay.as_mut() {
+                h.reset_life();
+            }
         }
         if let Some(h) = self.m.replay.as_mut() {
             h.seek_begin();
         }
+        self.seeks = self.seeks.wrapping_add(1);
         self.feed_to(t, now);
         self.cursor = t;
         let (held, held_srv) = match self.m.replay.as_mut() {
@@ -476,6 +669,8 @@ impl Replay {
             }
             None => (BTreeMap::new(), BTreeMap::new()),
         };
+        // grants first: a faction look after them dresses the fresh body
+        self.resync(now);
         for ((sender, etype), data) in held {
             self.m.inject_player_event(etype, sender, W::BROADCAST, &data, now);
         }
@@ -496,7 +691,7 @@ impl Replay {
             .map(|p| format!("{}:{}:{}", p.slot, self.m.team_of(p.slot), p.name.replace([' ', ',', ':'], "_")))
             .collect();
         format!(
-            "T2RR t={:.2} dur={:.2} paused={} speed={} slot={} map={} mode={} players={}",
+            "T2RR t={:.2} dur={:.2} paused={} speed={} slot={} map={} mode={} seek={} players={}",
             self.cursor,
             self.dur,
             self.paused as u8,
@@ -504,6 +699,7 @@ impl Replay {
             self.spectator,
             self.meta.map,
             if self.meta.mode.is_empty() { "-" } else { &self.meta.mode },
+            self.seeks,
             players.join(",")
         )
     }

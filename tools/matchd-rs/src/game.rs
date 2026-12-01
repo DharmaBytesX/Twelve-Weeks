@@ -491,6 +491,9 @@ impl Match {
     pub fn inject_event(&mut self, etype: u8, data: &[u8], target: u8, now: f64) {
         let Some(r) = self.replay.as_mut() else { return };
         let sp = r.spectator;
+        if etype == W::EV_RESPAWN_GRANT {
+            r.note_grant(data);
+        }
         if r.quiet {
             // seeking: only the newest of a lasting kind (clock, weather) is held, queued when the seek is done
             if crate::replay::sticky_srv(etype) {
@@ -736,6 +739,11 @@ impl Match {
         let dead = sdead || p.hp <= 0.0;
         p.fwd_last = Some((carry.unwrap_or_else(|| fixed.clone()), seq));
         if let Some(r) = self.replay.as_mut() {
+            // replay: the anim section's sender clock (sendMs), noted from every frame (quiet too: a delta's low bits unwrap against it)
+            let anim = if fmt == W::Fmt::Netpack { crate::wire_s3::parse(&fixed).filter(|a| a.a_len >= 3).map(|a| (a.a_off, a.a_len)) } else { None };
+            if let Some((ao, al)) = anim {
+                r.anim_note(slot, &fixed[ao..ao + al]);
+            }
             // replay: every frame to the reviewer (no thinning), renumbered so its client always sees a newer sequence (seeks)
             let Some(out_seq) = r.seq_out(slot, seq, frame.map_or(true, |f| !f.slow_same)) else {
                 // not sent (seeking, or waiting for a full frame after a seek): no carrier may repeat it
@@ -750,6 +758,16 @@ impl Match {
             let sp = r.spectator;
             if r.quiet || !self.peers.contains_key(&sp) {
                 return;
+            }
+            // ... and that clock renumbered like the sequence: the client keeps an anim sample only if its sendMs is newer than the
+            // newest it has (anim-rx), so after a backward seek every list would be dropped until the recording passed the old time
+            // (until the first keyframe after a seek the anim section is left out: a delta names its keyframe by a 4-bit id, which the
+            // client may still hold from before the seek - a delta decoded against that one is a wrong pose)
+            let mut fixed = fixed;
+            if let Some((ao, al)) = anim {
+                if !r.anim_out(slot, &mut fixed[ao..ao + al]) {
+                    fixed = crate::wire_s3::parts(&fixed).map(|p| p.carry).unwrap_or(fixed);
+                }
             }
             let q = self.peers.get_mut(&sp).unwrap();
             let blk = q.chan.write_block(now);
@@ -850,6 +868,7 @@ impl Match {
                 // replay: the reviewer's client reads broadcast events only (it holds no recorded slot); while seeking only the
                 // newest sticky event per (sender, type) is held, queued when the seek is done
                 if target == W::BROADCAST && slot != r.spectator {
+                    r.note_player(sender, etype, &data);
                     if r.quiet {
                         if crate::replay::sticky_player(etype) {
                             r.held.insert((sender, etype), data.clone());
