@@ -826,7 +826,7 @@ pub fn ban_note(token: &str) -> Vec<u8> {
         why = BANS.lock().reason.get(&sid.to_string()).cloned();
     }
     if why.as_deref().is_none_or(|w| w.is_empty()) {
-        let row = db::with_write(|c| {
+        let row = db::db_read(|c| {
             use rusqlite::OptionalExtension;
             Ok(c.query_row("SELECT name, steamid FROM players WHERE token=?", [token], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<i64>>(1)?))).optional()?)
         });
@@ -943,7 +943,7 @@ pub fn _bans_load() {
         }
     }
     if !nms.is_empty() {
-        let r = db::with_write(|c| {
+        let r = db::db_read(|c| {
             let mut found: Vec<String> = Vec::new();
             for n in &nms {
                 let mut st = c.prepare("SELECT steamid FROM players WHERE lower(name)=? AND steamid")?;
@@ -960,7 +960,7 @@ pub fn _bans_load() {
         }
     }
     if !nms.is_empty() && !reason.is_empty() {
-        let r = db::with_write(|c| {
+        let r = db::db_read(|c| {
             let mut found: Vec<(String, String)> = Vec::new();
             for n in &nms {
                 if let Some(rs) = reason.get(n) {
@@ -1151,7 +1151,7 @@ pub fn _get_name(token: &str) -> String {
 
 // py: daemon.py:1318 get_loadout
 pub fn get_loadout(token: &str) -> db::DbResult<Option<Vec<u8>>> {
-    db::with_write(|c| {
+    db::db_read(|c| {
         use rusqlite::OptionalExtension;
         let r = c.query_row("SELECT loadout FROM players WHERE token=?", [token], |r| r.get::<_, Option<Vec<u8>>>(0)).optional()?;
         Ok(r.flatten().filter(|b| !b.is_empty()))

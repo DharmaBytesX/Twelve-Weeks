@@ -1397,6 +1397,14 @@ fn global_sample_indices(key: &str, n: usize, k: usize) -> Vec<usize> {
 /// Reply to the client ext (op 0xE9): booster counts bc1..bc7, bp = the pick for the next match, ba = the booster in use this match,
 /// bn = survivors to the next booster, the mission fields.
 pub fn meta_text(c: &Connection, tid: &str, pick: i64, active: i64) -> rusqlite::Result<String> {
+    Ok(meta_text_x(c, tid, pick, active, true)?.unwrap_or_default())
+}
+
+pub fn meta_text_noroll(c: &Connection, tid: &str, pick: i64, active: i64) -> rusqlite::Result<Option<String>> {
+    meta_text_x(c, tid, pick, active, false)
+}
+
+fn meta_text_x(c: &Connection, tid: &str, pick: i64, active: i64, roll: bool) -> rusqlite::Result<Option<String>> {
     let mut clan = load(c, tid)?;
     let cnt = booster_counts(c, tid)?;
     let mut f: Vec<String> = vec!["v=1".to_string()];
@@ -1415,6 +1423,9 @@ pub fn meta_text(c: &Connection, tid: &str, pick: i64, active: i64) -> rusqlite:
     if m.is_empty() && gi(&clan, "status", 0) == ALIVE {
         let mut pool: Vec<i64> = meta.get("pool").filter(|v| truthy(v)).and_then(|v| v.as_array()).map(|a| a.iter().map(int_of).filter(|i| OFFER_POOL.contains(i)).collect()).unwrap_or_default();
         if pool.is_empty() {
+            if !roll {
+                return Ok(None);
+            }
             // roll the pool missions on offer for this choice (kept until one is chosen)
             let kp = EXEC_POOL_PICK[rnd::choice_index("clan:meta_text", EXEC_POOL_PICK.len())] as usize;
             let mut p: Vec<i64> = global_sample_indices("clan:meta_text", OFFER_POOL.len(), kp).into_iter().map(|i| OFFER_POOL[i]).collect();
@@ -1466,7 +1477,7 @@ pub fn meta_text(c: &Connection, tid: &str, pick: i64, active: i64) -> rusqlite:
         f.push(format!("lmz={}", gi(&r, "mz", 0)));
         f.push(format!("lmx={}", gi(&r, "mlost", 0)));
     }
-    Ok(f.join(" "))
+    Ok(Some(f.join(" ")))
 }
 
 fn last_result(clan: &Value) -> Value {

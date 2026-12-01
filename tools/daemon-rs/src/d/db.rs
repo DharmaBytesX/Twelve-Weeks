@@ -538,6 +538,16 @@ pub fn clan_snap_prune_tick(now: f64) {
         return;
     }
     let cut = now - *SNAP_KEEP_S;
+    let due = db_read(|c| {
+        let has: bool = c
+            .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='clan_snap'", [], |_| Ok(()))
+            .optional()?
+            .is_some();
+        Ok(has && c.query_row("SELECT 1 FROM clan_snap WHERE updated < ? LIMIT 1", [cut], |_| Ok(())).optional()?.is_some())
+    });
+    if matches!(due, Ok(false)) {
+        return;
+    }
     let r = with_write(|c| {
         let has: bool = c
             .query_row("SELECT 1 FROM sqlite_master WHERE type='table' AND name='clan_snap'", [], |_| Ok(()))

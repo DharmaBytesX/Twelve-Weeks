@@ -2295,6 +2295,9 @@ impl Social {
             if let Some(v) = self.state_ro(token, lang) {
                 return Some(v);
             }
+            if let Some(v) = self.state_seen_ro(token, lang) {
+                return Some(v);
+            }
         }
         let r = self.h.with_db(&mut |c| {
             self.ensure(c)?;
@@ -2421,6 +2424,23 @@ impl Social {
                 Some(json!({"ok": 0, "err": "db"}))
             }
         }
+    }
+
+    fn state_seen_ro(&self, token: &str, lang: i64) -> Option<Value> {
+        let me = self.acct(token);
+        {
+            let s = self.st.lock();
+            if !s.ensured || (me.starts_with("s:") && !s.adopt.contains(token)) {
+                return None;
+            }
+        }
+        let nm = self.h.name(token);
+        let name = if nm.is_empty() { token_name_fallback(token) } else { nm };
+        let now = self.h.now();
+        if self.h.with_db(&mut |c| self.seen(c, &me, &name, now, false)).is_err() {
+            return None;
+        }
+        self.state_ro(token, lang)
     }
 
     /// a plain state poll (the launcher / in-game friends poll, ~25 a second) on a read-only connection without the write lock, when

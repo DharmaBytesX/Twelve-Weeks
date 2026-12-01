@@ -752,7 +752,7 @@ pub fn ach_live_op(pl: &[u8]) -> Option<Vec<u8>> {
 
 // py: daemon.py:1873 ach_read
 pub fn ach_read(token: &str, sid_hint: i64, op: u8) -> Vec<u8> {
-    let r = db::with_write(|c| {
+    let r = db::db_read(|c| {
         let key = clan_read_key(c, token, sid_hint)?;
         let row = cl::load(c, &key)?;
         let weeks = cl::gi(&row, "days_total", 0) / 7;
@@ -930,7 +930,7 @@ pub fn clan_finalize(token: &str) -> DbR<()> {
         forgive_excused = true;
         dlog!("CLAN day", tag(token), "mid", mid, format!("excused ({}) - parts count, deficit forgiven", why));
     }
-    let (dup, prev, tid): (bool, Option<Value>, Option<String>) = match db::with_write(|c| {
+    let (dup, prev, tid): (bool, Option<Value>, Option<String>) = match db::db_read(|c| {
         let t = clan_key_r(c, token)?;
         let dup = cl::load(c, &t)?.get("last_mid").and_then(|v| v.as_str()) == Some(mid);
         let prev = cl::snap_get(c, &t, mid)?;

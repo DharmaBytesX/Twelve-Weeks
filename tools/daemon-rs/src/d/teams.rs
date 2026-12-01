@@ -49,11 +49,18 @@ pub fn player_skill(tokens: &[String]) -> HashMap<String, f64> {
         }
     }
     if !need.is_empty() {
-        let r = db::with_write(|c| {
-            if !SKILL_INDEX.load(Ordering::Relaxed) {
+        let ix = if SKILL_INDEX.load(Ordering::Relaxed) {
+            Ok(())
+        } else {
+            db::with_write(|c| {
                 c.execute_batch("CREATE INDEX IF NOT EXISTS match_stats_token_ts ON match_stats(token, ts)")?;
                 SKILL_INDEX.store(true, Ordering::Relaxed);
-            }
+                Ok(())
+            })
+        };
+        let got: std::cell::RefCell<Vec<(String, f64)>> = std::cell::RefCell::new(Vec::new());
+        let r = ix.and_then(|()| db::db_read(|c| {
+            got.borrow_mut().clear();
             for t in &need {
                 let sid: i64 = c
                     .query_row("SELECT steamid FROM players WHERE token=?", [t], |r| r.get::<_, Option<i64>>(0))
@@ -81,12 +88,14 @@ pub fn player_skill(tokens: &[String]) -> HashMap<String, f64> {
                     s.query_map(rusqlite::params_from_iter(params), |r| Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?)))?.collect::<Result<Vec<_>, _>>()?;
                 let k: i64 = rows.iter().map(|r| r.0.unwrap_or(0)).sum();
                 let d: i64 = rows.iter().map(|r| r.1.unwrap_or(0).max(0)).sum();
-                let v = skill_of_kd(k, d);
-                out.insert(t.clone(), v);
-                SKILL_CACHE.lock().insert(t.clone(), (now, v));
+                got.borrow_mut().push((t.clone(), skill_of_kd(k, d)));
             }
             Ok(())
-        });
+        }));
+        for (t, v) in got.into_inner() {
+            out.insert(t.clone(), v);
+            SKILL_CACHE.lock().insert(t, (now, v));
+        }
         if let Err(e) = r {
             dlog!("SKILL lookup failed", e);
         }
