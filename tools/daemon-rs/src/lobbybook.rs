@@ -58,6 +58,9 @@ pub struct LobbyBook {
     pub of: HashMap<String, String>,
     pub left: HashMap<String, (String, f64, f64)>,
     pub mid_lid: IndexMap<String, String>,
+    /// token -> (lobby id, until): kept out of that lobby even after it is placed in another one (a `left` block ends when the
+    /// token is added anywhere, and merge_pass would then put a lobby that fits straight back together). Set by keep_apart only.
+    pub apart: HashMap<String, (String, f64)>,
 }
 
 fn tag8(token: &str) -> &str {
@@ -70,7 +73,16 @@ impl LobbyBook {
     }
 
     pub fn with_clock(size: usize, now: Now) -> LobbyBook {
-        LobbyBook { size, now, lobbies: IndexMap::new(), of: HashMap::new(), left: HashMap::new(), mid_lid: IndexMap::new() }
+        LobbyBook { size, now, lobbies: IndexMap::new(), of: HashMap::new(), left: HashMap::new(), mid_lid: IndexMap::new(), apart: HashMap::new() }
+    }
+
+    /// Even teams (mm simple_launch): `token` stays out of lobby `lid` until `until`, wherever it is placed meanwhile.
+    pub fn keep_apart(&mut self, token: &str, lid: &str, until: f64) {
+        self.apart.insert(token.to_string(), (lid.to_string(), until));
+    }
+
+    fn is_apart(&self, token: &str, lid: &str, now: f64) -> bool {
+        self.apart.get(token).is_some_and(|e| e.0 == lid && now < e.1)
     }
 
     fn now(&self) -> f64 {
@@ -257,6 +269,7 @@ impl LobbyBook {
             let Some(lb) = lid.and_then(|l| this.lobbies.get(l)) else { return false };
             lb.mid.is_none()
                 && Some(lb.lid.as_str()) != blocked.as_deref()
+                && !unit_v.iter().any(|u| this.is_apart(u, &lb.lid, now))
                 && !lb.hold
                 && !lb.members.is_empty()
                 && lb.members.len() as i64 + need <= cap(this, lb, &unit_v)
@@ -388,6 +401,7 @@ impl LobbyBook {
         }
         let lim = REJOIN_S.max(BACKOUT_BLOCK_S) * 4.0;
         self.left.retain(|_, e| now - e.1 <= lim);
+        self.apart.retain(|_, e| now < e.1);
         out
     }
 
@@ -421,6 +435,9 @@ impl LobbyBook {
                         Some(e) => e.0 == a && now < e.2,
                         None => false,
                     }) {
+                        continue;
+                    }
+                    if bm.iter().any(|t| self.is_apart(t, &a, now)) || la.members.iter().any(|t| self.is_apart(t, &b, now)) {
                         continue;
                     }
                     if !fits(&la.members.clone(), &bm) {

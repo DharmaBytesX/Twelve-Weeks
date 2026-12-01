@@ -224,13 +224,38 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
                 }
             }
         }
-        let f = MM.try_form();
+        let f = if *MM_SIMPLE_EVEN {
+            // even teams: 5 is odd - no start after MM_SIMPLE_WAIT_S; after MM_SIMPLE_ODD_WAIT_S more the newest solo leaves the
+            // lobby and the 4 left start on the next pass
+            let f = MM.try_form();
+            check!(f.is_none(), "even: a lobby of 5 does not start after MM_SIMPLE_WAIT_S (waits for a 6th)");
+            {
+                let mut g = MM.lock.lock();
+                let lids: Vec<String> = g.book.lobbies.keys().cloned().collect();
+                for l in lids {
+                    if let Some(lb) = g.book.lobbies.get_mut(&l) {
+                        lb.last_join -= *MM_SIMPLE_ODD_WAIT_S;
+                    }
+                }
+            }
+            let f = MM.try_form();
+            let lg = crate::log::take_captured().join("\n");
+            let ok = f.is_none() && lg.contains("teams would be uneven");
+            if !ok {
+                let _ = writeln!(out, "     formed {:?} log: {}", f.as_ref().map(|x| x.1.len()), lg.replace('\n', "\n     log: "));
+            }
+            check!(ok, "even: after MM_SIMPLE_ODD_WAIT_S more one player of the 5 leaves the lobby");
+            MM.try_form()
+        } else {
+            MM.try_form()
+        };
         let lg = crate::log::take_captured().join("\n");
-        let ok5 = f.as_ref().is_some_and(|(_, p)| p.len() == 5) && lg.contains("waited");
+        let n5 = if *MM_SIMPLE_EVEN { 4 } else { 5 };
+        let ok5 = f.as_ref().is_some_and(|(_, p)| p.len() == n5) && lg.contains("waited");
         if !ok5 {
             let _ = writeln!(out, "     formed {:?} log: {}", f.as_ref().map(|x| x.1.len()), lg.replace('\n', "\n     log: "));
         }
-        check!(ok5, "simple: after MM_SIMPLE_WAIT_S quiet the lobby of 5 starts");
+        check!(ok5, "simple: after MM_SIMPLE_WAIT_S quiet the lobby of 5 starts (even teams: 4 of them)");
         if let Some((mid, _)) = &f {
             MM.lock.lock().forget_locked(mid);
         }

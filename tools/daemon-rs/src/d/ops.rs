@@ -385,7 +385,8 @@ pub fn simple_wait_text(token: &str) -> String {
     if n < *MIN_PLAYERS || n >= *MAX_PLAYERS {
         return String::new();
     }
-    let left = (*MM_SIMPLE_WAIT_S - (now - lb.last_join)).max(0.0).ceil() as i64;
+    let odd = if *MM_SIMPLE_EVEN && n % 2 == 1 { *MM_SIMPLE_ODD_WAIT_S } else { 0.0 }; // (an odd lobby waits longer for one more player)
+    let left = (*MM_SIMPLE_WAIT_S + odd - (now - lb.last_join)).max(0.0).ceil() as i64;
     format!(" sw={} swn={}", left, n)
 }
 

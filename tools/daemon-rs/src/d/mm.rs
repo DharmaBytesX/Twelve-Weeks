@@ -584,6 +584,18 @@ impl MMState {
             if act.len() as i64 + need > (if !pl.is_empty() && DED.is_dedicated(pl) { *MAX_PLAYERS } else { *MATCH_SIZE }) {
                 continue;
             }
+            if *JIP_GAP_ONLY && now - self.queue.get(token).copied().unwrap_or(now) < *JIP_EVEN_WAIT_S {
+                // (JIP_GAP_ONLY: this young match takes the searcher later only into a short-handed team)
+                let mut cnt = [0i64; 2];
+                for (i, t) in pl.iter().enumerate() {
+                    if !dep.is_some_and(|d| d.contains(t)) {
+                        cnt[team_in(mid, i as i64, Some(t)).clamp(0, 1) as usize] += 1;
+                    }
+                }
+                if (cnt[0] - cnt[1]).abs() < need {
+                    continue;
+                }
+            }
             let joining: HashSet<String> = self.joining.keys().cloned().collect();
             // the current host (after a host migration pl[0] is the old one), like jip_pick
             let hs = (if HM.enabled { HM.host_info(mid) } else { None }).map(|h| h.host).filter(|h| *h < pl.len()).unwrap_or(0);
@@ -776,6 +788,46 @@ impl MMState {
                 return SimpleGo::Fallback("parties do not fit");
             }
             return self.simple_split(lb, &players, "no room for the whole party", now);
+        }
+        if *MM_SIMPLE_EVEN && !full && mem.len() % 2 == 1 {
+            // odd: one team would be a player short for the whole match. Wait for one more; then the newest odd-sized unit leaves
+            if quiet < *MM_SIMPLE_WAIT_S + *MM_SIMPLE_ODD_WAIT_S {
+                return SimpleGo::Wait;
+            }
+            let qt = |t: &str| self.queue.get(t).copied().unwrap_or(now);
+            let mut units: Vec<Vec<String>> = Vec::new();
+            for t in mem {
+                let u: Vec<String> = book_unit(t).into_iter().filter(|x| mem.contains(x)).collect();
+                if !u.is_empty() && !units.contains(&u) {
+                    units.push(u);
+                }
+            }
+            let out = units
+                .iter()
+                .filter(|u| {
+                    let rest: Vec<String> = mem.iter().filter(|t| !u.contains(*t)).cloned().collect();
+                    // (the rest must still start: MIN_PLAYERS, and room for every party in it)
+                    u.len() % 2 == 1 && rest.len() as i64 >= (*MIN_PLAYERS).max(2) && social::pick_units(&rest, &PARTIES, size as i64).len() == rest.len()
+                })
+                .max_by(|a, b| {
+                    let (qa, qb) = (a.iter().map(|t| qt(t)).fold(f64::NEG_INFINITY, f64::max), b.iter().map(|t| qt(t)).fold(f64::NEG_INFINITY, f64::max));
+                    b.len().cmp(&a.len()).then(qa.partial_cmp(&qb).unwrap_or(std::cmp::Ordering::Equal))
+                });
+            if split {
+                if let Some(u) = out {
+                    let keep: Vec<String> = mem.iter().filter(|t| !u.contains(*t)).cloned().collect();
+                    let u = u.clone();
+                    let go = self.simple_split(lb, &keep, &format!("{} players: teams would be uneven - the newest player(s) wait for the next lobby", mem.len()), now);
+                    for t in &u {
+                        // (the book would merge its new lobby straight back: it fits this one)
+                        self.book.keep_apart(t, &lb.lid, now + lobbybook::BACKOUT_BLOCK_S);
+                    }
+                    return go;
+                }
+            }
+            if throttle(self.carry_log.entry(format!("~odd {}", lb.lid)).or_insert(0.0), now, 60.0) {
+                dlog!("MM-SIMPLE: lobby", lb.lid, format!("{} players, nobody to send out for even teams (parties) - starts uneven", mem.len()));
+            }
         }
         if is_relaxed {
             let s: Vec<String> = mem.iter().map(|t| format!("{} {} ms", tag(t), oi(DED.rtt(t, &reg)))).collect();

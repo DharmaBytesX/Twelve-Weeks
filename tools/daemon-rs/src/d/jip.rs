@@ -312,6 +312,15 @@ impl MMState {
                     cnt[team_in(&mid, i as i64, Some(t)).clamp(0, 1) as usize] += 1;
                 }
             }
+            // (T2R_JIP_GAP_ONLY): a new joiner only fills a short-handed team; an even match stays even (a 3 v 3 never turns 4 v 3
+            // while it waits for an 8th). A party mate following its lead (only_mid / team) and a searcher queued JIP_EVEN_WAIT_S+ are not held.
+            if *JIP_GAP_ONLY && !in_pl && mv.is_none() && team.is_none() && only_mid.is_none() {
+                let waited = now - self.queue.get(token).copied().unwrap_or(now);
+                if (cnt[0] - cnt[1]).abs() < need && waited < *JIP_EVEN_WAIT_S {
+                    why_not.push(format!("{}: teams {} v {} - join in progress only fills a short-handed team (any match after {} s in the queue)", mid, cnt[0], cnt[1], py::fixed(*JIP_EVEN_WAIT_S, 0)));
+                    continue;
+                }
+            }
             let reuse_s = *JIP_REUSE_S;
             let dep_t = |t: &str, s: &MMState| s.departed_t.get(t).copied().unwrap_or(0.0);
             if back && mates.is_empty() {
