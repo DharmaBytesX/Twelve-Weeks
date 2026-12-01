@@ -510,6 +510,7 @@ static void du_hud_restore(void) {
 #define DU_STORE_MIN_S 2.0f
 static int g_du_store_open;                // our push of the player menu is up (declared in t2r-ext.c too, for the backpack-open reactions)
 static uint64_t g_du_store_t0, g_du_store_gone;
+static float g_du_pf;                      // (defined with du_pause_factor below: the store opens only on a fully shown death screen)
 // Only the store tab: once the page is up, every other tab of the player menu's tabbed
 // container is disabled (menu2-disable-tab(container, index), as ss-t2r-character-select does); they are enabled again whenever our
 // store closes, by the player or by us (the menu keeps its page instance, so the next living backpack would keep them off).
