@@ -74310,11 +74310,22 @@ static void camrec_tick(void) {
     xlog("camrec: lat %+.2f back %+.2f up %.2f dist %.2f pitch %+.1f cyaw %+.1f fov %.1f | spm %.2f pin %d xcam %d", (double)lat, (double)back,
          (double)(g_rcam_pos[1] - l[1]), (double)sqrtf(dx * dx + dz * dz), (double)pitch, (double)cy, (double)g_mf_held, (double)g_spm.w, g_pc5.on, g_xcam_on);
 }
+// Match replay link: "match log id:" once after the match file opens and "mlsync:" every 2 s in a match tie the frame numbers ([N] prefix of
+// every line) to UTC and our slot, so the server can line a player's log up with the match recording (start_unix + t). Build = rest of the line.
+static uint64_t ml_utc_ms(void) {
+    FILETIME ft; GetSystemTimeAsFileTime(&ft);
+    uint64_t v = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return v > 116444736000000000ull ? (v - 116444736000000000ull) / 10000ull : 0;
+}
 static void ml_tick(void) {
-    static uint8_t prev = 0xff; static uint64_t close_at;
+    static uint8_t prev = 0xff; static uint64_t close_at, sync_at;
     if (!g_ml_dir[0]) return;
     uint8_t sb = match_substate();
     uint64_t now = GetTickCount64();
+    if (sb == 6 && now >= sync_at) {
+        sync_at = now + 2000;
+        xlog("mlsync: utc %llu slot %u frame %llu", (unsigned long long)ml_utc_ms(), *(uint32_t *)VMA(0x180138090), (unsigned long long)g_frame);
+    }
     if (sb == 6 && prev != 6) {
         close_at = 0;
         char mn[48] = "map"; const uint8_t *lc = (const uint8_t *)lobby_obj();
@@ -74324,6 +74335,8 @@ static void ml_tick(void) {
             swprintf(g_ml_path, MAX_PATH, L"%lslogs\\t2r-match-%04d%02d%02d-%02d%02d%02d-%hs.log", g_ml_dir, t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, mn);
             MemoryBarrier(); InterlockedExchange(&g_ml_cmd, 1);
             xlog("match log: opened logs\\t2r-match-%04d%02d%02d-%02d%02d%02d-%s.log", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, mn);
+            xlog("match log id: utc %llu slot %u build " __DATE__ " " __TIME__ "%s", (unsigned long long)ml_utc_ms(), *(uint32_t *)VMA(0x180138090), T2R_BUILD_KIND);
+            sync_at = 0;
         }
     } else if (sb != 6 && prev == 6) close_at = now + 20000;
     if (close_at && now >= close_at && sb != 6) { close_at = 0; if (g_ml_cmd == 0) InterlockedExchange(&g_ml_cmd, 2); }
