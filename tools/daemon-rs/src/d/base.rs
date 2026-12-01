@@ -397,6 +397,21 @@ pub fn searching_frame(self_tok: Option<&str>) -> Vec<u8> {
         Some(l) => _lobby_entries(l),
         None => _search_entries(self_tok.map(_search_mode)),
     };
+    // out of every lobby (the book takes a party out while a mate is not searching), a party member sees its own party only, not a
+    // preview of the whole queue with team marks it is not part of
+    if book_on() && lid.as_deref().is_none_or(|l| l.is_empty()) {
+        if let Some(st) = self_tok.filter(|st| PARTIES.pid(st).is_some()) {
+            let mates: HashSet<String> = PARTIES.members(st).into_iter().collect();
+            ents = ents
+                .into_iter()
+                .filter(|(t, _, _)| mates.contains(t))
+                .map(|(t, b, lab)| {
+                    let l = replace_bytes(&lab, b" [T1]", b"");
+                    (t, b, replace_bytes(&l, b" [T2]", b""))
+                })
+                .collect();
+        }
+    }
     // user 11-02: the " [T1]" / " [T2]" text after a searcher's name is gone for the player - t2r-ext strips it from the row and draws a blue / red tab instead.
     // The marker is RELATIVE to the viewer here: [T1] = our team, [T2] = the enemy.
     let mine: Option<Vec<u8>> = self_tok.and_then(|st| {

@@ -367,6 +367,19 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         MM.dequeue_search(&sim[0]);
         let f = MM.try_form();
         check!(f.is_none(), "simple: a cancelled lead's party does not start");
+        // search page out of every lobby: a party member sees its own party, not the whole queue (strangers with team marks)
+        if book_on() {
+            reset(&who);
+            let fr = searching_frame(Some(&sim[0]));
+            let has = |t: &String| {
+                let nm = get_name(t);
+                !nm.is_empty() && fr.windows(nm.len()).any(|w| w == nm.as_bytes())
+            };
+            check!(
+                sim[1..4].iter().all(|t| has(t)) && !sim[4..].iter().any(|t| has(t)) && !fr.windows(4).any(|w| w == b"[T1]" || w == b"[T2]"),
+                "search page: out of a lobby, a party member lists its party only"
+            );
+        }
         for t in &sim {
             PARTIES.leave(t);
         }
