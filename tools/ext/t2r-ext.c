@@ -49484,7 +49484,21 @@ static int mf_procs(void);
 // before our first tick, so it cannot be raised from here). The page already on top has been paid; only the next push can cross the limit.
 // t2r-no-ctlprocs.txt next to the exe = the flat 8400 gate again.
 static int g_no_ctlprocs;
-#define IMCTL_LIMIT 10000
+// winmm (proclimit, src/loader/proc-limit.cpp) raises the engine limit to 16000 before boot. The gate reads the live limit:
+// with the raised limit the controls pages stay open in the lobby AND in a match while the next page fits with a margin; with a stock winmm
+// (limit 10000) everything behaves as before (menu: next-page gate, match: close at once).
+#define IMCTL_LIMIT_STOCK 10000
+#define IMCTL_RAISED 12000          // a limit at least this high = the winmm raise is in
+#define IMCTL_MATCH_MARGIN 2000     // in a match respawns / spawns add processes while the page is up (their cost is unmeasured)
+static int imctl_limit(void) {      // the engine's own limit (exe+0x366F1B0, written by ProcessMgr init at boot)
+    static int lim;
+    if (!lim) {
+        uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+        unsigned v = IsBadReadPtr(exe + 0x366F1B0, 4) ? 0u : *(volatile unsigned *)(exe + 0x366F1B0);
+        lim = v >= IMCTL_LIMIT_STOCK && v <= 65536 ? (int)v : IMCTL_LIMIT_STOCK;
+    }
+    return lim;
+}
 #define IMCTL_COST_REMAP 1297
 #define IMCTL_COST_VIEW 265
 #define IMCTL_MARGIN 250            // menu side: no spawns, only the page chain; the in-match side closes at once
@@ -49510,8 +49524,9 @@ static void imctl_tick(void) {
     // 'We have more than 10000 Processes' on the last push; the build had no menu-side guard, the in-match one is above). A long session leaves the menu
     // world with a high process count (R-H2M9: 167k frames, 73 puppet grants; the count was not logged in 201), and the controls pages cost +961 /
     // +1297 (A/B). Above IMCTL_MENU_PROCS the controls pages close at once with a line; below it they work as before.
-    int procs = in_match ? 0 : mf_procs();
-    int high = !in_match && (g_no_ctlprocs ? procs >= IMCTL_MENU_PROCS : (procs >= 0 && procs + imctl_next_cost(top) + IMCTL_MARGIN > IMCTL_LIMIT));
+    int procs = mf_procs(), lim = imctl_limit(), raised = !g_no_ctlprocs && lim >= IMCTL_RAISED;
+    int high = in_match ? (!raised || procs < 0 || procs + imctl_next_cost(top) + IMCTL_MATCH_MARGIN > lim)
+                        : (g_no_ctlprocs ? procs >= IMCTL_MENU_PROCS : (procs >= 0 && procs + imctl_next_cost(top) + IMCTL_MARGIN > lim));
     {   // measured costs for the A/B: every top change around the controls chain, with the count before and the engine's own limit / high water
         static uint64_t last_top; static int last_procs = -1, nlog; static int once;
         uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
@@ -49524,11 +49539,11 @@ static void imctl_tick(void) {
             if ((is_ctl || was_ctl) && LOGCAP(nlog, 200))
                 xlog("controls chain: top %llx -> %llx, match state %d, processes %d (%+d), high water %u, gate %s",
                      (unsigned long long)last_top, (unsigned long long)top, (int)ms, pr, last_procs >= 0 && pr >= 0 ? pr - last_procs : 0,
-                     IsBadReadPtr(exe + 0x833B750, 4) ? 0u : *(unsigned *)(exe + 0x833B750), in_match ? "match" : high ? "closes" : "open");
+                     IsBadReadPtr(exe + 0x833B750, 4) ? 0u : *(unsigned *)(exe + 0x833B750), high ? (in_match ? "match closes" : "closes") : (in_match ? "match open" : "open"));
             last_top = top; last_procs = pr;
         }
     }
-    int on = (in_match || high) && top && !keep && (ctl_top || page_on_stack(S_CTL));
+    int on = high && top && !keep && (ctl_top || page_on_stack(S_CTL));
     if (!on) {
         if (n_closed) xlog("in-match controls: %d page(s) closed, top now %llx, processes %d", n_closed, (unsigned long long)top, mf_procs());
         n_closed = 0; popped_top = 0;
@@ -49538,8 +49553,9 @@ static void imctl_tick(void) {
     if (top == popped_top && g_ui_gen == pop_gen + 1 && g_frame - pop_f < 120) return;            // it ran, the stack has not shown the new top yet
     if (top == popped_top && g_ui_gen == pop_gen + 1) xlog("in-match controls: page %llx still on top 2 s after the pop - closing it again", (unsigned long long)top);
     if (!n_closed) {
-        xlog("in-match controls: page %llx opened %s (state %d, processes %d) - closing the controls pages (engine limit 10000)",
-             (unsigned long long)top, in_match ? "in a match" : "with the process count near the limit", (int)ms, mf_procs());
+        xlog("in-match controls: page %llx opened %s (state %d, processes %d) - closing the controls pages (engine limit %d)",
+             (unsigned long long)top, in_match ? (raised ? "in a match with the process count near the limit" : "in a match") : "with the process count near the limit",
+             (int)ms, mf_procs(), lim);
         ntf_push_over_menu(in_match ? "Controls can be changed in the main menu" : "Restart the game to change the controls", 5.0f);
     }
     popped_top = top; pop_gen = g_ui_gen; pop_f = g_frame; n_closed++;
