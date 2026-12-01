@@ -12,7 +12,7 @@ const WHO = { home: HOME, user: 'Kestrel Q' };
 
 function logText(lines, closed = true) {
   let t = '---- match log: the load (last lines of the launch log) ----\n[100] boot\n---- match start ----\n';
-  t += '[120] match log id: utc 1700000000000 slot 3 build Dec  1 2026 12:00:00 (release)\n';
+  t += '[120] match log id: utc 1700000000000 slot 3 build Jan  1 2000 12:00:00 (release)\n';
   for (let i = 0; i < lines; i++) t += `[${200 + i}] mlsync: utc ${1700000000000 + i * 2000} slot 3 frame ${200 + i} pos 1.0 2.0 3.0 some words to pack\n`;
   return t + (closed ? CLOSED : '');
 }
