@@ -740,6 +740,94 @@ def close_selection(m, keys, inside, max_rounds=8):
     return sorted(sel)
 
 
+SPECK_IN_PLACE = False      # prefab_level.py: a kept triangle with no surface within reach shrinks to a speck around its own centre
+                            # (a prefab level keeps a few % of a whole level's collision: most emptied sections have no wall nearby)
+
+
+_SPECK_USERS = {}
+
+
+def _speckable(m, key, dropped):
+    """SPECK_IN_PLACE: can the triangle `key` become a speck once `dropped` is removed (shrink_kept_triangle's conditions: a plain
+    triangle of shared vertices only, none of them used by a primitive that stays).  Keys: section << 8 | primitive << 1 | half."""
+    prims = np.frombuffer(m.prims, np.uint8).reshape(-1, 4)
+    if _SPECK_USERS.get("id") != id(m):            # shared vertex -> keys of the triangles that use it (one map per mesh)
+        u = {}
+        for sj, t in enumerate(m.sections):
+            for q in range(t.npr):
+                a, b, c, d = (int(v) for v in prims[t.po + q])
+                ks = [(sj << 8) | (q << 1)] + ([(sj << 8) | (q << 1) | 1] if c != d else [])
+                for v in {a, b, c, d}:
+                    if t.npv <= v < t.npv + t.nsh:
+                        u.setdefault(int(m.svi[t.so + v - t.npv]), set()).update(ks)
+        _SPECK_USERS.clear()
+        _SPECK_USERS.update({"id": id(m), "m": m, "u": u})
+    u = _SPECK_USERS["u"]
+    si, p = int(key) >> 8, (int(key) & 0xFF) >> 1
+    s = m.sections[si]
+    a, b, c, d = (int(v) for v in prims[s.po + p])
+    if len({a, b, c}) != 3 or c != d or min(a, b, c) < s.npv or max(a, b, c) >= s.npv + s.nsh:
+        return False
+    gs = {int(m.svi[s.so + v - s.npv]) for v in (a, b, c)}
+    if len(gs) != 3:
+        return False
+    own = (si << 8) | (p << 1)
+    return all(k == own or k in dropped for g in gs for k in u.get(g, ()))
+
+
+def speck_raw(m, si):
+    """SPECK_IN_PLACE fallback for the one primitive left in section si when shrink_kept_triangle cannot move it (packed vertices, a quad):
+    its vertices are re-quantised onto one point (+ one quantum on x / z, so no zero-area triangle).  Packed vertices are written in the
+    section codec, shared ones in the domain codec; a shared vertex that a primitive of another section uses stays and becomes the
+    anchor (two such vertices: None).  Section / tree boxes are left as they were (they only get looser).  -> new mesh or None"""
+    s = m.sections[si]
+    if s.npr != 1:
+        return None
+    prims = np.frombuffer(m.prims, np.uint8).reshape(-1, 4)
+    vs = sorted({int(v) for v in prims[s.po]})
+    if max(vs) >= s.npv + s.nsh:
+        return None
+    sv = hc.shared_positions(m)
+    V = hc.section_vertices(m, s, sv)
+    pinned = []
+    for v in vs:
+        if v >= s.npv:
+            g = int(m.svi[s.so + v - s.npv])
+            for sj, t in enumerate(m.sections):
+                if sj == si:
+                    continue
+                own = m.svi[t.so:t.so + t.nsh]
+                if (own == g).any():
+                    used = {int(x) for x in prims[t.po:t.po + t.npr].reshape(-1)}
+                    if any(t.npv + int(i) in used for i in np.nonzero(own == g)[0]):
+                        pinned.append(v)
+                        break
+    if len(pinned) > 1:
+        return None
+    A = V[pinned[0]] if pinned else V[vs].mean(0)
+    sb = np.frombuffer(s.dom, np.float32).reshape(2, 4)[:, :3].astype(np.float64)
+    step = np.where(A < sb.mean(0), 1, -1)             # the extra quantum points into the section box (stays inside it)
+    n = copy.deepcopy(m)
+    cp = np.frombuffer(s.codec, np.float32).astype(np.float64)
+    dmin, dmax = m.domain()
+    dmin, dmax = np.asarray(dmin, float)[:3], np.asarray(dmax, float)[:3]
+    for k, v in enumerate(vs):
+        if v in pinned:
+            continue
+        if v < s.npv:
+            lim = np.array([0x7FF, 0x7FF, 0x3FF])
+            q = np.clip(np.round((A - cp[:3]) / np.where(cp[3:6] == 0, 1, cp[3:6])), 0, lim).astype(np.int64)
+            q = np.clip(q + step * [k % 2, 0, (k // 2) % 2], 0, lim)
+            n.packed[s.fp + v] = np.uint32(int(q[0]) | int(q[1]) << 11 | int(q[2]) << 22)
+        else:
+            g = int(m.svi[s.so + v - s.npv])
+            lim = np.array([0x1FFFFF, 0x1FFFFF, 0x3FFFFF])
+            q = np.clip(np.round((A - dmin) / np.where(dmax == dmin, 1, dmax - dmin) * lim), 0, lim).astype(np.int64)
+            q = np.clip(q + step * [k % 2, 0, (k // 2) % 2], 0, lim)
+            n.shared[g] = np.uint64(int(q[0]) | int(q[1]) << 21 | int(q[2]) << 42)
+    return n
+
+
 def shrink_kept_triangle(m, si, size=0.02, reach=1.5):
     """Section si of mesh m holds exactly one primitive (a triangle kept so that the section does not leave the section tree), e.g. a
     shelf sliver left where a removed prop stood: players got stuck on it.  Park it where it blocks nothing new: the triangle is
@@ -790,6 +878,8 @@ def shrink_kept_triangle(m, si, size=0.02, reach=1.5):
         dist = float(np.linalg.norm(p - cen))
         if ok and dist <= reach and (best is None or dist < best[0]):
             best = (dist, np.array([p, q1, q2]))
+    if best is None and SPECK_IN_PLACE:
+        best = (0.0, cen + (T0 - cen) * (size / max(float(np.linalg.norm(T0 - cen, axis=1).max()), 1e-6)))
     if best is None:
         return None
     key = si << 8
@@ -2587,6 +2677,9 @@ def apply_plans(plans, render_bytes, phys_path, out_render, out_phys, log=print,
                 cand = {int(kk): (0.5 * float(np.linalg.norm(np.cross(t[1] - t[0], t[2] - t[0]))), float(t[:, 1].max()))
                         for kk, t in zip(kall, Tall) if int(kk) >> 8 == si_}
                 pool = ([c for c in cand if cand[c][0] >= 0.01 and not c & 1] or [c for c in cand if not c & 1] or list(cand))   # fallback: a section of only tiny / odd-keyed triangles (a small prop's own section, workbench strip)
+                if SPECK_IN_PLACE:                 # prefab levels: a kept triangle that can shrink to a speck (no stray wall in another map)
+                    sp_ = [c for c in sorted(cand, key=cand.get) if not c & 1 and _speckable(m, c, dropped)][:1]
+                    pool = sp_ or pool
                 keep_k = min(pool, key=cand.get)   # the smallest proper triangle: no sliver, and the first of its prim (the simd leaf is keyed by it)
                 if sliver_ref is not None:         # "keep_harmless_vs": the kept triangle should not be an obstacle (see _harmless_key)
                     tmap = {int(kk): t for kk, t in zip(kall, Tall) if int(kk) >> 8 == si_}
@@ -2609,6 +2702,13 @@ def apply_plans(plans, render_bytes, phys_path, out_render, out_phys, log=print,
         nshr = 0
         for si_, kk_, a_ in kept_secs:                      # the kept triangles become ~2 cm specks (no floating collision where the props stood)
             r_ = shrink_kept_triangle(m2, si_)
+            if r_ is None and SPECK_IN_PLACE:
+                n_ = speck_raw(m2, si_)
+                if n_ is not None:
+                    m2 = n_
+                    nshr += 1
+                    log("  item %d: section %d kept primitive collapsed to a speck (packed / quad)" % (k, si_))
+                    continue
             if r_ is None:
                 log("  item %d: section %d kept triangle %#x left as is (already a speck, vertices shared with other primitives, or no surface within 1.5 m)" % (k, si_, kk_))
                 continue

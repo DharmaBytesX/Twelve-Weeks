@@ -1,0 +1,342 @@
+{
+ "player_height_stand": {
+  "value": 1.83,
+  "source": "MP look mesh head tops 1.82-1.84, re/female-characters.md:104",
+  "confidence": "measured"
+ },
+ "player_eye_stand": {
+  "value": 1.7,
+  "source": "MP rig headb 1.646 + head top 1.84; repo LOS uses 1.6",
+  "confidence": "derived"
+ },
+ "player_pelvis_stand": {
+  "value": 1.03,
+  "source": "MP rig pelvis joint, re/female-characters.md:104",
+  "confidence": "measured"
+ },
+ "player_radius": {
+  "value": 0.35,
+  "source": "no capsule value found; nav not eroded; clearance 0.45 in reach_check.py",
+  "confidence": "estimate"
+ },
+ "player_clearance_radius": {
+  "value": 0.45,
+  "source": "tools/maps/reach_check.py:20 placement clearance",
+  "confidence": "estimate"
+ },
+ "player_height_crouch": {
+  "value": 1.25,
+  "source": "not decoded; low cover median 0.97 hides a crouched player",
+  "confidence": "estimate"
+ },
+ "player_eye_crouch": {
+  "value": 1.1,
+  "source": "repo uses 1.0 (spawn-system.md) and 1.3 (overpass.md)",
+  "confidence": "estimate"
+ },
+ "player_height_prone": {
+  "value": 0.5,
+  "source": "prone exists, body height not decoded",
+  "confidence": "estimate"
+ },
+ "cover_low_min": {
+  "value": 0.7,
+  "source": "FEATURE_DB low-cover posts p5 0.71, n=47751, 229 paks",
+  "confidence": "measured"
+ },
+ "cover_low_max": {
+  "value": 1.3,
+  "source": "low-cover posts p95 1.28, none above 1.31",
+  "confidence": "measured"
+ },
+ "cover_low_recommended": {
+  "value": 1.0,
+  "source": "low-cover posts median 0.97",
+  "confidence": "measured"
+ },
+ "cover_low_very_low": {
+  "value": 0.8,
+  "source": "post class bit 0x200, 0.67-0.90, median 0.81",
+  "confidence": "measured"
+ },
+ "cover_high_min": {
+  "value": 1.55,
+  "source": "high-cover posts bit 0x100 p5 1.56 (clamped at 1.95)",
+  "confidence": "measured"
+ },
+ "cover_high_recommended": {
+  "value": 2.0,
+  "source": "above the 1.95 post clamp and 1.84 head top",
+  "confidence": "derived"
+ },
+ "cover_dead_zone_min": {
+  "value": 1.3,
+  "source": "no post class uses 1.30-1.55",
+  "confidence": "derived"
+ },
+ "cover_dead_zone_max": {
+  "value": 1.55,
+  "source": "no post class uses 1.30-1.55",
+  "confidence": "derived"
+ },
+ "step_max": {
+  "value": 0.25,
+  "source": "lowest climb band starts at 0.25, re/gamebin/dc1/player-settings.bin",
+  "confidence": "derived"
+ },
+ "stair_rise": {
+  "value": 0.2,
+  "source": "stacked collision risers n=539, mode 0.19-0.20",
+  "confidence": "measured"
+ },
+ "stair_run": {
+  "value": 0.33,
+  "source": "stacked collision risers n=539, mode 0.32-0.33",
+  "confidence": "measured"
+ },
+ "clamber_min": {
+  "value": 0.25,
+  "source": "climb band 05-meter-clamber/-vault 0.25-0.75, re/gamebin/dc1/player-settings.bin",
+  "confidence": "measured"
+ },
+ "clamber_max": {
+  "value": 0.75,
+  "source": "climb band 05-meter-clamber/-vault 0.25-0.75, re/gamebin/dc1/player-settings.bin",
+  "confidence": "measured"
+ },
+ "vault_max": {
+  "value": 1.25,
+  "source": "band 10-meter 0.75-1.25, evade vault 0.70-1.30; stock vault edges p75 1.05",
+  "confidence": "derived"
+ },
+ "vault_recommended": {
+  "value": 0.95,
+  "source": "stock vault-over edges peak 0.80-1.00, n=1219",
+  "confidence": "measured"
+ },
+ "vault_thin_max": {
+  "value": 0.6,
+  "source": "vault-width-settings: depth < 0.60 = 05-meter set, re/gamebin/dc1/player-settings.bin",
+  "confidence": "derived"
+ },
+ "climb_band_1": {
+  "value": 1.25,
+  "source": "climb band edge 10-meter/15-meter, re/gamebin/dc1/player-settings.bin",
+  "confidence": "measured"
+ },
+ "climb_band_2": {
+  "value": 1.7,
+  "source": "climb band edge 15-meter/20-meter, re/gamebin/dc1/player-settings.bin",
+  "confidence": "measured"
+ },
+ "climb_max": {
+  "value": 2.4,
+  "source": "climb band 20-meter 1.70-2.40, re/gamebin/dc1/player-settings.bin",
+  "confidence": "measured"
+ },
+ "jump_gap_max": {
+  "value": 2.5,
+  "source": "jump fields unnamed; pipe-to-pipe 2.30, dyno 2.05-3.55, re/gamebin/dc1/player-traversal-settings.bin",
+  "confidence": "estimate"
+ },
+ "jump_gap_safe": {
+  "value": 2.0,
+  "source": "design margin under jump_gap_max",
+  "confidence": "estimate"
+ },
+ "drop_soft_max": {
+  "value": 2.4,
+  "source": "ground landing tier soft upper bound, re/gamebin/dc1/player-settings.bin",
+  "confidence": "derived"
+ },
+ "drop_medium_max": {
+  "value": 3.95,
+  "source": "ground landing tier medium upper bound, re/gamebin/dc1/player-settings.bin",
+  "confidence": "derived"
+ },
+ "drop_hard_max": {
+  "value": 4.95,
+  "source": "ground landing tier hard upper bound; fall damage not decoded",
+  "confidence": "derived"
+ },
+ "ledge_catch_fall": {
+  "value": 2.0,
+  "source": "evade-off-edge-grab-height, re/gamebin/dc1/player-traversal-settings.bin",
+  "confidence": "measured"
+ },
+ "door_width": {
+  "value": 1.2,
+  "source": "collision doorway probe 1.18-1.25; door actors 1.26 (n=177)",
+  "confidence": "measured"
+ },
+ "door_height": {
+  "value": 2.4,
+  "source": "door actors median 2.40; probed headers 2.30-2.40",
+  "confidence": "measured"
+ },
+ "door_double_width": {
+  "value": 2.5,
+  "source": "double-door actors 2.52 (n=26); probe 2.40-2.50",
+  "confidence": "measured"
+ },
+ "gap_min_walkable": {
+  "value": 0.8,
+  "source": "2 x radius + margin; smallest stock doorway 1.18",
+  "confidence": "estimate"
+ },
+ "corridor_width": {
+  "value": 2.5,
+  "source": "indoor passage widths across nav edges, peaks 2.0-2.2 / 2.6 / 3.0",
+  "confidence": "derived"
+ },
+ "window_sill": {
+  "value": 0.95,
+  "source": "vault edges under a header n=135, sill median 0.94",
+  "confidence": "measured"
+ },
+ "window_opening_height": {
+  "value": 1.65,
+  "source": "same, opening median 1.66",
+  "confidence": "measured"
+ },
+ "window_width": {
+  "value": 1.2,
+  "source": "same, jamb to jamb 1.2-1.5 (noisy); window vault set < 1.5",
+  "confidence": "derived"
+ },
+ "ladder_width": {
+  "value": 0.5,
+  "source": "ladder-5m-solid-back 0.49 x 5.0, house-actors-catalog.tsv",
+  "confidence": "measured"
+ },
+ "supplybox_width": {
+  "value": 1.314,
+  "source": "MapKit.cs:92 CrateHalfX 0.657",
+  "confidence": "measured"
+ },
+ "supplybox_depth": {
+  "value": 0.508,
+  "source": "MapKit.cs:92 CrateHalfZ 0.254",
+  "confidence": "measured"
+ },
+ "supplybox_height": {
+  "value": 0.491,
+  "source": "MapKit.cs:92 CrateHeight",
+  "confidence": "measured"
+ },
+ "safe_width": {
+  "value": 0.85,
+  "source": "MapKit.cs:44 SafeW",
+  "confidence": "measured"
+ },
+ "safe_height": {
+  "value": 1.0,
+  "source": "MapKit.cs:44 SafeH",
+  "confidence": "measured"
+ },
+ "safe_depth": {
+  "value": 0.94,
+  "source": "MapKit.cs:44 SafeZBack..SafeZFront",
+  "confidence": "measured"
+ },
+ "car_wagon_width": {
+  "value": 2.16,
+  "source": "prop_bounds.json station-wagon-a",
+  "confidence": "measured"
+ },
+ "car_wagon_height": {
+  "value": 1.61,
+  "source": "prop_bounds.json station-wagon-a",
+  "confidence": "measured"
+ },
+ "car_wagon_length": {
+  "value": 5.31,
+  "source": "prop_bounds.json station-wagon-a",
+  "confidence": "measured"
+ },
+ "car_sedan_width": {
+  "value": 2.15,
+  "source": "prop_bounds.json compact-sedan-a-no-door",
+  "confidence": "measured"
+ },
+ "car_sedan_height": {
+  "value": 1.54,
+  "source": "prop_bounds.json compact-sedan-a-no-door",
+  "confidence": "measured"
+ },
+ "car_sedan_length": {
+  "value": 4.88,
+  "source": "prop_bounds.json compact-sedan-a-no-door",
+  "confidence": "measured"
+ },
+ "pickup_width": {
+  "value": 2.49,
+  "source": "prop_bounds.json wlf-pickup-truck-a",
+  "confidence": "measured"
+ },
+ "pickup_height": {
+  "value": 1.86,
+  "source": "prop_bounds.json wlf-pickup-truck-a",
+  "confidence": "measured"
+ },
+ "pickup_length": {
+  "value": 5.6,
+  "source": "prop_bounds.json wlf-pickup-truck-a",
+  "confidence": "measured"
+ },
+ "jersey_barrier_length": {
+  "value": 2.7,
+  "source": "prop_bounds.json jersey-barrier-concrete-b",
+  "confidence": "measured"
+ },
+ "jersey_barrier_height": {
+  "value": 0.97,
+  "source": "prop_bounds.json jersey-barrier-concrete-b",
+  "confidence": "measured"
+ },
+ "jersey_barrier_depth": {
+  "value": 0.54,
+  "source": "prop_bounds.json jersey-barrier-concrete-b",
+  "confidence": "measured"
+ },
+ "crate_1x1_width": {
+  "value": 1.01,
+  "source": "prop_bounds.json san-wood-crate-1x1-blocker-a",
+  "confidence": "measured"
+ },
+ "crate_1x1_height": {
+  "value": 0.9,
+  "source": "prop_bounds.json san-wood-crate-1x1-blocker-a",
+  "confidence": "measured"
+ },
+ "crate_1x1_depth": {
+  "value": 1.0,
+  "source": "prop_bounds.json san-wood-crate-1x1-blocker-a",
+  "confidence": "measured"
+ },
+ "crate_stack_height": {
+  "value": 1.81,
+  "source": "prop_bounds.json san-wood-crate-1x1-blocker-stacked-a (1.06 x 1.10)",
+  "confidence": "measured"
+ },
+ "crate_shrinkwrap_height": {
+  "value": 2.01,
+  "source": "prop_bounds.json crate-shrinkwrap-1o5x1o5-a-blocker (1.75 x 1.78)",
+  "confidence": "measured"
+ },
+ "dumpster_width": {
+  "value": 2.2,
+  "source": "prop_bounds.json drag-dumpster-*-blocker",
+  "confidence": "measured"
+ },
+ "dumpster_height": {
+  "value": 1.78,
+  "source": "prop_bounds.json drag-dumpster-*-blocker",
+  "confidence": "measured"
+ },
+ "dumpster_depth": {
+  "value": 1.47,
+  "source": "prop_bounds.json drag-dumpster-*-blocker",
+  "confidence": "measured"
+ }
+}

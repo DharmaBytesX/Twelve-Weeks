@@ -343,6 +343,19 @@ def pak(key, out=None):
         ex = VP.expand_map(m)
         body["props"] = body["props"] + ex["props"]
         body["featuredb"] = ex["featuredb"]
+    if m.get("level_prefabs") and os.environ.get("T2R_LEVEL_PREFABS", "") != "0":     # placed baked-object prefabs (prefab_level.py): their climb / cover data
+        import prefab_level
+        pf = prefab_level.map_featuredb(m)
+        base = body.setdefault("featuredb", {"edges": [], "posts": [], "outlines": []})
+        n0 = len(base["edges"])
+        for e in pf["edges"]:
+            e = dict(e)
+            e["prev"] = e["prev"] if e["prev"] == 65535 else e["prev"] + n0
+            e["next"] = e["next"] if e["next"] == 65535 else e["next"] + n0
+            base["edges"].append(e)
+        base["posts"] += pf["posts"]
+        base["outlines"] += pf["outlines"]
+        print(f"{key}: level prefabs add {len(pf['edges'])} edges, {len(pf['posts'])} posts, {len(pf['outlines'])} outlines to FEATURE_DB")
     import scaled_props                        # a prop with Scale != 1: its baked copy (the game ignores spawner Scale)
     import openings                            # data/fixes/openings-<key>.json: extra FEATURE_DB edges (a window vault)
     body["props"] = scaled_props.map_props(body["props"])[0] if m.get("bake_scaled") else body["props"]

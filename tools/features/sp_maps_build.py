@@ -89,6 +89,10 @@ def specs():
                 _p1_audio_note(P)
                 m["levels"] = [x for x in m["levels"] if x not in P.levels_of(m)]
                 m["part1"] = {k: v for k, v in m["part1"].items() if k != "audio"}
+    for m in [x for x in maps if x.get("level_prefabs")]:      # baked-object prefabs (tools/maps/prefab_level.py): every placed copy is a level of its own in the map's level set
+        for lv, _n, _i in _prefab_level().map_instances(m):
+            if lv not in m["levels"]:
+                m["levels"] = m["levels"] + [lv]
     if os.environ.get("T2R_P1_RS", "1") == "0":     # without Part I's render settings: their level leaves the level sets too
         for m in maps:
             rs = m.get("part1", {}).get("rs-level")
@@ -404,6 +408,28 @@ def p1_blocks(m):
     assert not rs or f"level-name {rs}" in out, \
         f"{m['key']}: no {rs} block in {f} - run: python tools/part1/p1_levelset.py convert <Part I dir> {m['key']} (or T2R_P1_RS=0)"
     return out
+
+
+def _prefab_level():
+    q = os.path.join(os.path.dirname(HERE), "maps")
+    if q not in sys.path:
+        sys.path.insert(0, q)
+    import prefab_level
+    return prefab_level
+
+
+def stage_prefabs(stage, maps):
+    """placed baked-object prefabs (sp_maps.json "level_prefabs", tools/maps/prefab_level.py): each copy = <level>.pak + -phys.pak,
+    moved to its pose, staged into pak68/ (registered by patch_registry).  T2R_LEVEL_PREFABS=0 = none.  -> manifest paths"""
+    if os.environ.get("T2R_LEVEL_PREFABS", "") == "0":
+        return []
+    staged = []
+    for m in [x for x in maps if x.get("level_prefabs")]:
+        P = _prefab_level()
+        for f in P.stage_map(m, os.path.join(stage, "pak68")):
+            staged.append("pak68/" + f)
+        print(f"sp map {m['key']}: {len(m['level_prefabs'])} level prefab(s) -> {', '.join(lv for lv, _n, _i in P.map_instances(m))}")
+    return staged
 
 
 def _p1_stage():
@@ -1082,6 +1108,16 @@ def patch_registry(path, maps):
                         del lines[i:j]
                 lines += p1_blocks(m)
                 lines += _p1_particles().registry(m)       # Part I fire particles: package <part level> + particle-module <carrier>
+            pf = _prefab_level().map_instances(m) if m.get("level_prefabs") and os.environ.get("T2R_LEVEL_PREFABS", "") != "0" else []
+            for lv, _n, _i in pf:                   # placed baked-object prefabs: drop stale blocks, append ours
+                if f"level-name {lv}" in lines:
+                    i = lines.index(f"level-name {lv}")
+                    j = i + 1
+                    while j < len(lines) and not lines[j].startswith("level-name "):
+                        j += 1
+                    del lines[i:j]
+            if pf:
+                lines += _prefab_level().map_blocks(m)
     # Part I ambience: every Part I map's audio set uses the same two levels (hun-const-audio + -rgn) with its own bank list; one block per
     # level pair carries the union of the banks of every map of the build (each map's stale-block pass above already dropped old blocks)
     lines += p1_audio_registry(maps)
@@ -1189,6 +1225,10 @@ def _verify_registry(stage, maps):
             assert os.path.exists(os.path.join(stage, "pak68", m["pak"] + "-ingame.pak")), f"{m['pak']}-ingame.pak not staged"
             for lv in p1_levels(m):
                 assert os.path.exists(os.path.join(stage, "pak68", lv + ".pak")) and f"level-name {lv}" in reg, f"Part I level {lv} not staged / registered"
+            if m.get("level_prefabs") and os.environ.get("T2R_LEVEL_PREFABS", "") != "0":
+                for lv, _n, _i in _prefab_level().map_instances(m):
+                    assert all(os.path.exists(os.path.join(stage, "pak68", lv + x + ".pak")) for x in ("", "-phys")) and f"level-name {lv}" in reg and lv in m["levels"], \
+                        f"level prefab {lv} not staged / registered / in the level set"
             if m.get("part1", {}).get("audio"):
                 P = _p1_audio()
                 for lv in P.levels_of(m):
@@ -1453,7 +1493,7 @@ def apply(stage, maps=None):
     patch_registry(os.path.join(stage, "pak68.txt"), maps)
     stage_part1(stage, maps)
     stage_p1_actors(stage, maps)
-    edit_paks = stage_edits(stage, maps) + stage_prop_lod(stage, maps) + stage_scaled(stage, maps)
+    edit_paks = stage_edits(stage, maps) + stage_prop_lod(stage, maps) + stage_scaled(stage, maps) + stage_prefabs(stage, maps)
     verify(stage, maps)
     for m in maps:
         print(f"sp map {m['key']}: task {NODE}/{m['level']} -> level set {set_name(m)} ({len(m['levels'])} levels, "

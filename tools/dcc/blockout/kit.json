@@ -1,0 +1,1093 @@
+{
+ "_doc": "Builds the blockout kit (kit.json) from the measured game metrics (metrics.json, METRICS.md).",
+ "metrics": "tools/dcc/blockout/metrics.json",
+ "axes": "game: metres, x width, y up, z depth, pivot bottom centre",
+ "pieces": [
+  {
+   "id": "wall_3m",
+   "label": "Wall 3 m",
+   "parts": [
+    {
+     "size": [
+      3.0,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "render",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "3.0 x 3.0 x 0.2 m storey wall",
+   "metrics": []
+  },
+  {
+   "id": "wall_4m",
+   "label": "Wall 4 m",
+   "parts": [
+    {
+     "size": [
+      4.0,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "render",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "4.0 x 3.0 x 0.2 m storey wall",
+   "metrics": []
+  },
+  {
+   "id": "wall_door",
+   "label": "Wall with door",
+   "parts": [
+    {
+     "size": [
+      0.9,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      -1.05,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_l",
+     "marker": false
+    },
+    {
+     "size": [
+      0.9,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      1.05,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_r",
+     "marker": false
+    },
+    {
+     "size": [
+      1.2,
+      0.6,
+      0.2
+     ],
+     "offset": [
+      0,
+      2.4,
+      0
+     ],
+     "role": "render",
+     "suffix": "_top",
+     "marker": false
+    }
+   ],
+   "note": "door 1.20 x 2.40 m (stock house doors)",
+   "metrics": [
+    "door_width",
+    "door_height"
+   ]
+  },
+  {
+   "id": "wall_double_door",
+   "label": "Wall with double door",
+   "parts": [
+    {
+     "size": [
+      0.75,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      -1.625,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_l",
+     "marker": false
+    },
+    {
+     "size": [
+      0.75,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      1.625,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_r",
+     "marker": false
+    },
+    {
+     "size": [
+      2.5,
+      0.6,
+      0.2
+     ],
+     "offset": [
+      0,
+      2.4,
+      0
+     ],
+     "role": "render",
+     "suffix": "_top",
+     "marker": false
+    }
+   ],
+   "note": "double door 2.50 x 2.40 m",
+   "metrics": [
+    "door_double_width",
+    "door_height"
+   ]
+  },
+  {
+   "id": "wall_window",
+   "label": "Wall with window (vault-through)",
+   "parts": [
+    {
+     "size": [
+      0.9,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      -1.05,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_l",
+     "marker": false
+    },
+    {
+     "size": [
+      0.9,
+      3.0,
+      0.2
+     ],
+     "offset": [
+      1.05,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_r",
+     "marker": false
+    },
+    {
+     "size": [
+      1.2,
+      0.4,
+      0.2
+     ],
+     "offset": [
+      0,
+      2.6,
+      0
+     ],
+     "role": "render",
+     "suffix": "_top",
+     "marker": false
+    },
+    {
+     "size": [
+      1.2,
+      0.95,
+      0.2
+     ],
+     "offset": [
+      0,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_sill",
+     "marker": false
+    }
+   ],
+   "note": "sill 0.95 m, opening 1.65 m high, 1.20 m wide",
+   "metrics": [
+    "window_sill",
+    "window_opening_height",
+    "window_width"
+   ]
+  },
+  {
+   "id": "cover_low",
+   "label": "Low cover (waist)",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      1.0,
+      0.6
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "cover",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "1.00 m: median of 47,751 stock low-cover posts (range 0.70-1.30)",
+   "metrics": [
+    "cover_low_recommended",
+    "cover_low_min",
+    "cover_low_max"
+   ]
+  },
+  {
+   "id": "cover_low_min",
+   "label": "Low cover, lowest",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      0.7,
+      0.6
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "cover",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "0.70 m: lowest low cover in the stock data",
+   "metrics": [
+    "cover_low_min"
+   ]
+  },
+  {
+   "id": "cover_high",
+   "label": "High cover (standing)",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      2.0,
+      0.6
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "cover",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "2.00 m (high cover starts at 1.55; avoid 1.30-1.55: no cover class there)",
+   "metrics": [
+    "cover_high_recommended",
+    "cover_high_min",
+    "cover_dead_zone_min",
+    "cover_dead_zone_max"
+   ]
+  },
+  {
+   "id": "vault_block",
+   "label": "Vault block (thin)",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      0.95,
+      0.4
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "climb",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "0.95 m high, under 0.60 m deep: vault over (vault max 1.25)",
+   "metrics": [
+    "vault_recommended",
+    "vault_thin_max",
+    "vault_max"
+   ]
+  },
+  {
+   "id": "clamber_block",
+   "label": "Clamber block",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      0.75,
+      1.5
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "climb",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "0.75 m: top of the clamber band (0.25-0.75)",
+   "metrics": [
+    "clamber_min",
+    "clamber_max"
+   ]
+  },
+  {
+   "id": "climb_1",
+   "label": "Climb block 1.25 m",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      1.25,
+      1.5
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "climb",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "climb animation set boundary 1.25 m (player-traversal-settings)",
+   "metrics": [
+    "climb_band_1"
+   ]
+  },
+  {
+   "id": "climb_2",
+   "label": "Climb block 1.70 m",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      1.7,
+      1.5
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "climb",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "climb animation set boundary 1.70 m (player-traversal-settings)",
+   "metrics": [
+    "climb_band_2"
+   ]
+  },
+  {
+   "id": "climb_max",
+   "label": "Climb block 2.40 m (max)",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      2.4,
+      1.5
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "climb",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "climb animation set boundary 2.40 m (player-traversal-settings)",
+   "metrics": [
+    "climb_max"
+   ]
+  },
+  {
+   "id": "jump_gap_safe",
+   "label": "Jump gap (safe)",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      1.0,
+      2.0
+     ],
+     "offset": [
+      0,
+      0,
+      -2.0
+     ],
+     "role": "climb",
+     "suffix": "_a",
+     "marker": false
+    },
+    {
+     "size": [
+      2.0,
+      1.0,
+      2.0
+     ],
+     "offset": [
+      0,
+      0,
+      2.0
+     ],
+     "role": "climb",
+     "suffix": "_b",
+     "marker": false
+    }
+   ],
+   "note": "two 1 m platforms 2.00 m apart (estimate)",
+   "metrics": [
+    "jump_gap_safe"
+   ]
+  },
+  {
+   "id": "jump_gap_max",
+   "label": "Jump gap (max)",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      1.0,
+      2.0
+     ],
+     "offset": [
+      0,
+      0,
+      -2.25
+     ],
+     "role": "climb",
+     "suffix": "_a",
+     "marker": false
+    },
+    {
+     "size": [
+      2.0,
+      1.0,
+      2.0
+     ],
+     "offset": [
+      0,
+      0,
+      2.25
+     ],
+     "role": "climb",
+     "suffix": "_b",
+     "marker": false
+    }
+   ],
+   "note": "two 1 m platforms 2.50 m apart (estimate)",
+   "metrics": [
+    "jump_gap_max"
+   ]
+  },
+  {
+   "id": "stairs_storey",
+   "label": "Stairs (one storey)",
+   "parts": [
+    {
+     "size": [
+      1.5,
+      0.2,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      -2.145
+     ],
+     "role": "render",
+     "suffix": "_s00",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      0.4,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      -1.815
+     ],
+     "role": "render",
+     "suffix": "_s01",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      0.6,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      -1.485
+     ],
+     "role": "render",
+     "suffix": "_s02",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      0.8,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      -1.155
+     ],
+     "role": "render",
+     "suffix": "_s03",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      1.0,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      -0.825
+     ],
+     "role": "render",
+     "suffix": "_s04",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      1.2,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      -0.495
+     ],
+     "role": "render",
+     "suffix": "_s05",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      1.4,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      -0.165
+     ],
+     "role": "render",
+     "suffix": "_s06",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      1.6,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      0.165
+     ],
+     "role": "render",
+     "suffix": "_s07",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      1.8,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      0.495
+     ],
+     "role": "render",
+     "suffix": "_s08",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      2.0,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      0.825
+     ],
+     "role": "render",
+     "suffix": "_s09",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      2.2,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      1.155
+     ],
+     "role": "render",
+     "suffix": "_s10",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      2.4,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      1.485
+     ],
+     "role": "render",
+     "suffix": "_s11",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      2.6,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      1.815
+     ],
+     "role": "render",
+     "suffix": "_s12",
+     "marker": false
+    },
+    {
+     "size": [
+      1.5,
+      2.8,
+      0.33
+     ],
+     "offset": [
+      0,
+      0,
+      2.145
+     ],
+     "role": "render",
+     "suffix": "_s13",
+     "marker": false
+    }
+   ],
+   "note": "rise 0.20, run 0.33 m (stock stairs)",
+   "metrics": [
+    "stair_rise",
+    "stair_run"
+   ]
+  },
+  {
+   "id": "drop_soft",
+   "label": "Drop (soft landing)",
+   "parts": [
+    {
+     "size": [
+      2.0,
+      2.4,
+      2.0
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "climb",
+     "suffix": "",
+     "marker": false
+    }
+   ],
+   "note": "2.40 m: highest soft landing; keep play-space drops at or under this",
+   "metrics": [
+    "drop_soft_max"
+   ]
+  },
+  {
+   "id": "corridor",
+   "label": "Corridor walls",
+   "parts": [
+    {
+     "size": [
+      0.2,
+      3.0,
+      4.0
+     ],
+     "offset": [
+      -1.35,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_l",
+     "marker": false
+    },
+    {
+     "size": [
+      0.2,
+      3.0,
+      4.0
+     ],
+     "offset": [
+      1.35,
+      0,
+      0
+     ],
+     "role": "render",
+     "suffix": "_r",
+     "marker": false
+    }
+   ],
+   "note": "2.50 m clear (min walkable gap 0.80, estimate)",
+   "metrics": [
+    "corridor_width",
+    "gap_min_walkable"
+   ]
+  },
+  {
+   "id": "player_stand",
+   "label": "Player (standing)",
+   "parts": [
+    {
+     "size": [
+      0.7,
+      1.83,
+      0.7
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    },
+    {
+     "size": [
+      0.1,
+      0.1,
+      0.1
+     ],
+     "offset": [
+      0,
+      1.65,
+      -0.35
+     ],
+     "role": "nocol",
+     "suffix": "_eye",
+     "marker": true
+    }
+   ],
+   "note": "1.83 m tall (measured), radius 0.35 (estimate), eye 1.70",
+   "metrics": [
+    "player_height_stand",
+    "player_radius",
+    "player_eye_stand"
+   ]
+  },
+  {
+   "id": "player_crouch",
+   "label": "Player (crouched)",
+   "parts": [
+    {
+     "size": [
+      0.7,
+      1.25,
+      0.7
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "1.25 m (estimate)",
+   "metrics": [
+    "player_height_crouch"
+   ]
+  },
+  {
+   "id": "player_prone",
+   "label": "Player (prone)",
+   "parts": [
+    {
+     "size": [
+      0.7,
+      0.5,
+      1.8
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "0.50 m (estimate)",
+   "metrics": [
+    "player_height_prone"
+   ]
+  },
+  {
+   "id": "supply_box",
+   "label": "Supply box (reference)",
+   "parts": [
+    {
+     "size": [
+      1.314,
+      0.491,
+      0.508
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "the game puts the real crate at a T2R_box marker: use the marker, this is only its size",
+   "metrics": [
+    "supplybox_width",
+    "supplybox_height",
+    "supplybox_depth"
+   ]
+  },
+  {
+   "id": "car_wagon",
+   "label": "Station wagon (reference)",
+   "parts": [
+    {
+     "size": [
+      2.16,
+      1.61,
+      5.31
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "real prop size (for the game prop name it art_station-wagon-a)",
+   "metrics": [
+    "car_wagon_width",
+    "car_wagon_height",
+    "car_wagon_length"
+   ]
+  },
+  {
+   "id": "car_sedan",
+   "label": "Sedan (reference)",
+   "parts": [
+    {
+     "size": [
+      2.15,
+      1.54,
+      4.88
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "real prop size",
+   "metrics": [
+    "car_sedan_width",
+    "car_sedan_height",
+    "car_sedan_length"
+   ]
+  },
+  {
+   "id": "pickup",
+   "label": "Pickup (reference)",
+   "parts": [
+    {
+     "size": [
+      2.49,
+      1.86,
+      5.6
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "real prop size",
+   "metrics": [
+    "pickup_width",
+    "pickup_height",
+    "pickup_length"
+   ]
+  },
+  {
+   "id": "jersey_barrier",
+   "label": "Jersey barrier (reference)",
+   "parts": [
+    {
+     "size": [
+      2.7,
+      0.97,
+      0.54
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "real prop size (for the game prop name it art_jersey-barrier-concrete-b)",
+   "metrics": [
+    "jersey_barrier_length",
+    "jersey_barrier_height",
+    "jersey_barrier_depth"
+   ]
+  },
+  {
+   "id": "crate",
+   "label": "Crate 1x1 (reference)",
+   "parts": [
+    {
+     "size": [
+      1.01,
+      0.9,
+      1.0
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "real prop size (for the game prop name it art_san-wood-crate-1x1-blocker-stacked-a)",
+   "metrics": [
+    "crate_1x1_width",
+    "crate_1x1_height",
+    "crate_1x1_depth"
+   ]
+  },
+  {
+   "id": "dumpster",
+   "label": "Dumpster (reference)",
+   "parts": [
+    {
+     "size": [
+      2.2,
+      1.78,
+      1.47
+     ],
+     "offset": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "role": "nocol",
+     "suffix": "",
+     "marker": true
+    }
+   ],
+   "note": "real prop size",
+   "metrics": [
+    "dumpster_width",
+    "dumpster_height",
+    "dumpster_depth"
+   ]
+  }
+ ]
+}
