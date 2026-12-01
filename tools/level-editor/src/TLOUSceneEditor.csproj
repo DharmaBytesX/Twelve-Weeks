@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>TLOUSceneEditor</AssemblyName>
+    <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>True</UseWPF>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <PlatformTarget>x64</PlatformTarget>
+    <LangVersion>12.0</LangVersion>
+    <AllowUnsafeBlocks>True</AllowUnsafeBlocks>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <RootNamespace>TLOUSceneEditor</RootNamespace>
+    <EnableDefaultPageItems>false</EnableDefaultPageItems>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);CS8600;CS8601;CS8602;CS8603;CS8604;CS8618;CS8619;CS8625;CS0169;CS0649;CS0414;CS0108;CS0162;CS0219</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="TLOUSceneEditor*/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="ui\themedmessagebox.baml" />
+    <Resource Include="ui\vector3editor.baml" />
+    <Resource Include="ui\colorpickerwindow.baml" />
+    <Resource Include="ui\propertiespanel.baml" />
+    <Resource Include="themes\theme.baml" />
+    <Resource Include="ui\settingswindow.baml" />
+    <Resource Include="mainwindow.baml" />
+    <Resource Include="ui\arraytoolwindow.baml" />
+    <Resource Include="ui\artgroupbrowserwindow.baml" />
+    <Resource Include="app.baml" />
+    <Resource Include="icon.ico" />
+    <Resource Include="tw12-logo.png" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Dirkster.AvalonDock" Version="4.72.1" />
+    <PackageReference Include="Dirkster.AvalonDock.Themes.VS2013" Version="4.72.1" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="TinyFFR.Wpf"><HintPath>../unpacked/TinyFFR.Wpf.dll</HintPath></Reference>
+    <Reference Include="TinyFFR"><HintPath>../unpacked/TinyFFR.dll</HintPath></Reference>
+    <Reference Include="TinyFFR.Integrations.Common"><HintPath>../unpacked/TinyFFR.Integrations.Common.dll</HintPath></Reference>
+    <Reference Include="Newtonsoft.Json"><HintPath>../unpacked/Newtonsoft.Json.dll</HintPath></Reference>
+  </ItemGroup>
+</Project>
