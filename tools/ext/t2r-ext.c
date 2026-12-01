@@ -66983,6 +66983,7 @@ static void intro_late_back(const float *dir, uint64_t t0, int *stepped_back, ui
 // (2.4 s crouch-walk from INTRO_BACK behind the point), same guard timing. t2r-no-jip-safe-intro.txt = off.
 static int g_no_jip_safe;
 #define JIP_HOLD_MAX 3600                 // ms after the state 6 switch the black hold may last while waiting for enemy puppets
+#define JIP_CONN_MAX 10000
 #define JIP_LOS_M 45.0f
 // the rule is now the plain one: maximise the distance to the nearest LIVING
 // enemy (a downed one counts at its real distance, no 1.5x discount); sight only breaks near-ties (6 m, was 30 m which let a closer unseen point beat a far one),
@@ -67039,6 +67040,16 @@ static void jip_fall_guard(void) {
     xlog("jip intro: body falling (%.1f m below its spawn at y %.1f, now y %.1f) - moved to %s (%.1f %.1f %.1f) until the pick is done",
          g_jip_sy - vp[1], g_jip_sy, vp[1], bn, best[0], best[1], best[2]);
     g_jip_sy = best[1];
+}
+static int jip_peer_up(void) {
+    const uint8_t *c = (const uint8_t *)VMA(0x180135388);
+    int k = c[0x1a] > 8 ? 8 : c[0x1a];
+    for (int i = 0; i < k; i++) {
+        int s = c[0x1d + i * 0x32];
+        uint8_t *pr = s < T2R_MAX_PEERS ? t2r_peer((uint32_t)s) : NULL;
+        if (pr && pr[4]) return 1;
+    }
+    return 0;
 }
 static void jip_gather_mates(void) {
     g_jp.nt = 0;
@@ -67389,7 +67400,8 @@ static void feature_match_intro_inner(void) {
     static int faded, verified;
     static float dir[3], pre_dir[3];
     static int jip, jp_wait, jp_done, jp_tp_ok;       // late joiner (see g_jp): this intro is one / the pick is pending / finished / the teleport went out
-    static uint64_t hold_end, jp_tp_at;
+    static uint64_t hold_end, jp_tp_at, jp_base;
+    static int jp_conn;
     if (g_no_intro) return;
     uint8_t *o = lobby_obj();
     if (!o) return;
@@ -67563,7 +67575,7 @@ static void feature_match_intro_inner(void) {
                     xlog("jip intro: no answer to 'late joiner?', but we start at the world origin (%.2f %.2f %.2f) - late-joiner pick", op[0], op[1], op[2]);
                 }
             }
-            jp_wait = jip; jp_done = 0; jp_tp_ok = 0; jp_tp_at = 0;
+            jp_wait = jip; jp_done = 0; jp_tp_ok = 0; jp_tp_at = 0; jp_conn = 0; jp_base = 0;
             memset(&g_jp, 0, sizeof g_jp);
             hold_end = s0 + INTRO_BLACK_MS;
             if (jip) {
@@ -67634,13 +67646,23 @@ static void feature_match_intro_inner(void) {
             }
         }
         if (jip && !jp_tp_ok) jip_fall_guard();
-        if (jip && !jp_done && now - s0 >= JIP_HOLD_MAX - (LS_BLACK_MS + LS_FADE_MS + 100)) {   // out of time (never verified / rays / teleport too slow): the team's own point
+        if (jip && !jp_done && !jp_conn) {
+            if (jip_peer_up() || now - s0 >= JIP_CONN_MAX) {
+                jp_conn = 1; jp_base = now - s0;
+                hold_end = s0 + jp_base + JIP_HOLD_MAX; t0 = hold_end - 400;
+                if (jp_base >= JIP_CONN_MAX) xlog("jip intro: no other player connected after %llu ms - the pick runs with what is known", (unsigned long long)jp_base);
+                else if (jp_base > 400) xlog("jip intro: first other player connected %llu ms into the hold - the pick starts now", (unsigned long long)jp_base);
+            } else {
+                hold_end = now + JIP_HOLD_MAX; t0 = hold_end - 400;
+            }
+        }
+        if (jip && !jp_done && jp_conn && now - s0 - jp_base >= JIP_HOLD_MAX - (LS_BLACK_MS + LS_FADE_MS + 100)) {   // out of time (never verified / rays / teleport too slow): the team's own point
             xlog("jip intro: out of time after %llu ms (stage %d%s) - keeping where we stand", (unsigned long long)(now - s0), g_jp.stage, jp_tp_ok ? ", teleport sent" : "");
             jp_done = 1; jp_wait = 0; hold_end = now + LS_BLACK_MS + LS_FADE_MS + 200; t0 = hold_end - 400;
         }
-        if (jip && !jp_done && verified) {   // late joiner: pick the intro point farthest from the enemies, move there while the screen is black
+        if (jip && !jp_done && jp_conn && verified) {   // late joiner: pick the intro point farthest from the enemies, move there while the screen is black
             float pp[3], pf[2];
-            int r = jip_pick_step(now - s0, pp, pf);
+            int r = jip_pick_step(now - s0 - jp_base, pp, pf);
             if (r == 1 && !jp_tp_ok) {
                 float yaw = __builtin_atan2f(pf[0], pf[1]);
                 float rot[4] = {0, __builtin_sinf(yaw * 0.5f), 0, __builtin_cosf(yaw * 0.5f)};
