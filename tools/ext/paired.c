@@ -685,6 +685,29 @@ static int psync_exec_att_slot(uint32_t sl) { return psync_exec_att_pup((int)sl)
 // The executioner takes damage during a special execution: OUR body is the executioner half of a running gun / melee execution - a standing, fully hittable body
 // (own_inv_clear / recv_hit_hook swallow check / gunexec_tick abort use it; the VICTIM half - role 2 - keeps every protection)
 static int psync_exec_att_own(void) { return g_ps.role == 1 && !g_ps.ended && ps_hitatt_kind(); }
+// Finisher lock: once a melee finisher plays, it plays to its end on every screen. A melee finisher here is a melee execution / shiv /
+// upgraded one-shot (PS_MELEE_EXEC, not an interrogation), a 2013 finisher pair (PS_FINISHER), or a ctxdown pair on an open-ground finisher
+// row ("mf-") or a wall / low-cover takedown row (ctxdown.c cd_fin_lock_row). While it runs, a third player's hit, a stun or a duel break
+// does not cut it (no ABORT goes out, so the victim's screen plays its half to the end too). A hit that would down or kill the attacker
+// keeps the attacker at 1 hp and lands when the attacker's half ends (t2r-ext.c g_finlk / finlk_tick). The victim half keeps its shield.
+// t2r-fin-cut-old.txt next to the exe = the old rule (any of those cuts the move), re-read every 2 s.
+static int cd_fin_lock_row(uint64_t move);      // ctxdown.c
+static int ps_fin_lock_old(void) {
+    static int off = -1; static uint64_t chk; uint64_t n = GetTickCount64();
+    if (off < 0 || n - chk > 2000) {
+        chk = n; int o = GetFileAttributesA("t2r-fin-cut-old.txt") != INVALID_FILE_ATTRIBUTES;
+        if (o != off) xlog("psync: finisher lock %s", o ? "OFF (t2r-fin-cut-old.txt: a third player's hit / a stun / an attacker down cuts a running finisher)" : "on (a running melee finisher plays to its end; a down of its attacker waits for the attacker's half)");
+        off = o;
+    }
+    return off;
+}
+static int ps_fin_lock(void) {
+    if (!g_ps.role || g_ps.ended || ps_fin_lock_old()) return 0;
+    if (g_ps.kind == PS_FINISHER) return 1;
+    if (g_ps.kind == PS_MELEE_EXEC) { int mi = mx_by_move(g_ps.move); return !(mi >= 0 && MELEE2013[mi].name && strstr(MELEE2013[mi].name, "interrogate")); }
+    return g_ps.kind == PS_CTXDOWN && cd_fin_lock_row(g_ps.move);
+}
+static int ps_fin_lock_att(void) { return g_ps.role == 1 && ps_fin_lock(); }
 static void psync_pup_take(int s, uint64_t h, const char *why) {
     if (s < 0 || s > T2R_MAX_PEERS - 1 || !h) return;
     if (g_ps_pup[s].corpse) xlog("psync: slot %d corpse hold ended (%s takes the puppet)", s, why);

@@ -4004,6 +4004,10 @@ static void cd_hands_tick(void) {
     }
 }
 static int cd_open_finisher(uint64_t move) { int p = cd_pair_of_move(move); return p >= 0 && !strncmp(CD_PAIRS[p].name, "mf-", 3); }
+// paired.c ps_fin_lock: the rows that play to their end once started - kind 0 (the open-ground "mf-" finishers, the upgraded one-shot rows)
+// and kind 1 / 2 (the wall / low-cover takedowns, also the duel's and the pin's finishers at a surface). Not the duel / pin / parry -hit
+// pairs (kind 7), the dodge counters (3-5) or the pull-out pairs (8).
+static int cd_fin_lock_row(uint64_t move) { int p = cd_pair_of_move(move); return p >= 0 && (CD_PAIRS[p].kind == 0 || CD_PAIRS[p].kind == 1 || CD_PAIRS[p].kind == 2); }
 // an open-ground duel pair (md- hit, mf- finisher, mp- clash, dc- dodge counter): no surface, each screen places it on its own bodies (paired.c psync_local_anchor)
 // dcounter.c pairs (dc-*): the dodger starts them DC p0 into the clips (0.2-0.3 s) - the countered side must start at the same phase
 static int cd_counter_move(uint64_t move) { int p = cd_pair_of_move(move); return p >= 0 && !strncmp(CD_PAIRS[p].name, "dc-", 3); }

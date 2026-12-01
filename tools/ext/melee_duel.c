@@ -661,7 +661,7 @@ static void mdu_end(const char *why, int notify, int op) {
     if (g_mdu.slot < 0) return;
     uint64_t now = GetTickCount64(); int s = g_mdu.slot;
     if (notify) mdu_send(op, NULL, 0);
-    if (op == MDUO_BREAK && g_mdu.pair_on && g_ps.role && g_ps.uid == g_mdu.ps_uid) psync_abort("duel broken", 1);
+    if (op == MDUO_BREAK && g_mdu.pair_on && g_ps.role && g_ps.uid == g_mdu.ps_uid && !ps_fin_lock()) psync_abort("duel broken", 1);     // (paired.c finisher lock: a running finisher plays to its end)
     // B 23953-23987: the partner ended a duel 15-60 ms in with no blow (it was down / dying: "we are down / dead") and our next press engaged
     // again at once - six lethal finisher windups in 1 s, each cut after 31 ms (the intro twitching on us). A refused engage like that cools down too.
     int refused_engage = op != MDUO_BREAK && g_mdu.n_blows == 0 && now - g_mdu.eng_ms < 400 && strstr(why, "partner ended");
@@ -3451,7 +3451,7 @@ static void mdu_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
         return;
     }
     if ((op == MDUO_END || op == MDUO_BREAK) && g_mdu.slot == (int)slot) {
-        if (op == MDUO_BREAK && g_mdu.pair_on && g_ps.role && g_ps.uid == g_mdu.ps_uid) psync_abort("duel broken by the partner", 0);
+        if (op == MDUO_BREAK && g_mdu.pair_on && g_ps.role && g_ps.uid == g_mdu.ps_uid && !ps_fin_lock()) psync_abort("duel broken by the partner", 0);     // (finisher lock)
         mdu_end(op == MDUO_BREAK ? "the partner was hit by a third player" : "the partner ended it", 0, op);
     }
 }
