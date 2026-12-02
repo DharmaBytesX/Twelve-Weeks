@@ -9,23 +9,29 @@
 // front model stood, the gun lies on it, the menu camera looks down at it and the three photo-mode lights shine on it. Drag / L2 / R2
 // turns the gun. The objects are made once per visit of CUSTOMIZE, moved out of sight when not shown, removed when the stage goes off
 // (spawn-object / set-object-locator / kill-entity in the menu world: the same calls as the send-off birds, sendoff.c).
+// The guns are real weapon objects made as the story workbench makes them (ss-workbench: spawn-weapon-process, then kill-entity): a weapon
+// object hides the parts its default joint list names (suppressor, upgrade parts), a plain prop of the same actor draws them all. When the
+// native gives nothing the plain prop is used.
 // The bench and the gun actors come with the menu scene's actor list (tools/features/menu_scenes.py BENCH_ACTORS / BENCH_GUN_ACTORS); a
 // gun whose actor is missing is logged and the bench stays empty.
 // Tuning without a rebuild, t2r-cz-bench.txt (read when the view opens): "cam pitch fov k" (k = distance factor), "light k",
-// "bench y z" (metres added to the bench's height / depth), "off 1" = no objects. t2r-no-customize-weapons.txt: no switch.
+// "bench y z" (metres added to the bench's height / depth), "proc 0" = the guns as plain props, "off 1" = no objects. t2r-no-customize-weapons.txt: no switch.
 // This page only shows guns: there is one model per gun (STANDARD) and nothing here changes a match.
 
 typedef struct { const char *weapon, *name, *icon, *actor; float yc, zc, len, half; } czw_gun_t;
 // the model's own frame: z forward (muzzle), y up, x thin. yc / zc = its middle, len = its length, half = half its thickness
+// (measured from the LOD 0 meshes of the eight paks without the suppressor, which the gun's default joint list hides). The actor names
+// are the engine's: remap.txt of the game folder gives the pak (pistol-beretta = pistol-a-semi-auto, rifle-mpx5 = rifle-autorifle4,
+// rifle-remington-bolt = rifle-rembrandt-bolt).
 static const czw_gun_t CZW_GUN[] = {
-    {"pistol-beretta", "9MM PISTOL", "streaming/t2r/icons/colt.png", "pistol-beretta", 0.015f, 0.06f, 0.22f, 0.019f},
-    {"pistol-cz75-enforcer", "ENFORCER", "streaming/t2r/icons/cz75.png", "pistol-deagle-mp", 0.018f, 0.09f, 0.31f, 0.023f},
-    {"rifle-m14-semi", "SEMI-AUTO RIFLE", "streaming/t2r/icons/m14.png", "rifle-m14-dark", 0.02f, 0.32f, 1.20f, 0.028f},
-    {"rifle-mpx5", "FULL-AUTO RIFLE", "hud/weapons/guns/rifle-mpx5/mpx5.png", "rifle-mpx5", 0.0f, 0.20f, 0.70f, 0.035f},
-    {"rifle-burst", "BURST RIFLE", "streaming/t2r/icons/burst-rifle.png", "rifle-brst", 0.044f, 0.25f, 1.02f, 0.033f},
-    {"rifle-remington-bolt", "HUNTING RIFLE", "hud/weapons/guns/rifle-remington-bolt/remington-bolt.png", "rifle-remington-bolt", 0.03f, 0.33f, 1.20f, 0.04f},
-    {"rifle-frontier", "FRONTIER RIFLE", "streaming/t2r/icons/frontier.png", "rifle-marlin-lever", 0.0f, 0.217f, 1.04f, 0.025f},
-    {"shotgun-tactical", "TACTICAL SHOTGUN", "streaming/t2r/icons/tac-shotgun.png", "shotgun-pump-stock-black", 0.004f, 0.20f, 0.97f, 0.026f},
+    {"pistol-beretta", "9MM PISTOL", "streaming/t2r/icons/colt.png", "pistol-beretta", 0.016f, 0.060f, 0.216f, 0.019f},
+    {"pistol-cz75-enforcer", "ENFORCER", "streaming/t2r/icons/cz75.png", "pistol-deagle-mp", 0.018f, 0.085f, 0.297f, 0.023f},
+    {"rifle-m14-semi", "SEMI-AUTO RIFLE", "streaming/t2r/icons/m14.png", "rifle-m14-dark", 0.021f, 0.233f, 1.051f, 0.028f},
+    {"rifle-mpx5", "FULL-AUTO RIFLE", "hud/weapons/guns/rifle-mpx5/mpx5.png", "rifle-mpx5", -0.002f, 0.197f, 0.632f, 0.035f},
+    {"rifle-burst", "BURST RIFLE", "streaming/t2r/icons/burst-rifle.png", "rifle-brst", 0.043f, 0.146f, 0.820f, 0.033f},
+    {"rifle-remington-bolt", "HUNTING RIFLE", "hud/weapons/guns/rifle-remington-bolt/remington-bolt.png", "rifle-remington-bolt", 0.047f, 0.243f, 1.092f, 0.049f},
+    {"rifle-frontier", "FRONTIER RIFLE", "streaming/t2r/icons/frontier.png", "rifle-marlin-lever", 0.000f, 0.217f, 1.036f, 0.026f},
+    {"shotgun-tactical", "TACTICAL SHOTGUN", "streaming/t2r/icons/tac-shotgun.png", "shotgun-pump-stock-black", 0.003f, 0.198f, 0.967f, 0.028f},
 };
 #define CZW_NGUN ((int)(sizeof CZW_GUN / sizeof *CZW_GUN))
 #define CZW_BAR_X0 250.0f                    // = customize_weapons_widgets.py BAR_X0 / CELL / CELL_GAP
@@ -58,8 +64,8 @@ static struct {
     uint64_t t_place;                            // the locators were last sent
     int shown;                                   // the gun the locators were last sent for (-1 = all hidden)
     float yaw, drag_x, yaw_sent; int drag;
-    float pitch, fov, k, light, by, bz; int off;
-} CZWS = {.pitch = 42.0f, .fov = 50.0f, .k = 1.0f, .light = 1.0f, .shown = -1};
+    float pitch, fov, k, light, by, bz; int off, proc;
+} CZWS = {.pitch = 42.0f, .fov = 50.0f, .k = 1.0f, .light = 1.0f, .proc = 1, .shown = -1};
 
 static int czw_enabled(void) { static int off = -1; if (off < 0) { FILE *f = exe_side_open("t2r-no-customize-weapons.txt", "r"); off = f != NULL; if (f) fclose(f); } return !off; }
 static uint64_t czw_page_id(void) { static uint64_t id; if (!id) id = page_id("customize-weapons"); return id; }
@@ -117,6 +123,7 @@ static void czw_read_file(void) {
         if (n == 4 && !strcmp(k, "cam")) { CZWS.pitch = a; CZWS.fov = b > 5.0f ? b : 50.0f; CZWS.k = c > 0.1f ? c : 1.0f; }
         else if (n >= 2 && !strcmp(k, "light")) CZWS.light = a;
         else if (n >= 3 && !strcmp(k, "bench")) { CZWS.by = a; CZWS.bz = b; }
+        else if (n >= 2 && !strcmp(k, "proc")) CZWS.proc = a > 0.5f;
         else if (n >= 2 && !strcmp(k, "off")) CZWS.off = a > 0.5f;
     }
     fclose(f);
@@ -156,6 +163,22 @@ static uint64_t czw_spawn(const char *actor) {
     xlog("customize: bench: spawn-object %s -> %llx%s", actor, (unsigned long long)o, o ? "" : " (not loaded in this scene?)");
     return o;
 }
+// the story workbench's own call: (weapon, locator, 1 ammo, 1, 1, name, 1, 0, no bundles). It is made out of sight: over the stage
+static uint64_t czw_spawn_gun(const float *fp, int gi) {
+    if (CZWS.proc) {
+        static __attribute__((aligned(16))) float tp[4], tq[4] = {0, 0, 0, 1};
+        tp[0] = fp[0]; tp[1] = fp[1] + CZS_HIDE_Y + 2.0f * (float)gi; tp[2] = fp[2]; tp[3] = 1.0f;
+        uint64_t la[5] = {(uint64_t)tp, (uint64_t)tq, 0, 0, 0};
+        uint64_t bf = dc_call(0x871ec52cc86b7427ULL /* alloc-bound-frame */, 5, la);
+        if (bf && bf != ~0ULL) {
+            uint64_t a[12] = {fnv64(CZW_GUN[gi].weapon), bf, 1, 1, 1, (uint64_t)"customize-bench-gun", 1, 0, 0, 0, 0, 0};
+            uint64_t o = dc_call(fnv64("spawn-weapon-process"), 12, a);
+            xlog("customize: bench: spawn-weapon-process %s -> %llx", CZW_GUN[gi].weapon, (unsigned long long)o);
+            if (o && o != ~0ULL) return o;
+        }
+    }
+    return czw_spawn(CZW_GUN[gi].actor);
+}
 // where the gun's middle is, in the world
 static void czw_gun_mid(const float *fp, float yaw, float *out) { czw_world(fp, yaw, CZW_GUN_X, CZW_TOP_Y + CZW_GUN[CZW.gun].half, CZW_GUN_Z, out); }
 // the camera: in front of the bench, looking down at the gun, which sits right of the list (a third of the half picture off the middle)
@@ -176,7 +199,7 @@ static void czw_bench_tick(const float *fp, float yaw, uint64_t now) {
     if (CZWS.off) return;
     if (!CZWS.b_obj && !CZWS.b_bad) { CZWS.b_obj = czw_spawn(CZW_BENCH_ACTOR); CZWS.b_bad = !CZWS.b_obj; CZWS.shown = -1; }
     const int gi = CZW.gun;
-    if (!CZWS.g_obj[gi] && !CZWS.g_bad[gi]) { CZWS.g_obj[gi] = czw_spawn(CZW_GUN[gi].actor); CZWS.g_bad[gi] = !CZWS.g_obj[gi]; CZWS.shown = -1; }
+    if (!CZWS.g_obj[gi] && !CZWS.g_bad[gi]) { CZWS.g_obj[gi] = czw_spawn_gun(fp, gi); CZWS.g_bad[gi] = !CZWS.g_obj[gi]; CZWS.shown = -1; }
     float cx, cy; int lb = game_focused() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, have = ui_cursor_canvas(&cx, &cy);
     if (lb && have && !czw_going()) {
         if (!CZWS.drag && cx > 1500.0f && cy > 450.0f && cy < 1900.0f) { CZWS.drag = 1; CZWS.drag_x = cx; }
@@ -225,29 +248,30 @@ static void czw_bench_drop(void) {
     CZWS.b_obj = 0; memset(CZWS.g_obj, 0, sizeof CZWS.g_obj); memset(CZWS.g_bad, 0, sizeof CZWS.g_bad); CZWS.b_bad = 0;
     CZWS.bench = 0; CZWS.shown = -1; CZWS.drag = 0;
 }
-// the three photo-mode lights on the gun: a warm lamp over the left of the bench, a cold rim from the back right, a weak fill
+// the story workbench's lights in the three photo-mode slots: position, colour, aim and cone of rt-workbench-c-1 / -a-1 / -b-1 (light level
+// workbench-lights-a; its 4th, char-bounce, is for the character's face). Same frame: the bench model is the story's, same corners.
+// Strength: their 0.9 : 2 : 1, times 0.8 (photo mode's unit is another one: "light k" tunes it).
 static void czw_bench_lights(const float *fp, float yaw) {
-    static const struct { float x, y, z, r, g, b, i, cone; } L[3] = {
-        {0.35f, 2.05f, 0.15f, 1.00f, 0.86f, 0.66f, 1.60f, 60.0f},
-        {1.65f, 1.70f, -0.75f, 0.70f, 0.82f, 1.00f, 0.90f, 55.0f},
-        {0.95f, 2.30f, 0.90f, 1.00f, 0.95f, 0.88f, 0.35f, 70.0f}};
+    static const struct { float x, y, z, dx, dy, dz, r, g, b, i, cone; } L[3] = {
+        {0.79f, 1.95f, -0.13f, 0.46f, -0.87f, 0.17f, 0.44f, 0.55f, 0.71f, 0.72f, 80.0f},
+        {1.22f, 1.97f, -0.46f, -0.14f, -0.97f, 0.19f, 0.67f, 0.57f, 0.47f, 1.60f, 65.0f},
+        {1.22f, 1.97f, -0.46f, -0.14f, -0.97f, 0.19f, 0.77f, 0.54f, 0.35f, 0.80f, 70.0f}};
     if (!CZS.lights) { czs_lights_off(); return; }
     uint8_t *s = czs_pm_slots();
     if (!s) return;
     if (!CZS.lit) { if (!czs_pm_gate(1)) { CZS.lights = 0; return; } CZS.lit = 1; }
-    float mid[3]; czw_gun_mid(fp, yaw, mid);
     for (int i = 0; i < 3; i++) {
         uint8_t *q = s + i * 0x70;
         memset(q, 0, 0x70);
         float *pos = (float *)(q + 0x10), *tgt = (float *)(q + 0x20), *col = (float *)(q + 0x30);
         czw_world(fp, yaw, L[i].x, L[i].y, L[i].z, pos); pos[3] = 1.0f;
-        memcpy(tgt, mid, 12); tgt[3] = 1.0f;
+        czw_world(fp, yaw, L[i].x + L[i].dx, L[i].y + L[i].dy, L[i].z + L[i].dz, tgt); tgt[3] = 1.0f;
         col[0] = L[i].r; col[1] = L[i].g; col[2] = L[i].b;
         *(float *)(q + 0x40) = L[i].i * CZWS.light * g_czs_light_k;
         *(float *)(q + 0x44) = 1.0f;
         *(float *)(q + 0x48) = L[i].cone;
         *(float *)(q + 0x4c) = L[i].cone * 0.7f;
-        *(uint32_t *)(q + 0x54) = i == 0;
+        *(uint32_t *)(q + 0x54) = i == 1;
         *(float *)(q + 0x64) = 0.1f;
         *(uint32_t *)(q + 0x00) = L[i].i * CZWS.light > 0.0f;
     }
