@@ -10238,6 +10238,7 @@ static void sk_drain(void) {                             // cm_hook entry, first
     for (int i = 0; i < SK_N; i++) if (g_skq[i].h) sk_take(i, "at the compaction point", &g_sk_done, 500);
 }
 static void sk_tick(void) {                              // t2r_tick: a queued kill no cm_hook took, or the match stopped running
+    if (!g_winmm) return;                                // runs at the top of t2r_tick, before the g_winmm init block: match_substate() would read near address 0
     const int run = match_substate() == 6;
     for (int i = 0; i < SK_N; i++) {
         if (!g_skq[i].h || (run && g_frame - g_skq[i].frame < SK_TICK_FRAMES)) continue;
