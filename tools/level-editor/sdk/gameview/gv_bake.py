@@ -4,11 +4,12 @@ import sys,os,glob,subprocess,struct,pickle,hashlib,numpy as np
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import gvpaths as GP
 m,C=sys.argv[1:3]; C=C if os.path.isabs(C) else os.path.join(GP.CACHE,C); G=(m if os.path.isabs(m) else GP.REPO+'maps-edit/%s/geometry/'%m).replace('\\','/').rstrip('/')+'/'
 C=C.replace('\\','/').rstrip('/'); MD=C+'/map'; os.makedirs(MD,exist_ok=True)
-VER='gv2'
+VER='gv3'; MAPVER='gv2'      # MAPVER: the slow export; VER: everything after it
 def say(p,t): print('P %d %s'%(p,t),flush=True)
-key=hashlib.md5((VER+repr([(os.path.basename(f),os.path.getsize(f),int(os.path.getmtime(f))) for f in sorted(glob.glob(G+'*.pak'))])).encode()).hexdigest()
-def done(n): return os.path.exists(C+'/'+n+'.key') and open(C+'/'+n+'.key').read()==key
-def mark(n): open(C+'/'+n+'.key','w').write(key)
+key=hashlib.md5((MAPVER+repr([(os.path.basename(f),os.path.getsize(f),int(os.path.getmtime(f))) for f in sorted(glob.glob(G+'*.pak'))])).encode()).hexdigest()
+def full(n): return key+(VER if n=='all' else '')
+def done(n): return os.path.exists(C+'/'+n+'.key') and open(C+'/'+n+'.key').read()==full(n)
+def mark(n): open(C+'/'+n+'.key','w').write(full(n))
 if done('all') and '-f' not in sys.argv: say(100,'ready'); sys.exit()
 env=dict(os.environ,GEO=G,SC=C,MAPDIR=MD,LM='1',REAL='1',NOCULL='1',PYTHONIOENCODING='utf-8')
 for f in 'vg':
@@ -71,23 +72,49 @@ if r:
     open(f,'wb').write(struct.pack('<2I',im.shape[1],im.shape[0])+c[:4].astype('<f4').tobytes()+a.astype('<f2').tobytes())
 elif os.path.exists(f): os.remove(f)
 KEYS=['lighting:sun-light:rgbi-r','lighting:sun-light:rgbi-g','lighting:sun-light:rgbi-b','lighting:sun-light:rgbi-i','lighting:sun-light:dir-x','lighting:sun-light:dir-y','lighting:sun-light:dir-z','lighting:sun-light:radius','lighting:ibl-scale','lighting:ibl-scale-background','lighting:enable-colorized-ao',
- 'sky:height','sky:rotation','sky:multiply-r','sky:multiply-g','sky:multiply-b','sky:intensity','sky:sky-color-saturation','sky:gamma','tonemap:tonemap-set-point','tonemap:tonemap-light-range-min','tonemap:tonemap-light-range-max','tonemap:tonemap-histogram-sample-position','tonemap:final-exposure-bias']
+ 'sky:height','sky:rotation','sky:multiply-r','sky:multiply-g','sky:multiply-b','sky:intensity','sky:sky-color-saturation','sky:gamma','tonemap:tonemap-set-point','tonemap:tonemap-light-range-min','tonemap:tonemap-light-range-max','tonemap:tonemap-histogram-sample-position','tonemap:final-exposure-bias',
+ *['post:'+k for k in ('bloom-intensity bloom-threshold bloom-max-clamp bloom-screen-blend-threshold non-bloom-intensity bloom-sky-scale blend-bloom-layer1 blend-bloom-layer2 blend-bloom-layer3 blend-bloom-layer4 blend-bloom-layer5 blend-bloom-layer6 vignette-density vignette-scale vignette-softness vignette-vertical-scale saturation sharpen-threshold enable-background-blur bblur-focus-distance bblur-f-stop graduated-filter-density graduated-filter-falloff graduated-filter-offset').split()],
+ 'lut:lut-enable','lut:lut-pre-tonemap','post:desaturate-darks-threshold','post:desaturate-darks-amount',
+ *['new-volumetrics:'+k for k in ('enable fog-overall-density-multiplier fog-max-accum initial-density-enabled fog-initial-density fog-initial-density-limit-height height-fog-enabled fog-height-fog-contribution height-start height-falloff layer-fog-0:enabled layer-fog-0:fog-contribution layer-fog-0:fog-start layer-fog-0:fog-addl-thickness layer-fog-0:fog-falloff layer-fog-0:fog-follow-camera layer-fog-0:fog-horizontal-start-dist layer-fog-0:fog-horizontal-end-dist sky-fog-enabled sky-fog-contribution sky-fog-start sky-fog-addl-thickness sky-fog-falloff sky-fog-follow-camera sky-fog-horizontal-start-dist sky-fog-horizontal-end-dist sky-fog-ambient-light-contribution fog-ambient-light-enabled fog-ambient-light-contribution ambient-light:fog-ambient-light-tint-r ambient-light:fog-ambient-light-tint-g ambient-light:fog-ambient-light-tint-b fog-overall-tint-r fog-overall-tint-g fog-overall-tint-b fog-start-distance separate-ambient-start-dist fog-ambient-start-distance separate-sun-light-start-dist fog-sun-light-start-distance fog-sun-light-enabled fog-sun-light-contribution sun-light:enable-sun-near-brightness sun-light:fog-sun-near-brightness sun-light:fog-sun-near-brightness-dist sun-light:fog-sun-near-brightness-vertical-dist sun-light:fog-sun-light-tint-r sun-light:fog-sun-light-tint-g sun-light:fog-sun-light-tint-b sun-light:enable-sun-angle-clamp sun-light:sun-angle-clamp-start sun-light:sun-angle-clamp-power sun-light:enable-sun-cone-angle sun-light:sun-cone-angle sun-light:enable-sun-height-gradation sun-light:sun-height-gradation-height sun-light:sun-height-gradation-range sun-light:sun-height-gradation-camera-relative fog-opacity-factor-over-sky sun-light:enable-sun-end-dist sun-light:sun-end-dist').split()],
+ *['fog:'+k for k in ('horizon-blend-height horizon-blend-hardness horizon-blend-color-r horizon-blend-color-g horizon-blend-color-b horizon-blend-color-i horizon-blend-tightness horizon-blend-tightness-range horizon-blend-2-height horizon-blend-2-hardness horizon-blend-2-color-r horizon-blend-2-color-g horizon-blend-2-color-b horizon-blend-2-color-i horizon-blend-2-tightness horizon-blend-2-tightness-range horizon-blend-2-intensity horizon-blend-2-sky-factor contrast-min contrast-max contrast-start contrast-end').split()],
+ 'new-volumetrics:sun-light:enable-fog-sun-intensity-override','new-volumetrics:sun-light:fog-sun-intensity-override']
+NK=144; assert len(KEYS)<NK; LUTK=rs.Q.fnv('lut:lut-texture-params:lut-texture-file')      # key 143 = colour table number (0 = none)
+import io; from PIL import Image
+import editor_geometry as EG; lutname={}; ar=EG.open_files(os.path.join(EG.MAIN,'core.psarc'))
+for n in ar[1]:
+    b=str(n)
+    if b.startswith('lut0/'):
+        for t in (os.path.basename(b),os.path.splitext(os.path.basename(b))[0]): lutname.setdefault(rs.Q.fnv(t),n)
+luts=[]; lutid={}
+def lut(sid):
+    h=struct.unpack('<Q',sid)[0]
+    if h not in lutid:
+        lutid[h]=0
+        if h in lutname:
+            b=EG.extract(*ar,lutname[h])
+            if b[1:4]==b'PNG':
+                im=np.array(Image.open(io.BytesIO(b)).convert('RGBA')); b=im.reshape(32,32,32,4).transpose(1,0,2,3).tobytes() if im.shape==(32,1024,4) else b''
+            if len(b)==131072: luts.append(b); lutid[h]=len(luts)
+        if not lutid[h]: print('no colour table %016x'%h)
+    return float(lutid[h])
 nm=rs.names(); H={rs.Q.fnv(k):k for k in KEYS}; regs=bytearray(); nr=0
 for lv,g,s in sorted([x for x in rs.trees(G) if x[1]['unsupported'] is None],key=lambda x:x[1]['prio']):
     md=rs.modules().get(rs.Q.fnv(s.strip('*'))) or rs.modules().get(rs.Q.fnv(s))
     if not md: continue
-    val=[0.]*24; mask=0
+    val=[0.]*NK; mask=0
     for k,v,sid in md[1]:
         if k in H:
-            fl,kind=struct.unpack('<fi',v); j=KEYS.index(H[k]); val[j]=float(kind) if fl==0 and kind else fl; mask|=1<<j
+            fl,kind=struct.unpack('<fi',v); j=KEYS.index(H[k]); val[j]=fl if kind==-1 else float(kind); mask|=1<<j
+        elif k==LUTK: val[143]=lut(sid); mask|=1<<143
     if not mask: continue
     if g['shape']==2: geo=struct.pack('<I4f',0,*struct.unpack_from('<3f',g['point'],0),struct.unpack_from('<f',g['point'],32)[0])
     else:
         geo=struct.pack('<I',len(g['vols']))
         for v in g['vols']:
             pl=rs.planes(v); geo+=struct.pack('<I',len(pl))+b''.join(struct.pack('<4f',*a,b) for a,b in pl)
-    regs+=struct.pack('<I24f',mask,*val)+geo; nr+=1
-open(C+'/rset.bin','wb').write(struct.pack('<24fI',*[float(nm[k][1]) if nm[k][0]!='S' else 0. for k in KEYS],nr)+regs)
+    regs+=struct.pack('<5I144f',*[mask>>32*i&0xffffffff for i in range(5)],*val)+geo; nr+=1
+open(C+'/rset.bin','wb').write(struct.pack('<144fI',*([float(nm[k][1]) if nm[k][0]!='S' else 0. for k in KEYS]+[0.]*(NK-len(KEYS))),nr)+regs)
+open(C+'/luts.bin','wb').write(struct.pack('<I',len(luts))+b''.join(luts)); print(len(luts),'colour tables',nr,'regions')
 import ssao; open(C+'/lut.bin','wb').write(ibl.dfg().astype('<f4').tobytes()+ssao.offsets().astype('<f4').tobytes())
 say(88,'light points')
 os.environ['MAPDIR']=MD; import lp; from scipy.spatial import cKDTree

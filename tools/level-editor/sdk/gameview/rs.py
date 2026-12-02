@@ -58,7 +58,7 @@ def at(G,P,verbose=False):
         if not m: continue
         for k,v,sid in m[1]:
             if k in H:
-                f,kind=struct.unpack('<fi',v); o[H[k]]=float(kind) if f==0 and kind else f; src[H[k]]=s
+                f,kind=struct.unpack('<fi',v); o[H[k]]=f if kind==-1 else float(kind); src[H[k]]=s
     return o,src
 if __name__=='__main__':
     m=sys.argv[1]; G=m if os.path.isdir(m) else GP.REPO+'maps-edit/%s/geometry/'%m

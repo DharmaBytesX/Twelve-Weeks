@@ -19,5 +19,7 @@ global block used as templates) and `settings-defaults.txt` (the engine's defaul
 
 Paths: `T2R_REPO`, `T2R_GVCACHE`, `T2R_GAMEDIR`, `T2R_PREFABTOOLS` (see `gvpaths.py`).
 
-Not drawn yet: fog, runtime lights, live sun shadows, the colour table, bloom, vignette, wind.
+Drawn from the map's own settings: auto exposure, colour table, bloom, vignette, sharpening, far blur, fog (with sun shadows), horizon blend.
+Not drawn yet: runtime lights, live sun shadows on surfaces, lens dirt, wind.
+Left out on purpose: lens distortion and chromatic aberration, so that handles line up with the picture.
 Objects that are placed in the editor but not in the map's paks do not show in this mode.
