@@ -27295,6 +27295,15 @@ static int dm_strike_start(int slot, uint64_t h, const float *mp, float dist, in
     xlog("downed melee: strike on slot %d - %s", slot, g_dm_cls ? "melee weapon (2013 pipe-class downed attack, no durability used)" : "fists (the kick)");
     return 1;
 }
+// Aim or fire is held: the player wants to shoot, so nothing starts a downed kick (whatever reported the melee press). t2r-kick-aim-old.txt = the old rule.
+static int dm_aim_held(void) {
+    if (GetFileAttributesA("t2r-kick-aim-old.txt") != INVALID_FILE_ATTRIBUTES) return 0;
+    uint64_t none = 0;
+    if (pad_cmd_on("aim")) return 1;
+    uint64_t a = dc_call(fnv64("player-is-aiming?"), 0, &none);
+    if (a != ~0ULL && (a & 0xff)) return 2;
+    return pad_cmd_on("fire") ? 3 : 0;
+}
 static void feature_downed_melee(void) {
     typedef uint8_t *(*fn_peer)(uint32_t);
     typedef void *(*fn_proc)(uint64_t);
@@ -27357,11 +27366,13 @@ static void feature_downed_melee(void) {
     // standing swing at the lying body). Now: while a downed enemy is the ONLY target in reach (dm_target; a standing one as close wins) the
     // engine's melee is held off (player-disable-melee every frame, as the 0.75 s lock does) and the press itself - the game's melee command
     // or the F key, read before the engine acts on it - starts the ground attack. t2r-dmelee-no-preempt.txt = the old stop-after-start path only.
-    int press_edge = 0, pre = 0, ts_pre = -1, e_blk_frame = 0; float d_pre = 0;
+    int press_edge = 0, pre = 0, ts_pre = -1, e_blk_frame = 0, aim_h = 0; float d_pre = 0;
     {
         static int lastp, nlp;
         uint64_t mc = fnv64("melee"), r1 = dc_call(fnv64("joypad-command-active?"), 1, &mc);
-        int pr = pad_melee_cmd() || (r1 != ~0ULL && (r1 & 0xff)) || (game_focused() && (GetAsyncKeyState(0x46) & 0x8000));
+        // melee-attack only: melee-attack-shiv is the interact button (the same input bit on every device), so it made a pickup or an E press kick
+        int sv = pad_cmd_on("melee-attack-shiv"), ma = pad_cmd_on("melee-attack"), fk = game_focused() && (GetAsyncKeyState(0x46) & 0x8000) ? 1 : 0;
+        int pr = ma || (sv && GetFileAttributesA("t2r-kick-aim-old.txt") != INVALID_FILE_ATTRIBUTES) || (r1 != ~0ULL && (r1 & 0xff)) || fk;
         // E must not automatically kick when it cannot execute: the engine's melee commands (melee-attack-shiv in particular is a
         // contextual one) can come on together with the INTERACT press, so an E that execute / revive / the supply box did not take fell through
         // to the downed kick. A melee press that starts within 0.3 s of an interact press is that E: never a kick (E = execute / revive / box only;
@@ -27373,6 +27384,14 @@ static void feature_downed_melee(void) {
         int e_blk = g_t60 < e_block;
         { static int nle; if (pr && !lastp && e_blk && nle++ < 20) xlog("downed melee: melee command came on with the interact press (E) - not a kick (E = execute / revive / supply box only)"); }
         press_edge = pr && !lastp && !e_blk; lastp = pr;
+        aim_h = pr || now ? dm_aim_held() : 0;
+        if (press_edge) {
+            static int nsrc; float dsrc = 0;
+            int tsrc = mp && nsrc < 60 ? dm_target(mp, DM_KICK_REACH, &dsrc) : -1;
+            if (tsrc >= 0 && nsrc++ < 60) xlog("downed melee: press source - melee-attack %d, shiv / interact button %d, F key %d, aim / fire held %d, interact %d (slot %d, %.2f m)%s", ma, sv, fk, aim_h, e_now2, tsrc, dsrc,
+                                               aim_h ? " - no kick, the player aims or shoots" : "");
+            if (aim_h) press_edge = 0;
+        }
         e_blk_frame = e_blk;
         if (g_pg_hold_f && g_frame <= g_pg_hold_f) {      // an E execution / shiv owns this press (its path gate may still be reading rays): never a ground attack, never to the engine
             static int nhl; uint64_t none_h = 0;
@@ -27394,7 +27413,8 @@ static void feature_downed_melee(void) {
             }
         }
     }
-    if ((now && !was && !dm_locked() && !e_blk_frame) || (pre && press_edge)) {
+    if (now && !was && aim_h && !dm_locked()) { start = g_frame ? g_frame : 1; done = 1; kick = 0; }     // an engine swing with aim held: not a kick, no kick damage
+    if ((now && !was && !dm_locked() && !e_blk_frame && !aim_h) || (pre && press_edge)) {
         float d = 0;
         int ts = mp ? dm_target(mp, DM_KICK_REACH, &d) : -1;
         if (ts >= 0) {
