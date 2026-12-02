@@ -350,8 +350,51 @@ static void ded_region_tick(void) {
     CloseHandle(h);
 }
 
+#define DED_HOST_DC_S 10.0f
+#define DED_WINMM_TIMEOUT_S 5.0f
+#define DED_HOLD_FROM_S 3.0f
+#define DED_HOLD_LOG_AT 4.0f
+static int g_ded_hold_off = -1;
+static void ded_host_hold(void) {
+    static float true_last, wrote, maxsil;
+    static int on, held, gave_up, nlog;
+    if (g_ded_hold_off < 0) {
+        FILE *f = exe_side_open("t2r-no-ded-hold.txt", "r");
+        g_ded_hold_off = f != NULL;
+        if (f) { fclose(f); xlog("dedicated: host hold off (t2r-no-ded-hold.txt)"); }
+    }
+    if (g_ded_hold_off || !g_ded || DED_ROLE != 2 || !*(volatile uint8_t *)VMA(HM_WELCOMED) || match_substate() != 6) { on = 0; return; }
+    volatile float *stamp = (volatile float *)(HM_PEERS_P + 0x14);
+    float tnow = hm_now();
+    float cur = *stamp;
+    if (!on) { on = 1; true_last = cur; wrote = cur; held = gave_up = 0; maxsil = 0.0f; }
+    else if (cur != wrote) true_last = cur;
+    float sil = tnow - true_last;
+    if (sil < DED_HOLD_LOG_AT) {
+        if (held && LOGCAP(nlog, 40)) xlog("dedicated: match server heard again after %.1f s of silence - the match goes on", maxsil);
+        held = gave_up = 0; maxsil = 0.0f;
+    } else {
+        if (sil > maxsil) maxsil = sil;
+        if (!held && !gave_up) {
+            held = 1;
+            if (LOGCAP(nlog, 40)) xlog("dedicated: match server quiet %.1f s - winmm's %.0f s host timeout held until %.0f s of silence", sil, (double)DED_WINMM_TIMEOUT_S, (double)DED_HOST_DC_S);
+        }
+    }
+    if (sil >= DED_HOST_DC_S) {
+        if (held && !gave_up) { gave_up = 1; held = 0; if (LOGCAP(nlog, 40)) xlog("dedicated: match server quiet %.1f s - winmm's host timeout is let through", sil); }
+        wrote = cur;
+        return;
+    }
+    if (sil < DED_HOLD_FROM_S) { wrote = cur; return; }
+    float target = true_last + (DED_HOST_DC_S - DED_WINMM_TIMEOUT_S);
+    if (target > tnow) target = tnow;
+    if (target > cur) *stamp = target;
+    wrote = *stamp;
+}
+
 static void ded_tick(void) {
     ded_latch();
+    ded_host_hold();
     ded_spawn_tick();
     ded_region_tick();
 }
