@@ -1080,6 +1080,17 @@ def stage_modfs(salt=0):
             if _p not in lst:
                 anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
                 lst.insert(lst.index(anchor) + 1, _p)
+    # CUSTOMIZE | WEAPONS (menu_scenes.BENCH_ACTORS): the bench's pak sits only in world-rogue.psarc, as the NR crates above
+    _d, _ent, _bs, _bsz = dsar_list.open_files(os.path.join(os.environ.get("T2_GAME", "C:/Games/The Last of Us Part II Remastered"),
+                                                            "build", "pc", "main", "world-rogue.psarc"))
+    for _a in menu_scenes.BENCH_ACTORS:
+        _p = "actor97/" + _a + ".pak"
+        os.makedirs(os.path.join(STAGE, "actor97"), exist_ok=True)
+        open(os.path.join(STAGE, _p), "wb").write(dsar_list.extract(_d, _ent, _bs, _bsz, _p))
+        for lst in (paths, order):
+            if _p not in lst:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
+                lst.insert(lst.index(anchor) + 1, _p)
     # Crafter gift (tools/ext/gift.c): the gift weapon IS the brick (clone_weapon brick -> gift, its actors); its four mesh paks throw-brick-standard / -a / -b / -c
     # carry the SP medical supply box instead (tools/models/gift_box_pak.py: box mesh in every LOD, box maps in the brick material) - joints, grip, hold and
     # throw are the brick's own. The MP level did not load the brick actors: dc_data_patches.MP_LEVEL_ADDS adds them. T2R_GIFT=0 builds without.

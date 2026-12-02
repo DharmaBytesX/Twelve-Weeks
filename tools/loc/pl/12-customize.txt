@@ -275,6 +275,10 @@ EARN %d ASSISTS IN ONE MATCH => ZDOBĄDŹ ASYSTY W JEDNYM MECZU: {1}
 CHASE => POŚCIG
 SUPERMARKET => SUPERMARKET
 CHALLENGES => WYZWANIA
+CHARACTER => POSTAĆ
+STANDARD => STANDARD
+DRAG TO TURN => PRZECIĄGNIJ, ABY OBRÓCIĆ
+VIEW => VIEW
 COMPLETED => UKOŃCZONE
 UNLOCKED => ODBLOKOWANE
 Completing <font color="#ffffff">Challenges</font> will permanently unlock new outfits, headwear, faces and more. => Ukończenie <font color="#ffffff">Wyzwań</font> na stałe odblokowuje nowe stroje, nakrycia głowy, twarze i nie tylko.

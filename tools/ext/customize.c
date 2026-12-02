@@ -21,8 +21,9 @@
 #define CZ_HEAD_X 146.0f
 #define CZ_HEAD_CY 166.0f
 #define CZ_HEAD_PT 66.0f
-#define CZ_HEAD_RULE_X1 3700.0f
-#define CZ_FAC_Y (CZ_HEAD_CY + 20.0f)       // the other-faction note's box = customize_widgets FAC_Y / FAC_H / FAC_PAD / FAC_W
+#define CZ_HEAD_RULE_X1 2760.0f              // = customize_widgets SW_RULE_X1 (the CHARACTER | WEAPONS switch stands right of it)
+#define CZ_FAC_X1 3700.0f
+#define CZ_FAC_Y (CZ_HEAD_CY + 76.0f)       // the other-faction note's box = customize_widgets FAC_Y / FAC_H / FAC_PAD / FAC_W
 #define CZ_FAC_H 72.0f
 #define CZ_FAC_PAD 32.0f
 #define CZ_FAC_W 1240.0f
@@ -675,13 +676,17 @@ static int g_cz_zoom;
 #define CZ_ZOOM_MAX 2.2f
 static float g_cz_zoom_u = 1.0f;
 static int czc_click_hit(void);
+static int czw_click_hit(void);                   // customize_weapons.c
+static int czw_switch_over(int on_weapons);
+static void czw_switch_fill(void);
 static uint64_t czc_page_id(void);
 static int cz_click_hit(void) {
     if (top_page() == czc_page_id()) return czc_click_hit();
+    if (top_page() == czw_page_id()) return czw_click_hit();
     if (!CZ.up || CZ.quiet) return 0;
     cz_scan();
     if (g_czc_tip) return CZ.hv_tip;
-    return CZ.hv_card >= 0 || CZ.hv_tab >= 0 || CZ.hv_back || CZ.hv_sel || CZ.hv_sw || CZ.hv_b || CZ.hv_q || CZ.hv_e || CZ.hv_ch || CZ.hv_zm || CZ.hv_uo;
+    return CZ.hv_card >= 0 || CZ.hv_tab >= 0 || CZ.hv_back || CZ.hv_sel || CZ.hv_sw || CZ.hv_b || CZ.hv_q || CZ.hv_e || CZ.hv_ch || CZ.hv_zm || CZ.hv_uo || czw_switch_over(0);
 }
 
 // ------------------------------------------------------------------ text width / rules / card names
@@ -718,7 +723,7 @@ static void cz_prompt_text(const char *base, const char *txt, int on) {
     ui_text(p, t);
 }
 static void cz_prompt_fx(void) {
-    const int live = CZ.up && !CZ.quiet && !g_czc_tip && top_page() != czc_page_id() && !g_pad_mode;
+    const int live = CZ.up && !CZ.quiet && !g_czc_tip && top_page() != czc_page_id() && top_page() != czw_page_id() && !g_pad_mode;
     ui_visible("anim-group.pBackHv", live && CZ.hv_back);
     ui_visible("anim-group.pSelHv", live && CZ.hv_sel && g_cz_en_sel);
     ui_visible("anim-group.pSwHv", live && CZ.hv_sw);
@@ -829,6 +834,7 @@ static void cz_fill(void) {
     w_alpha(ui_w("anim-group.pSelIc"), g_cz_en_sel ? 1.0f : 0.4f);
     ui_text("anim-group.pSwTx", loc_tr("SWITCH FACTION"));
     ui_text("anim-group.pChKt", g_pad_mode ? "Y" : "C");
+    czw_switch_fill();
     ui_text("anim-group.pChTx", loc_tr("CHALLENGES"));
     ui_text("anim-group.pHint", msg ? CZ.msg : "");                // a refusal / note (the requirement card steps aside for it)
     // - a page built before the widget existed has none
@@ -842,7 +848,7 @@ static void cz_fill(void) {
             // (build #14: the box came out 13 % wider than the line - 688 px of estimate for 607 px of text at 1080p; the kill
             // feed's glyph estimate is generous for this face at 30 pt. The text is centred in the box, so what is left of the
             // error is equal padding on both sides.)
-            const float x1 = CZ_HEAD_RULE_X1, x0 = x1 - ((cz_text_w(nt, 30.0f) + 2.0f * (float)nch) * 0.88f + 2.0f * CZ_FAC_PAD);
+            const float x1 = CZ_FAC_X1, x0 = x1 - ((cz_text_w(nt, 30.0f) + 2.0f * (float)nch) * 0.88f + 2.0f * CZ_FAC_PAD);
             uint64_t w;
             cz_rule("anim-group.facBox.facBg", x0, CZ_FAC_Y, x1, CZ_FAC_W);
             cz_rule("anim-group.facBox.facFrT", x0, CZ_FAC_Y, x1, CZ_FAC_W);
@@ -971,6 +977,7 @@ static void cz_close(const char *how) {
 #include "customize_compose.c"       // the outfit worn in a match (t2r-cz-* records, spawn hooks, MSG_CUSTOM_LOOK)
 #include "customize_challenges.c"   // CUSTOMIZE | CHALLENGES + the first-visit tip (uses CZ / g_cz / cz_* above)
 #include "customize_stage.c"         // the stage: fade, two live models, the exchange, rotate (re/customize-1117.md "The stage")
+#include "customize_weapons.c"       // CUSTOMIZE | WEAPONS: the header switch, the workbench view (uses CZ / CZS)
 // dev (A/B without input, not in release builds): t2r-cz-test.txt next to the exe = ONE command, the file is removed after it runs.
 //   open             MP menu: open CUSTOMIZE (the menu row's push)
 //   cat <0..6>       CUSTOMIZE: show that category          fac <0|1>   CUSTOMIZE: edit WLF / Seraphites
@@ -1044,7 +1051,7 @@ static void cz_test_tick(uint64_t top) {
 static void cz_back_gate(uint64_t top) {        // gearup13.c g_kt_escb: no Esc / Backspace repeat reaches the search page under these pages
     static uint64_t until, closed_at; static int inst;
     uint64_t now = GetTickCount64();
-    int ours = top && (top == cz_page_id() || top == czc_page_id());
+    int ours = top && (top == cz_page_id() || top == czc_page_id() || top == czw_page_id());
     int held = ((GetAsyncKeyState(VK_ESCAPE) | GetAsyncKeyState(VK_BACK)) & 0x8000) != 0;
     if (ours) { if (!inst) { inst = 1; kt_raw_install(); } until = now + 300; closed_at = 0; }
     else if (until) { if (!closed_at) closed_at = now; if (held && now - closed_at < 5000) until = now + 300; }   // closed: until both keys are up (5 s at most)
@@ -1055,7 +1062,7 @@ static void cz_back_gate(uint64_t top) {        // gearup13.c g_kt_escb: no Esc 
 }
 static void cz_match_found_close(uint64_t top) {
     static uint64_t popped_top, ran_f; static unsigned req_gen; static int n_closed;
-    int ours = top && (top == cz_page_id() || top == czc_page_id());
+    int ours = top && (top == cz_page_id() || top == czc_page_id() || top == czw_page_id());
     uint8_t *o = ours ? lobby_obj() : NULL;
     int counting = ours && *(volatile int *)VMA(0x180167968) == 4 && ms_on_menu();
     if (!ours || (!counting && (!o || IsBadReadPtr(o + 0x1b4, 4) || *(int *)(o + 0x1b4) != 2))) {
@@ -1073,6 +1080,7 @@ static void cz_match_found_close(uint64_t top) {
     if (top == popped_top && g_ui_gen == req_gen) xlog("customize: the pop of %s never ran (menu queue) - popped again", page_name(top));
     czs_off("match found", 0);
     if (top == cz_page_id()) { w_alpha(ui_w("anim-group"), 1.0f); CZ.closing = 1; }      // (as cz_close)
+    else if (top == czw_page_id()) CZW.closing = 1;
     else CZC.closing = 1;
     popped_top = top; req_gen = g_ui_gen;
     pop_page();
@@ -1084,7 +1092,17 @@ static void feature_customize(void) {
     cz_test_tick(top);
     cz_back_gate(top);
     cz_match_found_close(top);
-    czs_tick(top && (top == cz_page_id() || top == czc_page_id()) && !CZ.closing && !CZ.quiet, CZ.fac);
+    czw_go_tick(GetTickCount64());
+    top = top_page();
+    czs_tick(top && (top == cz_page_id() || top == czc_page_id() || top == czw_page_id()) && !CZ.closing && !CZ.quiet, CZ.fac);
+    if (top && top == czw_page_id()) { czw_tick(); return; }          // the WEAPONS page (pushed over CUSTOMIZE)
+    if (CZW.up) {
+        czw_left(top);
+        CZ.key = 0;
+        CZ.h_sel = CZ.h_u = CZ.h_d = CZ.h_l = CZ.h_r = CZ.h_back = CZ.h_esc = CZ.h_pv = CZ.h_nx = CZ.h_act = CZ.h_q = CZ.h_e = CZ.h_f = CZ.h_c = CZ.h_x = 1;
+        CZ.h_uk = CZ.h_l3 = 1;
+        CZ.t_u = CZ.t_d = CZ.t_l = CZ.t_r = ~0ULL;
+    }
     if (top && top == czc_page_id()) {               // the CHALLENGES page (pushed over CUSTOMIZE)
         czc_tick();
         return;
@@ -1133,6 +1151,8 @@ static void feature_customize(void) {
     { WORD pb = 0; BYTE l, r; SHORT lx, ly; l3_now = pad_state(&pb, &l, &r, &lx, &ly) && (pb & 0x0040) && !(pb & 0x0080); }
     int uonly = (uk_now && !CZ.h_uk) || (l3_now && !CZ.h_l3);
     CZ.h_uk = uk_now; CZ.h_l3 = l3_now;
+    const int wsw = czw_switch_key();
+    if (czw_going() || CZWS.show_at > now) goto fade;      // a switch to / from WEAPONS runs: no page input
     if (g_czs_fc) {                                  // the stage freecam flies (customize_stage.c): no page input at all
         CZ.h_esc = 1;                                // (the Esc that ends the flight must not close the page on its release frame)
         goto fade;
@@ -1141,6 +1161,9 @@ static void feature_customize(void) {
         if (now - CZ.enter_ms > 400 && (sel || back || esc || (click && CZ.hv_tip))) czc_tip_done(back || esc ? "back" : click ? "CONTINUE clicked" : "select");
         if (!back && !esc) { sel = 0; click = 0; chal = 0; wn = 0; up = down = left = right = tab_l = tab_r = sw = uonly = 0; }
         if (!back && !esc) goto fade;
+    }
+    if (wsw || (click && czw_switch_over(0))) {
+        if (!g_czc_tip && !CZ.quiet) { czw_go(1, wsw ? "TAB / View" : "WEAPONS clicked"); goto fade; }
     }
     if (chal || (click && CZ.hv_ch)) { czc_open(chal ? (x_now ? "pad Y / Triangle" : "C") : "CHALLENGES clicked"); return; }
     {   // the stage light, live: [ darker, ] brighter (held: repeats)
@@ -1231,6 +1254,7 @@ fade:
         const uint64_t t0 = g_cz_show_at > CZ.enter_ms && g_cz_show_at - CZ.enter_ms < 3000 ? g_cz_show_at : CZ.enter_ms;
         float f = now <= t0 ? 0.0f : (float)(now - t0) / (t0 == CZ.enter_ms ? 220.0f : 320.0f);
         if (f > 1.0f) f = 1.0f;
+        f *= czw_vis(now);
         static int lq = -1; int q = (int)(f * 24.0f + 0.5f);
         if (now - CZ.enter_ms < 40) lq = -1;
         if (q != lq) { lq = q; w_alpha(ui_w("anim-group"), (float)q / 24.0f); }

@@ -53,9 +53,14 @@ BAR_IC = 76                         # icon box
 BAR_E_X = 1336 + 122                # (+ one cell + gap: the eighth tab, MASK)
 BAR_LR = (1224 + 122, 1290 + 122)
 TAB_A_OFF = 84                      # the stock fader alpha of a closed tab's icon
-FAC_Y, FAC_H, FAC_PAD = HEAD_CY + 20, 72, 32       # the other-faction note's box (top right, under the header rule) = customize.c CZ_FAC_*
+FAC_Y, FAC_H, FAC_PAD = HEAD_CY + 76, 72, 32       # the other-faction note's box (top right, under the header rule) = customize.c CZ_FAC_*
 FAC_W = 1240                        # its laid-out width (the English note at 30 pt + the padding); customize.c fits it to the text
 FAC_LINE_A = 110
+# the CHARACTER | WEAPONS switch at the header's right end (the rule ends before it, = customize.c CZ_HEAD_RULE_X1): key box, two names
+SW_RULE_X1 = 2760
+SW_KEY_X, SW_KEY_W = 2820, 116
+SW_C_X, SW_C_W = 2976, 340
+SW_W_X, SW_W_W = 3400, 300
 ITEM_X, ITEM_CY, ITEM_PT = 191, 497, 56
 ITEM_RULE_X1 = 1310
 GRID_X, GRID_Y, CARD_W, CARD_H, GAP = 205, 615, 300, 275, 32
@@ -170,6 +175,21 @@ def prompt_boxes():
     return out
 
 
+def build_switch(b, a, page):
+    """The CHARACTER | WEAPONS switch at the right end of the header (customize_weapons.c): TAB / pad View or a click on the other name.
+    page 0 = CUSTOMIZE, 1 = the WEAPONS page. Nothing in it moves in game: each name is centred over its own underline, so a
+    translation of any length up to the box stays put; only the key text is written (TAB / VIEW)."""
+    g = b.group("sw", a, b.tl(0, 0, 3840, 2160))["guid"]
+    b.rect("swKb", g, b.tl(SW_KEY_X, HEAD_CY - CH_KEY / 2, SW_KEY_W, CH_KEY), 0xFFE6E6E6, 255)
+    b.text("swKt", g, b.tl(SW_KEY_X, HEAD_CY - CH_KEY / 2, SW_KEY_W, CH_KEY), "TAB", 34, 0xFF141414, align=1, tracking=1)
+    for k, (nm, tx, x, w) in enumerate((("swC", "CHARACTER", SW_C_X, SW_C_W), ("swW", "WEAPONS", SW_W_X, SW_W_W))):
+        b.text(nm + "Tx", g, b.ctr(x + w / 2, HEAD_CY, w + 60, 80), tx, PROMPT_PT, WHITE if k == page else DIM, align=1, tracking=2)
+        b.rect(nm + "Ul", g, b.tl(x, HEAD_CY + 44, w, 4), WHITE, 255, visible=int(k == page))
+        b.rect(nm + "Hit", g, b.tl(x - 20, HEAD_CY - 55, w + 40, 110), WHITE, HIT_A)
+    b.rect("swDiv", g, b.tl((SW_C_X + SW_C_W + SW_W_X) / 2 - 1, HEAD_CY - 25, 2, 50), WHITE, LINE_A * 2)
+    return g
+
+
 def build_page(main):
     t, root0, anim0 = _templates(main)
     b = Builder(t)
@@ -186,7 +206,8 @@ def build_page(main):
     b.text("title", a, tlm(HEAD_X, HEAD_CY - 45, 440, 90), "CUSTOMIZE", HEAD_PT, PREV, tracking=2)
     b.rect("titleDiv", a, b.tl(HEAD_DIV_X - 1, HEAD_CY - 25, 2, 50), WHITE, LINE_A * 2)
     b.text("titleSub", a, tlm(HEAD_SUB_X, HEAD_CY - 45, 900, 90), "TORSO", HEAD_PT, WHITE, tracking=2)
-    b.rect("titleRule", a, b.tl(HEAD_RULE_X0, HEAD_CY - 1, RIGHT_X - HEAD_RULE_X0, 2), WHITE, LINE_A)
+    b.rect("titleRule", a, b.tl(HEAD_RULE_X0, HEAD_CY - 1, SW_RULE_X1 - HEAD_RULE_X0, 2), WHITE, LINE_A)
+    build_switch(b, a, 0)
     # ------------------------------------------------------------ tab bar: Q - icons - E
     tabs = b.group("tabs", a, b.tl(0, 0, 3840, 2160))["guid"]
     b.image("tabQ", tabs, b.ctr(BAR_Q_X, BAR_CY, GLYPH, GLYPH), "menu:prev", WHITE)
@@ -316,12 +337,14 @@ def build_page(main):
 
 
 def add_customize_page(wdir):
-    """to1/customize + to1/customize-challenges (customize_challenges_widgets.py) -> how many pages were written."""
+    """to1/customize + to1/customize-challenges + to1/customize-weapons -> how many pages were written."""
     import customize_challenges_widgets as CCW
+    import customize_weapons_widgets as CWW
     main = json.load(open(os.path.join(wdir, "to1", "main-menu.widget.json"), encoding="utf-8"))
     json.dump(build_page(main), open(os.path.join(wdir, "to1", PAGE + ".widget.json"), "w", encoding="utf-8"), indent=4)
     json.dump(CCW.build_page(main), open(os.path.join(wdir, "to1", CCW.PAGE + ".widget.json"), "w", encoding="utf-8"), indent=4)
-    return 2
+    json.dump(CWW.build_page(main), open(os.path.join(wdir, "to1", CWW.PAGE + ".widget.json"), "w", encoding="utf-8"), indent=4)
+    return 3
 
 
 def add_customize_row(wdir):
@@ -378,7 +401,7 @@ def demo(page, fac="wlf", sex="m", cat=1, foc=4, eq=10, off=0, cur_fac="wlf", pr
         by[f"tabIc{i}"]["color.a"] = 255 if i == cat else TAB_A_OFF
     by["titleSub"]["text"] = CI.CAT_LABEL[c]
     rx = HEAD_SUB_X + len(CI.CAT_LABEL[c]) * 56 + 65                   # (t2r-ext measures; the preview estimates)
-    by["titleRule"]["pivotAs.x"], by["titleRule"]["rectSizeDelta.width"] = rx, RIGHT_X - rx
+    by["titleRule"]["pivotAs.x"], by["titleRule"]["rectSizeDelta.width"] = rx, SW_RULE_X1 - rx
     by["secName"]["text"] = items[foc]["label"]
     x0 = ITEM_X + len(items[foc]["label"]) * 36 + 60                  # (t2r-ext measures the name; the preview estimates)
     by["secRule"]["pivotAs.x"] = x0

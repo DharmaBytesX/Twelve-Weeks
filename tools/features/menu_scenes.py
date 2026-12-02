@@ -48,6 +48,12 @@ POSE_ACTORS = ["rogue-mode-poses"]
 # actor (A/B: load-actor / is-actor-loaded? do not exist), so the scene's actor list is the only way. customize_stage.c spose lines.
 POSE_ANIM_ACTORS = ["anim-npc-m-buddy-ambi", "anim-npc-ambi-caps"]
 
+# CUSTOMIZE | WEAPONS (customize_weapons.c): the workbench and the guns it shows. The bench is No Return's (world-rogue.psarc, an archive
+# the MP menu never mounts: build_dll ships the pak with the mod, as POSE_ACTORS); the guns are the MP level's own actors.
+BENCH_ACTORS = ["t2r-hub-workbench"]
+BENCH_GUN_ACTORS = ["pistol-base", "rifle-base", "pistol-beretta", "pistol-deagle-mp", "rifle-m14-dark", "rifle-mpx5", "rifle-brst",
+                    "rifle-remington-bolt", "rifle-marlin-lever", "shotgun-pump-stock-black"]
+
 MENU_SCENES = [
     {   # no clan yet / no side: Ellie's Seattle day 1 opening, the forest ride with Dina
         # (tsk-sea-approach-forest-start, world-patrol-departure.psarc). The intro cinematic's
@@ -80,7 +86,7 @@ MENU_SCENES = [
                    "fob-stadium-audio", "fob-stadium-main", "fob-stadium-stands", "sky-act2-day-1-fob-stadium"],
         # menu send-off (re/menu-sendoff-impl-1115.md): the bird actors for the ext's flock after the horn
         # (no FlockingBird data anywhere near the stadium)
-        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS, "symbols": SENDOFF_SYMBOLS,
+        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS + BENCH_ACTORS + BENCH_GUN_ACTORS, "symbols": SENDOFF_SYMBOLS,
     },
     {   # Seraphites: "an outward look on the Haven island" (reference scarmenu.png, Abby day 3): the
         # forest trail on the Scar island's west coast looking across the strait at the capital (the
@@ -104,7 +110,7 @@ MENU_SCENES = [
                    # menu send-off: the trail's script level = the game's own pigeon flocks (61 FlockingBird
                    # spawners flee-sle-bird-lookout-* / -forest-* with their splines; the ext force-flees them after the horn)
                    "sle-scar-island-forest-trail-script"],   # (VRAM: no landing main / logging camp / blockmesh)
-        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS, "symbols": SENDOFF_SYMBOLS,
+        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS + BENCH_ACTORS + BENCH_GUN_ACTORS, "symbols": SENDOFF_SYMBOLS,
     },
 ]
 

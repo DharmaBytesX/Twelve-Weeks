@@ -279,7 +279,7 @@ def demo_tip(page, prog=None):
     w = copy.deepcopy(page)
     by = {i["name"]: i for i in w["items"]}
     by["czTip"]["visible"] = 1
-    for n in ("grid", "tabs", "title", "titleDiv", "titleSub", "titleRule", "secName", "secRule", "mdlName", "pHint", "logoF", "logoB",
+    for n in ("sw", "grid", "tabs", "title", "titleDiv", "titleSub", "titleRule", "secName", "secRule", "mdlName", "pHint", "logoF", "logoB",
               "chkF", "chkB", "pBackIc", "pBackTx", "pSelIc", "pSelTx", "pSwIc", "pSwTx", "pChKb", "pChKt", "pChTx"):    # (customize.c: the page under the tip)
         by[n]["visible"] = 0
     for k, fac in enumerate(FACS):

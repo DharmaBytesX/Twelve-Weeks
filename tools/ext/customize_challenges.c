@@ -436,7 +436,7 @@ static void czc_tick(void) {
 // ------------------------------------------------------------------ the first-visit tip on the CUSTOMIZE page (group czTip)
 // Shown over the page the first time CUSTOMIZE opens (profile flag chtip); the grid, tabs and the page's own text are hidden under it
 // (gui2's image budget: the tip's four portraits replace the twelve card pictures). SELECT / BACK / Esc / a click on CONTINUE closes it.
-static const char *const CZC_TIP_HIDE[] = {"grid", "tabs", "title", "titleDiv", "titleSub", "titleRule", "secName", "secRule", "mdlName", "pHint", "req", "logoF", "logoB",
+static const char *const CZC_TIP_HIDE[] = {"sw", "grid", "tabs", "title", "titleDiv", "titleSub", "titleRule", "secName", "secRule", "mdlName", "pHint", "req", "logoF", "logoB",
                                            "chkF", "chkB", "pBackIc", "pBackTx", "pSelIc", "pSelTx", "pSwIc", "pSwTx", "pChKb", "pChKt", "pChTx", "pZmKb", "pZmKt", "pZmTx"};
 static int g_czc_tip;                               // 1 = the tip is up on the CUSTOMIZE page
 static void czc_tip_show(int on) {

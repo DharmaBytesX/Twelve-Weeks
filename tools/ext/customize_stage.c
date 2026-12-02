@@ -910,8 +910,15 @@ static void czs_retire(czs_model_t *m, const char *why) {
     m->proc = m->id = 0; m->passive = 0;
 }
 static void czs_lights_off(void);
+static int czw_bench_on(void);                          // customize_weapons.c: the workbench view
+static void czw_bench_drop(void);
+static void czw_bench_cam(const float *fp, float yaw, float *pose);
+static void czw_bench_tick(const float *fp, float yaw, uint64_t now);
+static void czw_bench_hide(const float *fp);
+static void czw_bench_lights(const float *fp, float yaw);
 static void czs_off(const char *why, int fade) {
     if (!CZS.on) return;
+    czw_bench_drop();
     czs_player_guard_off();
     for (int f = 0; f < 2; f++) {
         czs_retire(&CZS.m[f], why);
@@ -1284,6 +1291,8 @@ static void czs_tick(int page_up, int edit_fac) {
         if (g_czs_t_fov > 1.0f) pose[5] = g_czs_t_fov;
         pose[4] += g_czs_t_pitch; pose[3] += g_czs_t_yaw;
     }
+    const int bench = czw_bench_on();
+    if (bench) czw_bench_cam(fp, czs_face(fp, cam), pose);
     memcpy(g_cz_cam, pose, sizeof pose);
     g_cz_cam_on = 1;
     // an outfit edit: respawn that faction's model in its new look (same place)
@@ -1363,6 +1372,17 @@ static void czs_tick(int page_up, int edit_fac) {
         if (czs_alive(m) && !m->clip_tried && now - m->t_spawn > 150) czs_pose_pick(m);    // (the next czs_place starts it)
     }
     if (CZS.m[0].t_spawn && CZS.m[1].t_spawn) { czs_pose_data(sc); czs_pose_paks(now); }
+    // the workbench view: the two models wait over their places (as a changed outfit does), the bench and the gun are on the stage
+    if (bench) {
+        float h[3] = {fp[0], fp[1] + CZS_HIDE_Y, fp[2]};
+        czs_place(&CZS.m[CZS.front], h, ry[0]);
+        h[0] = bp[0]; h[1] = bp[1] + CZS_HIDE_Y; h[2] = bp[2];
+        czs_place(&CZS.m[!CZS.front], h, ry[1]);
+        czw_bench_tick(fp, czs_face(fp, cam), now);
+        czw_bench_lights(fp, czs_face(fp, cam));
+        return;
+    }
+    czw_bench_hide(fp);
     // the exchange: CZ.fac changed (SWITCH FACTION / a click on the back model or its logo)
     if (edit_fac != CZS.front && !CZS.swap_t0) {
         CZS.swap_t0 = now; CZS_LOG("swap to %s (%d ms, dir %d, mode %d)", CZ_FAC_NAME[edit_fac], CZS.swap_ms, CZS.swap_dir, CZS.swap_mode);
