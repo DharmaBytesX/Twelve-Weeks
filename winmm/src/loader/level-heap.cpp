@@ -76,11 +76,10 @@ namespace levelheap {
 		// folder, where these RVAs are something else (builds 192 / 193 faulted there)
 		const uint32_t lfanew = *reinterpret_cast<const uint32_t*>(exe + 0x3C);
 		if (lfanew > 0x1000) return;
-		// tlou-ii.exe 687df976 / 9a68000, or tlou-ii-l.exe 687dfaa4 / 9aa0000 (same rows and values, other RVAs: the
-		// section then reports the -l RVAs, as the byte-patched winmm-l did)
-		const exebuild::Kind kind = exebuild::Current();
-		if (kind == exebuild::Kind::Unknown) return;
-		if (kind == exebuild::Kind::NoAvx2 && s.rows[0].rva == 0x2C3EAA0)
+		// the Steam exe, or another supported build (exe-build.hpp; same rows and values, other RVAs: the section then
+		// reports that exe's RVAs, as the byte-patched winmm-l did)
+		if (!exebuild::Ready()) return;
+		if (exebuild::Current() != exebuild::Kind::Steam && s.rows[0].rva == 0x2C3EAA0)
 			for (auto& r : s.rows) r.rva = T2R_RVA(r.rva);
 		const uint32_t budgetRva = T2R_RVA(kBudgetRva), tabLo = T2R_RVA(kTabLo), tabHi = T2R_RVA(kTabHiRow) + 32;
 		if (!budgetRva || !tabLo || tabHi == 32) return;

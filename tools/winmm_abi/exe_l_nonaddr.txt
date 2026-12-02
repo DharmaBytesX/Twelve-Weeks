@@ -11,3 +11,5 @@ rt loader/level-heap.cpp:2c3eaa0     # memory map rows (.t2rlh rows, kTabLo)
 rt loader/level-heap.cpp:2c3ece0
 rt loader/level-heap.cpp:2c3eb00
 rt loader/level-heap.cpp:2c401c0     # last row (kTabHiRow)
+loader/proc-limit.cpp:290000   # search window, not an address of a function
+loader/proc-limit.cpp:2d0000   # search window

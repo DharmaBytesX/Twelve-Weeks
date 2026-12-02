@@ -30,9 +30,10 @@ static void OpenConsole() {
 static BOOL Initialize(HMODULE self) {
 	HMODULE game = GetModuleHandleA(nullptr);
 
-	// tlou-ii.exe as before; tlou-ii-l.exe only as the build exe-l-map.inc was made for (stamp 687dfaa4)
+	// Steam tlou-ii.exe as before (also an unknown build of that name). Every other exe only when exe-l-map.inc has all its addresses
 	const std::string name = Utility::memory::get_module_name(game);
-	if (name != GAME_MODULE_NAME && !(name == GAME_MODULE_NAME_L && exebuild::Current() == exebuild::Kind::NoAvx2))
+	const bool unknown = exebuild::Current() == exebuild::Kind::Unknown;
+	if (!(name == GAME_MODULE_NAME && (unknown || exebuild::Ready())) && !(name == GAME_MODULE_NAME_L && exebuild::Ready()))
 		return FALSE;
 
 	g_base = reinterpret_cast<uintptr_t>(game);

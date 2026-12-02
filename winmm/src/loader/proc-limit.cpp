@@ -56,7 +56,7 @@ namespace proclimit {
 		if (!exe) return;
 		// only inside tlou-ii.exe / tlou-ii-l.exe 1.6.10721 (winmm also loads into crs-handler.exe and the other exes)
 		s.status = 6;
-		if (exebuild::Current() == exebuild::Kind::Unknown) return;
+		if (!exebuild::Ready()) return;
 		if (exebuild::ImageSize() < kScanHi + 0x1000) return;
 		wchar_t path[MAX_PATH];
 		DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
