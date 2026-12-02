@@ -163,9 +163,10 @@ static void du_go(du_tr_t *t, float to, int delay, int ms, uint64_t now) {
     t->from = du_val(t, now); t->to = to; t->t0 = now; t->d0 = delay; t->d1 = delay + (ms > 0 ? ms : 1);
 }
 static void du_set(du_tr_t *t, float v, uint64_t now) { t->from = t->to = v; t->t0 = now; t->d0 = 0; t->d1 = 1; }
-enum { DT_BLACK, DT_TIP, DT_CARD, DT_COUNT, DT_SPEC, DT_SPEC_A, DT_SPEC_B, DT_BAR, DT_SWITCH, DT_N };
+enum { DT_BLACK, DT_TIP, DT_CARD, DT_COUNT, DT_SPEC, DT_SPEC_A, DT_SPEC_B, DT_BAR, DT_SWITCH, DT_STORE, DT_N };
 static const char *const DU_PATH[DT_N] = {"t2rDeath.dBlack", "t2rDeath.dTip", "t2rDeath.dCard", "t2rDeath.dCount", "t2rDeath.dSpec",
-                                          "t2rDeath.dSpec.dSpecLbl", "t2rDeath.dSpec.dSpecLblB", "t2rDeath.dSpecBar", "t2rDeath.dSpecBar.dSwitch"};
+                                          "t2rDeath.dSpec.dSpecLbl", "t2rDeath.dSpec.dSpecLblB", "t2rDeath.dSpecBar", "t2rDeath.dSpecBar.dSwitch",
+                                          "t2rDeath.dStore"};
 
 static struct {
     int phase;                 // 0 idle, 1 dead (death screen), 2 respawned (black leaving), 3 match over (all leaving)
@@ -191,10 +192,10 @@ static int g_du_lead_cfg = DU_LEAD_MS; // t2r-death-screen-delay.txt
 static int g_du_soft;                  // this death: soft mode (stinger at the edge)
 
 static uint64_t du_w(const char *rel) {
-    static uint64_t cache[24]; static const char *key[24];
-    for (int i = 0; i < 24; i++) if (key[i] == rel) return cache[i];
+    static uint64_t cache[32]; static const char *key[32];
+    for (int i = 0; i < 32; i++) if (key[i] == rel) return cache[i];
     uint64_t h = hudw(rel);
-    if (h) for (int i = 0; i < 24; i++) if (!key[i]) { key[i] = rel; cache[i] = h; break; }
+    if (h) for (int i = 0; i < 32; i++) if (!key[i]) { key[i] = rel; cache[i] = h; break; }
     return h;
 }
 static void du_text(const char *rel, const char *t) { uint64_t w = du_w(rel); if (w) ((fn_settext_t)VMA(0x180064450))(w, t); }
@@ -498,10 +499,128 @@ static void du_hud_restore(void) {
 // the pause menu is a menu-stack page - the HUD canvas draws over it (black + tip + card). While to1/pause-menu is on the menu stack every
 // widget of ours (and the HUD fade it drives) is scaled by g_du_pf, which eases to 0 (menu up) and back to 1 (menu closed): the menu is
 // the only thing on screen, the death screen returns when it closes. g_du_pf is the one multiplier for black, widgets, text and HUD.
+// ---- death-screen store: 2013's Store while waiting for the respawn - the prompt opens the backpack menu showing only the buy tab.
+// "STORE" + the backpack glyph (gen:inventory) under the countdown (dStore). The backpack button (inventory-open command:
+// TAB, View, touchpad) pushes the game's player menu on the store tab (menu2-push-player-menu(tab), as SP's keypads push it on the
+// collectibles tab: ss-sea-arrival-keypad). Normally the menu comes with the bag-kneel of a living body; pushed while dead it is the
+// page alone. While it is up the death screen steps aside like under the pause menu (the HUD canvas draws over menu pages). It
+// closes itself (menu2-pop-page-and-all-above(hudMenuStack, menu2-get-player-menu-path), as ss-vendor-manager) before the countdown's
+// fade to black and whenever the death screen ends. Buys while dead: t2r-ext.c "death-screen store". No offer in the last
+// DU_STORE_MIN_S seconds or without reinforcements. t2r-no-dead-store.txt: off. t2r-dead-store-tab.txt: tab index (A/B; default 1).
+#define DU_STORE_MIN_S 2.0f
+static int g_du_store_open;                // our push of the player menu is up (declared in t2r-ext.c too, for the backpack-open reactions)
+static uint64_t g_du_store_t0, g_du_store_gone;
+static float g_du_pf;                      // (defined with du_pause_factor below: the store opens only on a fully shown death screen)
+// Only the store tab: once the page is up, every other tab of the player menu's tabbed
+// container is disabled (menu2-disable-tab(container, index), as ss-t2r-character-select does); they are enabled again whenever our
+// store closes, by the player or by us (the menu keeps its page instance, so the next living backpack would keep them off).
+#define DU_STORE_TABS 6
+static uint64_t g_du_lock_path;            // the container the tabs were disabled on (0 = none)
+static int g_du_lock_n;
+static void du_store_unlock(const char *why) {
+    if (!g_du_lock_path) return;
+    for (int i = 0; i < DU_STORE_TABS; i++) {
+        if (i == g_du_lock_n) continue;
+        uint64_t a[2] = {g_du_lock_path, (uint64_t)i};
+        dc_call(fnv64("menu2-enable-tab"), 2, a);
+    }
+    xlog("dead store: other tabs enabled again (%s)", why);
+    g_du_lock_path = 0;
+}
+static void du_store_lock(int tab) {
+    if (g_du_lock_path) return;
+    uint64_t path = dc_call(fnv64("menu2-get-player-menu-path"), 0, NULL);
+    if (!path || path == ~0ULL) return;
+    int n = 0;
+    for (int i = 0; i < DU_STORE_TABS; i++) {
+        if (i == tab) continue;
+        uint64_t q[2] = {path, (uint64_t)i};
+        uint64_t w = dc_call(fnv64("menu2-get-tab-at-index"), 2, q);
+        if (!w || w == ~0ULL) continue;                              // no tab at this index
+        dc_call(fnv64("menu2-disable-tab"), 2, q);
+        n++;
+    }
+    g_du_lock_path = path; g_du_lock_n = tab;
+    uint64_t c = dc_call(fnv64("menu2-get-current-tab"), 1, &path);
+    xlog("dead store: %d other tab(s) disabled on %llx, current tab %lld (store tab %d)", n, (unsigned long long)path, (long long)c, tab);
+}
+static int player_menu_active(void);
+static int du_store_tab(void) {
+    static int tab = 1; static uint64_t at;
+    uint64_t n = GetTickCount64();
+    if (!at || n - at > 2000) {
+        at = n; int t = 1;
+        FILE *f = exe_side_open("t2r-dead-store-tab.txt", "r");
+        if (f) { if (fscanf(f, "%d", &t) != 1 || t < 0 || t > 9) t = 1; fclose(f); }
+        if (t != tab) xlog("dead store: player menu tab %d (t2r-dead-store-tab.txt)", t);
+        tab = t;
+    }
+    return tab;
+}
+static int du_store_button(void) {          // the backpack button: inventory-open command, TAB, pad View (XInput BACK); edge
+    typedef DWORD (WINAPI *fn_xs)(DWORD, void *);
+    static int held, xi_tried; static fn_xs xs;
+    if (!xi_tried) { xi_tried = 1; HMODULE m = LoadLibraryA("xinput1_4.dll"); if (m) xs = (fn_xs)GetProcAddress(m, "XInputGetState"); }
+    uint64_t c = fnv64("inventory-open");
+    uint64_t r = dc_call(fnv64("joypad-command-active?"), 1, &c);
+    int on = r != ~0ULL && (r & 0xff);
+    if (!on && game_focused() && !g_kt_on && (GetAsyncKeyState(VK_TAB) & 0x8000)) on = 1;
+    if (!on && xs) {
+        struct { DWORD pk; WORD b; BYTE lt, rt; SHORT lx, ly, rx, ry; } st;     // XINPUT_STATE
+        for (DWORD u = 0; u < 4; u++) if (xs(u, &st) == 0 && (st.b & 0x0020)) on = 1;   // BACK / View
+    }
+    int e = on && !held;
+    held = on;
+    return e;
+}
+static void du_store_close(const char *why) {
+    du_store_unlock(why);
+    if (!g_du_store_open) return;
+    g_du_store_open = 0;
+    int act = player_menu_active();
+    if (act != 1) { xlog("dead store: %s - menu already closed (active %d)", why, act); return; }
+    uint64_t path = dc_call(fnv64("menu2-get-player-menu-path"), 0, NULL);
+    uint64_t a[2] = {MENU_STACK, path}, r = ~0ULL;
+    if (path && path != ~0ULL) r = dc_call(fnv64("menu2-pop-page-and-all-above"), 2, a);
+    xlog("dead store: %s - closing the player menu (path %llx, pop -> %llx, active after %d)", why, (unsigned long long)path,
+         (unsigned long long)r, player_menu_active());
+}
+// avail: the death screen offers the store now (ui in, no final fade, time left, reinforcements)
+static void du_store_tick(uint64_t now, int avail) {
+    static int off = -1; static uint64_t chk;
+    if (ov_off("t2r-no-dead-store.txt", &off, &chk)) { du_store_close("t2r-no-dead-store.txt"); du_go(&g_du.tr[DT_STORE], 0.0f, 0, 150, now); return; }
+    int press = du_store_button();
+    if (g_du_store_open) {
+        if (!avail) { du_store_close("respawn near / death screen leaving"); return; }
+        int act = player_menu_active();
+        if (act == 1) { g_du_store_gone = 0; if (now - g_du_store_t0 > 150) du_store_lock(du_store_tab()); }
+        else if (now - g_du_store_t0 > 600) {                        // closed by the player (Esc / B / the backpack button) or never opened
+            if (!g_du_store_gone) g_du_store_gone = now;
+            else if (now - g_du_store_gone > 250) {
+                g_du_store_open = 0;
+                du_store_unlock("closed by the player");
+                xlog("dead store: player menu closed (active %d) after %llu ms - death screen back", act, (unsigned long long)(now - g_du_store_t0));
+            }
+        }
+        return;
+    }
+    static uint64_t labelled;                                     // the label through settext once per death screen (loc.c: SKLEP)
+    if (avail && labelled != g_du.t0) { labelled = g_du.t0; du_text("t2rDeath.dStore.dStoreLbl", "STORE"); }
+    du_go(&g_du.tr[DT_STORE], avail ? 1.0f : 0.0f, 0, avail ? 250 : 150, now);
+    if (!avail || !press || g_du_pf < 0.99f || now - g_du_store_t0 < 700) return;
+    int tab = du_store_tab();
+    uint64_t t = (uint64_t)tab;
+    uint64_t r1 = dc_call(fnv64("menu2-set-desired-player-menu-tab"), 1, &t);
+    uint64_t r2 = dc_call(fnv64("menu2-push-player-menu"), 1, &t);
+    g_du_store_open = 1; g_du_store_t0 = now; g_du_store_gone = 0;
+    du_go(&g_du.tr[DT_STORE], 0.0f, 0, 100, now);
+    xlog("dead store: opened - player menu pushed on tab %d (desired-tab -> %llx, push -> %llx, active %d, parts %d)", tab,
+         (unsigned long long)r1, (unsigned long long)r2, player_menu_active(), ((int32_t (*)(void))VMA(0x180018E90))());
+}
 static float g_du_pf = 1.0f;
 static uint64_t g_du_pf_t;
 static void du_pause_factor(uint64_t now) {
-    int paused = page_on_stack(0x27fd8e283ee18ea2ULL);          // fnv64("to1/pause-menu")
+    int paused = page_on_stack(0x27fd8e283ee18ea2ULL) || g_du_store_open;   // fnv64("to1/pause-menu"); the death-screen store's player menu
     float dt = g_du_pf_t ? (float)(now - g_du_pf_t) : 16.0f;
     g_du_pf_t = now;
     float step = dt / 120.0f;                                    // ~120 ms either way
@@ -530,6 +649,7 @@ static void du_reset(int hide) {
     // (no execmus_fade here: du_reset(0) runs at the death EDGE = the execution kill frame, which cut the music while it was still
     // rising - nothing was heard; it fades when the death screen shows / the match ends / at the cap)
     du_hud_restore();
+    du_store_close("death screen reset");
     if (hide) w_visible(du_w("t2rDeath"), 0);
     memset(&g_du, 0, sizeof g_du);
     g_du_pf = 1.0f; g_du_pf_t = 0;
@@ -907,6 +1027,8 @@ static void feature_death_ui(void) {
             xlog("death ui: no teammate to watch any more - back to the death screen");
         }
     }
+    // ---- death-screen store: the backpack's store tab while dead (2013)
+    du_store_tick(now, g_du.ui_in && !g_du.final && el >= (uint64_t)(DU_LAND + g_du_ui) && !nolives && (!run || rem > DU_STORE_MIN_S));
     // ---- spectating bar: who we watch + the switch prompt; LMB / RT = next living teammate
     {
         static int shown_slot = -2;

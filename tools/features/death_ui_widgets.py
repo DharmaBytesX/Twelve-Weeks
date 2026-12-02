@@ -16,6 +16,9 @@ as hud_overlay_widgets (t2rBanner / t2rTitle): plain widgets, NO script, everyth
       dCountShade          soft black gradient panel behind the countdown (menu-shade-sub.png)
       dCountLbl            "RESPAWNING IN" (t2-bright-grey)
       dCountNum / dCountNumB   the seconds, double-buffered (a gui2 text whose string changes draws nothing for a frame)
+    dStore                 death-screen store prompt, under the countdown: input glyph (gen:inventory = TAB / View / touchpad)
+      dStoreIcon           + "STORE"; t2r-ext death_ui.c du_store_tick opens the backpack on its store tab
+      dStoreLbl
     dSpec                  the spectate prompt, bottom centre: input glyph image (gen:interact) + label
       dSpecIcon
       dSpecLbl             "SPECTATE TEAMMATE"
@@ -36,6 +39,7 @@ COUNT_R, COUNT_Y = 3612, 1720        # countdown, right edge
 COUNT_SHADE = "streaming/t2r/icons/death-count-shade.png"   # tools/models/make_icons.radial_shade (square, radial falloff)
 SHADE_SUB = "streaming/t2r/clan/menu-shade-sub.png"         # tools/models/figures/ship.py (feathered rectangle)
 SWITCH_GLYPH = "gen:attack"          # the MELEE button glyph (X on a pad: screenshot R-U8CE; engine-resolved, device aware). R-U8CE: death_ui.c du_switch_button now also switches on the melee command, so this label is true
+STORE_Y = 1918                       # death-screen store prompt: under the countdown number, right column
 SPEC_Y = 1872                        # spectate prompt line (was 1990, under the engine's bottom black gradient; now inside the 90 % title-safe area, y < 1944)
 
 
@@ -134,6 +138,16 @@ def add_death_ui(wdir):
 
     # E and F share one hierarchy, with the dark gradient behind both: the bar group is emitted BEFORE the E prompt group,
     # items later in the list draw on top, so the band's shade no longer dims the E row (it was emitted after it and covered it)
+    # ---- death-screen store prompt (2013's store while dead): the engine's backpack glyph (gen:inventory: TAB on keyboard, View /
+    # touchpad on a pad) + "STORE", left-aligned from a fixed x so the row ends near the countdown's right edge. Alpha driven by
+    # t2r-ext (DT_STORE).
+    g = group("dStore", top, 4.2)
+    ic = _new(img_t, g, "dStoreIcon", 0.0, path="gen:inventory", scaleMode="StretchAspect", alignH=1, alignV=1,
+              slices=[0.328125] * 4, **{"tint.start": "t2-white", "tint.end": "t2-white"})
+    new.append(_tl(ic, COUNT_R - 292, STORE_Y - 4, 72, 72))
+    new.append(_tl(_new(db["respawnLabel"], g, "dStoreLbl", 1.0, text="STORE", pointSize=40,
+                        **{"tint.start": "t2-white", "tint.end": "t2-white"}), COUNT_R - 204, STORE_Y, 400, 64))
+
     # ---- spectating bar, bottom centre above the E prompt: "SPECTATING" (red death-banner label style) + the teammate's name
     # (killer-name style, double-buffered like the countdown) on a dark soft panel, and the switch prompt: the engine's input glyph
     # (SWITCH_GLYPH: the melee button; fire / RT / RB switch too) + "TO SWITCH TEAMMATES". Alpha driven by t2r-ext (DT_BAR / DT_SWITCH).

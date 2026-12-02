@@ -818,6 +818,46 @@ def add_armor_hud(wdir):
     return 1
 
 
+# 2013 weapon upgrade level on the in-match HUD (Factions HUD: solid up-arrows by the gun picture): two arrows stacked left of the native
+# weapon block (healthAndAmmoV2, gun picture ~3234..3440 x 1875..1930 at 4K), lower = level I, upper = level II. Centres in 4K px,
+# size = make_icons.upgrade_chevron. t2r-ext feature_upgrade_hud shows both for an upgradeable gun in the hand, bought levels at
+# full alpha and the rest dimmed.
+UPG_HUD = (("upgHud0", 3204.0, 1916.0), ("upgHud1", 3204.0, 1890.0))
+UPG_HUD_W, UPG_HUD_H = 32.0, 20.0
+
+
+def add_upgrade_hud(wdir):
+    """to1/currency-hud: group "upgHud" (full page) > rows "upgHud0" / "upgHud1" (hidden) > images "<row>Icon"."""
+    path = os.path.join(wdir, "to1", "currency-hud.widget.json")
+    w = json.load(open(path, encoding="utf-8"))
+    items = w["items"]
+    if any(i["name"] == "upgHud" for i in items):
+        return 0
+    root = next(i for i in items if i["name"] == "root")
+    grp = next(i for i in items if i["name"] == "partsRow")
+    img = next(i for i in items if i["name"] == "partsRowIcon")
+
+    def group(name, parent, x, y, wd, ht, vis):
+        g = copy.deepcopy(grp)
+        g.update(guid=t2guid.guid(), name=name, parent=parent, visible=vis)
+        g.update({"anchorMinN.x": 0.0, "anchorMinN.y": 0.0, "anchorMaxN.x": 0.0, "anchorMaxN.y": 0.0,
+                  "pivotAs.x": x, "pivotAs.y": y, "rectSizeDelta.width": wd, "rectSizeDelta.height": ht})
+        return g
+    top = group("upgHud", root["guid"], 0.0, 0.0, 3840.0, 2160.0, 1)
+    new = [top]
+    for name, cx, cy in UPG_HUD:
+        row = group(name, top["guid"], cx - UPG_HUD_W / 2, cy - UPG_HUD_H / 2, UPG_HUD_W, UPG_HUD_H, 0)
+        c = copy.deepcopy(img)
+        c.update(guid=t2guid.guid(), name=name + "Icon", parent=row["guid"], visible=1, path=FIG_ICON + "upgrade-chevron.png", depth=0.0)
+        c.update({"anchorMinN.x": 0.0, "anchorMinN.y": 0.0, "anchorMaxN.x": 1.0, "anchorMaxN.y": 1.0,
+                  "pivotN.x": 0.0, "pivotN.y": 0.0, "pivotAs.x": 0.0, "pivotAs.y": 0.0,
+                  "rectSizeDelta.width": 0.0, "rectSizeDelta.height": 0.0})
+        new += [row, c]
+    items.extend(new)
+    json.dump(w, open(path, "w", encoding="utf-8"), indent=4)
+    return 1
+
+
 # 2013 Lone Wolf HUD (lonewolf.png): a row of the granted skills' round icons above the armour icons / health ring and "Lone Wolf Active"
 # under them. Centred over the health + weapon block (3207..3563 -> 3385 at 4K). Icons (skill-<x>-hud.png, skill_icons.py): Agility,
 # Sharpshooter, Sharp Ears (II only: wolfHudIcon2 is shown by t2r-ext feature_wolf_hud).
@@ -1693,6 +1733,7 @@ def add_clan_ui(wdir):
     add_armor_hit(wdir)
     add_spawn_shield(wdir)
     add_armor_hud(wdir)
+    add_upgrade_hud(wdir)
     add_melee_free(wdir)
     add_wolf_hud(wdir)
     add_buy_hint(wdir)
