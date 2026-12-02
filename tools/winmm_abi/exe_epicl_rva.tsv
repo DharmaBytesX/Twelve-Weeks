@@ -1,0 +1,158 @@
+# Steam tlou-ii.exe RVA -> Epic tlou-ii-l.exe 687dfaa4 / 9aa1000 RVA for every T2R_RVA literal of winmm/src, plus the older binary winmm rows.
+steam	epicl	source
+1000	1000	high via tlou-ii-l.exe 1000: code-exact+off; direct map agrees
+1160970	1171d20	high via tlou-ii-l.exe 11710c0: code-vote; direct map agrees
+1161390	1172760	high via tlou-ii-l.exe 1171b00: code-exact+off; direct map agrees
+11619f0	1172dc0	high via tlou-ii-l.exe 1172160: code-exact+off; direct map agrees
+1163a40	1174e60	high via tlou-ii-l.exe 1174200: code-exact+off; direct map agrees
+1163d80	11751a0	high via tlou-ii-l.exe 1174540: code-vote; direct map agrees
+1182d5b	11947c7	high via tlou-ii-l.exe 1193b67: code-exact+off; direct map agrees
+1184462	1195f06	high via tlou-ii-l.exe 11952a6: code-exact+off; direct map agrees
+118cef0	119ea50	high via tlou-ii-l.exe 119ddf0: code-exact+off; direct map agrees
+118f920	11a14a0	high via tlou-ii-l.exe 11a0840: code-exact+off; direct map agrees
+11a0280	11b1ea0	high via tlou-ii-l.exe 11b1240: code-exact+off; direct map agrees
+11c7070	11d8fc0	high via tlou-ii-l.exe 11d8360: code-vote; direct map agrees
+11c8b00	11daa50	high via tlou-ii-l.exe 11d9df0: code-exact+off; direct map agrees
+120e7e0	1220c90	high via tlou-ii-l.exe 1220030: code-exact+off; direct map agrees
+122db10	1240030	high via tlou-ii-l.exe 123f3d0: code-exact-dup+off; direct map agrees
+1257740	126ab50	high via tlou-ii-l.exe 1269ef0: code-vote; direct map agrees
+1270a80	1284020	high via tlou-ii-l.exe 12833c0: code-gap+off (gap 1283380-1283420 -> 1283fe0-1284080); direct map agrees
+129d890	12b2e20	high via tlou-ii-l.exe 12b0780: code-exact+off; direct map agrees
+12d5660	12eae00	high via tlou-ii-l.exe 12e8760: code-exact+off; direct map agrees
+1340b10	1356fa0	high via tlou-ii-l.exe 1354900: code-vote; direct map agrees
+1341470	1357900	high via tlou-ii-l.exe 1355260: code-vote; direct map agrees
+1342560	13589f0	high via tlou-ii-l.exe 1356350: code-exact+off; direct map agrees
+1351a30	1368260	high via tlou-ii-l.exe 1365bc0: code-exact+off; direct map agrees
+1353420	1369cd0	high via tlou-ii-l.exe 1367630: code-exact+off; direct map agrees
+1353b80	136a580	high via tlou-ii-l.exe 1367ee0: code-exact+off; direct map agrees
+13949d6	13acf36	high via tlou-ii-l.exe 13aa896: code-exact+off; direct map agrees
+1394ca0	13ad200	high via tlou-ii-l.exe 13aab60: code-exact+off; direct map agrees
+1395664	13adb91	high via tlou-ii-l.exe 13ab4f1: code-exact+off; direct map agrees
+13956c9	13adbf9	high via tlou-ii-l.exe 13ab559: code-exact+off; direct map agrees
+13d75b0	13eff30	high via tlou-ii-l.exe 13ed890: code-exact+off; direct map agrees
+14427a0	145b710	high via tlou-ii-l.exe 1459070: code-exact+off; direct map agrees
+14440d0	145d040	high via tlou-ii-l.exe 145a9a0: code-vote; direct map agrees
+1444a80	145d9f0	high via tlou-ii-l.exe 145b350: code-exact+off; direct map agrees
+1444d80	145dcf0	high via tlou-ii-l.exe 145b650: code-exact+off; direct map agrees
+14cf860	14e2c90	high via tlou-ii-l.exe 14e6690: code-exact+off; direct map agrees
+14f1110	150ad50	high via tlou-ii-l.exe 1508590: code-exact+off; direct map agrees
+14f1ac0	150b700	high via tlou-ii-l.exe 1508f40: code-exact+off; direct map agrees
+14f1b40	150b780	high via tlou-ii-l.exe 1508fc0: code-exact+off; direct map agrees
+14f1fc0	150bc10	high via tlou-ii-l.exe 1509450: code-exact+off; direct map agrees
+15a1315	15ba205	high via tlou-ii-l.exe 15b9655: code-exact+off; direct map agrees
+15a132d	15ba21d	high via tlou-ii-l.exe 15b966d: code-exact+off; direct map agrees
+15a13d3	15ba2c3	high via tlou-ii-l.exe 15b9713: code-exact+off; direct map agrees
+15a13de	15ba2ce	high via tlou-ii-l.exe 15b971e: code-exact+off; direct map agrees
+15b20c0	15cb0a0	high via tlou-ii-l.exe 15ca4f0: code-exact+off; direct map agrees
+15ba320	15d3350	high via tlou-ii-l.exe 15d27a0: code-exact+off; direct map agrees
+15f9980	1612ce0	high via tlou-ii-l.exe 1612130: code-vote; direct map agrees
+15fdce0	1617070	high via tlou-ii-l.exe 16164c0: code-exact+off; direct map agrees
+1601830	161ac40	high via tlou-ii-l.exe 161a090: code-vote; direct map agrees
+161c1e0	1635dc0	high via tlou-ii-l.exe 1635210: code-exact+off; direct map agrees
+167e1f0	1698d30	high via tlou-ii-l.exe 1698180: code-exact+off; direct map agrees
+1a50620	1a70ff0	high via tlou-ii-l.exe 1a70440: code-vote; direct map agrees
+1a52c90	1a73690	high via tlou-ii-l.exe 1a72ae0: code-vote; direct map agrees
+1a53630	1a74030	high via tlou-ii-l.exe 1a73480: code-vote; direct map agrees
+1b98130	1bba710	high via tlou-ii-l.exe 1bb9b60: code-exact+off; direct map agrees
+1c7b8f0	1c9f820	high via tlou-ii-l.exe 1c9ec70: code-call-start; direct map agrees
+1c7ff20	1ca3e60	high via tlou-ii-l.exe 1ca32b0: code-exact+off; direct map agrees
+1c82970	1ca68b0	high via tlou-ii-l.exe 1ca5d00: code-exact+off; direct map agrees
+1cd2140	1cf6e80	high via tlou-ii-l.exe 1cf62d0: code-exact+off; direct map agrees
+1cd4870	1cf9600	high via tlou-ii-l.exe 1cf8a50: code-exact+off; direct map agrees
+1cde8f0	1d03740	high via tlou-ii-l.exe 1d02b90: code-exact+off; direct map agrees
+1ce2320	1d07230	high via tlou-ii-l.exe 1d06680: code-exact+off; direct map agrees
+1ceb020	1d0fff0	high via tlou-ii-l.exe 1d0f440: code-exact+off; direct map agrees
+1ceb380	1d10350	high via tlou-ii-l.exe 1d0f7a0: code-exact+off; direct map agrees
+1d58840	1d7f460	high via tlou-ii-l.exe 1d7e8b0: code-exact+off; direct map agrees
+1d59650	1d80290	high via tlou-ii-l.exe 1d7f6e0: code-exact+off; direct map agrees
+1e078e0	1e309f0	high via tlou-ii-l.exe 1e2fe40: code-exact+off; direct map agrees
+1e0d600	1e36790	high via tlou-ii-l.exe 1e35be0: code-exact+off; direct map agrees
+1e143c0	1e3d800	high via tlou-ii-l.exe 1e3cc50: code-exact+off; direct map agrees
+1e236a0	1e4cca0	high via tlou-ii-l.exe 1e4c0f0: code-vote; direct map agrees
+1e47930	1e71270	high via tlou-ii-l.exe 1e706c0: code-exact+off; direct map agrees
+1e4ee00	1e787b0	high via tlou-ii-l.exe 1e77c00: code-exact+off; direct map agrees
+1e5b4d0	1e84d60	high via tlou-ii-l.exe 1e841b0: code-vote; direct map agrees
+1e5b7c0	1e85050	high via tlou-ii-l.exe 1e844a0: code-exact+off; direct map agrees
+1e8f190	1eb91d0	high via tlou-ii-l.exe 1eb8620: code-exact+off; direct map agrees
+1e91510	1ebb550	high via tlou-ii-l.exe 1eba9a0: code-exact+off; direct map agrees
+1e99ea0	1ec4000	high via tlou-ii-l.exe 1ec3450: code-vote; direct map agrees
+1f21500	1f4ca20	high via tlou-ii-l.exe 1f4be70: code-vote; direct map agrees
+1f21570	1f4ca90	high via tlou-ii-l.exe 1f4bee0: code-exact-dup+off; direct map agrees
+1feb9a0	201b5e0	high via tlou-ii-l.exe 201aa30: code-exact+off; direct map agrees
+202a910	205b070	high via tlou-ii-l.exe 205a4c0: code-exact+off; direct map agrees
+287143c	28a8bec	high via tlou-ii-l.exe 28a6a7c: code-exact+off; direct map agrees
+28afc14	28e5f84	high via tlou-ii-l.exe 28e5254: code-exact+off; direct map agrees
+2a8c000	2ac2000	high hand: start of .rdata
+2c3eaa0	2c74ee0	medium via tlou-ii-l.exe 2c73ce0: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
+2c3eb00	2c74f40	medium via tlou-ii-l.exe 2c73d40: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
+2c3ece0	2c75120	medium via tlou-ii-l.exe 2c73f20: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
+2c401c0	2c76600	medium via tlou-ii-l.exe 2c75400: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
+342130	342dc0	high via tlou-ii-l.exe 342180: code-exact+off; direct map agrees
+35bd410	35f5ed0	high via tlou-ii-l.exe 35f5410: data-ref x1; direct map agrees
+380a398	3842ee8	high via tlou-ii-l.exe 38423a8: data-ref x2; direct map agrees
+394c10	396080	high via tlou-ii-l.exe 395440: code-exact+off; direct map agrees
+395360	3967d0	high via tlou-ii-l.exe 395b90: code-exact+off; direct map agrees
+40afe0	40c3b0	high via tlou-ii-l.exe 40b770: code-exact+off; direct map agrees
+4104340	413d940	high via tlou-ii-l.exe 413c340: data-ref x1; direct map agrees
+4fc3a0	4fde20	high via tlou-ii-l.exe 4fd1c0: code-exact+off; direct map agrees
+6a3170	6a5b10	high via tlou-ii-l.exe 6a4eb0: code-exact+off; direct map agrees
+6ab1a0	6ae350	high via tlou-ii-l.exe 6ad6f0: code-exact+off; direct map agrees
+816ea0	81c220	high via tlou-ii-l.exe 81b5c0: code-exact+off; direct map agrees
+82476c4	82722c4	high via tlou-ii-l.exe 827f6c4: data-ref x6; direct map agrees
+8248270	8272e70	high via tlou-ii-l.exe 8280270: data-ref x1; direct map agrees
+824cbd8	82777d8	high via tlou-ii-l.exe 8284bd8: data-ref x10; direct map agrees
+84f8520	8533820	high via tlou-ii-l.exe 8530520: data-ref x65; direct map agrees
+87e2ae	88554e	high via tlou-ii-l.exe 8848ee: code-exact+off; direct map agrees
+87e2c3	885563	high via tlou-ii-l.exe 884903: code-exact+off; direct map agrees
+8b54df	8bca2f	medium via tlou-ii-l.exe 8bbdcf: code-gap-aligned mid-insn+2 (run -10/+8) (gap 8bbd90-8bbea0 -> 8bc9f0-8bcb00); direct map agrees
+8e04a10	8e3e110	high via tlou-ii-l.exe 8e3ca10: data-ref x14; direct map agrees
+93bd110	93f6810	high via tlou-ii-l.exe 93f5110: data-ref x88; direct map agrees
+949f7a6	94d8ea6	high via tlou-ii-l.exe 94d77a6: data-ref x1310; direct map agrees
+ad3e80	adde90	high via tlou-ii-l.exe add230: code-exact+off; direct map agrees
+ad9540	ae34f0	high via tlou-ii-l.exe ae2890: code-exact+off; direct map agrees
+b59dd0	b64990	high via tlou-ii-l.exe b63d30: code-exact+off; direct map agrees
+b5d010	b67c50	high via tlou-ii-l.exe b66ff0: code-exact+off; direct map agrees
+b5df40	b68b80	high via tlou-ii-l.exe b67f20: code-exact+off; direct map agrees
+b63250	b6dec0	high via tlou-ii-l.exe b6d260: code-exact+off; direct map agrees
+bbd630	bc8640	high via tlou-ii-l.exe bc79e0: code-exact+off; direct map agrees
+bdc1f0	be7230	high via tlou-ii-l.exe be65d0: code-exact+off; direct map agrees
+bdeb90	be9c20	high via tlou-ii-l.exe be8fc0: code-exact+off; direct map agrees
+bf3270	bfe250	high via tlou-ii-l.exe bfd5f0: code-exact+off; direct map agrees
+c72670	c7d7f0	high via tlou-ii-l.exe c7cb90: code-vote; direct map agrees
+caddd8	cb8f68	high via tlou-ii-l.exe cb8308: code-exact+off; direct map agrees
+cb3060	cbe1b0	high via tlou-ii-l.exe cbd550: code-exact+off; direct map agrees
+cd3d50	cdeea0	high via tlou-ii-l.exe cde240: code-exact+off; direct map agrees
+d2d2b0	d38e50	high via tlou-ii-l.exe d381f0: code-vote; direct map agrees
+d90800	d9c8d0	high via tlou-ii-l.exe d9bc70: code-exact+off; direct map agrees
+dab150	db7110	high via tlou-ii-l.exe db64b0: code-exact+off; direct map agrees
+db9960	dc5970	high via tlou-ii-l.exe dc4d10: code-exact+off; direct map agrees
+dc0360	dcc3e0	high via tlou-ii-l.exe dcb780: code-exact+off; direct map agrees
+dc38e0	dcf900	high via tlou-ii-l.exe dceca0: code-exact+off; direct map agrees
+dfbce0	e08150	high via tlou-ii-l.exe e074f0: code-exact+off; direct map agrees
+e41b10	e4e6e0	high via tlou-ii-l.exe e4da80: code-exact+off; direct map agrees
+e51870	e5e480	high via tlou-ii-l.exe e5d820: code-exact-dup+off; direct map agrees
+e51920	e5e530	high via tlou-ii-l.exe e5d8d0: code-vote; direct map agrees
+ebed00	ecc2b0	high via tlou-ii-l.exe ecb650: code-exact+off; direct map agrees
+eca210	ed76e0	high via tlou-ii-l.exe ed6a80: code-exact+off; direct map agrees
+eda170	ee7830	high via tlou-ii-l.exe ee6bd0: code-exact+off; direct map agrees
+edc870	ee9f90	high via tlou-ii-l.exe ee9330: code-exact-dup+off; direct map agrees
+ede220	eeb940	high via tlou-ii-l.exe eeace0: code-vote; direct map agrees
+ef8fe0	f06a50	high via tlou-ii-l.exe f05df0: code-exact+off; direct map agrees
+f71b80	f80790	high via tlou-ii-l.exe f7fb30: code-exact+off; direct map agrees
+f71d34	f80944	high via tlou-ii-l.exe f7fce4: code-func-end (exact); direct map agrees
+f72e90	f81b20	high via tlou-ii-l.exe f80ec0: code-exact+off; direct map agrees
+f73227	f81eb7	high via tlou-ii-l.exe f81257: code-func-end (exact); direct map agrees
+f744c0	f831d0	high via tlou-ii-l.exe f82570: code-exact+off; direct map agrees
+f7460d	f8331d	high via tlou-ii-l.exe f826bd: code-func-end (exact); direct map agrees
+f75180	f83ed0	high via tlou-ii-l.exe f83270: code-exact+off; direct map agrees
+f75561	f842b1	high via tlou-ii-l.exe f83651: code-func-end (exact); direct map agrees
+f75880	f84610	high via tlou-ii-l.exe f839b0: code-exact-dup+off; direct map agrees
+f7590d	f8469d	high via tlou-ii-l.exe f83a3d: code-func-end (exact-dup); direct map agrees
+f75cf0	f84ac0	high via tlou-ii-l.exe f83e60: code-exact+off; direct map agrees
+f75dbd	f84b8d	high via tlou-ii-l.exe f83f2d: code-func-end (exact); direct map agrees
+f762c0	f850d0	high via tlou-ii-l.exe f84470: code-exact+off; direct map agrees
+f76475	f85285	high via tlou-ii-l.exe f84625: code-func-end (exact); direct map agrees
+f79f90	f88ea0	high via tlou-ii-l.exe f88240: code-exact+off; direct map agrees
+f7b310	f8a220	high via tlou-ii-l.exe f895c0: code-exact-dup+off; direct map agrees
+f7b39d	f8a2ad	high via tlou-ii-l.exe f8964d: code-func-end (exact-dup); direct map agrees
+f7b740	f8a650	high via tlou-ii-l.exe f899f0: code-exact+off; direct map agrees

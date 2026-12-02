@@ -1,0 +1,158 @@
+# Steam tlou-ii.exe RVA -> Epic tlou-ii.exe 687df976 / 9a6a000 RVA for every T2R_RVA literal of winmm/src, plus the older binary winmm rows.
+steam	epic	source
+1000	1000	high code-exact+off; PROVEN same function body, independent alignment agrees
+1160970	11615d0	high code-vote; GAP insn equal
+1161390	1161ff0	high code-exact+off; PROVEN same function body, independent alignment agrees
+11619f0	1162650	high code-exact+off; PROVEN same function body, independent alignment agrees
+1163a40	11646a0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1163d80	11649e0	high code-vote; GAP insn equal
+1182d5b	11839bb	high code-exact+off; PROVEN same function body, independent alignment agrees
+1184462	11850c2	high code-exact+off; PROVEN same function body, independent alignment agrees
+118cef0	118db50	high code-exact+off; PROVEN same function body, independent alignment agrees
+118f920	1190580	high code-exact+off; PROVEN same function body, independent alignment agrees
+11a0280	11a0ee0	high code-exact+off; PROVEN same function body, independent alignment agrees
+11c7070	11c7cd0	high code-vote; GAP insn equal
+11c8b00	11c9760	high code-exact+off; PROVEN same function body, independent alignment agrees
+120e7e0	120f440	high code-exact+off; PROVEN same function body, independent alignment agrees
+122db10	122e770	high code-exact-dup+off; PROVEN same function body, independent alignment agrees
+1257740	12583a0	high code-vote; GAP insn equal
+1270a80	12716e0	high code-gap+off (gap 1270a40-1270ae0 -> 12716a0-1271740); GAP insn equal
+129d890	129ff30	high code-exact+off; PROVEN same function body, independent alignment agrees
+12d5660	12d7d00	high code-exact+off; PROVEN same function body, independent alignment agrees
+1340b10	13431b0	high code-vote; GAP insn equal
+1341470	1343b10	high code-vote; GAP insn equal
+1342560	1344c00	high code-exact+off; PROVEN same function body, independent alignment agrees
+1351a30	13540d0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1353420	1355ac0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1353b80	1356220	high code-exact+off; PROVEN same function body, independent alignment agrees
+13949d6	1397076	high code-exact+off; PROVEN same function body, independent alignment agrees
+1394ca0	1397340	high code-exact+off; PROVEN same function body, independent alignment agrees
+1395664	1397d04	high code-exact+off; PROVEN same function body, independent alignment agrees
+13956c9	1397d69	high code-exact+off; PROVEN same function body, independent alignment agrees
+13d75b0	13d9c50	high code-exact+off; PROVEN same function body, independent alignment agrees
+14427a0	1444e40	high code-exact+off; PROVEN same function body, independent alignment agrees
+14440d0	1446770	high code-vote; GAP insn equal
+1444a80	1447120	high code-exact+off; PROVEN same function body, independent alignment agrees
+1444d80	1447420	high code-exact+off; PROVEN same function body, independent alignment agrees
+14cf860	14cbe70	high code-exact+off; PROVEN same function body, independent alignment agrees
+14f1110	14f38d0	high code-exact+off; PROVEN same function body, independent alignment agrees
+14f1ac0	14f4280	high code-exact+off; PROVEN same function body, independent alignment agrees
+14f1b40	14f4300	high code-exact+off; PROVEN same function body, independent alignment agrees
+14f1fc0	14f4780	high code-exact+off; PROVEN same function body, independent alignment agrees
+15a1315	15a1ec5	high code-exact+off; PROVEN same function body, independent alignment agrees
+15a132d	15a1edd	high code-exact+off; PROVEN same function body, independent alignment agrees
+15a13d3	15a1f83	high code-exact+off; PROVEN same function body, independent alignment agrees
+15a13de	15a1f8e	high code-exact+off; PROVEN same function body, independent alignment agrees
+15b20c0	15b2c70	high code-exact+off; PROVEN same function body, independent alignment agrees
+15ba320	15baed0	high code-exact+off; PROVEN same function body, independent alignment agrees
+15f9980	15fa530	high code-vote; GAP insn equal
+15fdce0	15fe890	high code-exact+off; PROVEN same function body, independent alignment agrees
+1601830	16023e0	high code-vote; GAP insn equal
+161c1e0	161cd90	high code-exact+off; PROVEN same function body, independent alignment agrees
+167e1f0	167eda0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1a50620	1a511d0	high code-vote; GAP insn equal
+1a52c90	1a53840	high code-vote; GAP insn equal
+1a53630	1a541e0	high code-vote; GAP insn equal
+1b98130	1b98ce0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1c7b8f0	1c7c4a0	high code-call-start; CHANGED-FUNC (aligned 1c7c4a0, body differs) insn equal
+1c7ff20	1c80ad0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1c82970	1c83520	high code-exact+off; PROVEN same function body, independent alignment agrees
+1cd2140	1cd2cf0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1cd4870	1cd5420	high code-exact+off; PROVEN same function body, independent alignment agrees
+1cde8f0	1cdf4a0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1ce2320	1ce2ed0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1ceb020	1cebbd0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1ceb380	1cebf30	high code-exact+off; PROVEN same function body, independent alignment agrees
+1d58840	1d593f0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1d59650	1d5a200	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e078e0	1e08490	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e0d600	1e0e1b0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e143c0	1e14f70	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e236a0	1e24250	high code-vote; GAP insn equal
+1e47930	1e484e0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e4ee00	1e4f9b0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e5b4d0	1e5c080	high code-vote; GAP insn equal
+1e5b7c0	1e5c370	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e8f190	1e8fd40	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e91510	1e920c0	high code-exact+off; PROVEN same function body, independent alignment agrees
+1e99ea0	1e9aa50	high code-vote; GAP insn equal
+1f21500	1f220b0	high code-vote; GAP insn equal
+1f21570	1f22120	high code-exact-dup+off; PROVEN same function body, independent alignment agrees
+1feb9a0	1fec550	high code-exact+off; PROVEN same function body, independent alignment agrees
+202a910	202b4c0	high code-exact+off; PROVEN same function body, independent alignment agrees
+287143c	28735ac	high code-exact+off; NO-ALIGN insn equal
+28afc14	28b0944	high code-exact+off; PROVEN same function body, independent alignment agrees
+2a8c000	2a8d000	high hand: start of .rdata = end of .text
+2c3eaa0	2c3fca0	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
+2c3eb00	2c3fd00	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
+2c3ece0	2c3fee0	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
+2c401c0	2c413c0	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
+342130	342d70	high code-exact+off; PROVEN same function body, independent alignment agrees
+35bd410	35beed0	high data-ref x1; PROVEN same 1 references + table of 6 pointers maps
+380a398	380bed8	high data-ref x2; PROVEN same 2 references + table of 1 pointers maps
+394c10	395850	high code-exact+off; PROVEN same function body, independent alignment agrees
+395360	395fa0	high code-exact+off; PROVEN same function body, independent alignment agrees
+40afe0	40bc20	high code-exact+off; PROVEN same function body, independent alignment agrees
+4104340	4106940	high data-ref x1; PROVEN same 1 references + bytes64 equal
+4fc3a0	4fd000	high code-exact+off; PROVEN same function body, independent alignment agrees
+6a3170	6a3dd0	high code-exact+off; PROVEN same function body, independent alignment agrees
+6ab1a0	6abe00	high code-exact+off; PROVEN same function body, independent alignment agrees
+816ea0	817b00	high code-exact+off; PROVEN same function body, independent alignment agrees
+82476c4	823b2c4	high data-ref x6; PROVEN same 6 references + bytes64 equal
+8248270	823be70	high data-ref x1; PROVEN same 1 references + bytes64 equal
+824cbd8	82407d8	high data-ref x10; PROVEN same 10 references + bytes64 equal
+84f8520	84fc820	high data-ref x65; PROVEN same 65 references + bytes64 equal
+87e2ae	87ef0e	high code-exact+off; PROVEN same function body, independent alignment agrees
+87e2c3	87ef23	high code-exact+off; PROVEN same function body, independent alignment agrees
+8b54df	8b613f	medium code-gap-aligned mid-insn+2 (run -10/+8) (gap 8b54a0-8b55b0 -> 8b6100-8b6210); GAP insn equal
+8e04a10	8e07110	high data-ref x14; PROVEN same 14 references + bytes64 equal
+93bd110	93bf810	high data-ref x88; PROVEN same 88 references + bytes64 equal
+949f7a6	94a1ea6	high data-ref x1310; PROVEN same 1310 references + bytes64 equal
+ad3e80	ad4ae0	high code-exact+off; PROVEN same function body, independent alignment agrees
+ad9540	ada1a0	high code-exact+off; PROVEN same function body, independent alignment agrees
+b59dd0	b5aa30	high code-exact+off; PROVEN same function body, independent alignment agrees
+b5d010	b5dc70	high code-exact+off; PROVEN same function body, independent alignment agrees
+b5df40	b5eba0	high code-exact+off; PROVEN same function body, independent alignment agrees
+b63250	b63eb0	high code-exact+off; PROVEN same function body, independent alignment agrees
+bbd630	bbe290	high code-exact+off; PROVEN same function body, independent alignment agrees
+bdc1f0	bdce50	high code-exact+off; PROVEN same function body, independent alignment agrees
+bdeb90	bdf7f0	high code-exact+off; PROVEN same function body, independent alignment agrees
+bf3270	bf3ed0	high code-exact+off; PROVEN same function body, independent alignment agrees
+c72670	c732d0	high code-vote; GAP insn equal
+caddd8	caea38	high code-exact+off; PROVEN same function body, independent alignment agrees
+cb3060	cb3cc0	high code-exact+off; PROVEN same function body, independent alignment agrees
+cd3d50	cd49b0	high code-exact+off; PROVEN same function body, independent alignment agrees
+d2d2b0	d2df10	high code-vote; GAP insn equal
+d90800	d91460	high code-exact+off; PROVEN same function body, independent alignment agrees
+dab150	dabdb0	high code-exact+off; PROVEN same function body, independent alignment agrees
+db9960	dba5c0	high code-exact+off; PROVEN same function body, independent alignment agrees
+dc0360	dc0fc0	high code-exact+off; PROVEN same function body, independent alignment agrees
+dc38e0	dc4540	high code-exact+off; PROVEN same function body, independent alignment agrees
+dfbce0	dfc940	high code-exact+off; PROVEN same function body, independent alignment agrees
+e41b10	e42770	high code-exact+off; PROVEN same function body, independent alignment agrees
+e51870	e524d0	high code-exact-dup+off; PROVEN same function body, independent alignment agrees
+e51920	e52580	high code-vote; GAP insn equal
+ebed00	ebf960	high code-exact+off; PROVEN same function body, independent alignment agrees
+eca210	ecae70	high code-exact+off; PROVEN same function body, independent alignment agrees
+eda170	edadd0	high code-exact+off; PROVEN same function body, independent alignment agrees
+edc870	edd4d0	high code-exact-dup+off; PROVEN same function body, independent alignment agrees
+ede220	edee80	high code-vote; GAP insn equal
+ef8fe0	ef9c40	high code-exact+off; PROVEN same function body, independent alignment agrees
+f71b80	f727e0	high code-exact+off; PROVEN same function body, independent alignment agrees
+f71d34	f72994	high code-func-end (exact); GAP insn equal
+f72e90	f73af0	high code-exact+off; PROVEN same function body, independent alignment agrees
+f73227	f73e87	high code-func-end (exact); GAP insn equal
+f744c0	f75120	high code-exact+off; PROVEN same function body, independent alignment agrees
+f7460d	f7526d	high code-func-end (exact); GAP insn equal
+f75180	f75de0	high code-exact+off; PROVEN same function body, independent alignment agrees
+f75561	f761c1	high code-func-end (exact); GAP insn equal
+f75880	f764e0	high code-exact-dup+off; PROVEN same function body, independent alignment agrees
+f7590d	f7656d	high code-func-end (exact-dup); GAP insn equal
+f75cf0	f76950	high code-exact+off; PROVEN same function body, independent alignment agrees
+f75dbd	f76a1d	high code-func-end (exact); GAP insn equal
+f762c0	f76f20	high code-exact+off; PROVEN same function body, independent alignment agrees
+f76475	f770d5	high code-func-end (exact); GAP insn equal
+f79f90	f7abf0	high code-exact+off; PROVEN same function body, independent alignment agrees
+f7b310	f7bf70	high code-exact-dup+off; PROVEN same function body, independent alignment agrees
+f7b39d	f7bffd	high code-func-end (exact-dup); GAP insn equal
+f7b740	f7c3a0	high code-exact+off; PROVEN same function body, independent alignment agrees
