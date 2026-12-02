@@ -374,6 +374,18 @@ static uint64_t mdg_streak_win(uint64_t now) {
 // and no call of ours ends it sooner (mdg_prompt_withdraw clears only our record + the text fallback), so a ~250 ms window still shows the icon ~100-230 ms past its
 // close. Proof per window: 'dodge: ps46 prompt #N: requests +a..+b ms, window +0..+w ms ...'. t2r-dodge-prompt-ps46-old.txt = ps45's prompt (re-read every 2 s).
 #define MDG46_PROMPT_MIN_MS 50    // [TUNING ps46] 3 frames of requests (ps25's floor): the icon comes up, its linger shows it on
+// The Dodge prompt's button. The engine's glyph resolver (exe+16c5050) draws the KEYBOARD key when the name has no pad button, and "gen:evade" has none: in all 7
+// control schemes of joypad.bin its pad entry is 8000000000000000, only its key is set. On a pad the dodge is the sprint button ("gen:sprint"; scheme entry 100 / 4000,
+// the same bit the engine reads for evade-start, and it follows a rebind). So: gen:evade on mouse + keyboard, gen:sprint on a pad, by the engine's own device flag.
+// t2r-dodge-glyph-old.txt = gen:evade on both.
+static int md45_flag_dodge_glyph_old(void) { static int v = -1; static uint64_t at; return md45_flag("t2r-dodge-glyph-old.txt", &v, &at); }
+static const char *mdg_dodge_glyph(void) {
+    static int last = -1;
+    uint64_t none = 0;
+    int mnk = (uint8_t)dc_call(fnv64("is-mnk-primary-input-device?"), 0, &none) != 0 || md45_flag_dodge_glyph_old();
+    if (mnk != last) { last = mnk; static int nl; if (LOGCAP(nl, 20)) xlog("dodge: prompt button %s", mnk ? "gen:evade (mouse + keyboard)" : "gen:sprint (pad: the dodge is the sprint button)"); }
+    return mnk ? "gen:evade" : "gen:sprint";
+}
 static int mdg46_prompt_old(void) { static int v = -1; static uint64_t at; return md45_flag("t2r-dodge-prompt-ps46-old.txt", &v, &at); }
 static struct { uint64_t req0, req1; int id, hid; } g_mdg46;   // this window's first / last prompt request; window id; the id whose suppression was logged
 // ps46 icon hide (fixes the LIMIT above): at the window's close (and every other withdraw: press, cooldown, a press that would be dropped, pin / pullout) the
@@ -2661,7 +2673,7 @@ static void mdg_tick(void) {
         int pmin45 = p46 ? MDG46_PROMPT_MIN_MS : md45_prompt_old() ? MD_PROMPT_MIN_MS : MD45_PROMPT_MIN_MS;   // ps45: at least 150 ms of requests (ps44: 50 ms floor, 63-125 ms seen); ps46: 50
         int ptail = (g_mdg_win_end <= now || g_mdg_win_end - now < MD_PROMPT_LINGER_MS) && now - g_mdg_prompt_open_ms >= (uint64_t)pmin45 && GetFileAttributesA("t2r-dodge-prompt-ps24.txt") == INVALID_FILE_ATTRIBUTES;
         if (ptail) { static uint64_t lw; static int nlp; if (lw != g_mdg_win_end) { lw = g_mdg_win_end; if (LOGCAP(nlp, 80)) xlog("dodge: prompt requests end %lld ms before the window closes (%llu ms after it opened, min %d ms%s) - the engine keeps the icon up ~300-430 ms after the last request", (long long)((int64_t)g_mdg_win_end - (int64_t)now), (unsigned long long)(now - g_mdg_prompt_open_ms), pmin45, p46 ? ", ps46" : pmin45 == MD45_PROMPT_MIN_MS ? ", ps45" : ""); } }
-        g_wpq_glyph = "gen:evade";                               // the glyph of the evade command's real binding (device aware), never the interact key
+        g_wpq_glyph = mdg_dodge_glyph();                         // the dodge's own button on the device in use, never the interact key
         // (a real dodge press inside the window was eaten silently by the anti-mash lock while the prompt was shown): while the lock ignores presses
         // (below) the prompt is not offered - it never shows a dodge that cannot happen. t2r-dodge-lock-prompt-old.txt = shown through the lock.
         int plock = !mdg_mash_ok() && now < g_mdg_mash_until && g_mdg_mash_n >= 2 && GetFileAttributesA("t2r-dodge-lock-prompt-old.txt") == INVALID_FILE_ATTRIBUTES;
@@ -2676,7 +2688,7 @@ static void mdg_tick(void) {
         if (g_wpq_ret) { g_mdg46i.icon = g_wpq_ret; g_mdg46i.keep = g_wpq_ret_keep; g_mdg46i.ms = now; }   // ps46 icon hide: the icon this request refreshed
         g_wpq_glyph = NULL;
         if (g_wpq_glyph_fail != gf) { if (!g_mdg_glyph_logged) { g_mdg_glyph_logged = 1; xlog("dodge: prompt glyph not swapped (request layout differs) - text-only prompt, no key shown"); } shown = 0; }
-        else if (shown && g_wpq_glyph_ok && !g_mdg_glyph_logged) { g_mdg_glyph_logged = 1; xlog("dodge: prompt shown with the evade glyph (gen:evade)"); }
+        else if (shown && g_wpq_glyph_ok && !g_mdg_glyph_logged) { g_mdg_glyph_logged = 1; xlog("dodge: prompt shown with the dodge button's glyph"); }
         if (!shown && g_t60 - g_mdg.prompt_n >= 120) { g_mdg.prompt_n = g_t60; T2R_PROMPT_MSG("DODGE", 0.6f, 0, 0); }
         if (edge && !mdg_mash_ok() && now < g_mdg_mash_until && g_mdg_mash_n >= 2) {     // (no renewal any more: a press in the window after the lock ends dodges)
             static int nm; if (LOGCAP(nm, 40)) xlog("dodge: press %llu ms into the mash lock (%d early presses) - ignored", (unsigned long long)(MD_MASH_MS - (g_mdg_mash_until - now)), g_mdg_mash_n);
