@@ -41,7 +41,7 @@ const ELIM_CONFIRM_S: f64 = 0.5;
 const GRANT_COOLDOWN_S: f64 = 2.5;
 const RESPAWN_GRACE_S: f64 = 3.0;
 const ALIVE_STALE_S: f64 = 3.0;
-pub const PEER_TIMEOUT_S: f64 = 5.0; // kNetTimeoutSeconds
+pub const PEER_TIMEOUT_S: f64 = 12.0;
 const CARRIER_S: f64 = 1.0 / 30.0; // a recipient that is owed a block (events, resends, acks) gets a State at least this often
 const KEEPALIVE_S: f64 = 1.0; // a recipient that got no State for this long gets a carrier (the clients time the host link out at 5 s)
 const RESYNC_AT: [f64; 2] = [0.7, 3.5]; // peerresync.h RS_DELAY_MS
@@ -246,6 +246,7 @@ pub struct Match {
     /// 72: a link's queued States wait up to this long (s) for more to share its Bundle (T2R_MATCHD_BUNDLE_MS; 0 = sent after the
     /// socket pass that queued them, the tick sends everything anyway)
     pub bundle_win: f64,
+    pub peer_timeout: f64,
     log: PLog,
     pub roster: Roster,
     pub map_idx: i64,
@@ -315,6 +316,7 @@ impl Match {
             bundle: std::env::var("T2R_MATCHD_BUNDLE").map(|v| v != "0").unwrap_or(true),
             thin: crate::thin::Thin::new(crate::thin::Cfg::from_env()),
             bundle_win: std::env::var("T2R_MATCHD_BUNDLE_MS").ok().and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(16.0).clamp(0.0, 30.0) / 1000.0,
+            peer_timeout: std::env::var("T2R_MATCHD_PEER_TIMEOUT_S").ok().and_then(|v| v.trim().parse::<f64>().ok()).filter(|v| v.is_finite()).unwrap_or(PEER_TIMEOUT_S).clamp(5.0, 60.0),
             picker: SpawnPicker::new(log.clone()),
             loot,
             log,
@@ -1195,9 +1197,10 @@ impl Match {
             Some(t) => (now - t).clamp(0.0, 0.5),
         };
         self.last_tick = Some(now);
-        let silent: Vec<u8> = self.peers.iter().filter(|(_, p)| now - p.last_recv > PEER_TIMEOUT_S).map(|(s, _)| *s).collect();
+        let limit = self.peer_timeout;
+        let silent: Vec<u8> = self.peers.iter().filter(|(_, p)| now - p.last_recv > limit).map(|(s, _)| *s).collect();
         for s in silent {
-            self.drop_peer(s, &format!("silent {:.0} s", PEER_TIMEOUT_S));
+            self.drop_peer(s, &format!("silent {:.0} s", limit));
         }
         for st in self.ss.iter_mut() {
             st.grace = (st.grace - dt).max(0.0);

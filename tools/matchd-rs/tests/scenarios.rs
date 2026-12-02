@@ -436,8 +436,10 @@ fn join_and_relay() {
     // timeout
     w.c.remove(&4);
     w.c.get_mut(&3).unwrap().welcomed = false;
-    w.run(5.5);
-    assert!(!w.m().peers.contains_key(&3) && w.c[&1].roster[&3].0 == 0, "silent peer dropped after 5 s");
+    w.run(10.0);
+    assert!(w.m().peers.contains_key(&3) && w.c[&1].roster[&3].0 != 0, "peer silent 10 s still kept");
+    w.run(2.5);
+    assert!(!w.m().peers.contains_key(&3) && w.c[&1].roster[&3].0 == 0, "silent peer dropped after 12 s");
 }
 
 #[test]
@@ -973,8 +975,10 @@ fn leavers() {
     w.ev(1, W::EV_DEATH, &death(1, 2), 0xFF);
     w.run(3.0);
     assert!(w.m().over.is_none() && w.m().peers.contains_key(&3));
+    w.run(7.0);
+    assert!(w.m().over.is_none() && w.m().peers.contains_key(&3), "10 s silence: still kept");
     w.run(3.0);
-    assert!(!w.m().peers.contains_key(&3) && w.m().over == Some(0), "5 s silence: dropped, team eliminated");
+    assert!(!w.m().peers.contains_key(&3) && w.m().over == Some(0), "12 s silence: dropped, team eliminated");
     let mut w = World::new(4, "", 5, 8.0, 8, 1, 0.0);
     w.join_all();
     w.run(0.5);
