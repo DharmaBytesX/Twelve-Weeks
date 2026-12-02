@@ -347,7 +347,7 @@ static void nr_pb_paint(int k) {
     snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dHv", k, k);
     if (ui_w(p)) ui_visible(p, k == g_nr_pb_hv && g_nr_pb_on[k]);
 }
-// 12-02 perf: this ran ui_w("anim-group.pbar") every frame. In a match that path does not exist, and a failed ui_w lookup is a walk through
+// perf: this ran ui_w("anim-group.pbar") every frame. In a match that path does not exist, and a failed ui_w lookup is a walk through
 // the engine's script VM: 1.07 ms a frame in every perf30 line since 202 (our tick 2.4 -> 3.4 ms, the top PF feature). Now it does nothing
 // until nr_prompts has drawn, only while that page is the top page, and the widget is looked up once per prompt draw.
 static void nr_prompt_hover_fx(void) {
