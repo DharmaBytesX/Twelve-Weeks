@@ -769,7 +769,7 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
                 (dep, moving)
             };
             let rest: Vec<String> = others.iter().filter(|p| *p != token && !dep.contains(*p)).cloned().collect();
-            if rest.len() == 1 && rejoin_waiting(mid) {
+            if rest.len() == 1 && rejoin_waiting_solo(mid) {
                 dlog!("ABORT-HOLD", mid, "only", tag(&rest[0]), "left, but a lost player's spot is held - no abort award yet");
             } else if rest.len() == 1 && moving.is_empty() {
                 abort_award(mid, &rest, None, &format!("everyone else left ({})", why));

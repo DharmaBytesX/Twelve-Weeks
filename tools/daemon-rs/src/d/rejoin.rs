@@ -19,6 +19,8 @@ pub static HOLD_ASK_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_HO
 pub static REJOIN_MIN_LEFT: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_REJOIN_MIN_LEFT", 45.0));
 /// RECONNECT pressed: the search page and the join have this much longer than the hold
 const GO_EXTRA_S: f64 = 15.0;
+/// a leave op of a game that sends its totals: a player left alone waits this long for that game's word (0x9A flag 1)
+const SOLO_S: f64 = 5.0;
 /// the longest kept totals block
 pub const KEEP_MAX: usize = 230;
 
@@ -29,11 +31,17 @@ pub struct Hold {
     pub nonce: u32,
     /// the connection was lost for sure (false: only a leave op so far)
     pub sure: bool,
+    /// not sure: a player left alone in the match waits until then (0 = not at all)
+    pub solo: f64,
 }
 /// token -> its held slot
 pub static HOLDS: LazyLock<Mutex<HashMap<String, Hold>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// token -> (match id, totals block, time)
 pub static REJOIN_KEEP: LazyLock<Mutex<HashMap<String, (String, Vec<u8>, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// token -> time of its last totals poll (op 0xE3 of a game in a match)
+pub static LAST_POLL: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+/// token -> (match id, time of its last clan report)
+pub static CLAN_REP_T: LazyLock<Mutex<HashMap<String, (String, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 /// token -> (match id, until, its search page is up): RECONNECT was pressed
 pub static REJOIN_GO: LazyLock<Mutex<HashMap<String, (String, f64, bool)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -70,6 +78,12 @@ pub fn rejoin_waiting(mid: &str) -> bool {
     h.values().any(|h| h.sure && h.mid == mid && h.until > now)
 }
 
+/// the end for a player left alone waits: a spot is held, or a leave op may still turn out to be a lost connection
+pub fn rejoin_waiting_solo(mid: &str) -> bool {
+    let now = clock::now();
+    rejoin_waiting(mid) || HOLDS.lock().values().any(|h| !h.sure && h.mid == mid && h.solo > now)
+}
+
 /// The clan day of a held player resolves after the hold (a return within it makes one day of both halves).
 fn push_clan_due(token: &str, until: f64) {
     if let Some(t) = CLAN_DUE.lock().get_mut(token) {
@@ -93,7 +107,10 @@ pub fn rejoin_note_leave(token: &str, mid: &str, why: &str, lost_at: Option<f64>
     }
     let sure = why.starts_with("session lost") || why.starts_with("timed out");
     if was_host || (!sure && !why.starts_with("left (0x02)")) {
-        HOLDS.lock().remove(token); // (removed by the server, moved, searching again ...: no way back by RECONNECT)
+        let old = HOLDS.lock().remove(token); // (removed by the server, moved, searching again ...: no way back by RECONNECT)
+        if let Some(h) = old.filter(|h| h.mid != mid) {
+            rejoin_over(&h.mid);
+        }
         return;
     }
     {
@@ -107,7 +124,11 @@ pub fn rejoin_note_leave(token: &str, mid: &str, why: &str, lost_at: Option<f64>
     if until <= now {
         return;
     }
-    HOLDS.lock().insert(token.to_string(), Hold { mid: mid.to_string(), until, nonce: new_nonce(), sure });
+    let solo = if !sure && REJOIN_KEEP.lock().get(token).is_some_and(|k| k.0 == mid) { now + SOLO_S } else { 0.0 };
+    let old = HOLDS.lock().insert(token.to_string(), Hold { mid: mid.to_string(), until, nonce: new_nonce(), sure, solo });
+    if let Some(h) = old.filter(|h| h.mid != mid) {
+        rejoin_over(&h.mid);
+    }
     if sure {
         push_clan_due(token, until);
         dlog!("REJOIN hold", tag(token), "match", mid, format!("- its slot is kept for {} s ({})", f0(until - now), why));
@@ -179,7 +200,7 @@ fn declined(token: &str, h: &Hold, how: &str) {
 /// Replies: [0] nothing is held, [1] + the offer, [2][ok] to sub 1 / 2, [3] in a match (sub 0 with flag 4).
 /// sub 0 query (flags 1: our match connection was lost, 2: the game was just started, 4: the page is up, only an update), 1 RECONNECT,
 /// 2 LEAVE MATCH (flags 1: the time ran out).
-pub fn rejoin_op(pl: &[u8]) -> Option<Vec<u8>> {
+pub fn rejoin_op(pl: &[u8], ip: &str) -> Option<Vec<u8>> {
     if pl.len() < 66 {
         return None;
     }
@@ -204,7 +225,10 @@ pub fn rejoin_op(pl: &[u8]) -> Option<Vec<u8>> {
                 (p, g.started_t.get(&mid).copied().unwrap_or(0.0))
             };
             let start = JIP_STARTED.lock().get(&t).filter(|j| j.0 == mid).map(|j| j.1).unwrap_or(t0);
-            if playing && clock::now() - start > 10.0 {
+            // (a token alone takes nobody out of a match: the address of its session, or its game has been silent)
+            let own = SESSIONS.conn(&t).is_some_and(|c| ip_of(&c.addr) == ip);
+            let silent = !LAST_POLL.lock().get(&t).is_some_and(|p| clock::now() - p < 8.0);
+            if playing && clock::now() - start > 10.0 && (own || silent) {
                 LOADED.lock().remove(&t);
                 leave_running_match(&t, "session lost (its game is on the menu)");
             }
@@ -276,9 +300,20 @@ pub fn rejoin_search(token: &str) -> bool {
 
 /// the search page was left (0x02) before the match started
 pub fn rejoin_cancel(token: &str) {
-    if REJOIN_GO.lock().remove(token).is_some() {
+    let up = REJOIN_GO.lock().get(token).is_some_and(|x| x.2); // (a leave op from before the search page is no cancel)
+    if up && REJOIN_GO.lock().remove(token).is_some() {
         dlog!("REJOIN cancelled", tag(token), "(left the search page)");
     }
+}
+
+/// It plays on: a closed window / a lost connection is no leave any more, and its next clan report is the second half of one day.
+pub fn back_in(token: &str, mid: &str) {
+    let key = (token.to_string(), mid.to_string());
+    CLAN_QUITTERS.lock().remove(&key);
+    CLAN_CLOSE_DROPS.lock().remove(&key);
+    CLAN_EXCUSED.lock().remove(&key);
+    CLAN_EXCUSE_WHY.lock().remove(&key);
+    CLAN_REJOINED.lock().entry(key).or_insert_with(clock::now);
 }
 
 fn rejoin_try(token: &str) -> bool {
@@ -305,6 +340,7 @@ fn rejoin_try(token: &str) -> bool {
     REJOIN_GO.lock().remove(token);
     HOLDS.lock().remove(token);
     JIP_LAST_WHY.lock().remove(token);
+    back_in(token, &mid);
     dlog!("REJOIN", tag(token), "back into match", mid, "slot", slot);
     evt!("rejoin", mid, tag(token), "slot", slot);
     if DED.is_dedicated(&players) {
@@ -316,7 +352,7 @@ fn rejoin_try(token: &str) -> bool {
 
 /// A hold of `mid` is over: the match that waited for it ends for a player left alone (leave_running_match held that back).
 fn rejoin_over(mid: &str) {
-    if rejoin_waiting(mid) {
+    if rejoin_waiting_solo(mid) {
         return;
     }
     let ph = "f0".repeat(30);
@@ -357,12 +393,31 @@ pub fn rejoin_tick() {
             rejoin_over(&h.mid);
         }
     }
-    // back in a match by another way (its own search): the hold is over
+    // only a leave op, and its game said nothing: a player left alone waits no longer
+    let left: Vec<String> = {
+        let mut h = HOLDS.lock();
+        h.values_mut()
+            .filter(|x| !x.sure && x.solo > 0.0 && x.solo <= now)
+            .map(|x| {
+                x.solo = 0.0;
+                x.mid.clone()
+            })
+            .collect()
+    };
+    for m in &left {
+        rejoin_over(m);
+    }
+    // back in a match by another way (its own search): the hold is over, and so is the wait of the match it left
     let held: Vec<String> = HOLDS.lock().keys().cloned().collect();
     for t in held.into_iter().filter(|t| MM.in_match(t)) {
-        HOLDS.lock().remove(&t);
+        let h = HOLDS.lock().remove(&t);
         REJOIN_GO.lock().remove(&t);
+        if let Some(h) = h.filter(|h| MM.mid_of(&t).as_deref() != Some(h.mid.as_str())) {
+            rejoin_over(&h.mid);
+        }
     }
+    LAST_POLL.lock().retain(|_, t| now - *t < 60.0);
+    CLAN_REP_T.lock().retain(|_, r| now - r.1 < 7200.0);
     // kept totals: gone with their match
     let mids: Vec<(String, String)> = REJOIN_KEEP.lock().iter().map(|(t, k)| (t.clone(), k.0.clone())).collect();
     if !mids.is_empty() {
@@ -385,6 +440,9 @@ pub fn keep_take(token: &str, mid: Option<&str>, blk: &[u8]) -> bool {
         return false;
     }
     let n = blk[1] as usize;
+    if n > 0 {
+        LAST_POLL.lock().insert(token.to_string(), clock::now());
+    }
     if n > 0 && n <= KEEP_MAX && blk.len() >= 2 + n {
         if let Some(m) = mid {
             REJOIN_KEEP.lock().insert(token.to_string(), (m.to_string(), blk[2..2 + n].to_vec(), clock::now()));
@@ -393,12 +451,18 @@ pub fn keep_take(token: &str, mid: Option<&str>, blk: &[u8]) -> bool {
     true
 }
 
-/// The block of the reply to a game that is back in the match it left.
+/// a clan report of the match came after its last totals: that half is told already
+fn half_told(token: &str, mid: &str, kept_at: f64) -> bool {
+    CLAN_REP_T.lock().get(token).is_some_and(|r| r.0 == mid && r.1 >= kept_at)
+}
+
+/// The block of the reply to a game that is back in the match it left, and one more byte: 1 = the clan report of these totals is here already.
 pub fn keep_give(token: &str, mid: Option<&str>) -> Vec<u8> {
     match (REJOIN_KEEP.lock().get(token), mid) {
         (Some(k), Some(m)) if k.0 == m => {
             let mut v = vec![0xB5, k.1.len() as u8];
             v.extend_from_slice(&k.1);
+            v.push(half_told(token, m, k.2) as u8);
             v
         }
         _ => Vec::new(),

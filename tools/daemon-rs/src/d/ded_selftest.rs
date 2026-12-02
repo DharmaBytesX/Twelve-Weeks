@@ -436,6 +436,7 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         let arm = || {
             HOLDS.lock().clear();
             REJOIN_GO.lock().clear();
+            ABORT_AWARDED.lock().remove("rj");
             let now = clock::now();
             let mut s = MMState::new();
             s.matches.insert("rj".into(), pl.clone());
@@ -455,7 +456,7 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             p.push(sub);
             p.push(flags);
             p.extend_from_slice(&nonce.to_le_bytes());
-            rejoin_op(&p).map(|f| f[3..].to_vec()).unwrap_or_default()
+            rejoin_op(&p, "10.9.9.9").map(|f| f[3..].to_vec()).unwrap_or_default()
         };
         let old = || {
             for x in MM.lock.lock().departed_t.values_mut() {
@@ -534,6 +535,48 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         MM.lock.lock().clock.insert("rj".into(), (*REJOIN_MIN_LEFT - 5.0, 900.0, false, clock::now()));
         leave_running_match(&a, "session lost (selftest)");
         check!(ask(&a, 0, 2, 0) == vec![0], "rejoin: no offer in the last seconds of a match");
+        // 1 v 1, a leave op of a game that sends its totals: the wait for its word, then the end
+        arm();
+        MM.lock.lock().departed.insert("rj".into(), [pl[0].clone(), pl[3].clone()].into_iter().collect());
+        keep_take(&a, Some("rj"), &[0xB5, 3, 7, 8, 9]);
+        leave_running_match(&a, "left (0x02)");
+        let lg = crate::log::take_captured().join("\n");
+        check!(lg.contains("ABORT-HOLD") && rejoin_waiting_solo("rj") && !rejoin_waiting("rj"), "rejoin: one player left after a leave op - a short wait for the game's word");
+        if let Some(h) = HOLDS.lock().get_mut(&a) {
+            h.solo = clock::now() - 1.0;
+        }
+        rejoin_tick();
+        check!(crate::log::take_captured().join("\n").contains("a held spot ran out"), "rejoin: no word - the match ends for the player left");
+        // 1 v 1, the lost player turns up in another match: the one left is not kept waiting
+        arm();
+        MM.lock.lock().departed.insert("rj".into(), [pl[0].clone(), pl[3].clone()].into_iter().collect());
+        leave_running_match(&a, "session lost (selftest)");
+        MM.lock.lock().matches.insert("rk".into(), vec![a.clone()]);
+        let _ = crate::log::take_captured();
+        rejoin_tick();
+        check!(HOLDS.lock().is_empty() && crate::log::take_captured().join("\n").contains("a held spot ran out"), "rejoin: the lost player is in another match - the match ends for the player left");
+        // a token alone takes nobody out of its match: the game there still polls
+        arm();
+        keep_take(&a, Some("rj"), &[0xB5, 3, 7, 8, 9]);
+        check!(ask(&a, 0, 1, 0) == vec![0] && MM.in_match(&a), "rejoin: a stranger's word does not take a playing player out");
+        // a closed window, then RECONNECT: no quitter any more
+        arm();
+        LAST_POLL.lock().clear();
+        CLAN_QUITTERS.lock().insert(key.clone());
+        CLAN_CLOSE_DROPS.lock().insert(key.clone());
+        back_in(&a, "rj");
+        check!(
+            !CLAN_QUITTERS.lock().contains(&key) && !CLAN_CLOSE_DROPS.lock().contains(&key) && CLAN_REJOINED.lock().contains_key(&key),
+            "rejoin: back in the match - the closed window is no leave, the next report is a second half"
+        );
+        CLAN_REJOINED.lock().remove(&key);
+        // the totals say whether their clan report is here
+        keep_take(&a, Some("rj"), &[0xB5, 1, 5]);
+        check!(keep_give(&a, Some("rj")) == vec![0xB5, 1, 5, 0], "rejoin: no clan report since the totals");
+        CLAN_REP_T.lock().insert(a.clone(), ("rj".into(), clock::now()));
+        check!(keep_give(&a, Some("rj")) == vec![0xB5, 1, 5, 1], "rejoin: the clan report of the totals is here");
+        CLAN_REP_T.lock().clear();
+        REJOIN_KEEP.lock().clear();
         // removed by the server: no hold
         arm();
         leave_running_match(&a, "banned");
@@ -541,11 +584,11 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         // the kept totals
         arm();
         check!(
-            keep_take(&a, Some("rj"), &[0xB5, 3, 7, 8, 9]) && keep_give(&a, Some("rj")) == vec![0xB5, 3, 7, 8, 9] && keep_give(&a, Some("other")).is_empty(),
+            keep_take(&a, Some("rj"), &[0xB5, 3, 7, 8, 9]) && keep_give(&a, Some("rj")) == vec![0xB5, 3, 7, 8, 9, 0] && keep_give(&a, Some("other")).is_empty(),
             "rejoin: the totals are given back in the same match only"
         );
         check!(
-            keep_take(&a, None, &[0xB5, 1, 1]) && keep_give(&a, Some("rj")).len() == 5 && !keep_take(&a, Some("rj"), &[0xA7, 1, 1]) && keep_take(&a, Some("rj"), &[0xB5, 9, 1]) && keep_give(&a, Some("rj")).len() == 5,
+            keep_take(&a, None, &[0xB5, 1, 1]) && keep_give(&a, Some("rj")).len() == 6 && !keep_take(&a, Some("rj"), &[0xA7, 1, 1]) && keep_take(&a, Some("rj"), &[0xB5, 9, 1]) && keep_give(&a, Some("rj")).len() == 6,
             "rejoin: a short or foreign totals block changes nothing"
         );
         MM.lock.lock().ended.insert("rj".into());

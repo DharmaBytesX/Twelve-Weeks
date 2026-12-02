@@ -672,7 +672,7 @@ pub fn handle_batch(conn: &Conn, addr: Addr, st: &mut ConnSt, batch: &mut Batch)
     if has(OP_REJOIN) {
         for (op, pl) in batch.iter() {
             if *op == OP_REJOIN {
-                if let Some(rep) = non_empty(rejoin_op(pl)) {
+                if let Some(rep) = non_empty(rejoin_op(pl, &ip)) {
                     conn.sendall(&rep)?;
                 }
             }

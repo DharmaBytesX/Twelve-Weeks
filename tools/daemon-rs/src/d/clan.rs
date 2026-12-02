@@ -1186,6 +1186,7 @@ pub fn clan_report(token: &str, parts: i64, flags: i64, counts: IndexMap<i64, i6
         dlog!("CLAN report re-sent for an already booked match", tag(token), "mid", mid, "- acknowledged, not booked again");
         return clan_state(token, 0);
     }
+    CLAN_REP_T.lock().insert(token.to_string(), (mid.clone(), clock::now()));
     let mut parts = parts.clamp(0, 100000).max(0);
     let mut counts = counts;
     if let Some(ac) = AC.as_ref() {
