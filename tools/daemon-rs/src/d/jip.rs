@@ -62,6 +62,93 @@ impl MMState {
         }
     }
 
+    /// jip_pick for a whole party: a match that takes `token` and every one of `mates` on its team, else None (T2R_PARTY_WHOLE, default on).
+    /// Before: the first member joined alone when its mates could not follow (most often it went back to its own seat in a match too far
+    /// along for a new joiner), and the same pass sent the mates to another match.
+    pub fn jip_unit_pick(&mut self, token: &str, mates: &[String], why_not: &mut Vec<String>, min_left: Option<f64>, need: i64, only_mid: Option<&str>) -> Option<(Score, String, usize)> {
+        if !*PARTY_WHOLE || mates.is_empty() {
+            return self.jip_pick(token, why_not, min_left, need, only_mid, None);
+        }
+        self.jip_skip.clear();
+        let mut out = None;
+        for round in 0..64 {
+            let mut w: Vec<String> = Vec::new();
+            let p = self.jip_pick(token, &mut w, min_left, need, only_mid, None);
+            if round == 0 {
+                why_not.append(&mut w);
+            }
+            let Some(p) = p else { break };
+            match self.jip_whole(token, mates, &p.1, p.2, min_left) {
+                Ok(()) => {
+                    out = Some(p);
+                    break;
+                }
+                Err(e) => {
+                    why_not.push(format!("{}: {} (the party stays together)", p.1, e));
+                    self.jip_skip.insert(p.1);
+                }
+            }
+        }
+        self.jip_skip.clear();
+        out
+    }
+
+    /// can all of `mates` follow `token` (seat `slot` of `mid`) onto its team
+    fn jip_whole(&mut self, token: &str, mates: &[String], mid: &str, slot: usize, min_left: Option<f64>) -> Result<(), String> {
+        let team = team_of(slot as i64);
+        let mut own: HashSet<usize> = HashSet::new(); // (seats of members going back to their own)
+        let mut new_seats = 0usize;
+        let pl: Vec<String> = self.matches.get(mid).cloned().unwrap_or_default();
+        let seat = |t: &str| pl.iter().position(|x| x == t);
+        for (t, s) in std::iter::once((token.to_string(), Some(slot))).chain(mates.iter().map(|m| (m.clone(), None))) {
+            let s = match s {
+                Some(s) => s,
+                None => {
+                    if !self.queue.contains_key(&t) || self.in_match_locked(&t) {
+                        return Err(format!("party mate {} does not search", tag(&t)));
+                    }
+                    let mut w: Vec<String> = Vec::new();
+                    match self.jip_pick(&t, &mut w, min_left, 1, Some(mid), Some(team)) {
+                        Some(p) => p.2,
+                        None => return Err(format!("party mate {} could not follow ({})", tag(&t), w.first().map(|x| x.as_str()).unwrap_or("no seat"))),
+                    }
+                }
+            };
+            if seat(&t) == Some(s) {
+                own.insert(s);
+            } else {
+                new_seats += 1;
+            }
+        }
+        let now = clock::now();
+        let ded = DED.is_dedicated(&pl);
+        let dep = self.departed.get(mid).cloned().unwrap_or_default();
+        let n = 1 + mates.len() as i64;
+        let free = pl
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| team_of(*i as i64) == team && (*i != 0 || ded) && dep.contains(*t) && !own.contains(i) && now - self.departed_t.get(*t).copied().unwrap_or(0.0) >= *JIP_REUSE_S)
+            .count()
+            + (pl.len()..*ENGINE_SLOTS as usize).filter(|i| team_of(*i as i64) == team).count();
+        if new_seats > free {
+            return Err(format!("{} seat(s) free on that team, the party needs {}", free, new_seats));
+        }
+        let mut cnt = [0i64; 2];
+        for (i, t) in pl.iter().enumerate() {
+            if !dep.contains(t) {
+                cnt[team_in(mid, i as i64, Some(t)).clamp(0, 1) as usize] += 1;
+            }
+        }
+        if cnt[0] + cnt[1] + n > (if ded { *MAX_PLAYERS } else { *MATCH_SIZE }) {
+            return Err(format!("{} players, no room for {} more", cnt[0] + cnt[1], n));
+        }
+        let t = team.clamp(0, 1) as usize;
+        if cnt[t] + n - cnt[1 - t] > std::cmp::max(2, n) {
+            return Err(format!("a party of {} would unbalance the teams ({} v {})", n, cnt[0], cnt[1]));
+        }
+        Ok(())
+    }
+
     // py: daemon.py:5740 _jip_pick
     pub fn jip_pick(&mut self, token: &str, why_not: &mut Vec<String>, min_left: Option<f64>, need: i64, only_mid: Option<&str>, team: Option<i64>) -> Option<(Score, String, usize)> {
         let now = clock::now();
@@ -71,7 +158,7 @@ impl MMState {
         let mids: Vec<String> = self.matches.keys().cloned().collect();
         let ld = PARTIES.leader(token);
         for mid in mids {
-            if only_mid.is_some_and(|o| o != mid) {
+            if only_mid.is_some_and(|o| o != mid) || self.jip_skip.contains(&mid) {
                 continue;
             }
             if !self.started.contains(&mid) || self.ended.contains(&mid) || !self.launched.contains(&mid) {
@@ -605,6 +692,22 @@ impl MatchMaker {
         g.jip_pick(token, &mut Vec::new(), min_left, need, None, None).is_some()
     }
 
+    /// jip_join of a party's first member: only into a match that takes the whole party
+    pub fn jip_join_unit(&self, token: &str, mates: &[String], why_not: &mut Vec<String>, only_mid: Option<&str>) -> Option<(String, i64, Vec<String>, Key)> {
+        let need = 1 + mates.len() as i64;
+        if !*PARTY_WHOLE || mates.is_empty() {
+            return self.jip_join(token, why_not, need, only_mid, None);
+        }
+        let mid = {
+            let mut g = self.lock.lock();
+            if !g.queue.contains_key(token) || g.in_match_locked(token) {
+                return None;
+            }
+            g.jip_unit_pick(token, mates, why_not, None, need, only_mid)?.1
+        };
+        self.jip_join(token, why_not, need, Some(&mid), None)
+    }
+
     // py: daemon.py:5885 jip_join: (mid, slot, players, old_key)
     pub fn jip_join(&self, token: &str, why_not: &mut Vec<String>, need: i64, only_mid: Option<&str>, team: Option<i64>) -> Option<(String, i64, Vec<String>, Key)> {
         let now = clock::now();
@@ -894,7 +997,7 @@ pub fn jip_pass() {
         });
         if nm_live {
             let nm = nm.clone().unwrap_or_default();
-            res = MM.jip_join(token, &mut why, 1 + mates.len() as i64, Some(&nm), None);
+            res = MM.jip_join_unit(token, &mates, &mut why, Some(&nm));
             if res.is_some() {
                 dlog!("LOBBY:", tag(token), "back from the post-match screens - joins its lobby's match", nm);
             } else if !MM.lock.lock().started.contains(&nm) {
@@ -902,7 +1005,7 @@ pub fn jip_pass() {
             }
         }
         if res.is_none() {
-            res = MM.jip_join(token, &mut why, 1 + mates.len() as i64, None, None);
+            res = MM.jip_join_unit(token, &mates, &mut why, None);
         }
         let Some((mid, slot, players, _)) = res else {
             let w = why.join("; ");
@@ -932,7 +1035,12 @@ pub fn jip_pass() {
                     jip_start(m, &r2.0, r2.1, &r2.2);
                     done.insert(m.clone());
                 }
-                None => dlog!("jip: party mate", tag(m), "could not follow", tag(token), "into", mid, "yet:", why2.join("; ")),
+                None => {
+                    if *PARTY_WHOLE {
+                        done.insert(m.clone()); // (not into another match: it waits for its party)
+                    }
+                    dlog!("jip: party mate", tag(m), "could not follow", tag(token), "into", mid, "yet:", why2.join("; "));
+                }
             }
         }
     }

@@ -36,7 +36,7 @@ cfg_f!(KEEPALIVE_TTL = "T2R_UNUSED_KEEPALIVE_TTL", 15.0; FILL_WAIT = "T2R_FILL_W
 // deployment sets keeps them at the Python values)
 cfg_on!(JIP_HOST_CAP = "T2R_JIP_HOST_CAP"; WAVE_RESPAWN = "T2R_WAVE_RESPAWN"; REQUEUE = "T2R_REQUEUE"; LOBBY_KEEP = "T2R_LOBBY_KEEP";
     LOBBY_BOOK = "T2R_LOBBY_BOOK"; MM_REGION_ON = "T2R_MM_REGION"; MM_PING_GATE = "T2R_MM_PING_GATE"; PARTY_CARRY = "T2R_PARTY_CARRY"; MM_SIMPLE = "T2R_MM_SIMPLE";
-    MM_SIMPLE_SPLIT = "T2R_MM_SIMPLE_SPLIT"; REGION_LOCK_SERVER = "T2R_REGION_LOCK_SERVER";);
+    MM_SIMPLE_SPLIT = "T2R_MM_SIMPLE_SPLIT"; REGION_LOCK_SERVER = "T2R_REGION_LOCK_SERVER"; PARTY_WHOLE = "T2R_PARTY_WHOLE";);
 // Even teams (uneven player counts and joins into running matches made games one-sided):
 // T2R_MM_SIMPLE_EVEN (on): a simple-launch lobby with an odd number of players waits MM_SIMPLE_ODD_WAIT_S more for one more player, then
 // sends its newest odd-sized unit (a solo first) out so it starts with even teams; nobody it can send out (parties only, or below

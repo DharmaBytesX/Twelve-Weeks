@@ -66,6 +66,8 @@ pub struct MMState {
     /// (lobby, missing mates) -> last log time (R-5ZCJ wait line)
     pub party_split_log: HashMap<(String, Vec<String>), f64>,
     pub carry_log: HashMap<String, f64>,
+    /// matches jip_pick leaves out (jip_unit_pick: the whole party does not fit there)
+    pub jip_skip: HashSet<String>,
     // the getattr(self, '_x_logged', 0.0) throttles
     pub qhold_logged: f64,
     pub pwait_logged: f64,
@@ -298,6 +300,7 @@ impl MMState {
             late_prog: HashMap::new(),
             party_split_log: HashMap::new(),
             carry_log: HashMap::new(),
+            jip_skip: HashSet::new(),
             qhold_logged: 0.0,
             pwait_logged: 0.0,
             pwait_out_logged: 0.0,
@@ -564,7 +567,8 @@ impl MMState {
             }
         }
         let need = unit.len() as i64;
-        if self.jip_pick(token, &mut Vec::new(), Some(*JIP_PREFER_LEFT), need, None, None).is_some() {
+        let mates: Vec<String> = unit.iter().filter(|u| u.as_str() != token).cloned().collect();
+        if self.jip_unit_pick(token, &mates, &mut Vec::new(), Some(*JIP_PREFER_LEFT), need, None).is_some() {
             return true;
         }
         for (mid, pl) in &self.matches {
@@ -710,6 +714,26 @@ impl MMState {
         let quiet = now - lb.last_join;
         if !full && !((mem.len() as i64) >= *MIN_PLAYERS && quiet >= *MM_SIMPLE_WAIT_S) {
             return SimpleGo::Wait;
+        }
+        if *PARTY_WHOLE {
+            // a party starts together. A member whose party is not whole in this lobby leaves it (the book places it with its party, or keeps it
+            // out until the whole party searches); a member that left the searching page is waited for (its search ends after QUEUE_TTL)
+            let cut: Vec<String> = mem.iter().filter(|t| book_unit(t).iter().any(|m| !mem.contains(m))).cloned().collect();
+            if !cut.is_empty() {
+                dlog!("MM-SIMPLE: lobby", lb.lid, "- party not whole in this lobby, out of it:", tags(&cut));
+                for t in &cut {
+                    self.book.remove(t, "its party is not whole in this lobby", Some(now), 0.0);
+                }
+                return SimpleGo::Wait;
+            }
+            let away: Vec<String> =
+                mem.iter().filter(|t| book_unit(t).len() > 1 && now - self.seen.get(*t).copied().unwrap_or(0.0) > *QUEUE_FRESH).cloned().collect();
+            if !away.is_empty() {
+                if throttle(self.carry_log.entry(format!("~away {}", lb.lid)).or_insert(0.0), now, 30.0) {
+                    dlog!("MM-SIMPLE: lobby", lb.lid, "waits for party member(s) off the searching page:", tags(&away));
+                }
+                return SimpleGo::Wait;
+            }
         }
         let split = *MM_SIMPLE_SPLIT;
         let (g, grp_mode) = MODEQ.group(mem, &leader_of);
@@ -885,7 +909,11 @@ impl MMState {
         // does not count: the party keeps its lobby.)
         let party_off: HashSet<String> = sorted_pub
             .iter()
-            .filter(|t| PARTIES.pid(t).and_then(|p| held.get(&p)).is_some_and(|miss| miss.iter().any(|m| !self.queue.contains_key(m))))
+            .filter(|t| {
+                // (T2R_PARTY_WHOLE: also a member that is not ready itself, for example off the searching page: `held` lists ready ones only)
+                (*PARTY_WHOLE && book_unit(t).iter().any(|m| !self.queue.contains_key(m)))
+                    || PARTIES.pid(t).and_then(|p| held.get(&p)).is_some_and(|miss| miss.iter().any(|m| !self.queue.contains_key(m)))
+            })
             .cloned()
             .collect();
         for t in &sorted_pub {
@@ -1167,8 +1195,8 @@ impl MMState {
             let rs: HashSet<String> = ready.iter().cloned().collect();
             let mut keep = Vec::new();
             for t in &ready {
-                let need = 1 + self.jip_mates(t).iter().filter(|m| rs.contains(*m)).count() as i64;
-                if self.jip_pick(t, &mut Vec::new(), Some(*JIP_PREFER_LEFT), need, None, None).is_none() {
+                let mates: Vec<String> = self.jip_mates(t).into_iter().filter(|m| rs.contains(m)).collect();
+                if self.jip_unit_pick(t, &mates, &mut Vec::new(), Some(*JIP_PREFER_LEFT), 1 + mates.len() as i64, None).is_none() {
                     keep.push(t.clone());
                 }
             }
