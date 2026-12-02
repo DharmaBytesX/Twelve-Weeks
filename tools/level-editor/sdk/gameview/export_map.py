@@ -70,7 +70,7 @@ def inst_data(code,vs,ov):
         else:
             q=ov.get({'1':21 if vs else 7,'2':k,'3':8+k,'4':23}[c],(1.,)*4 if c=='3' else (0.,)*4); o+=struct.pack('<%df'%int(c),*q[:int(c)])
     return (o+bytes(64))[:64]
-icode={}; insts=[]
+icode={}; insts=[]; SKN={}; SKQ={}
 SEMSLOT={0:0,1:1,0x0C:2,5:3,0x0B:4,2:5,4:7,6:8}
 def put(b):
     while len(bufs)&15: bufs.append(0)
@@ -100,6 +100,46 @@ def raw2q(key,b,vc,typ,bits):
         at=put((q[:,0]|q[:,1]<<16).astype('<u4').tobytes()); r=struct.pack('<4I4f4f',at>>2,32<<24,16|16<<8,0x80000000|vc,*sc,0,0,*lo,0,0); bufpos[key]=r; return r
     a=np.nan_to_num(a)[:,:3]; a=np.concatenate([a,np.zeros((vc,3-a.shape[1]))],1); lo=a.min(0); sc=(a.max(0)-lo)/1023; q=np.round((a-lo)/np.where(sc>0,sc,1)).astype(np.uint32)
     at=put((q[:,0]|q[:,1]<<10|q[:,2]<<20).astype('<u4').tobytes()); r=struct.pack('<4I4f4f',at>>2,32<<24,10|10<<8|10<<16,0x80000000|vc,*sc,0,*lo,0); bufpos[key]=r; return r
+def skinned(d,p,s,mats):
+    """a placed object made of loose pieces: every vertex names its piece(s), the object carries one 3x4 matrix per piece.
+    submesh 'skin' record: +0x10 per vertex {count, byte offset}, +0x18 u32 = weight (22 bits) | piece << 22. -> (positions, packed frames) or None"""
+    sk=s['skin']; pos=[t for t in s['streams'] if t['type']&63==0]
+    if not pos or (sk+0x10) not in p.fix or (sk+0x18) not in p.fix: return None
+    st=pos[0]; n=st['vcount']; b=st['bits']; ta,wa=p.ptr(sk+0x10),p.ptr(sk+0x18)
+    if struct.unpack_from('<I',d,sk+4)[0]!=n or ta+8*n>len(d): return None
+    V=np.zeros((n,3))
+    if st['type']&64:
+        tot=sum(b); bt=np.unpackbits(np.frombuffer(d,np.uint8,(tot*n+7)//8,st['buf']),bitorder='little'); o=0
+        for k in range(3):
+            if b[k]: V[:,k]=(bt[np.arange(n)[:,None]*tot+o+np.arange(b[k])]*(1<<np.arange(b[k],dtype=np.int64))).sum(1)*st['scale'][k]
+            V[:,k]+=st['off'][k]; o+=b[k]
+    elif list(b[:3])==[32,32,32]: V=np.frombuffer(d,'<f4',n*sum(x==32 for x in b),st['buf']).reshape(n,-1)[:,:3].astype(float)
+    else: return None
+    tab=np.frombuffer(d,'<u4',2*n,ta).reshape(-1,2); A=np.zeros((n,3,4)); T=np.zeros(n)
+    for r in range(int(tab[:,0].max())):
+        on=tab[:,0]>r; at=tab[on,1].astype(np.int64)+4*r
+        if len(at) and (wa+int(at.max())+4>len(d) or (at&3).any()): return None
+        w=np.frombuffer(d,'<u4',int(at.max())//4+1,wa)[at//4]; j=(w>>22).astype(int)
+        if mats+48*(int(j.max())+1)>len(d): return None
+        f=(w&0x3fffff)/0x3fffff; A[on]+=np.frombuffer(d,'<f4',12*(int(j.max())+1),mats).reshape(-1,3,4)[j]*f[:,None,None]; T[on]+=f
+    A/=np.maximum(T,1e-6)[:,None,None]; A[T==0]=np.eye(4)[:3]
+    W=np.einsum('nij,nj->ni',A,np.c_[V,np.ones(n)])
+    if not np.isfinite(W).all(): return None
+    fr=None; q=[t for t in s['streams'] if t['type']==130]
+    if q:
+        w=np.frombuffer(d,'<u4',n,q[0]['buf']); e=np.stack([(w>>(10*i))&1023 for i in range(3)],1)/1023.*2-1; f=1/((e*e).sum(1)+1); c=np.c_[e*2*f[:,None],1-2*f]
+        u_,_,v_=np.linalg.svd(A[:,:,:3]); R=u_@v_; R[np.linalg.det(R)<0]*=-1
+        K=np.zeros((n,4,4)); m=R                                   # rotation -> quaternion, largest eigenvector
+        K[:,0,0]=m[:,0,0]-m[:,1,1]-m[:,2,2]; K[:,1,1]=m[:,1,1]-m[:,0,0]-m[:,2,2]; K[:,2,2]=m[:,2,2]-m[:,0,0]-m[:,1,1]; K[:,3,3]=m[:,0,0]+m[:,1,1]+m[:,2,2]
+        K[:,0,1]=K[:,1,0]=m[:,0,1]+m[:,1,0]; K[:,0,2]=K[:,2,0]=m[:,0,2]+m[:,2,0]; K[:,1,2]=K[:,2,1]=m[:,1,2]+m[:,2,1]
+        K[:,0,3]=K[:,3,0]=m[:,2,1]-m[:,1,2]; K[:,1,3]=K[:,3,1]=m[:,0,2]-m[:,2,0]; K[:,2,3]=K[:,3,2]=m[:,1,0]-m[:,0,1]
+        r_=np.linalg.eigh(K)[1][:,:,3]; v1,w1,v2,w2=r_[:,:3],r_[:,3:],c[:,:3],c[:,3:]
+        o_=np.c_[w1*v2+w2*v1+np.cross(v1,v2),w1*w2-(v1*v2).sum(1)[:,None]]; o_[:,3]*=-1; o_*=np.where(o_[:,3:]<0,-1.,1.)
+        e2=np.clip(np.round((o_[:,:3]/(1+o_[:,3:])+1)*511.5),0,1023).astype(np.uint32); fr=((w&0xC0000000)|e2[:,0]|e2[:,1]<<10|e2[:,2]<<20).astype('<u4').tobytes()
+    return W,fr
+def q16(W):
+    """positions as 16 bits per axis"""
+    lo=W.min(0); sc=(W.max(0)-lo)/65535; q=np.round((W-lo)/np.where(sc>0,sc,1)).astype('<u2'); return struct.pack('<4I4f4f',put(q.tobytes())>>2,48<<24,16|16<<8|16<<16,0x80000000|len(W),*sc,0,*lo,1)
 for f_ in glob.glob(OUT+'*.d*'):
     if f_.endswith(('.dvs','.dps','.dtxt')): os.remove(f_)
 ncut=0; nmat=0; arrs=[]; shs=[]; PLC=[]; shix=[]; shps=[]; objs=[]; LP=[]
@@ -147,6 +187,50 @@ def byid(h):
         p,pk,M,pool,ids=loadpak(P)
         if h in ids: r=(p,pk,ids[h],pool); break
     _rid[h]=r; return r
+def material(key,m,mp_,mk_,mpool_,own_p=None,LMH={}):
+    """writes shaders, textures and settings of one material -> its number (None: not drawn)"""
+    global nmat,ncut
+    md_=mp_.d; MU=lambda o,x=md_:struct.unpack_from('<I',x,o)[0]
+    if key not in mats:
+        tg=[(e[1],e[3],e[5]) for e in sig(m[3],b'OSG1') if e[0]=='SV_Target']; ff=any(e[0]=='SV_IsFrontFace' for e in sig(m[3],b'ISG1'))
+        gl_=len([t for t in tg if t[0]<2 and t[1]==1])<2
+        if gl_ and not (mk_.U(m[5]+0xb4)==0xc02 and len(tg)<=2 and os.environ.get('GLASS','1')=='1'): mats[key]=None; kinds[(m[0][:40],tuple(tg),hex(mk_.U(m[5]+0xb4)))]+=1
+        else:
+            mi=nmat; nmat+=1; mats[key]=mi
+            open(OUT+'%d.vs'%mi,'wb').write(m[2]); open(OUT+'%d.ps'%mi,'wb').write(m[3]); L=[]; i_=inst_struct(m[3]); v_i=inst_struct(m[2]); i_=i_ or v_i; icode[mi]=(i_[1],bool(v_i)) if i_ and i_[1].strip('i') else None
+            if icode[mi]: L.append('I %d'%i_[0])
+            if gl_: L.append('G')
+            for st,b in (('V',m[2]),('P',m[3])):
+                for t,sp,lo,hi,kd2 in res6(b): L.append(f'R {st} {T[t]} {sp} {lo} {hi} {t} {kd2}')
+            for t in tg: L.append('T %d %d %d'%t)
+            if not mk_.U(m[5]+0xb0)>>24: L.append('C')      # pass state +0xb3: 0 = two-sided, 1 = back faces culled
+            if mk_.U(m[5]+0xa8)!=3: L.append('B %x'%mk_.U(m[5]+0xa8))
+            for k_ in range(1,0 if gl_ else m[6]):                          # depth-only pass that cuts holes (leaves, fences)
+                b_=m[5]+0xb8*k_; dv,dp=mk_.shader_blob(mk_.Q(b_+0x18),mk_.U(b_+0x14)),mk_.shader_blob(mk_.Q(b_+0x58),mk_.U(b_+0x54))
+                if dv and dp and b'MainPsDepthOnly__Wrp' in dp:
+                    open(OUT+'%d.dvs'%mi,'wb').write(dv); open(OUT+'%d.dps'%mi,'wb').write(dp); D_=[]
+                    for st,b in (('V',dv),('P',dp)):
+                        for t,sp,lo,hi in res(b): D_.append(f'R {st} {T[t]} {sp} {lo} {hi} {t}')
+                    open(OUT+'%d.dtxt'%mi,'w').write('\n'.join(D_)+'\n'); ncut+=1; break
+            q_=part(m[3],b'PSV0'); o2=4+struct.unpack_from('<I',q_,0)[0]; n2,bs2=struct.unpack_from('<2I',q_,o2)
+            for i in range(n2):
+                t_,sp_,lo_,hi_,kd_,fl_=struct.unpack_from('<6I',q_,o2+8+bs2*i)
+                if t_==3 and sp_==5 and kd_==7: arrs.append((mi,lo_))
+            mm=m[4]; tl=mk_.P(mm+0x20)
+            for j in range(MU(mm+0x114) if tl else 0):
+                q=mk_.P(tl+0x30*j+0x18); h=struct.unpack_from('<Q',md_,q+8)[0] if q else 0
+                if own_p is not None and mp_ is not own_p and m[1][j] in LMH: h=LMH[m[1][j]]
+                hashes[h]=mk_.cs(mk_.P(tl+0x30*j+8)) if mk_.P(tl+0x30*j+8) else ''; L.append('X %d %016x %s'%(j,h,m[1][j]))
+            o_=mpool_+4*MU(mm+0x124); open(OUT+'%d.cb'%mi,'wb').write(md_[o_:o_+1024]); L.append('N '+m[0]); open(OUT+'%d.txt'%mi,'w').write('\n'.join(L)+'\n')
+    return mats[key]
+def place(key,d,off,size):
+    k=(key,off,size)
+    if k not in bufpos: bufpos[k]=put(d[off&~3:off+size+16])
+    return bufpos[k]+(off&3)
+def slotdesc(key,d,st_buf,vc,typ,bits,scale,off,size):
+    if typ&64: return quant(place(key,d,st_buf,size),bits,vc,scale,off)
+    if typ==130: return struct.pack('<4I2fIf4f',place(key,d,st_buf,size)>>2,4<<24,0,vc,0,0,42,0,0,0,0,0)
+    return raw2q((key,'r',st_buf),d[st_buf:st_buf+size],vc,typ,tuple(bits))
 LAMPS=[]
 for li,lv in enumerate(LV):
     P=G+lv+'.pak'; p=ndpak.Pak(P); d=p.d; pk=LB.Pak(P)
@@ -160,14 +244,6 @@ for li,lv in enumerate(LV):
                 if q_: LMH.setdefault(nm_,struct.unpack_from('<Q',d,q_+8)[0])
     subof={s['offset']:i for i,s in enumerate(p.submeshes)}
     gb_=[b for t,b,pi in pk.items if t=='GEOMETRY_1'][0]; nm_,mt_=pk.U(gb_+0x18),pk.P(gb_+0x48)
-    def place(off,size):
-        k=(li,off,size)
-        if k not in bufpos: bufpos[k]=put(d[off&~3:off+size+16])
-        return bufpos[k]+(off&3)
-    def slotdesc(st_buf,vc,typ,bits,scale,off,size):
-        if typ&64: return quant(place(st_buf,size),bits,vc,scale,off)
-        if typ==130: return struct.pack('<4I2fIf4f',place(st_buf,size)>>2,4<<24,0,vc,0,0,42,0,0,0,0,0)
-        return raw2q((li,'r',st_buf),d[st_buf:st_buf+size],vc,typ,tuple(bits))
     n0=len(draws)
     # lamps of the level: LIGHT_TABLE_1 +0x30 = counts at +0x10 (points), +0x18 (spots), +0x20 (boxes); records at +0x28 / +0x38 / +0x48
     for t_ in (i for i in p.items if i[1]=='LIGHT_TABLE_1'):
@@ -228,47 +304,30 @@ for li,lv in enumerate(LV):
                 else: unres['%016x'%mid]+=1; continue
             elo=np.array(struct.unpack_from('<3f',d,a)); ehi=np.array(struct.unpack_from('<3f',d,a+16)); cor=np.array([[x,y,z,1] for x in (elo[0],ehi[0]) for y in (elo[1],ehi[1]) for z in (elo[2],ehi[2])])@it.M
             if ni==1 and (elo<=ehi).all() and not visible(cor[:,:3].min(0),cor[:,:3].max(0)): continue
-            key=(li,mkey); md_=mp_.d; MU=lambda o,x=md_:struct.unpack_from('<I',x,o)[0]
-            if key not in mats:
-                tg=[(e[1],e[3],e[5]) for e in sig(m[3],b'OSG1') if e[0]=='SV_Target']; ff=any(e[0]=='SV_IsFrontFace' for e in sig(m[3],b'ISG1'))
-                gl_=len([t for t in tg if t[0]<2 and t[1]==1])<2
-                if gl_ and not (mk_.U(m[5]+0xb4)==0xc02 and len(tg)<=2 and os.environ.get('GLASS','1')=='1'): mats[key]=None; kinds[(m[0][:40],tuple(tg),hex(mk_.U(m[5]+0xb4)))]+=1
-                else:
-                    mi=nmat; nmat+=1; mats[key]=mi
-                    open(OUT+'%d.vs'%mi,'wb').write(m[2]); open(OUT+'%d.ps'%mi,'wb').write(m[3]); L=[]; i_=inst_struct(m[3]); v_i=inst_struct(m[2]); i_=i_ or v_i; icode[mi]=(i_[1],bool(v_i)) if i_ and i_[1].strip('i') else None
-                    if icode[mi]: L.append('I %d'%i_[0])
-                    if gl_: L.append('G')
-                    for st,b in (('V',m[2]),('P',m[3])):
-                        for t,sp,lo,hi,kd2 in res6(b): L.append(f'R {st} {T[t]} {sp} {lo} {hi} {t} {kd2}')
-                    for t in tg: L.append('T %d %d %d'%t)
-                    if not mk_.U(m[5]+0xb0)>>24: L.append('C')      # pass state +0xb3: 0 = two-sided, 1 = back faces culled
-                    if mk_.U(m[5]+0xa8)!=3: L.append('B %x'%mk_.U(m[5]+0xa8))
-                    for k_ in range(1,0 if gl_ else m[6]):                          # depth-only pass that cuts holes (leaves, fences)
-                        b_=m[5]+0xb8*k_; dv,dp=mk_.shader_blob(mk_.Q(b_+0x18),mk_.U(b_+0x14)),mk_.shader_blob(mk_.Q(b_+0x58),mk_.U(b_+0x54))
-                        if dv and dp and b'MainPsDepthOnly__Wrp' in dp:
-                            open(OUT+'%d.dvs'%mi,'wb').write(dv); open(OUT+'%d.dps'%mi,'wb').write(dp); D_=[]
-                            for st,b in (('V',dv),('P',dp)):
-                                for t,sp,lo,hi in res(b): D_.append(f'R {st} {T[t]} {sp} {lo} {hi} {t}')
-                            open(OUT+'%d.dtxt'%mi,'w').write('\n'.join(D_)+'\n'); ncut+=1; break
-                    q_=part(m[3],b'PSV0'); o2=4+struct.unpack_from('<I',q_,0)[0]; n2,bs2=struct.unpack_from('<2I',q_,o2)
-                    for i in range(n2):
-                        t_,sp_,lo_,hi_,kd_,fl_=struct.unpack_from('<6I',q_,o2+8+bs2*i)
-                        if t_==3 and sp_==5 and kd_==7: arrs.append((mi,lo_))
-                    mm=m[4]; tl=mk_.P(mm+0x20)
-                    for j in range(MU(mm+0x114) if tl else 0):
-                        q=mk_.P(tl+0x30*j+0x18); h=struct.unpack_from('<Q',md_,q+8)[0] if q else 0
-                        if mp_ is not p and m[1][j] in LMH: h=LMH[m[1][j]]
-                        hashes[h]=mk_.cs(mk_.P(tl+0x30*j+8)) if mk_.P(tl+0x30*j+8) else ''; L.append('X %d %016x %s'%(j,h,m[1][j]))
-                    o_=mpool_+4*MU(mm+0x124); open(OUT+'%d.cb'%mi,'wb').write(md_[o_:o_+1024]); L.append('N '+m[0]); open(OUT+'%d.txt'%mi,'w').write('\n'.join(L)+'\n')
-            mi=mats[key]
+            key=(li,mkey)
+            mi=material(key,m,mp_,mk_,mpool_,p,LMH)
             if mi is None: skipped['not g-buffer']+=1; continue
-            tab=bytearray(960)
+            tab=bytearray(960); sk_=None
+            if s['skin'] and (o+0xa0) in p.fix:
+                k_=(li,s['offset'],p.ptr(o+0xa0))
+                if k_ not in SKN: SKN[k_]=skinned(d,p,s,k_[2])
+                sk_=SKN[k_]; skipped['pieces placed' if sk_ else 'pieces not readable']+=1
             for st in s['streams']:
+                if sk_ and st['type']&63==0:
+                    if k_ not in SKQ: SKQ[k_]=q16(sk_[0])
+                    tab[0:48]=SKQ[k_]; continue
+                if sk_ and st['type']==130 and sk_[1]:
+                    if packed_ok(m[2]):
+                        fk_=('fr',)+k_
+                        if fk_ not in bufpos: bufpos[fk_]=put(sk_[1])
+                        tab[48*5:48*6]=struct.pack('<4I2fIf4f',bufpos[fk_]>>2,4<<24,0,st['vcount'],0,0,42,0,0,0,0,0)
+                    else: q1,q2=unpack_frame(('sf',)+k_,sk_[1],st['vcount']); tab[48*5:48*6]=q1; tab[48*6:48*7]=q2
+                    continue
                 if st['type']==130 and not packed_ok(m[2]):
                     q1,q2=unpack_frame((li,'f',st['buf']),d[st['buf']:st['buf']+4*st['vcount']],st['vcount']); tab[48*5:48*6]=q1; tab[48*6:48*7]=q2; continue
                 sl=SEMSLOT.get(st['type']&63)
                 if sl is None: skipped['sem %d'%(st['type']&63)]+=1; continue
-                q=slotdesc(st['buf'],st['vcount'],st['type'],st['bits'],st['scale'],st['off'],st['size'])
+                q=slotdesc(li,d,st['buf'],st['vcount'],st['type'],st['bits'],st['scale'],st['off'],st['size'])
                 if q is None: skipped['stream type %d %s'%(st['type'],st['bits'])]+=1; continue
                 tab[48*sl:48*sl+48]=q
             lb=p.ptr(a+0x50) if (a+0x50) in p.fix else 0; mode=0
@@ -276,7 +335,7 @@ for li,lv in enumerate(LV):
                 b=lb+64*j; typ=d[b+20]; bits=list(d[b+24:b+28]); vc=U(b+8); size=U(b+16); buf=p.ptr(b) if b in p.fix else 0
                 sl={5:3,19:16,25:19,4:7,6:8,0x0C:2}.get(typ&63)
                 if sl is None or not buf or (not sum(bits) and sl not in (2,7,8)): continue
-                q=slotdesc(buf,vc,typ,bits,struct.unpack_from('<4f',d,b+32),struct.unpack_from('<4f',d,b+48),size)
+                q=slotdesc(li,d,buf,vc,typ,bits,struct.unpack_from('<4f',d,b+32),struct.unpack_from('<4f',d,b+48),size)
                 if q and ii:
                     vper=s['streams'][0]['vcount']
                     if vc<vper*(ii+1): skipped['light per instance']+=1; continue
@@ -285,9 +344,80 @@ for li,lv in enumerate(LV):
             M=it.M.T
             try: N=np.linalg.inv(M[:3,:3]).T
             except Exception: continue
-            N4=np.eye(4); N4[:3,:3]=N; ib=place(s['index'],s['icount']*2)
+            N4=np.eye(4); N4[:3,:3]=N; ib=place(li,d,s['index'],s['icount']*2)
             modes.append(mode if mode else 2); insts.append(inst_data(*icode[mi],ov) if icode.get(mi) else bytes(64)); PLC.append((li,it.pak_off,ii)); shix.append(len(shix)); shps.append(shi); wc_=cor[:,:3] if ni==1 and (elo<=ehi).all() else cor_[:,:3]; objs.append(list((wc_.min(0)+wc_.max(0))/2)+[np.linalg.norm(wc_.max(0)-wc_.min(0))/2]); draws.append((mi,s['icount'],ib,bytes(tab),M.astype('<f4').tobytes()+N4.astype('<f4').tobytes()+M.astype('<f4').tobytes(),(it.proto or '')[-60:],s['name'][-40:],lv))
     print(lv,len(draws)-n0,'draws')
+def ingame(lv):
+    """the level's pak with the spawned objects, out of the game archives"""
+    import editor_geometry as EG
+    f=GP.CACHE+'ingame/'+lv+'-ingame.pak'; x=EG.index().get(lv+'-ingame')
+    if not x: return None
+    if not(os.path.exists(f) and os.path.getsize(f)==x[2]):
+        os.makedirs(GP.CACHE+'ingame',exist_ok=True); b_=EG.extract(*EG.open_files(os.path.join(EG.MAIN,x[0])),x[1]); open(f,'wb').write(b_)
+    return f
+def actor(n):
+    """the model pak of a spawned object, out of the game archives"""
+    import editor_geometry as EG
+    f=GP.CACHE+'actor/'+n+'.pak'; x=EG.index().get(n)
+    if not x or not x[1].startswith('actor97/'): return None
+    if not(os.path.exists(f) and os.path.getsize(f)==x[2]):
+        os.makedirs(GP.CACHE+'actor',exist_ok=True); b_=EG.extract(*EG.open_files(os.path.join(EG.MAIN,x[0])),x[1]); open(f,'wb').write(b_)
+    return f
+def spawners(p):
+    """spawned objects of a level: +0 name, +8 fnv64 of it, +0x48 model name, +0x58 settings; position at -0x30, quaternion at -0x20, scale at -0x10"""
+    d=p.d; cs=lambda a:bytes(d[a:a+80]).split(b'\0')[0].decode('latin1')
+    for o in sorted(p.fix):
+        if o>0x40 and (o+0x48) in p.fix and (o+0x58) in p.fix and struct.unpack_from('<f',d,o-0x24)[0]==1:
+            n_,t_=cs(p.ptr(o)),cs(p.ptr(o+0x48))
+            if n_ and t_ and struct.unpack_from('<Q',d,o+8)[0]==fnv(n_): yield n_,t_,np.array(struct.unpack_from('<3f',d,o-0x30),float),np.array(struct.unpack_from('<4f',d,o-0x20),float),np.array(struct.unpack_from('<3f',d,o-0x10),float)
+DOOR=re.compile(r'(^|-)doors?(-|$)'); n0=len(draws); nd_=0; seen_=set()
+for lv in LV:                                                     # doors are spawned closed; they also block the lamps behind them
+    try: f_=ingame(lv)
+    except Exception as e: print('no spawned objects',lv,e); continue
+    if not f_: continue
+    for n_,t_,pos_,q_,sc_ in spawners(ndpak.Pak(f_)):
+        if not DOOR.search(t_) or pos_[1]<-500: continue
+        k_=(t_,)+tuple(np.round(pos_,2))
+        if k_ in seen_: continue
+        seen_.add(k_)
+        try:
+            P=actor(t_)
+            if not P: skipped['door without model']+=1; continue
+            p,pk,MAT,pool,_=loadpak(P)
+        except Exception as e: skipped['door not readable']+=1; print('!',t_,repr(e)[:80]); continue
+        d=p.d; x,y,z,w=q_/np.linalg.norm(q_); Rm=np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
+        M=np.eye(4); M[:3,:3]=Rm*sc_; M[:3,3]=pos_; N4=np.eye(4); N4[:3,:3]=np.linalg.inv(M[:3,:3]).T; nd_+=1
+        for s in p.submeshes:
+            if re.search(r'_LOD(Shape)?[1-9]',s['name']): continue
+            m=MAT.get(s['material'])
+            if not m: skipped['door no shader']+=1; continue
+            mp_,mk_,mpool_=p,pk,pool; mkey=s['material']
+            if 'utilities/rainbow' in m[0]:
+                mid=struct.unpack_from('<Q',d,s['offset']+0xB0)[0]; r_=byid(mid)
+                if not r_: skipped['door no material']+=1; continue
+                mp_,mk_,m,mpool_=r_; mkey=('x',mid)
+            mi=material((P,mkey),m,mp_,mk_,mpool_)
+            if mi is None: skipped['door glass']+=1; continue
+            tab=bytearray(960); lo_=hi_=None
+            for st in s['streams']:
+                if st['type']==130 and not packed_ok(m[2]):
+                    q1,q2=unpack_frame((P,'f',st['buf']),d[st['buf']:st['buf']+4*st['vcount']],st['vcount']); tab[48*5:48*6]=q1; tab[48*6:48*7]=q2; continue
+                if st['type']&63==0:                              # movable objects get plain float positions
+                    k_=(P,'p',st['buf']); n_v=st['vcount']
+                    if k_ not in bufpos:
+                        V=np.asarray(p.positions(s))[:,:3].astype(float); bufpos[k_]=(struct.pack('<4I8f',put(np.c_[V,np.ones(len(V))].astype('<f4').tobytes())>>4,0,0,n_v,*[0]*8),V.min(0),V.max(0))
+                    tab[0:48],lo_,hi_=bufpos[k_]; continue
+                sl=SEMSLOT.get(st['type']&63)
+                if sl is None: skipped['sem %d'%(st['type']&63)]+=1; continue
+                q=slotdesc(P,d,st['buf'],st['vcount'],st['type'],st['bits'],st['scale'],st['off'],st['size'])
+                if q is None: skipped['stream type %d %s'%(st['type'],st['bits'])]+=1; continue
+                tab[48*sl:48*sl+48]=q
+            if lo_ is None: lo_,hi_=np.array([-1.5,-.5,-1.5]),np.array([1.5,3,1.5])
+            c_=np.array([[a_,b_,e_,1] for a_ in (lo_[0],hi_[0]) for b_ in (lo_[1],hi_[1]) for e_ in (lo_[2],hi_[2])])@M.T; c_=c_[:,:3]
+            modes.append(2); insts.append(inst_data(*icode[mi],{}) if icode.get(mi) else bytes(64)); PLC.append((0xffffffff,0,0)); shix.append(len(shix)); shps.append(-1)
+            objs.append(list((c_.min(0)+c_.max(0))/2)+[np.linalg.norm(c_.max(0)-c_.min(0))/2])
+            draws.append((mi,s['icount'],place(P,d,s['index'],s['icount']*2),bytes(tab),M.astype('<f4').tobytes()+N4.astype('<f4').tobytes()+M.astype('<f4').tobytes(),t_[-60:],s['name'][-40:],lv))
+print('doors',nd_,len(draws)-n0,'pieces')
 with open(OUT+'draws.bin','wb') as f:
     f.write(struct.pack('<II',len(draws),nmat))
     for dr in draws: f.write(struct.pack('<III',*dr[:3])+dr[3]+dr[4])
