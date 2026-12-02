@@ -78,7 +78,7 @@ pub fn handle_leave(addr: Addr, st: &ConnSt) -> db::DbResult<()> {
         dlog!("LEAVE kept in match (launched, not loaded; re-queue re-sends the start)", pa(addr), st.name);
         return Ok(());
     }
-    if MM.dequeue(token) {
+    if MM.dequeue_search(token) {
         evt!("dequeue", tag(token), "left the searching page (0x02)");
     }
     let mid_l = MM.mid_of(token);

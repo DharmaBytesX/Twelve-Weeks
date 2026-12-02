@@ -465,6 +465,11 @@ impl Dedicated {
         self.enabled() && self.regions.iter().any(|r| r.healthy())
     }
 
+    /// a healthy match server region of `area` (EU / NA / APAC) is up
+    pub fn area_up(&self, area: &str) -> bool {
+        self.enabled() && self.regions.iter().any(|r| r.healthy() && region_area(&r.name) == Some(area))
+    }
+
     // py: dedicated.py:282 caps_ok: mode 1 needs every player's ext to have reported the capability lately; mode 2 (test) takes everybody
     pub fn caps_ok(&self, tokens: &[String]) -> bool {
         if self.mode() != 1 {

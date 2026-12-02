@@ -29,11 +29,20 @@ cfg_f!(KEEPALIVE_TTL = "T2R_UNUSED_KEEPALIVE_TTL", 15.0; FILL_WAIT = "T2R_FILL_W
     FAST_ALONE = "T2R_FAST_ALONE", 15.0; JIP_ACK_MAX = "T2R_JIP_ACK_MAX", 25.0; QUEUE_SETTLE = "T2R_QUEUE_SETTLE", 3.0; QUEUE_FRESH = "T2R_QUEUE_FRESH", 5.0;
     PING_KICK_S = "T2R_PING_KICK_S", 60.0; LOSS_KICK_PCT = "T2R_LOSS_KICK_PCT", 30.0; LOSS_KICK_S = "T2R_LOSS_KICK_S", 120.0;
     LOSS_BASE_PCT = "T2R_LOSS_BASE_PCT", 8.0; LOSS_HOLD_S = "T2R_LOSS_HOLD_S", 300.0; LOSS_REPEAT_S = "T2R_LOSS_REPEAT_S", 7200.0;
-    SF_CACHE_S = "T2R_SEARCH_CACHE_S", 1.0;);
+    SF_CACHE_S = "T2R_SEARCH_CACHE_S", 1.0; MM_SIMPLE_WAIT_S = "T2R_MM_SIMPLE_WAIT_S", 15.0;
+    MM_SIMPLE_FAR_MS = "T2R_MM_SIMPLE_FAR_MS", 300.0; MM_SIMPLE_CAPS_S = "T2R_MM_SIMPLE_CAPS_S", 20.0;
+    MM_SIMPLE_ODD_WAIT_S = "T2R_MM_SIMPLE_ODD_WAIT_S", 30.0; JIP_EVEN_WAIT_S = "T2R_JIP_EVEN_WAIT_S", 120.0;);
 // (the `T2R_UNUSED_*` names above: daemon.py:150 KEEPALIVE_TTL = 15.0 and :201 REQUEUE_CAP_S = 60.0 are plain constants there; the env name no
 // deployment sets keeps them at the Python values)
 cfg_on!(JIP_HOST_CAP = "T2R_JIP_HOST_CAP"; WAVE_RESPAWN = "T2R_WAVE_RESPAWN"; REQUEUE = "T2R_REQUEUE"; LOBBY_KEEP = "T2R_LOBBY_KEEP";
-    LOBBY_BOOK = "T2R_LOBBY_BOOK"; MM_REGION_ON = "T2R_MM_REGION"; MM_PING_GATE = "T2R_MM_PING_GATE";);
+    LOBBY_BOOK = "T2R_LOBBY_BOOK"; MM_REGION_ON = "T2R_MM_REGION"; MM_PING_GATE = "T2R_MM_PING_GATE"; PARTY_CARRY = "T2R_PARTY_CARRY"; MM_SIMPLE = "T2R_MM_SIMPLE";
+    MM_SIMPLE_SPLIT = "T2R_MM_SIMPLE_SPLIT"; REGION_LOCK_SERVER = "T2R_REGION_LOCK_SERVER";);
+// Even teams (uneven player counts and joins into running matches made games one-sided):
+// T2R_MM_SIMPLE_EVEN (on): a simple-launch lobby with an odd number of players waits MM_SIMPLE_ODD_WAIT_S more for one more player, then
+// sends its newest odd-sized unit (a solo first) out so it starts with even teams; nobody it can send out (parties only, or below
+// MIN_PLAYERS): it starts as it is. T2R_JIP_GAP_ONLY (on): join in progress only fills a short-handed team (no 3 v 3 -> 4 v 3); a searcher
+// queued JIP_EVEN_WAIT_S or longer may still join any match (a quiet hour: a game before none). Going back into its own match is not limited.
+cfg_on!(MM_SIMPLE_EVEN = "T2R_MM_SIMPLE_EVEN"; JIP_GAP_ONLY = "T2R_JIP_GAP_ONLY";);
 pub static JIP: LazyLock<bool> = LazyLock::new(|| crate::env_is1("T2R_JIP", true));
 pub static ENGINE_SLOTS: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_ENGINE_SLOTS", 8i64));
 pub static MATCH_SIZE: LazyLock<i64> = LazyLock::new(|| std::cmp::min(crate::env_parse("T2R_MATCH_SIZE", 8i64), *ENGINE_SLOTS));
@@ -395,6 +404,21 @@ pub fn searching_frame(self_tok: Option<&str>) -> Vec<u8> {
         Some(l) => _lobby_entries(l),
         None => _search_entries(self_tok.map(_search_mode)),
     };
+    // out of every lobby (the book takes a party out while a mate is not searching), a party member sees its own party only, not a
+    // preview of the whole queue with team marks it is not part of
+    if book_on() && lid.as_deref().is_none_or(|l| l.is_empty()) {
+        if let Some(st) = self_tok.filter(|st| PARTIES.pid(st).is_some()) {
+            let mates: HashSet<String> = PARTIES.members(st).into_iter().collect();
+            ents = ents
+                .into_iter()
+                .filter(|(t, _, _)| mates.contains(t))
+                .map(|(t, b, lab)| {
+                    let l = replace_bytes(&lab, b" [T1]", b"");
+                    (t, b, replace_bytes(&l, b" [T2]", b""))
+                })
+                .collect();
+        }
+    }
     // user 11-02: the " [T1]" / " [T2]" text after a searcher's name is gone for the player - t2r-ext strips it from the row and draws a blue / red tab instead.
     // The marker is RELATIVE to the viewer here: [T1] = our team, [T2] = the enemy.
     let mine: Option<Vec<u8>> = self_tok.and_then(|st| {
@@ -462,13 +486,15 @@ pub fn searching_frame(self_tok: Option<&str>) -> Vec<u8> {
             // party mates that are not searching yet are listed too (waiting for FIND MATCH)
             let qs: HashSet<&String> = ents.iter().map(|(t, _, _)| t).collect();
             for t in PARTIES.members(st) {
-                if t != st && !qs.contains(&t) {
+                // a mate already listed (a post-match lobby's " (summary)" row) is not listed twice
+                if t != st && !qs.contains(&t) && !seen_tok.contains(&t) {
                     let nm = get_name(&t);
                     let nm = if nm.is_empty() { "PLAYER".to_string() } else { nm };
                     let mut n = nm.into_bytes();
                     n.truncate(24);
                     n.extend_from_slice(if PARTIES.is_leader(&t) { b" (party lead - not searching)" } else { b" (party - not searching)" });
                     if !seen_nm.contains(&n) {
+                        seen_tok.insert(t.clone());
                         seen_nm.insert(n.clone());
                         names.push(n);
                     }
@@ -476,8 +502,19 @@ pub fn searching_frame(self_tok: Option<&str>) -> Vec<u8> {
             }
         }
     }
-    // user 11-03: YOUR OWN TEAM is always on top, the enemy below: a stable sort on the relative marker
-    names.sort_by_key(|n| if contains_bytes(n, b" [T1]") { 0 } else if contains_bytes(n, b" [T2]") { 1 } else { 2 });
+    // YOUR OWN TEAM is always on top, the enemy below: a stable sort on the relative marker. Our party mates who are not
+    // searching come right after our team, before the enemy (the page shows 7 rows: a full lobby pushed them off the list)
+    names.sort_by_key(|n| {
+        if contains_bytes(n, b" [T1]") {
+            0
+        } else if contains_bytes(n, b"not searching)") {
+            1
+        } else if contains_bytes(n, b" [T2]") {
+            2
+        } else {
+            3
+        }
+    });
     names.truncate(20);
     let mut body = vec![names.len() as u8];
     for n in &names {

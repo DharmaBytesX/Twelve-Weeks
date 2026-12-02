@@ -227,6 +227,7 @@ fn mm_op(c: &Value) -> Value {
         "try_form" => formed_json(MM.try_form()),
         "cancel" => json!(MM.cancel(&tok)),
         "dequeue" => json!(MM.dequeue(&tok)),
+        "dequeue_search" => json!(MM.dequeue_search(&tok)),
         "leave" => {
             MM.leave(&tok);
             Value::Null
