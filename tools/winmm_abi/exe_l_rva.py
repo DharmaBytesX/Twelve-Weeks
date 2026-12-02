@@ -62,7 +62,7 @@ def strip_c(text):
 def sources():
     for dp, _, fs in os.walk(SRC):
         for f in sorted(fs):
-            if f.endswith((".cpp", ".hpp", ".h", ".c", ".inc")) and f != "exe-l-map.inc":
+            if f.endswith((".cpp", ".hpp", ".h", ".c", ".inc")) and f not in ("exe-l-map.inc", "geo-slots-sites.inc"):   # generated, rows per exe
                 p = os.path.join(dp, f)
                 yield os.path.relpath(p, SRC).replace("\\", "/"), p
 
