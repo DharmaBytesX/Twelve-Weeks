@@ -112,6 +112,8 @@ impl MMState {
             }
             let dep: HashSet<String> = self.departed.get(&mid).cloned().unwrap_or_default();
             let active: Vec<String> = pl.iter().filter(|t| !dep.contains(*t)).cloned().collect();
+            let resv = rejoin_held_slots(&mid, &pl, &dep, token); // slots kept for players who lost their connection
+            let held_own = in_pl && rejoin_held(token, &mid);
             let ded = DED.is_dedicated(&pl); // (a dedicated match has no host: no host rules, any slot incl. 0 is free to take)
             let age = now - self.started_t.get(&mid).copied().unwrap_or(0.0);
             if !in_pl && *JIP_MIN_AGE > 0.0 && self.started_t.contains_key(&mid) && age < *JIP_MIN_AGE {
@@ -276,7 +278,7 @@ impl MMState {
                     continue;
                 }
             }
-            if active.len() as i64 + if back { 1 } else { need } > (if ded { *MAX_PLAYERS } else { *MATCH_SIZE }) {
+            if active.len() as i64 + resv.len() as i64 + if back { 1 } else { need } > (if ded { *MAX_PLAYERS } else { *MATCH_SIZE }) {
                 continue;
             }
             if !back && *JIP_HOST_CAP && hostcap::mode() >= 2 {
@@ -308,7 +310,7 @@ impl MMState {
             let Some(cur_map) = match_map_get(&key) else { continue };
             let mut cnt = [0i64; 2];
             for (i, t) in pl.iter().enumerate() {
-                if !dep.contains(t) {
+                if !dep.contains(t) || resv.contains(&i) {
                     cnt[team_in(&mid, i as i64, Some(t)).clamp(0, 1) as usize] += 1;
                 }
             }
@@ -323,15 +325,15 @@ impl MMState {
             }
             let reuse_s = *JIP_REUSE_S;
             let dep_t = |t: &str, s: &MMState| s.departed_t.get(t).copied().unwrap_or(0.0);
-            if back && mates.is_empty() {
+            if back && mates.is_empty() && !held_own {
                 let own = team_in(&mid, tpos.unwrap_or(0) as i64, Some(token)).clamp(0, 1);
-                let free_other = pl.iter().enumerate().any(|(i, t)| (i != 0 || ded) && (i as i64) % 2 != own && dep.contains(t) && now - dep_t(t, self) >= reuse_s)
+                let free_other = pl.iter().enumerate().any(|(i, t)| (i != 0 || ded) && !resv.contains(&i) && (i as i64) % 2 != own && dep.contains(t) && now - dep_t(t, self) >= reuse_s)
                     || (pl.len()..*ENGINE_SLOTS as usize).any(|i| (i as i64) % 2 != own);
                 if cnt[own as usize] > cnt[1 - own as usize] && free_other && now - dep_t(token, self) >= reuse_s {
                     back = false;
                 }
             }
-            if back && mv.is_none() {
+            if back && mv.is_none() && !held_own {
                 let teams_of: IndexMap<String, i64> =
                     pl.iter().enumerate().filter(|(_, t)| !dep.contains(*t) && *t != token).map(|(i, t)| (t.clone(), team_in(&mid, i as i64, Some(t)))).collect();
                 let mut keys: Vec<String> = teams_of.keys().cloned().collect();
@@ -364,7 +366,7 @@ impl MMState {
                 why_not.push(format!("{}: left < {} s ago", mid, py::fixed(reuse_s, 0)));
                 continue;
             }
-            let free: Vec<usize> = pl.iter().enumerate().filter(|(i, t)| (*i != 0 || ded) && dep.contains(*t) && now - dep_t(t, self) >= reuse_s).map(|(i, _)| i).collect();
+            let free: Vec<usize> = pl.iter().enumerate().filter(|(i, t)| (*i != 0 || ded) && !resv.contains(i) && dep.contains(*t) && now - dep_t(t, self) >= reuse_s).map(|(i, _)| i).collect();
             let anchor: BTreeSet<i64> = pl.iter().enumerate().filter(|(_, t)| mates.contains(*t) && !dep.contains(*t)).map(|(i, t)| team_in(&mid, i as i64, Some(t))).collect();
             let lim2: i64 = if need == 1 { 1 } else { 2 };
             let mut want: Option<i64> = None;
@@ -607,13 +609,33 @@ impl MatchMaker {
 
     // py: daemon.py:5885 jip_join: (mid, slot, players, old_key)
     pub fn jip_join(&self, token: &str, why_not: &mut Vec<String>, need: i64, only_mid: Option<&str>, team: Option<i64>) -> Option<(String, i64, Vec<String>, Key)> {
+        self.jip_join_x(token, why_not, need, only_mid, team, None, false)
+    }
+
+    /// `unqueued`: the player is not searching (RECONNECT, rejoin.rs): it is in the queue only while the pick runs
+    #[allow(clippy::too_many_arguments)]
+    pub fn jip_join_x(&self, token: &str, why_not: &mut Vec<String>, need: i64, only_mid: Option<&str>, team: Option<i64>, min_left: Option<f64>, unqueued: bool) -> Option<(String, i64, Vec<String>, Key)> {
         let now = clock::now();
         let mut gd = self.lock.lock();
         let g = &mut *gd;
-        if !g.queue.contains_key(token) || g.in_match_locked(token) {
+        if g.in_match_locked(token) {
             return None;
         }
-        let (_, mid, slot) = g.jip_pick(token, why_not, None, need, only_mid, team)?;
+        if !g.queue.contains_key(token) {
+            if !unqueued {
+                return None;
+            }
+            g.queue.insert(token.to_string(), now);
+        }
+        let Some((_, mid, slot)) = g.jip_pick(token, why_not, min_left, need, only_mid, team) else {
+            if unqueued {
+                g.queue.shift_remove(token);
+                if book_on() {
+                    g.book.remove(token, "reconnects to its match", Some(now), 0.0);
+                }
+            }
+            return None;
+        };
         let mut pl: Vec<String> = g.matches[&mid].clone();
         let old_key = key_of(&pl);
         let old_sid = match_sid(&pl);
@@ -1062,6 +1084,12 @@ pub fn jip_roster_op(pl: &[u8]) -> Option<Vec<u8>> {
             }
         }
     }
+    if pl.len() >= 82 {
+        let m = mid.as_deref().filter(|m| flags & 4 == 0 && !gone.contains(&t) && MM.lock.peek(|s| s.started.contains(*m) && !s.joining.contains_key(&t)));
+        if keep_take(&t, m, &pl[80..]) && back {
+            tail.extend_from_slice(&keep_give(&t, mid.as_deref())); // its totals from before it left
+        }
+    }
     let mut out = vec![1u8, n];
     out.extend_from_slice(&body);
     out.push(wave_byte(late, back, mid.as_deref()));
@@ -1083,6 +1111,7 @@ pub fn matchmaker_loop() {
             }
             None => jip_pass(),
         }
+        rejoin_tick();
         auto_balance_tick();
     }
 }

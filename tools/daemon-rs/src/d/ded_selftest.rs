@@ -411,6 +411,151 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         *MM.lock.lock() = MMState::new();
         let _ = crate::log::take_captured();
     }
+    // RECONNECT (rejoin.rs): the held spot, the offer, back into the own slot, LEAVE MATCH, the time running out, the kept totals
+    {
+        let rj: Vec<String> = (0..6).map(|i| tok(&format!("Rj{}", i))).collect();
+        let pl: Vec<String> = rj[0..4].to_vec();
+        let (a, stranger) = (rj[2].clone(), rj[5].clone());
+        {
+            let mut w = WORLD.lock();
+            w.online = rj.clone();
+            for (i, t) in rj.iter().enumerate() {
+                w.names.insert(t.clone(), format!("Rj{}", i));
+            }
+        }
+        let caps = |t: &str| {
+            let mut p = vec![1u8, 1, 0];
+            p.extend_from_slice(&50u16.to_le_bytes());
+            p.push(0);
+            DED.caps_report(t, &p);
+        };
+        for t in &rj {
+            PARTIES.leave(t);
+            caps(t);
+        }
+        let arm = || {
+            HOLDS.lock().clear();
+            REJOIN_GO.lock().clear();
+            let now = clock::now();
+            let mut s = MMState::new();
+            s.matches.insert("rj".into(), pl.clone());
+            s.formed.insert("rj".into(), now - 300.0);
+            s.started.insert("rj".into());
+            s.launched.insert("rj".into());
+            s.started_t.insert("rj".into(), now - 300.0);
+            s.clock.insert("rj".into(), (600.0, 900.0, false, now));
+            s.lives.insert("rj".into(), (15, 12, now));
+            *MM.lock.lock() = s;
+            MATCH_MAP.lock().insert(key_of(&pl), 3);
+            DED.assign(match_sid(&pl), &DED.regions[0]);
+            let _ = crate::log::take_captured();
+        };
+        let ask = |t: &str, sub: u8, flags: u8, nonce: u32| {
+            let mut p = t.as_bytes().to_vec();
+            p.push(sub);
+            p.push(flags);
+            p.extend_from_slice(&nonce.to_le_bytes());
+            rejoin_op(&p).map(|f| f[3..].to_vec()).unwrap_or_default()
+        };
+        let old = || {
+            for x in MM.lock.lock().departed_t.values_mut() {
+                *x -= 60.0;
+            }
+        };
+        arm();
+        check!(ask(&a, 0, 4, 0) == vec![3], "rejoin: no offer for a player in its match");
+        leave_running_match(&a, "session lost (selftest)");
+        old();
+        let o = ask(&a, 0, 4, 0);
+        check!(rejoin_held(&a, "rj") && rejoin_waiting("rj") && o.len() == 21 && o[0] == 1, "rejoin: a lost connection holds the spot and the game is offered it");
+        let n = if o.len() == 21 { u32::from_le_bytes([o[1], o[2], o[3], o[4]]) } else { 0 };
+        check!(
+            o.len() == 21 && o[9] == 3 && o[10] == 0 && u16::from_le_bytes([o[11], o[12]]) > 590 && o[13] == 15 && o[14] == 12 && o[20] == 0 && u16::from_le_bytes([o[5], o[6]]) > 850,
+            "rejoin: the offer has the map, mode, clock, lives, team and the time left"
+        );
+        let (dep, plx) = {
+            let g = MM.lock.lock();
+            (g.departed.get("rj").cloned().unwrap_or_default(), g.matches["rj"].clone())
+        };
+        check!(rejoin_held_slots("rj", &plx, &dep, &stranger) == vec![2] && rejoin_held_slots("rj", &plx, &dep, &a).is_empty(), "rejoin: the slot is held for its own player only");
+        MM.lock.lock().queue.insert(stranger.clone(), clock::now() - 500.0);
+        let mut why = Vec::new();
+        let j = MM.jip_join(&stranger, &mut why, 1, None, None);
+        if j.as_ref().is_none_or(|x| x.1 == 2) {
+            let _ = writeln!(out, "     join {:?} why {:?}", j.as_ref().map(|x| x.1), why);
+        }
+        check!(j.as_ref().is_some_and(|x| x.1 != 2), "rejoin: a stranger joining gets another slot");
+        check!(ask(&a, 1, 0, n ^ 2) == vec![2, 0], "rejoin: RECONNECT with a wrong ticket is refused");
+        check!(ask(&a, 1, 0, n) == vec![2, 1] && REJOIN_GO.lock().contains_key(&a), "rejoin: RECONNECT with the ticket is taken");
+        check!(rejoin_search(&a) && !rejoin_search(&stranger), "rejoin: its search goes to its match, nobody else's does");
+        let mut why = Vec::new();
+        let j = MM.jip_join_x(&a, &mut why, 1, Some("rj"), None, Some(*REJOIN_MIN_LEFT), true);
+        if j.is_none() {
+            let _ = writeln!(out, "     why {:?}", why);
+        }
+        check!(j.as_ref().is_some_and(|x| x.1 == 2) && !MM.lock.lock().queue.contains_key(&a) && JIP_BACK.lock().contains_key(&a), "rejoin: back into its own slot, out of the queue");
+        rejoin_tick();
+        check!(!HOLDS.lock().contains_key(&a) && !REJOIN_GO.lock().contains_key(&a), "rejoin: a player in a match has no hold");
+        // a leave op alone waits for the game's own word
+        arm();
+        leave_running_match(&a, "left (0x02)");
+        check!(rejoin_held(&a, "rj") && !rejoin_waiting("rj") && ask(&a, 0, 4, 0) == vec![0], "rejoin: a leave op alone is no offer");
+        check!(ask(&a, 0, 1, 0).first() == Some(&1) && rejoin_waiting("rj"), "rejoin: the game says its connection was lost - held");
+        let n = HOLDS.lock().get(&a).map(|h| h.nonce).unwrap_or(0);
+        let key = (a.clone(), "rj".to_string());
+        CLAN_EXCUSED.lock().insert(key.clone());
+        check!(ask(&a, 2, 0, n) == vec![2, 1] && !HOLDS.lock().contains_key(&a) && CLAN_QUITTERS.lock().contains(&key) && !CLAN_EXCUSED.lock().contains(&key), "rejoin: LEAVE MATCH counts as a leave");
+        CLAN_QUITTERS.lock().remove(&key);
+        // a button press: no word, the short hold runs out
+        arm();
+        leave_running_match(&a, "left (0x02)");
+        if let Some(h) = HOLDS.lock().get_mut(&a) {
+            h.until = clock::now() - 1.0;
+        }
+        rejoin_tick();
+        check!(HOLDS.lock().is_empty() && ask(&a, 0, 1, 0) == vec![0], "rejoin: a plain leave has no way back");
+        // a restarted game inside the re-attach window (the match still lists it as playing)
+        arm();
+        check!(ask(&a, 0, 2, 0).first() == Some(&1) && !MM.in_match(&a), "rejoin: a freshly started game whose match still lists it is offered its spot");
+        // 1 v 1: the match waits for the lost player, and ends once the hold is over
+        arm();
+        MM.lock.lock().departed.insert("rj".into(), [pl[0].clone(), pl[3].clone()].into_iter().collect());
+        leave_running_match(&a, "session lost (selftest)");
+        let lg = crate::log::take_captured().join("\n");
+        check!(lg.contains("ABORT-HOLD") && !MM.lock.lock().ended.contains("rj"), "rejoin: one player left - the match waits for the held one");
+        if let Some(h) = HOLDS.lock().get_mut(&a) {
+            h.until = clock::now() - 1.0;
+        }
+        rejoin_tick();
+        let lg = crate::log::take_captured().join("\n");
+        check!(HOLDS.lock().is_empty() && lg.contains("a held spot ran out"), "rejoin: the hold is over - the match ends for the player left");
+        // too late to reconnect
+        arm();
+        MM.lock.lock().clock.insert("rj".into(), (*REJOIN_MIN_LEFT - 5.0, 900.0, false, clock::now()));
+        leave_running_match(&a, "session lost (selftest)");
+        check!(ask(&a, 0, 2, 0) == vec![0], "rejoin: no offer in the last seconds of a match");
+        // removed by the server: no hold
+        arm();
+        leave_running_match(&a, "banned");
+        check!(HOLDS.lock().is_empty(), "rejoin: a removed player has no hold");
+        // the kept totals
+        arm();
+        check!(
+            keep_take(&a, Some("rj"), &[0xB5, 3, 7, 8, 9]) && keep_give(&a, Some("rj")) == vec![0xB5, 3, 7, 8, 9] && keep_give(&a, Some("other")).is_empty(),
+            "rejoin: the totals are given back in the same match only"
+        );
+        check!(
+            keep_take(&a, None, &[0xB5, 1, 1]) && keep_give(&a, Some("rj")).len() == 5 && !keep_take(&a, Some("rj"), &[0xA7, 1, 1]) && keep_take(&a, Some("rj"), &[0xB5, 9, 1]) && keep_give(&a, Some("rj")).len() == 5,
+            "rejoin: a short or foreign totals block changes nothing"
+        );
+        MM.lock.lock().ended.insert("rj".into());
+        rejoin_tick();
+        check!(REJOIN_KEEP.lock().is_empty(), "rejoin: the totals are gone with the match");
+        HOLDS.lock().clear();
+        REJOIN_GO.lock().clear();
+        *MM.lock.lock() = MMState::new();
+        let _ = crate::log::take_captured();
+    }
     DED.stop_links();
     WORLD_ON.store(false, std::sync::atomic::Ordering::Relaxed);
     let _ = writeln!(out, "{} checks, {} FAIL(s)", n, fails);

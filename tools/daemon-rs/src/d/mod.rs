@@ -36,6 +36,8 @@ pub mod teams;
 pub use teams::*;
 pub mod jip;
 pub use jip::*;
+pub mod rejoin;
+pub use rejoin::*;
 pub mod restore;
 pub use restore::*;
 pub mod batch;

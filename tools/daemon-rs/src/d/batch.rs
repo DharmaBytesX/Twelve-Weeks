@@ -78,6 +78,7 @@ pub fn handle_leave(addr: Addr, st: &ConnSt) -> db::DbResult<()> {
         dlog!("LEAVE kept in match (launched, not loaded; re-queue re-sends the start)", pa(addr), st.name);
         return Ok(());
     }
+    rejoin_cancel(token);
     if MM.dequeue_search(token) {
         evt!("dequeue", tag(token), "left the searching page (0x02)");
     }
@@ -667,6 +668,17 @@ pub fn handle_batch(conn: &Conn, addr: Addr, st: &mut ConnSt, batch: &mut Batch)
             return Ok(());
         }
     }
+    // --- RECONNECT? (t2r-ext's own short connection): op 0x9A, rejoin.rs ---
+    if has(OP_REJOIN) {
+        for (op, pl) in batch.iter() {
+            if *op == OP_REJOIN {
+                if let Some(rep) = non_empty(rejoin_op(pl)) {
+                    conn.sendall(&rep)?;
+                }
+            }
+        }
+        return Ok(());
+    }
     // --- host migration poll from t2r-ext (its own short connection) ---
     if has(0xE6) {
         for (op, pl) in batch.iter() {
@@ -1039,7 +1051,10 @@ pub fn handle_batch(conn: &Conn, addr: Addr, st: &mut ConnSt, batch: &mut Batch)
             LOADED.lock().remove(rt);
             leave_running_match(rt, "searching again");
         }
-        if MM.in_match(rt) {
+        if !MM.in_match(rt) && rejoin_search(rt) {
+            // RECONNECT: back into its own match, not into the queue
+            dlog!("MATCHMAKE", pa(addr), "reconnect", tag(rt));
+        } else if MM.in_match(rt) {
             // re-queued (client auto-cancel) while its match is loading: send the start right here
             if st.started != MM.mid_of(rt) && !loaded_has(rt) {
                 conn.sendall(&match_start_frame(rt, &MM.players_of(rt).unwrap_or_default()))?;

@@ -947,6 +947,8 @@ pub fn auto_balance_tick() {
         let mut why: Option<String> = None;
         if joining && !override_joining {
             why = Some("a joiner is loading into it".to_string());
+        } else if rejoin_waiting(&mid) {
+            why = Some("a lost player's spot is held".to_string());
         } else if ck.is_some_and(|c| c.2 || (c.1 > 0.0 && c.0 - (now - c.3) < AUTO_BALANCE_MIN_LEFT)) {
             why = Some("the match is ending".to_string());
         } else if INT.lead(&mid).unwrap_or(0) >= *AUTO_BALANCE_INT_LATE && *AUTO_BALANCE_INT_LATE > 0 {

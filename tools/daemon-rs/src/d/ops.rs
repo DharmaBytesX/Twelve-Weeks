@@ -748,6 +748,7 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
     let mid = MM.depart(token, why.starts_with("left"));
     let others: Vec<String> = mid.as_deref().and_then(|m| MM.players_of_mid(m)).unwrap_or_default();
     if let (Some(mid), false) = (&mid, others.is_empty()) {
+        rejoin_note_leave(token, mid, why, lost.as_ref().filter(|l| &l.1 == mid).map(|l| l.0), was_host);
         if was_host && !(migrating && !HM.given_up(mid)) {
             let dep: HashSet<String> = MM.lock.lock().departed.get(mid).cloned().unwrap_or_default();
             let rest: Vec<String> = others.iter().filter(|p| *p != token && !dep.contains(*p)).cloned().collect();
@@ -768,7 +769,9 @@ pub fn leave_running_match(token: &str, why: &str) -> bool {
                 (dep, moving)
             };
             let rest: Vec<String> = others.iter().filter(|p| *p != token && !dep.contains(*p)).cloned().collect();
-            if rest.len() == 1 && moving.is_empty() {
+            if rest.len() == 1 && rejoin_waiting(mid) {
+                dlog!("ABORT-HOLD", mid, "only", tag(&rest[0]), "left, but a lost player's spot is held - no abort award yet");
+            } else if rest.len() == 1 && moving.is_empty() {
                 abort_award(mid, &rest, None, &format!("everyone else left ({})", why));
             } else if rest.len() == 1 {
                 dlog!("ABORT-HOLD", mid, "only", tag(&rest[0]), "left, but", tags(&moving), "are being moved by the admin - no abort award");

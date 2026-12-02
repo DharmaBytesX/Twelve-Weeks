@@ -1397,6 +1397,8 @@ pub fn gc_state(now: Option<f64>, ttl: Option<f64>) -> BTreeMap<String, i64> {
     reg!("JIP_LATE", JIP_LATE);
     reg!("MESH_ON", MESH_ON);
     reg!("JIP_STARTED", JIP_STARTED);
+    reg!("HOLDS", HOLDS);
+    reg!("REJOIN_KEEP", REJOIN_KEEP);
     reg!("JIP_REPUSH", JIP_REPUSH);
     reg!("_JIP_WAIT_LOG", JIP_WAIT_LOG);
     reg!("LOADED_T", LOADED_T);
