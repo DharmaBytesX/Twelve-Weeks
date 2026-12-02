@@ -1,5 +1,5 @@
 """gas station levels -> map/ (same files as export.py makes for one prefab).  python export_map.py [radius m] [levels]"""
-import sys,os,re,struct,glob,collections,json,pickle; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import gvpaths as GP
+import sys,os,re,itertools,struct,glob,collections,json,pickle; sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import gvpaths as GP
 from prefab_level import le, ndpak
 import layer_blend as LB, numpy as np
 G=os.environ.get('GEO',GP.REPO+'maps-edit/gas-station/geometry/')
@@ -70,6 +70,7 @@ def raw2q(key,b,vc,typ,bits):
         a=np.stack([f(w&2047,6),f((w>>11)&2047,6),f(w>>22,5)],-1)
     elif bits==(8,8,8,8) and (typ&63) in (4,6):
         at=put(b[:vc*4]); r=struct.pack('<4I4f4f',at>>2,32<<24,8|8<<8|8<<16,0x80000000|vc,1/255,1/255,1/255,0,0,0,0,0); bufpos[key]=r; return r
+    elif bits==(8,8,8,8) and typ==2: a=np.frombuffer(b,np.int8,vc*4).reshape(vc,4).astype(float)/127   # normal in signed bytes
     elif bits[0]==32 and len(b)>=4*vc*sum(x==32 for x in bits):
         n=sum(x==32 for x in bits); a=np.frombuffer(b,'<f4',vc*n).reshape(vc,n).astype(float)
     else: return None
@@ -85,9 +86,24 @@ def fnv(x):
     h=0xcbf29ce484222325
     for c in x.encode(): h=((h^c)*0x100000001b3)&0xFFFFFFFFFFFFFFFF
     return h
-IDX={}
+IDX={}; ARC={}
 for ln in open(GP.EDITOR+'resources/material-paks.tsv',encoding='utf8'):
     c_=ln.rstrip(chr(10)).split(chr(9)); IDX[int(c_[0],16)]=c_[1].split(',')
+    if len(c_)>4:
+        for x_,a_,q_ in zip(c_[1].split(','),c_[3].split(','),c_[4].split(',')): ARC[x_]=(a_,q_)
+_ar={}
+def local(x):
+    '''a level pak by name: from the repo, else read once out of the game archives into the cache folder'''
+    if os.path.exists(SRC+x): return SRC+x
+    f=GP.CACHE+'paks/'+x
+    if not os.path.exists(f) and x in ARC and ARC[x][0]:
+        import editor_geometry as EG
+        a_,q_=ARC[x]
+        try:
+            if a_ not in _ar: _ar[a_]=EG.open_files(os.path.join(EG.MAIN,a_))
+            b_=EG.extract(*_ar[a_],q_); os.makedirs(GP.CACHE+'paks',exist_ok=True); open(f+'.part','wb').write(b_); os.replace(f+'.part',f); print('   read',x,'from',a_)
+        except Exception as e: print('   cannot read',x,e); ARC[x]=('','')
+    return f
 SRC=GP.REPO+'re/maps/level-edit-cache/src/'
 _lp={}
 def loadpak(P):
@@ -105,7 +121,7 @@ _rid={}
 def byid(h):
     if h in _rid: return _rid[h]
     r=None
-    for P in [G+l+'.pak' for l in LV]+ALL+[SRC+x for x in IDX.get(h,[])]:
+    for P in itertools.chain([G+l+'.pak' for l in LV],ALL,map(local,IDX.get(h,[]))):
         if not os.path.exists(P): continue
         p,pk,M,pool,ids=loadpak(P)
         if h in ids: r=(p,pk,ids[h],pool); break
@@ -185,7 +201,7 @@ for li,lv in enumerate(LV):
                     if not mk_.U(m[5]+0xb0)>>24: L.append('C')      # pass state +0xb3: 0 = two-sided, 1 = back faces culled
                     if mk_.U(m[5]+0xa8)!=3: L.append('B %x'%mk_.U(m[5]+0xa8))
                     for k_ in range(1,0 if gl_ else m[6]):                          # depth-only pass that cuts holes (leaves, fences)
-                        b_=m[5]+0xb8*k_; dv,dp=mk_.shader_blob(mk_.Q(b_+0x18)),mk_.shader_blob(mk_.Q(b_+0x58))
+                        b_=m[5]+0xb8*k_; dv,dp=mk_.shader_blob(mk_.Q(b_+0x18),mk_.U(b_+0x14)),mk_.shader_blob(mk_.Q(b_+0x58),mk_.U(b_+0x54))
                         if dv and dp and b'MainPsDepthOnly__Wrp' in dp:
                             open(OUT+'%d.dvs'%mi,'wb').write(dv); open(OUT+'%d.dps'%mi,'wb').write(dp); D_=[]
                             for st,b in (('V',dv),('P',dp)):

@@ -14,8 +14,13 @@ def find(G):
             if 'g_tNdFetchColorHdr01Map' not in m[1] or 'sky' not in m[0]: continue
             j=m[1].index('g_tNdFetchColorHdr01Map'); q=pk.P(pk.P(m[4]+0x20)+0x30*j+0x18); h=struct.unpack_from('<Q',p.d,q+8)[0]
             o=p.ptr(ge[0][3]+0x88)+4*struct.unpack_from('<I',p.d,m[4]+0x124)[0]
-            return np.frombuffer(p.d[o:o+256],'<f4').reshape(-1,4),h,P
+            c=np.frombuffer(p.d[o:o+256],'<f4').reshape(-1,4).copy(); c[3,3]=radius(p); return c,h,P      # row 3 w (seam threshold, not used) carries the dome's radius
     return None
+def radius(p):
+    """metres from the dome's centre to its side (the sky height setting is in metres)"""
+    from prefab_level import le
+    r=[max(abs(it.lo[0]),abs(it.hi[0]))*np.linalg.norm(it.M[0][:3]) for it in le.find_instances(p,variant=True)]
+    return max(r) if r else 1225.
 def image(h,P):
     import ndpak,texdict
     f=GP.CACHE+'wb/skytex/%016x.npy'%h; os.makedirs(os.path.dirname(f),exist_ok=True)
@@ -31,7 +36,7 @@ def colour(G,S,d):
     r=find(G)
     if r is None: print('no sky material'); return np.zeros_like(d)
     c,h,P=r; im=image(h,P); H,W=im.shape[:2]
-    d=d.copy(); d[:,1]-=S['sky:height']; d/=np.linalg.norm(d,axis=1,keepdims=True)
+    d=d*c[3,3]; d[:,1]-=S['sky:height']; d/=np.linalg.norm(d,axis=1,keepdims=True)
     u=np.arctan2(d[:,2],d[:,0])/(2*np.pi)+S['sky:rotation']/360.; v=2*np.arcsin(np.clip(d[:,1],-1,1))/np.pi
     x=(u*W-.5)%W; y=np.clip(v*H-.5,0,H-1); x0=np.floor(x).astype(int)%W; y0=np.floor(y).astype(int); x1=(x0+1)%W; y1=np.minimum(y0+1,H-1); fx=(x-np.floor(x))[:,None]; fy=(y-y0)[:,None]
     t=(im[y0,x0]*(1-fx)+im[y0,x1]*fx)*(1-fy)+(im[y1,x0]*(1-fx)+im[y1,x1]*fx)*fy

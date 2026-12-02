@@ -14,6 +14,16 @@ def load():
         sel=y>>30; e=np.stack([sel==0,sel==1,(sel&2)!=0],-1).astype(float); t=np.cross(u,e); t/=np.maximum(np.linalg.norm(t,axis=1,keepdims=True),1e-9)
         cs=((y>>24)&31)*.031746-1; sn=np.sqrt(np.clip(1-cs*cs,0,1)); a=np.cross(u,t)*sn[:,None]+t*cs[:,None]; _d=(cKDTree(pos),pos,row,dep,u,a,np.cross(u,a))
     return _d
+def default(G):
+    """the light used where no light point is near: LIGHT_TABLE_1 +0x90 -> one 40-byte record (the last level that has one) -> 28 values like a row of load"""
+    import glob,struct,ndpak
+    c=None
+    for f in sorted(glob.glob(G+'*.pak')):
+        p=ndpak.Pak(f); t=[i for i in p.items if i[1]=='LIGHT_TABLE_1']
+        if t and t[0][3]+0x90 in p.fix:
+            o=p.ptr(t[0][3]+0x90); s=struct.unpack_from('<f',p.d,o)[0]/127.; q=np.frombuffer(p.d,np.int8,27,o+4).astype(float).reshape(9,3)*s; c=np.zeros(28)
+            for k in range(3): c[4*k:4*k+4]=q[0:4,k]; c[12+4*k:16+4*k]=q[4:8,k]; c[24+k]=q[8,k]
+    return c
 def sh(P,ob,occl=True):
     """P (n,3) surface points, ob (n,4) object centre + radius -> (n,28) blended rows"""
     T,pos,row,dep,u,a,b=load(); out=np.zeros((len(P),28))

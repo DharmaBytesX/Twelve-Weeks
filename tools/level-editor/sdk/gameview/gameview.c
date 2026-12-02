@@ -56,7 +56,7 @@ static int loadtex(u64 h){int i=findtex(h);if(i>=0)return TX[i].r?i:-1;if(nt>=16
  bar(ul,r,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);upuse=(upuse+need+511)&~511ull;free(b);TX[i].r=r;TX[i].f=f;TX[i].m=m-s;return i;}
 // ---- materials
 typedef struct{char st,ty;u32 sp,lo,hi,kk,kd;}R;
-typedef struct{R r[MAXR];int n;ID3D12RootSignature*rs;ID3D12PipelineState*ps;u64 tx[64];u32 cull,ok;int mr,gl,pS,pT,pTB,pIM,pG,pV,pOB,pLM,pGM,pGZ,pGL;u8 pb[MAXR];u32 tab;int psoid,spid;ID3D12PipelineState*sps;u8 arr[64];}M;
+typedef struct{R r[MAXR];int n;ID3D12RootSignature*rs;ID3D12PipelineState*ps;u64 tx[64];u32 cull,ok;int mr,gl,pS,pT,pTB,pIM,pIR,pG,pV,pOB,pLM,pGM,pGZ,pGL;u8 pb[MAXR];u32 tab;int psoid,spid;ID3D12PipelineState*sps;u8 arr[64];}M;
 static M*mt,*md;typedef struct{u32 m,ic,ib;u8 tab[960];float mat[48];}DRW;static DRW*dr;static u32 nd,nm;
 static const u32 RF[8]={DXGI_FORMAT_R16G16B16A16_UINT,DXGI_FORMAT_R16G16B16A16_UINT,DXGI_FORMAT_R16_UINT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_UINT};
 static u64 hsh(const void*p,SIZE_T n,u64 h){const u8*b=p;for(SIZE_T i=0;i<n;i++)h=(h^b[i])*0x100000001b3ull;return h;}
@@ -74,10 +74,10 @@ static void materials(void){
    else if(sscanf(ln,"X %d %llx",&a,&h)==2){if(a<64)m->tx[a]=h;}else if(ln[0]=='G')m->gl=1;else if(ln[0]=='C')m->cull=1;}
   fclose(t);{int h0=0,h1=0;for(int i=0;i<m->n;i++)if(m->r[i].st=='V'&&m->r[i].ty=='t'&&m->r[i].sp==3){if(m->r[i].lo==0)h0=1;if(m->r[i].lo==1)h1=1;}m->mr=h1&&!h0;}
   // root signature: sampler table, material table, then everything that changes per draw or per frame as root views
-  static D3D12_DESCRIPTOR_RANGE rr[MAXR*2];D3D12_ROOT_PARAMETER rp[64];memset(rp,0,sizeof rp);int np=0,nr=0,off=0;m->pS=m->pT=m->pTB=m->pIM=m->pG=m->pV=m->pOB=m->pLM=m->pGM=m->pGZ=m->pGL=-1;
+  static D3D12_DESCRIPTOR_RANGE rr[MAXR*2];D3D12_ROOT_PARAMETER rp[64];memset(rp,0,sizeof rp);int np=0,nr=0,off=0;m->pS=m->pT=m->pTB=m->pIM=m->pIR=m->pG=m->pV=m->pOB=m->pLM=m->pGM=m->pGZ=m->pGL=-1;
   u8 root[MAXR]={0};
   for(int i=0;i<m->n;i++){R*q=&m->r[i];if(q->hi!=q->lo)continue;int*w=0,ty=0;
-   if(q->ty=='t'&&q->kk==5&&q->sp==6000){w=&m->pTB;ty=3;}else if(q->ty=='t'&&q->kk==5&&q->sp==3&&q->lo==(u32)m->mr){w=&m->pIM;ty=3;}
+   if(q->ty=='t'&&q->kk==5&&q->sp==6000){w=&m->pTB;ty=3;}else if(q->ty=='t'&&q->kk==5&&q->sp==3&&q->lo==(u32)m->mr){w=&m->pIM;ty=3;}else if(q->ty=='t'&&q->kk==5&&q->sp==3&&q->lo==0&&m->mr==1){w=&m->pIR;ty=3;}
    else if(q->ty=='t'&&q->kk==5&&m->gl&&q->sp==4&&q->lo==9){w=&m->pGZ;ty=3;}
    else if(q->ty=='b'&&q->sp==2&&q->lo==0){w=&m->pG;ty=2;}else if(q->ty=='b'&&q->sp==2&&q->lo==3){w=&m->pV;ty=2;}else if(q->ty=='b'&&q->sp==0&&q->lo==1){w=&m->pOB;ty=2;}
    else if(q->ty=='b'&&q->sp==3&&q->lo==5){w=&m->pLM;ty=2;}else if(q->ty=='b'&&m->gl&&q->sp==3&&q->lo==0){w=&m->pGM;ty=2;}else if(q->ty=='b'&&m->gl&&q->sp==3&&q->lo==7){w=&m->pGL;ty=2;}
@@ -136,11 +136,11 @@ static void targets(void){ID3D12Resource**a[]={&rt[0],&rt[1],&rt[2],&rt[3],&rt[4
  srvtex(CT+0,rt[0],RF[0]);srvtex(CT+1,rt[1],RF[1]);srvtex(CT+2,rt[4],RF[4]);srvtex(CT+3,rt[5],RF[5]);srvtex(CT+4,zc,DXGI_FORMAT_R32_FLOAT);srvtex(CT+12,grt[0],DXGI_FORMAT_R16G16B16A16_FLOAT);srvtex(CT+13,zg,DXGI_FORMAT_R32_FLOAT);
  uav(CT+16,hdr,DXGI_FORMAT_R16G16B16A16_FLOAT,0);uav(CT+17,fin,DXGI_FORMAT_R8G8B8A8_UNORM,0);uav(CT+19,accr,DXGI_FORMAT_R16G16B16A16_FLOAT,0);
  {u32 k=bpx();blo=buf(k*16ull,1,0,4);uavs(CT+20,blo,k,16);}}
-static u32 NH,hpn;static u32 UB;static ID3D12Resource*GB,*CB,*TB,*IM,*GI,*ZB,*V3[8];static u64 gn;static u8*imm,*gim;
+static u32 NH,hpn;static u32 UB;static ID3D12Resource*GB,*CB,*TB,*IM,*IRB,*GI,*ZB,*V3[8];static u64 gn;static u8*imm,*gim;static float*irm;
 static u32*MD_;static int*SI,*GZ;static float(*OB)[4];
 static u32 mtable(M*m,u32 mi,int dp){ // material descriptor table
  u32 start=hpn;for(int k=0;k<m->n;k++){R*q=&m->r[k];if(q->ty=='s'||q->hi==0xffffffff)continue;int root=0;
-  if(q->hi==q->lo){if(q->ty=='t'&&q->kk==5&&(q->sp==6000||(q->sp==3&&q->lo==(u32)m->mr)||(m->gl&&q->sp==4&&q->lo==9)))root=1;if(q->ty=='b'&&((q->sp==2&&(q->lo==0||q->lo==3))||(q->sp==0&&q->lo==1)||(q->sp==3&&q->lo==5)||(m->gl&&q->sp==3&&(q->lo==0||q->lo==7))))root=1;}if(root)continue;
+  if(q->hi==q->lo){if(q->ty=='t'&&q->kk==5&&(q->sp==6000||(q->sp==3&&(q->lo==(u32)m->mr||(q->lo==0&&m->mr==1)))||(m->gl&&q->sp==4&&q->lo==9)))root=1;if(q->ty=='b'&&((q->sp==2&&(q->lo==0||q->lo==3))||(q->sp==0&&q->lo==1)||(q->sp==3&&q->lo==5)||(m->gl&&q->sp==3&&(q->lo==0||q->lo==7))))root=1;}if(root)continue;
   for(u32 reg_=q->lo;reg_<=q->hi;reg_++){u32 at=hpn++;if(hpn>=UB)die("descriptor heap full",__LINE__,0);
    if(q->ty=='b'){D3D12_CONSTANT_BUFFER_VIEW_DESC cd;cd.SizeInBytes=65536;u64 o=3*CBS;if(q->sp==6001)o=2*CBS;if(q->sp==2&&reg_==2)o=16*CBS+1024ull*mi;if(q->sp==3&&!m->gl){if(reg_==2)o=5*CBS;if(reg_==3)o=10*CBS;if(reg_==4)o=12*CBS;}if(q->sp==3&&m->gl){if(reg_==4)o=12*CBS;if(reg_==7)o=8*CBS;}
     if(q->sp==2&&reg_==2)cd.SizeInBytes=1024;cd.BufferLocation=va(CB)+o;ID3D12Device_CreateConstantBufferView(dev,&cd,cpu(at));}
@@ -170,7 +170,9 @@ static void put4(float*v,int row,const double*m,int tr){for(int i=0;i<4;i++)for(
 // object moved in the editor: new matrix (3 rows), all zero = hidden / deleted; bounds follow, baked light stays
 static float(*OB0)[4];
 static int inv3(const float*m,float*o){double a=m[0],b=m[1],c=m[2],d=m[4],e=m[5],f=m[6],g=m[8],h=m[9],i=m[10],D=a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g);if(fabs(D)<1e-12)return 0;D=1/D;double r[9]={(e*i-f*h)*D,(c*h-b*i)*D,(b*f-c*e)*D,(f*g-d*i)*D,(a*i-c*g)*D,(c*d-a*f)*D,(d*h-e*g)*D,(b*g-a*h)*D,(a*e-b*d)*D};for(int k=0;k<9;k++)o[k]=(float)r[k];return 1;}
-static void moved(u32 id,const float*m){if(id>=nd)return;float q=0;for(int k=0;k<12;k++)q+=fabsf(m[k]);float R[9],B[9];if(q<1e-9f||!inv3(m,R)||!inv3(dr[id].mat,B)){OB[id][3]=-1e9f;return;}
+/* the game gives every object a number 0..1 made from its position: colors of containers and so on */
+static float irnd(const float*m){u32 x,y,z;memcpy(&x,m+3,4);memcpy(&y,m+7,4);memcpy(&z,m+11,4);float v=(float)(int)(x^y^z)/10000.f;return v-floorf(v);}
+static void moved(u32 id,const float*m){if(id>=nd)return;irm[id]=irnd(m);float q=0;for(int k=0;k<12;k++)q+=fabsf(m[k]);float R[9],B[9];if(q<1e-9f||!inv3(m,R)||!inv3(dr[id].mat,B)){OB[id][3]=-1e9f;return;}
  float M[16]={0},N[16]={0};memcpy(M,m,48);M[15]=N[15]=1;for(int r=0;r<3;r++)for(int c=0;c<3;c++)N[4*r+c]=R[3*c+r];
  for(int k=0;k<2;k++){u8*o=k?gim+256ull*id:imm+192ull*id;memcpy(o,M,64);memcpy(o+64,N,64);memcpy(o+128,M,64);}
  float*b=dr[id].mat,*o=OB0[id],d[3]={o[0]-b[3],o[1]-b[7],o[2]-b[11]},l[3];for(int r=0;r<3;r++)l[r]=B[3*r]*d[0]+B[3*r+1]*d[1]+B[3*r+2]*d[2];
@@ -204,7 +206,7 @@ int main(int ac,char**av){
  u64 OBO=(16*CBS+1024ull*(nm+64)+255)&~255ull;for(u32 i=0;i<nd;i++)*(u32*)(cm+OBO+256ull*i)=i;
  u32*bt=(u32*)(cm+2*CBS);bt[0]=bt[1]=bt[2]=bt[3]=1;{float*q=(float*)(cm+5*CBS);q[0]=1;}((float*)(cm+8*CBS))[4]=1;((float*)(cm+9*CBS))[4]=((float*)(cm+9*CBS))[5]=3;((float*)(cm+11*CBS))[4]=2;for(int i=0;i<4;i++)((float*)(cm+12*CBS))[i]=1;
  {FILE*t=fopen(C("g.bin"),"rb");if(t){fread(g0T,1,2928,t);fclose(t);}t=fopen(C("v.bin"),"rb");if(t){fread(v0T,1,2864,t);fclose(t);}((u32*)v0T)[178*4+1]|=16;v0T[131*4+3]=0;}
- {u8*t=malloc((u64)nd*960+960);for(u32 i=0;i<nd;i++)memcpy(t+960ull*i,dr[i].tab,960);TB=gbuf(t,(u64)nd*960);free(t);}IM=buf((u64)nd*192+192,2,(void**)&imm,0);GI=buf((u64)nd*256+256,2,(void**)&gim,0);for(u32 i=0;i<nd;i++){memcpy(imm+192ull*i,dr[i].mat,192);memcpy(gim+256ull*i,dr[i].mat,192);}
+ {u8*t=malloc((u64)nd*960+960);for(u32 i=0;i<nd;i++)memcpy(t+960ull*i,dr[i].tab,960);TB=gbuf(t,(u64)nd*960);free(t);}IM=buf((u64)nd*192+192,2,(void**)&imm,0);IRB=buf((u64)nd*4+64,2,(void**)&irm,0);for(u32 i=0;i<nd;i++)irm[i]=irnd(dr[i].mat);GI=buf((u64)nd*256+256,2,(void**)&gim,0);for(u32 i=0;i<nd;i++){memcpy(imm+192ull*i,dr[i].mat,192);memcpy(gim+256ull*i,dr[i].mat,192);}
  int gn2=0;for(u32 i=0;i<nd;i++)GZ[i]=mt[dr[i].m].gl?gn2++:-1;if(!gn2)gn2=1;if(gn2>GLC)gn2=GLC;u8*zm;ZB=buf((u64)gn2*64+256,2,(void**)&zm,0);memset(zm,0,gn2*64+256);
  {SIZE_T shn;float*shd=rd(C("map/sh.bin"),&shn);D3D12_HEAP_PROPERTIES hp={1};D3D12_RESOURCE_DESC d;memset(&d,0,sizeof d);d.Dimension=4;d.Width=1;d.Height=1;d.DepthOrArraySize=gn2;d.MipLevels=1;d.Format=DXGI_FORMAT_R32G32B32A32_FLOAT;d.SampleDesc.Count=1;
   for(int k=0;k<8;k++){CK(ID3D12Device_CreateCommittedResource(dev,&hp,0,&d,D3D12_RESOURCE_STATE_COPY_DEST,0,&IID_ID3D12Resource,(void**)&V3[k]));u8*mp;ID3D12Resource*up=buf((u64)gn2*256,2,(void**)&mp,0);memset(mp,0,gn2*256);
@@ -224,7 +226,7 @@ int main(int ac,char**av){
  ID3D12Resource*fro=buf(100*57*64*16,1,0,4);uavs(CT+21,fro,100*57*64,16);
  ID3D12Resource*sds=tex(DXGI_FORMAT_R32_TYPELESS,SHS,SHS,1,1,2,D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,DXGI_FORMAT_D32_FLOAT);srvtex(CT+14,sds,DXGI_FORMAT_R32_FLOAT);D3D12_CPU_DESCRIPTOR_HANDLE sdc=ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(dh);sdc.ptr+=ID3D12Device_GetDescriptorHandleIncrementSize(dev,3);{D3D12_DEPTH_STENCIL_VIEW_DESC dv;memset(&dv,0,sizeof dv);dv.Format=DXGI_FORMAT_D32_FLOAT;dv.ViewDimension=D3D12_DSV_DIMENSION_TEXTURE2D;ID3D12Device_CreateDepthStencilView(dev,sds,&dv,sdc);}
  {ID3D12Resource*o=gbuf(OB,16ull*nd);srvbuf(CT+7,o,nd,16);F.NOBJ=nd;}
- {u8*l=rd(C("lp.bin"),&n);u32 k=l?*(u32*)l:0;F.NLP=k;if(k){memcpy(F.DIM,l+4,12);memcpy(F.LO,l+16,16);double av[3]={0};for(u32 i=0;i<k;i++)for(int j=0;j<3;j++){float q=((float*)(l+36+172ull*i))[15+4*j];if(q>0&&q<1000)av[j]+=q;}for(int j=0;j<3;j++)F.EX[1+j]=(float)(av[j]/k*.282095);u32 nl=*(u32*)(l+32),cells=F.DIM[0]*F.DIM[1]*F.DIM[2];u8*p=l+36;srvbuf(CT+8,gbuf(p,172ull*k),k,172);p+=172ull*k;srvbuf(CT+9,gbuf(p,8ull*cells),cells,8);p+=8ull*cells;srvbuf(CT+10,gbuf(p,4ull*nl),nl,4);}else{srvbuf(CT+8,0,1,172);srvbuf(CT+9,0,1,8);srvbuf(CT+10,0,1,4);}free(l);}
+ {u8*l=rd(C("lp.bin"),&n);u32 k=l?*(u32*)l:0;F.NLP=k;if(k){memcpy(F.DIM,l+4,12);memcpy(F.LO,l+16,16);for(int j=0;j<3;j++)F.EX[1+j]=((float*)(l+36+172ull*(k-1)))[15+4*j];u32 nl=*(u32*)(l+32),cells=F.DIM[0]*F.DIM[1]*F.DIM[2];u8*p=l+36;srvbuf(CT+8,gbuf(p,172ull*k),k,172);p+=172ull*k;srvbuf(CT+9,gbuf(p,8ull*cells),cells,8);p+=8ull*cells;srvbuf(CT+10,gbuf(p,4ull*nl),nl,4);}else{srvbuf(CT+8,0,1,172);srvbuf(CT+9,0,1,8);srvbuf(CT+10,0,1,4);}free(l);}
  hpn=CUBE0;float*PB=0;u32 ncube=0;{u32*b=rd(C("probes.bin"),&n);F.NPROBE=b?b[0]:0;if(F.NPROBE>8192)F.NPROBE=8192;if(F.NPROBE){PB=malloc(160ull*F.NPROBE);memcpy(PB,b+1,160ull*0);}
   if(F.NPROBE){u32 st=(n-4)/b[0];if(st!=160)die("probe record",st,0);memcpy(PB,b+1,160ull*F.NPROBE);srvbuf(CT+11,gbuf(b+1,160ull*F.NPROBE),F.NPROBE,160);}else srvbuf(CT+11,0,1,160);
   u32*ci=rd(C("cubes.bin"),&n);u8*cd=rd(C("cubes.dat"),&n);ncube=ci?ci[0]:0;for(u32 i=0;i<ncube;i++){u32 w=ci[1+4*i],nmp=ci[2+4*i],off=ci[3+4*i],fs=ci[4+4*i];ID3D12Resource*t=tex(DXGI_FORMAT_BC6H_UF16,w,w,6,nmp,0,D3D12_RESOURCE_STATE_COPY_DEST,0);u8*mp;ID3D12Resource*up=buf((u64)(fs+65536)*6,2,(void**)&mp,0);u64 at=0;
@@ -269,7 +271,7 @@ int main(int ac,char**av){
    P[0][0]=S[24]*.22f;P[0][1]=S[28]*.22f;P[0][2]=S[25];P[0][3]=S[26];P[1][0]=S[27]>1?S[27]:1;P[1][1]=S[29];for(int i=0;i<6;i++)P[1+(i+2)/4][(i+2)&3]=S[30+i];
    {float zz=(S[37]-.5f)/(S[38]!=0?S[38]:1);P[3][0]=zz;P[3][1]=zz*H/W*S[39];P[3][2]=1/(1.5f-S[37]);P[3][3]=powf(1-S[36]>0?1-S[36]:0,2.2f);}
    P[4][0]=S[40];P[4][1]=S[41];P[4][2]=S[42]>.5f&&S[43]>.1f?S[43]:0;P[4][3]=73143*.0049f/((S[44]>.1f?S[44]:8)*(S[43]>.2f?S[43]-.07f:45));
-   P[5][0]=S[45];P[5][1]=.2f+8*S[46];P[5][2]=S[47];P[5][3]=1/(1-S[47]>.01f?1-S[47]:.01f);P[6][0]=la;P[6][1]=lb;P[6][2]=lt;P[6][3]=S[49]>.01f?1/S[49]:1;P[7][0]=F.EX[0];P[7][1]=S[50];P[7][2]=S[51];
+   P[5][0]=S[45];P[5][1]=.2f+8*S[46];P[5][2]=S[47];P[5][3]=1/(1-S[47]>.01f?1-S[47]:.01f);P[6][0]=la;P[6][1]=lb;P[6][2]=lt;P[6][3]=S[49]>.01f?1/S[49]:1;P[7][0]=F.EX[0];P[7][1]=S[50];P[7][2]=S[51];P[7][3]=S[137];
    int on=S[52]>.5f;G[0][0]=on;G[0][1]=S[53]*.5f;G[0][2]=1-S[54];G[0][3]=S[55]>.5f?S[56]*.1f:0;G[1][0]=S[57];G[1][1]=S[58]>.5f?S[59]*.01f:0;G[1][2]=S[60];G[1][3]=S[61]*fabsf(S[61]);
    G[2][0]=S[62]>.5f?S[63]*.1f:0;G[2][1]=S[64]+S[67]*eye[1];G[2][2]=1/(S[66]>.01f?S[66]:.01f);G[2][3]=S[65];G[3][0]=S[68];G[3][1]=S[69];G[3][2]=S[110];G[3][3]=S[94]>.5f?S[95]:1;
    G[4][0]=S[70]>.5f?S[71]*.1f:0;G[4][1]=S[72]+S[75]*eye[1];G[4][2]=1/(S[74]>.01f?S[74]:.01f);G[4][3]=S[73];G[5][0]=S[76];G[5][1]=S[77];G[5][2]=S[87];G[5][3]=S[88]>.5f?S[89]:S[87];
@@ -301,7 +303,7 @@ int main(int ac,char**av){
     int nr=m->rs!=lrs;if(nr){ID3D12GraphicsCommandList_SetGraphicsRootSignature(cl,m->rs);lrs=m->rs;lm=0;if(m->pS>=0)ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(cl,m->pS,smg);if(m->pG>=0)ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cl,m->pG,vva);if(m->pV>=0)ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cl,m->pV,vva+8192);
      for(int k=0;k<m->n;k++)if(m->r[k].ty!='s'&&m->r[k].hi==0xffffffff)ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(cl,m->pb[k],gpu(m->r[k].sp==6003?UB:UB+32));}
     if(m!=lm){lm=m;if(m->pT>=0)ID3D12GraphicsCommandList_SetGraphicsRootDescriptorTable(cl,m->pT,gpu(m->tab));}
-    if(m->pTB>=0)ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl,m->pTB,va(TB)+960ull*i);if(m->pIM>=0)ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl,m->pIM,va(IM)+192ull*i);
+    if(m->pTB>=0)ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl,m->pTB,va(TB)+960ull*i);if(m->pIM>=0)ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl,m->pIM,va(IM)+192ull*i);if(m->pIR>=0)ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl,m->pIR,va(IRB)+4ull*i);
     if(m->pOB>=0)ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cl,m->pOB,va(CB)+OBO+256ull*i);if(m->pLM>=0)ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cl,m->pLM,m->gl?va(CB)+OBO+256ull*i:va(CB)+(MD_[i]==3?9:MD_[i]==2?11:8)*CBS);
     if(m->pGL>=0)ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cl,m->pGL,va(CB)+(MD_[i]==1?8:11)*CBS);if(m->pGM>=0)ID3D12GraphicsCommandList_SetGraphicsRootConstantBufferView(cl,m->pGM,va(GI)+256ull*i);if(m->pGZ>=0)ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl,m->pGZ,va(ZB)+64ull*(GZ[i]<0||GZ[i]>=gn2?0:GZ[i]));
     ID3D12GraphicsCommandList_DrawIndexedInstanced(cl,dr[i].ic,1,dr[i].ib/2,0,0);drawn+=pass>=0;}}

@@ -74,9 +74,11 @@ class Pak:
         e = self.d.index(b"\0", o, o + 600)
         return self.d[o:e].decode("latin1")
 
-    def shader_blob(self, v):
-        """an ndshader blob pointer without a fixup: the page whose offset v starts with the magic"""
+    def shader_blob(self, v, size=0):
+        """an ndshader blob pointer without a fixup: the page whose offset v starts with the magic (and whose blob has that size)"""
         c = [s + v for s in self.starts if v and self.d[s + v:s + v + 8] == b"ndshader"]
+        if len(c) > 1 and size:
+            c = [x for x in c if self.U(x + 0x20) + self.U(x + 0x24) + 0x28 == size]
         if len(c) != 1:
             return None
         bl = c[0]
@@ -136,8 +138,8 @@ def materials(pk):
             pa = pk.PP(e)
             if not pa or pk.U(e + 8) < 1:
                 continue
-            vs = pk.shader_blob(pk.Q(pa + 8 + 0x10))
-            ps = pk.shader_blob(pk.Q(pa + 0x48 + 0x10))
+            vs = pk.shader_blob(pk.Q(pa + 8 + 0x10), pk.U(pa + 8 + 0xC))
+            ps = pk.shader_blob(pk.Q(pa + 0x48 + 0x10), pk.U(pa + 0x48 + 0xC))
             if vs and ps:
                 out.append((name, slots, vs, ps))
     return out

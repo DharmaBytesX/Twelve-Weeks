@@ -4,7 +4,7 @@ import sys,os,glob,subprocess,struct,pickle,hashlib,numpy as np
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import gvpaths as GP
 m,C=sys.argv[1:3]; C=C if os.path.isabs(C) else os.path.join(GP.CACHE,C); G=(m if os.path.isabs(m) else GP.REPO+'maps-edit/%s/geometry/'%m).replace('\\','/').rstrip('/')+'/'
 C=C.replace('\\','/').rstrip('/'); MD=C+'/map'; os.makedirs(MD,exist_ok=True)
-VER='gv3'; MAPVER='gv2'      # MAPVER: the slow export; VER: everything after it
+VER='gv9'; MAPVER='gv4'      # MAPVER: the slow export; VER: everything after it
 def say(p,t): print('P %d %s'%(p,t),flush=True)
 key=hashlib.md5((MAPVER+repr([(os.path.basename(f),os.path.getsize(f),int(os.path.getmtime(f))) for f in sorted(glob.glob(G+'*.pak'))])).encode()).hexdigest()
 def full(n): return key+(VER if n=='all' else '')
@@ -77,7 +77,7 @@ KEYS=['lighting:sun-light:rgbi-r','lighting:sun-light:rgbi-g','lighting:sun-ligh
  'lut:lut-enable','lut:lut-pre-tonemap','post:desaturate-darks-threshold','post:desaturate-darks-amount',
  *['new-volumetrics:'+k for k in ('enable fog-overall-density-multiplier fog-max-accum initial-density-enabled fog-initial-density fog-initial-density-limit-height height-fog-enabled fog-height-fog-contribution height-start height-falloff layer-fog-0:enabled layer-fog-0:fog-contribution layer-fog-0:fog-start layer-fog-0:fog-addl-thickness layer-fog-0:fog-falloff layer-fog-0:fog-follow-camera layer-fog-0:fog-horizontal-start-dist layer-fog-0:fog-horizontal-end-dist sky-fog-enabled sky-fog-contribution sky-fog-start sky-fog-addl-thickness sky-fog-falloff sky-fog-follow-camera sky-fog-horizontal-start-dist sky-fog-horizontal-end-dist sky-fog-ambient-light-contribution fog-ambient-light-enabled fog-ambient-light-contribution ambient-light:fog-ambient-light-tint-r ambient-light:fog-ambient-light-tint-g ambient-light:fog-ambient-light-tint-b fog-overall-tint-r fog-overall-tint-g fog-overall-tint-b fog-start-distance separate-ambient-start-dist fog-ambient-start-distance separate-sun-light-start-dist fog-sun-light-start-distance fog-sun-light-enabled fog-sun-light-contribution sun-light:enable-sun-near-brightness sun-light:fog-sun-near-brightness sun-light:fog-sun-near-brightness-dist sun-light:fog-sun-near-brightness-vertical-dist sun-light:fog-sun-light-tint-r sun-light:fog-sun-light-tint-g sun-light:fog-sun-light-tint-b sun-light:enable-sun-angle-clamp sun-light:sun-angle-clamp-start sun-light:sun-angle-clamp-power sun-light:enable-sun-cone-angle sun-light:sun-cone-angle sun-light:enable-sun-height-gradation sun-light:sun-height-gradation-height sun-light:sun-height-gradation-range sun-light:sun-height-gradation-camera-relative fog-opacity-factor-over-sky sun-light:enable-sun-end-dist sun-light:sun-end-dist').split()],
  *['fog:'+k for k in ('horizon-blend-height horizon-blend-hardness horizon-blend-color-r horizon-blend-color-g horizon-blend-color-b horizon-blend-color-i horizon-blend-tightness horizon-blend-tightness-range horizon-blend-2-height horizon-blend-2-hardness horizon-blend-2-color-r horizon-blend-2-color-g horizon-blend-2-color-b horizon-blend-2-color-i horizon-blend-2-tightness horizon-blend-2-tightness-range horizon-blend-2-intensity horizon-blend-2-sky-factor contrast-min contrast-max contrast-start contrast-end').split()],
- 'new-volumetrics:sun-light:enable-fog-sun-intensity-override','new-volumetrics:sun-light:fog-sun-intensity-override']
+ 'new-volumetrics:sun-light:enable-fog-sun-intensity-override','new-volumetrics:sun-light:fog-sun-intensity-override','tonemap:tonemap-histogram-edge-size']
 NK=144; assert len(KEYS)<NK; LUTK=rs.Q.fnv('lut:lut-texture-params:lut-texture-file')      # key 143 = colour table number (0 = none)
 import io; from PIL import Image
 import editor_geometry as EG; lutname={}; ar=EG.open_files(os.path.join(EG.MAIN,'core.psarc'))
@@ -126,7 +126,8 @@ else:
     for y in range(dim[1]):
         X,Z=np.meshgrid(np.arange(dim[0]),np.arange(dim[2]),indexing='ij'); ctr=np.stack([X.ravel(),np.full(X.size,y),Z.ravel()],1)*CELL+lo+CELL/2
         ds,ix=T.query(ctr,k=KC,distance_upper_bound=6+CELL*.87); cnt=(ix<len(pos)).sum(1); id_=X.ravel()+dim[0]*(y+dim[1]*Z.ravel()); st=base+np.concatenate([[0],np.cumsum(cnt)[:-1]]); tab[id_,0]=st; tab[id_,1]=cnt; lists.append(ix[ix<len(pos)].astype('<u4')); base+=int(cnt.sum())
-    L=np.concatenate(lists)
-    rec=np.concatenate([pos,dep,u,a,row],1).astype('<f4'); print(len(pos),'points, grid',dim,'list',len(L))
-    open(C+'/lp.bin','wb').write(struct.pack('<I3I3ffI',len(pos),*[int(x) for x in dim],*lo,CELL,len(L))+rec.tobytes()+tab.tobytes()+L.tobytes())
+    L=np.concatenate(lists); df=lp.default(G); print('default light',df)
+    if df is None: df=np.zeros(28); df[[0,4,8]]=row[:,[0,4,8]].mean(0)
+    rec=np.concatenate([np.concatenate([pos,dep,u,a,row],1),np.concatenate([np.zeros(15),df])[None]]).astype('<f4')   # last one = the default light; print(len(pos),'points, grid',dim,'list',len(L))
+    open(C+'/lp.bin','wb').write(struct.pack('<I3I3ffI',len(pos)+1,*[int(x) for x in dim],*lo,CELL,len(L))+rec.tobytes()+tab.tobytes()+L.tobytes())
 mark('all'); say(100,'ready')

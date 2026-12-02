@@ -31,7 +31,7 @@ float ssao(int2 p,float3 Pp,float3 N){
  return acc/16;}
 void lpsh(float3 p,float4 ob,out float s[28]){
  int k;for(k=0;k<28;k++)s[k]=0;if(!NLP)return;
- int3 c=int3(floor((p-LO)/CELL));if(any(c<0)||any(c>=int3(DIM)))return;
+ int3 c=int3(floor((p-LO)/CELL));if(any(c<0)||any(c>=int3(DIM))){for(k=0;k<28;k++)s[k]=LPB[NLP-1].r[k];return;}
  uint2 g=GRID[c.x+DIM.x*(c.y+DIM.y*c.z)];uint cnt=min(g.y,32);float3 v=p-ob.xyz;float3 vn=v/max(length(v),1e-6);float os=saturate(ob.w/6);float ws[32];
  for(k=0;k<32;k++)ws[k]=0;
  [loop]for(uint j=0;j<cnt;j++){uint ix=LIST[g.x+j];float3 lp=LPB[ix].p,lu=LPB[ix].u,la=LPB[ix].a;float3 dd=lp-p;float d2=dot(dd,dd);float3 q=lp-ob.xyz;float cc=.5*dot(vn,q/max(length(q),1e-6));
@@ -40,7 +40,7 @@ void lpsh(float3 p,float4 ob,out float s[28]){
   float D=saturate((dx*x*x+dy*y*y+dz*z*z)/max(x*x+y*y+z*z,1e-9)),m=.8*D,f=saturate((-.2+saturate(l/6)-m)/max(D-m,1e-9));
   ws[j]=d2>36?0:w*(D<1?1-f*f*(3-2*f):1);}
  float tw=0;[loop]for(uint e=0;e<cnt;e++){float we=ws[e];if(we>0){uint rank=0;[loop]for(uint h=0;h<cnt;h++)rank+=ws[h]>we;if(rank<10){uint ix=LIST[g.x+e];[unroll]for(k=0;k<28;k++)s[k]+=LPB[ix].r[k]*we;tw+=we;}}}
- tw=max(tw,1e-4);for(k=0;k<28;k++)s[k]/=tw;}
+ if(tw>0){for(k=0;k<28;k++)s[k]/=tw;}else for(k=0;k<28;k++)s[k]=LPB[NLP-1].r[k];}   // no light point near: the map's default light
 float3 shev(float3 c[9],float3 v){float x=v.x,y=v.y,z=v.z;return c[0]+c[1]*y+c[2]*z+c[3]*x+c[4]*x*y+c[5]*y*z+c[6]*(z*z*.946175-.315392)+c[7]*x*z+c[8]*(x*x-y*y);}
 void probe(float3 P,float4 ob,float3 n,float3 c5,bool q,inout float3 t4,inout float3 t5,inout float3 L){
  float s[28];lpsh(P,ob,s);float3 c[9];
@@ -69,7 +69,8 @@ float3 sunl(float3 alb,float metal,float ao,float r,float spec,float3 N,float3 V
  float nl=saturate(dot(N,l)),nv=max(vn,1e-7),nh=saturate(dot(N,h)),a2=r*r,d=a2/max(nh*nh*(a2*a2-1)+1,1e-7);float3 F0=spec*.000313725;F0+=metal*(alb-F0);float f=pow(1-saturate(dot(h,l)),5);float g=r*.5+.5;g*=g;g*=g;
  float vis=.5/max(sqrt((nl-nl*g)*nl+g)*nv+sqrt((nv-nv*g)*nv+g)*nl,1e-9);float s=d*d*vis*e*e*saturate(ns/max(w,1e-7)*.5+.5)*nl;
  return SUN*m*((saturate(ns)*(1-metal))*alb+s*(f*(1-F0)+F0));}
-float3 sky(float3 d){if(!HASSKY)return 0;d.y-=SKYH;d=normalize(d);float u=atan2(d.z,d.x)/6.2831853+SKYR/360,v=2*asin(clamp(d.y,-1,1))/3.14159265;float3 t=SKYT.SampleLevel(LW,float2(u,max(v,0)),0).rgb;
+float3 domedir(float3 d){d=d*max(SC3.w,1);d.y-=SKYH;return normalize(d);}
+float3 sky(float3 d){if(!HASSKY)return 0;d=domedir(d);float a=SKYH/6000,k0=-d.y*a;float3 q=d*(sqrt(max(k0*k0-a*a+1,0))-k0)-float3(0,a,0);float u=atan2(q.z,q.x)/6.2831853+SKYR/360,v=2*asin(clamp(q.y,-1,1))/3.14159265;float3 t=SKYT.SampleLevel(LW,float2(u,max(v,0)),0).rgb;
  float den=SC3.y-SC3.x;if(den==0)den=1e-6;float k=pow(1-saturate((d.y-SC3.x)/den),SC2.w);t+=saturate(k)*(SC2.xyz-t);t*=SKYM*SC3.z;float l=dot(t,float3(.3,.59,.11));t+=SKYS*(l-t);return pow(max(t,0),SKYG);}
 float3 fix(float3 x){return (isnan(x)|isinf(x))?0:x;}
 [numthreads(8,8,1)]void Light(uint3 id:SV_DispatchThreadID){
@@ -91,15 +92,13 @@ float3 fix(float3 x){return (isnan(x)|isinf(x))?0:x;}
   float3 a=R_(1,0)-o,b=o-R_(-1,0),e=R_(0,1)-o,f=o-R_(0,-1);float3 gx=dot(a,a)<dot(b,b)?a:b,gy=dot(e,e)<dot(f,f)?e:f;float3 n=cross(gx,gy);n/=max(length(n),1e-12);float3 V=-normalize(o);if(dot(n,V)<0)n=-n;
   float2 q=dfg(.1,dot(n,V));c+=max(0,q.x*.04+q.y)*ibl(o+EYE,n,V,.1,0);}
  HDR[p]=float4(fix(c),1);}
-[numthreads(8,8,1)]void Hist(uint3 id:SV_DispatchThreadID){uint2 p=id.xy*2;if(p.x>=W||p.y>=H)return;float l=dot(HDR[p].rgb,float3(.3,.59,.11));float q=l>0?clamp(log2(max(l,1e-9)),-16,6):-16;uint o;InterlockedAdd(HIST[min(255,uint((q+16)/22*255.999))],1,o);}
+[numthreads(8,8,1)]void Hist(uint3 id:SV_DispatchThreadID){uint2 p=id.xy*2;uint ed=min(uint(PP[7].w),min(W,H)/4);if(p.x>=W-ed||p.y>=H-ed||any(p<ed))return;float l=dot(HDR[p].rgb,float3(.3,.59,.11));float q=l>0?clamp(log2(max(l,1e-9)),-16,6):-16;uint o;InterlockedAdd(HIST[min(255,uint((q+16)/22*255.999))],1,o);}
 // ---- fog: 100 x 57 x 64 cells along the view, depth of slice i = 2^((i+.5+8)/8)-2
-float3 ambient(float3 p){   // light points near p, the map's mean light where there are none
+float3 ambient(float3 p){   // light points near p, the map's default light where there are none
  if(!NLP)return EX.yzw;int3 c=int3(floor((p-LO)/CELL));if(any(c<0)||any(c>=int3(DIM)))return EX.yzw;
  uint2 g=GRID[c.x+DIM.x*(c.y+DIM.y*c.z)];uint cnt=min(g.y,32);float3 s=0;float tw=0;
- [loop]for(uint j=0;j<cnt;j++){uint ix=LIST[g.x+j];float3 rr=p-LPB[ix].p;float d2=dot(rr,rr);if(d2>36)continue;float l=sqrt(d2);float3 d=rr/max(l,1e-5),lu=LPB[ix].u,la=LPB[ix].a;float x=dot(la,d),y=dot(cross(lu,la),d),z=dot(lu,d);
-  float dx=x<0?LPB[ix].d[1]:LPB[ix].d[0],dy=y>=0?LPB[ix].d[2]:LPB[ix].d[3],dz=z>=0?LPB[ix].d[4]:LPB[ix].d[5];float D=saturate((dx*x*x+dy*y*y+dz*z*z)/max(x*x+y*y+z*z,1e-9)),m=.8*D,f=saturate((-.2+saturate(l/6)-m)/max(D-m,1e-9));
-  float w=exp2(-d2/3)*(D<1?1-f*f*(3-2*f):1);s+=w*float3(LPB[ix].r[0],LPB[ix].r[4],LPB[ix].r[8]);tw+=w;}
- return lerp(EX.yzw,max(s/max(tw,1e-6)*.282095,0),saturate(tw*20));}
+ [loop]for(uint j=0;j<cnt;j++){uint ix=LIST[g.x+j];float3 rr=p-LPB[ix].p;float d2=dot(rr,rr);if(d2>36)continue;float w=exp2(-d2/4.5);if(w<1e-5)continue;s+=w*float3(LPB[ix].r[0],LPB[ix].r[4],LPB[ix].r[8]);tw+=w;}
+ return tw>0?max(s/tw,0):EX.yzw;}
 float sunvis(float3 r){float4 q=float4(r,1);float3 u=float3(dot(SM[0],q),dot(SM[1],q),dot(SM[2],q));if(any(abs(u.xy)>=.995))return 1;float2 t=float2(u.x*.5+.5,.5-u.y*.5)*2048-.5;int2 b=int2(floor(t));float2 f=t-b;float z=u.z-.4/400;
  float4 v=float4(SHM.Load(int3(b,0))>=z,SHM.Load(int3(b+int2(1,0),0))>=z,SHM.Load(int3(b+int2(0,1),0))>=z,SHM.Load(int3(b+1,0))>=z);return lerp(lerp(v.x,v.y,f.x),lerp(v.z,v.w,f.x),f.y);}
 [numthreads(4,4,1)]void Fog(uint3 id:SV_DispatchThreadID){
@@ -120,7 +119,7 @@ float sunvis(float3 r){float4 q=float4(r,1);float3 u=float3(dot(SM[0],q),dot(SM[
   acc+=L*FG[8].xyz*((1-s)*T);T*=s;FX[id.x+100*(id.y+57*i)]=float4(fix(acc),T);}}
 float4 fogat(float2 uv,float z){float3 t=float3(uv*float2(100,57),saturate((8*log2(z+2)-8)/64)*64)-.5;int3 b=int3(floor(t));float3 f=t-b;float4 o=0;
  for(int k=0;k<8;k++){int3 d=int3(k&1,(k>>1)&1,k>>2);int3 q=clamp(b+d,0,int3(99,56,63));float3 w=lerp(1-f,f,float3(d));o+=FX[q.x+100*(q.y+57*q.z)]*(w.x*w.y*w.z);}return o;}
-float3 skymap(float3 d){if(!HASSKY)return 0;d.y-=SKYH;d=normalize(d);return sky(float3(d.x,d.y+SKYH,d.z));}
+float3 skymap(float3 d){return sky(d);}
 [numthreads(8,8,1)]void FogApply(uint3 id:SV_DispatchThreadID){
  int2 p=id.xy;if(p.x>=(int)W||p.y>=(int)H)return;float z=Z[p];bool far_=z>=1;float3 r=rel(p+.5,far_?.9:z),d=normalize(r);float vz=far_?1e6:ZB/(z-ZA);float3 c=HDR[p].rgb;
  float w1=HB[1].w>0?1-saturate((d.y-HB[0].w)/HB[1].x):0,w2=HB[3].w>0?1-saturate((d.y-HB[2].w)/HB[3].x):0;if(!far_){w1*=saturate((vz-HB[1].y)/HB[1].z);w2*=saturate((vz-HB[3].y)/HB[3].z);}w1*=w1;w2=min(HB[3].w,w2);
@@ -154,7 +153,7 @@ float blw(uint k){return k==0?PP[1].z:k==1?PP[1].w:PP[2][k-2];}
   float s=saturate((1-length((uv-.5)*PP[3].xy)*2)*PP[3].z);s=s*s*(3-2*s);c*=lerp(PP[3].w,1,s);
   float l=dot(c,float3(.2125,.7154,.0721)),ds=PP[4].x;if(PP[7].y>0){float k=saturate(1-l/PP[7].y);ds+=k*k*(max(PP[7].z,ds)-ds);}c=lerp(c,l,ds);
   if(PP[5].x>0){float dy=normalize(rel(p+.5,.9)).y;c*=(pow(saturate(1-(dy-PP[5].z)*PP[5].w),PP[5].y)-1)*PP[5].x+1;}}
- float3 x=max(c*ex,0);float3 y=(-0.75455*x-0.13182)/((x+0.90909)*x+0.13636)+0.96667;y=saturate(y<0.0031308?y*12.92:1.055*pow(max(y,1e-9),1/2.4)-0.055);
- if(DBG!=8&&(PP[6].x>0||PP[6].y>0)){float3 s=y*PP[6].w,u=saturate((max(pow(max(s,1e-9),.75)-1,0)+saturate(s))/PP[6].w*.5)*.96875+.015625;
+ float3 x=max(c*ex,0);bool lut_=DBG!=8&&(PP[6].x>0||PP[6].y>0),raw_=lut_&&PP[6].w<2;float3 y=raw_?x:(-0.75455*x-0.13182)/((x+0.90909)*x+0.13636)+0.96667;y=y<0.0031308?y*12.92:1.055*pow(max(y,1e-9),1/2.4)-0.055;if(!raw_)y=saturate(y);
+ if(lut_){float3 s=y*PP[6].w,u=(raw_?saturate((max(pow(max(s,1e-9),.75)-1,0)+saturate(s))/PP[6].w*.5):y)*.96875+.015625;
   float3 a=PP[6].x>0?LUT.SampleLevel(LC,float3(u.xy,(PP[6].x-1+u.z)/PP[7].x),0).rgb:y,b=PP[6].y>0?LUT.SampleLevel(LC,float3(u.xy,(PP[6].y-1+u.z)/PP[7].x),0).rgb:y;y=lerp(a,b,PP[6].z);}
  float3 a=ACC>1?lerp(ACCT[p].rgb,y,1./ACC):y;ACCT[p]=float4(a,1);OUTC[p]=float4(a,1);}

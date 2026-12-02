@@ -71,8 +71,42 @@ def add_archives(tsv, game, tools_dir):
     print('archive paths added; materials whose pak is not in the archives:', miss)
 
 
+def scan_archives(tsv, game, tools_dir, src=''):
+    """Adds the materials of level paks that only exist inside the game archives (about 15 minutes, reads only).
+    python material_index.py --scan <tsv> <game dir> <repo tools dir> [level pak dir already indexed]"""
+    import glob
+    sys.path.insert(0, tools_dir)
+    import dsar_list
+    main_dir = os.path.join(game, 'build', 'pc', 'main')
+    have = {int(ln.split('\t')[0], 16) for ln in open(tsv, encoding='utf8') if ln.strip()}
+    done = set(os.listdir(src)) if src else set()
+    skip = re.compile(r'-phys\.pak$|-ingame\.pak$|-audio\.pak$|-script\.pak$|-col\.pak$|^part-')
+    found = {}
+    for a in [os.path.join(main_dir, 'common.psarc')] + sorted(glob.glob(os.path.join(main_dir, 'world-*.psarc'))) + [os.path.join(main_dir, 'sp-common.psarc')]:
+        if not os.path.exists(a):
+            continue
+        d, ent, bs, bsz = dsar_list.open_files(a)
+        for p in list(ent):
+            b = os.path.basename(p)
+            if not p.startswith('pak68/') or not p.endswith('.pak') or b in done or skip.search(b):
+                continue
+            done.add(b)
+            x = dsar_list.extract(d, ent, bs, bsz, p)
+            for name in set(PAT.findall(x)):
+                if fnv(name) not in have:
+                    found.setdefault(name.decode(), []).append((len(x), os.path.basename(a), p))
+        print(os.path.basename(a), len(found), flush=True)
+    with open(tsv, 'a', encoding='utf8', newline='\n') as o:
+        for n, w in sorted(found.items()):
+            w = sorted(w)[:4]
+            o.write('\t'.join(('%016x' % fnv(n.encode()), ','.join(os.path.basename(x[2]) for x in w), n, ','.join(x[1] for x in w), ','.join(x[2] for x in w))) + '\n')
+    print('materials added', len(found))
+
+
 if __name__ == '__main__':
-    if sys.argv[1] == '--archives':
+    if sys.argv[1] == '--scan':
+        scan_archives(*sys.argv[2:6])
+    elif sys.argv[1] == '--archives':
         add_archives(sys.argv[2], sys.argv[3], sys.argv[4])
     else:
         main()
