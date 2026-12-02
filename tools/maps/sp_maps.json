@@ -22872,6 +22872,12 @@
   {
    "key": "jackson-market",
    "name": "Supermarket",
+   "ray_vis": {
+    "levels": ["pat-jackson-supermarket", "pat-jackson-supermarket-int", "pat-jackson-alley", "pat-jackson-wide", "pat-jackson-library-path-low", "pat-jackson-library-path"],
+    "grow_levels": ["pat-jackson-supermarket-int"],
+    "same_prio_levels": ["pat-jackson-supermarket-int"],
+    "ray_vis_why": "the union auto vis made every Supermarket spot see ~100 % of every level (x3.8 draw list, GPU starved): vis_rays.py adds only what rays show the removals uncover (x1.03 offline); wide / library levels keep their source PVS plus a small delta (x1.00-1.01) and still pass through the ghost sweep / lightmap fix (vis_rays.passthrough)"
+   },
    "index": 23,
    "build": true,
    "bake_scaled": true,
