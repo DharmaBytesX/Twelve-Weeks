@@ -652,6 +652,12 @@ static int bot_step(char *cmd, const char *args, char *why, size_t wn) {
         }
         return 0;
     }
+    if (!strcmp(cmd, "upg")) {      // "upg give|remove <engine upgrade id>": the game's own single-player upgrade (skills.c sk_upg_do), e.g. prone-speed-increase
+        char what[16] = "", id[64] = "";
+        if (sscanf(args, "%15s %63s", what, id) != 2) { snprintf(why, wn, "usage: upg give|remove <id>"); return -1; }
+        int ok = sk_upg_do(!strcmp(what, "remove") ? "remove-player-upgrade-by-id" : "give-player-upgrade-by-id", fnv64(id));
+        snprintf(why, wn, "%s %s %s", what, id, ok ? "sent" : "NOT CALLABLE"); return ok ? 1 : -1;
+    }
     if (!strcmp(cmd, "prone")) {    // "prone": force our player prone (player-force-prone; pull-out tests)
         if (!bot_ready()) return el > 15000 ? (snprintf(why, wn, "not in a live match"), -1) : 0;
         uint64_t none = 0; dc_call(fnv64("player-force-prone"), 0, &none);

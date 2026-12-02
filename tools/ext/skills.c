@@ -127,9 +127,9 @@ static const sk_def_t SK[SK_COUNT] = {
          "Start with a health kit and carry up to 4. Bleed out time +50%, more downed health, much faster downed crawling, 50 Parts after healing more than half your health."},
         "In: bleed out time, downed health, downed crawl speed, Parts after a big heal and the starting health kit. Carrying 4 kits: the kit cap is 3, 4 with II (sk_kit_cap)."},
     [SK_AGILITY] = {"AGILITY", SK_ICON("agility"), 2, {2, 4}, 3,
-        {"Crouch walk very quickly.",
-         "You are nearly impossible to hear while moving. Walk, climb and crouch walk very quickly."},
-        "Exact 2013 numbers: crouch x1.15 / x1.19, walk x1.09 (motion-match natives), climb x1.35 (winmm's perk-0x08 climb rate constant patched 1.4 -> 1.35), silent running for observers (footsteps.c via the synced effective level). No engine upgrade."},
+        {"Crouch walk and crawl very quickly.",
+         "You are nearly impossible to hear while moving. Walk, climb, crouch walk and crawl very quickly."},
+        "Exact 2013 numbers: crouch x1.15 / x1.19, walk x1.09 (motion-match natives), climb x1.35 (winmm's perk-0x08 climb rate constant patched 1.4 -> 1.35), silent running for observers (footsteps.c via the synced effective level). Prone crawl: the engine upgrade prone-speed-increase (story perk, 1.10 m/s full stick, stock 0.80)."},
     [SK_LONEWOLF] = {"LONE WOLF", SK_ICON("lone-wolf"), 2, {2, 3}, 3,
         {"Away from your partners (or with them downed): Agility II, Sharpshooter II, and 30 bonus Parts when you down or execute a foe.",
          "Away from your partners (or with them downed): Agility II, Sharpshooter II, Sharp Ears III, and 60 bonus Parts when you down or execute a foe."},
@@ -562,7 +562,10 @@ static const struct { const char *name; uint8_t skill, min_lv; } SK_UPG_T[] = {
     {"crafting-speed-increase", SK_CRAFTER, 1}, {"health-kit-speed-increase", SK_FAT, 1},
     {"listen-mode-speed-increase", SK_EARS, 3}, {"listen-mode-speed-increase-2", SK_EARS, 3},
     {"aim-wobble-reduce", SK_SHARP, 0}, {"aim-sway-reduce-while-moving", SK_SHARP, 1},
-    {"melee-upgrade-durability", SK_BRAWLER, 2}};
+    {"melee-upgrade-durability", SK_BRAWLER, 2},
+    // Agility I / II crawl prone at the story perk's speed - the engine's own
+    // prone-speed-increase (*player-prone-settings-upgraded*: full stick 1.10 m/s, stock 0.80). Was the stock curves x1.15 / x1.19.
+    {"prone-speed-increase", SK_AGILITY, 1}};
 #define SK_NUPG (int)(sizeof SK_UPG_T / sizeof *SK_UPG_T)
 #define SK_UPG(i) SK_UPG_T[i].name
 static int g_sk_brawler_craft;                 // Brawler: a modded weapon (melee-upgrade) is being crafted right now (sk_craft_start)
@@ -573,6 +576,11 @@ static int sk_upg_wanted(int i) {
     return g_sk_upg_eff[SK_UPG_T[i].skill] >= SK_UPG_T[i].min_lv || (i == 0 && g_sk_brawler_craft);
 }
 static uint8_t g_sk_granted[SK_NUPG];        // granted by us (taken back after the match)
+static int sk_prone_upg_held(void) {         // Agility's prone-speed-increase is granted right now (t2r-ext.c prone_speed_apply, sk_prone_mul)
+    static int idx = -2;
+    if (idx == -2) { idx = -1; for (int i = 0; i < SK_NUPG; i++) if (!strcmp(SK_UPG(i), "prone-speed-increase")) idx = i; }
+    return idx >= 0 && g_sk_granted[idx];
+}
 // The upgrade natives are TYPED bindings: rec+8 is a descriptor, rec+0x10 the C++ impl (dcGivePlayerUpgradeById(StringId64) in
 // player-script-funcs.cpp: tlou-ii.exe+0xcb3060 fetches the player itself and posts the give to the player's upgrade controller;
 // +0xcb42f0 is the remove; the id comes in rcx, there is no player argument). The old route called rec+8 through dc_call, which is
@@ -2031,14 +2039,14 @@ static void prone_crawl_diag(void) {
         uint64_t none = 0, pr = dc_call(fnv64("player-is-prone?"), 0, &none);
         prone = pr != ~0ULL && (pr & 0xff);
     }
-    float lb[16]; const float *lp = prone && !g_downed ? player_locator(lb) : NULL;
+    float lb[16]; const float *lp = prone || g_downed ? player_locator(lb) : NULL;     // the downed crawl too (log says which)
     if (!lp) { pf = 0; ema = 0; return; }
     if (pf && g_frame > pf && g_frame - pf < 10) {
         float dx = lp[0] - px, dz = lp[2] - pz, v = __builtin_sqrtf(dx * dx + dz * dz) * 1000.0f / ((float)(g_frame - pf) * frame_ms_c());
         ema += (v - ema) * 0.1f;
     } else ema = 0;
     px = lp[0]; pz = lp[2]; pf = g_frame;
-    if (ema > 0.1f && !(g_frame % 90) && nl < 40) { nl++; xlog("prone crawl: ground %.2f m/s at rate x%.2f", ema, g_pc_mul); }
+    if (ema > 0.1f && !(g_frame % 90) && nl < 40) { nl++; xlog("prone crawl: ground %.2f m/s at rate x%.2f, curves x%.2f%s%s", ema, g_pc_mul, g_dps_mul, g_downed ? " (downed)" : "", sk_prone_upg_held() ? " (prone-speed-increase held)" : ""); }
 }
 static float mxs_factor(float *lo);                // melee_exchange.c: our speed factor while in a melee exchange / sequence
 static void sk_movement(void) {
@@ -2323,7 +2331,9 @@ static float sk_own_fuse(int pipe) {
 }
 static void sk_bomb_fuse(int on) { (void)on; }
 // Fortitude downed crawl speed (2013 data f62b927e: x1.1 at I, x1.3 at II), on top of the mod's own downed crawl (DOWN_CRAWL_SPEED)
-static float sk_prone_mul(void) { int a = skl(SK_AGILITY); return a >= 2 ? 1.19f : a >= 1 ? 1.15f : 1.0f; }
+// the stock curves' Agility factor: 1.0 once the engine upgrade is held (the engine crawls on the upgraded set, 1.10 m/s); x1.15 / x1.19 only
+// until it is granted (1 s after the spawn) or when the upgrade natives are not callable
+static float sk_prone_mul(void) { int a = skl(SK_AGILITY); if (sk_prone_upg_held()) return 1.0f; return a >= 2 ? 1.19f : a >= 1 ? 1.15f : 1.0f; }
 static float sk_fort_crawl(void) { int f = skl(SK_FORT); return f >= 2 ? 1.3f : f ? 1.1f : 1.0f; }
 // Strategist III: "respawn on an ally ... several seconds early" (2013 can-respawn-on-ally has no number): 3 s off the respawn countdown
 static float sk_respawn_early(void) { return skl(SK_STRAT) >= 3 ? 3.0f : 0.0f; }

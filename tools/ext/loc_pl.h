@@ -102,8 +102,8 @@ static const loc_ent_t LOC_PL[] = {
     {"Enemy nametags appear at twice the normal distance and remain on screen for 10 seconds when you take damage.", "Znaczniki wrogów pojawiają się z dwukrotnie większej odległości i pozostają na ekranie przez 10 sekund po otrzymaniu obrażeń."},
     {"Bleed out time is increased by 25%, you crawl a little faster while downed, and earn 25 Parts after healing more than half your health.", "Czas wykrwawiania wydłużony o 25%, w stanie powalenia czołgasz się trochę szybciej, a po uleczeniu ponad połowy zdrowia dostajesz 25 części."},
     {"Start with a health kit and carry up to 4. Bleed out time +50%, more downed health, much faster downed crawling, 50 Parts after healing more than half your health.", "Zaczynasz z apteczką i możesz nosić do 4. Czas wykrwawiania +50%, więcej zdrowia po powaleniu, znacznie szybsze czołganie, 50 części po uleczeniu ponad połowy zdrowia."},
-    {"Crouch walk very quickly.", "Skradasz się w przysiadzie bardzo szybko."},
-    {"You are nearly impossible to hear while moving. Walk, climb and crouch walk very quickly.", "Podczas ruchu prawie nie da się ciebie usłyszeć. Chodzisz, wspinasz się i skradasz w przysiadzie bardzo szybko."},
+    {"Crouch walk and crawl very quickly.", "Skradasz się w przysiadzie i czołgasz bardzo szybko."},
+    {"You are nearly impossible to hear while moving. Walk, climb, crouch walk and crawl very quickly.", "Podczas ruchu prawie nie da się ciebie usłyszeć. Chodzisz, wspinasz się, skradasz w przysiadzie i czołgasz bardzo szybko."},
     {"Away from your partners (or with them downed): Agility II, Sharpshooter II, and 30 bonus Parts when you down or execute a foe.", "Z dala od towarzyszy (lub gdy są powaleni): Zwinność II, Strzelec wyborowy II i 30 dodatkowych części za powalenie lub egzekucję wroga."},
     {"Away from your partners (or with them downed): Agility II, Sharpshooter II, Sharp Ears III, and 60 bonus Parts when you down or execute a foe.", "Z dala od towarzyszy (lub gdy są powaleni): Zwinność II, Strzelec wyborowy II, Czuły słuch III i 60 dodatkowych części za powalenie lub egzekucję wroga."},
     {"Receive a health kit when you have none and are below 50% health. Get 25% more ammo after dying twice without a down or execution (stacks twice).", "Dostajesz apteczkę, gdy żadnej nie masz i masz mniej niż 50% zdrowia. Po dwóch śmierciach bez powalenia i egzekucji dostajesz o 25% więcej amunicji (kumuluje się dwukrotnie)."},
@@ -2116,7 +2116,7 @@ static const loc_ent_t LOC_PL[] = {
     {"Your dodge is ready again 15% sooner.", "Twój unik jest gotowy o 15% szybciej."},
     {"Your dodge is ready again 20% sooner.", "Twój unik jest gotowy o 20% szybciej."},
 };
-#define LOC_PL_N 2107
+#define LOC_PL_N 2108
 static const loc_probe_t LOC_PL_PROBES[] = {
     {0x0023d491ee35c696ULL, "CONTINUE", "KONTYNUUJ"},
     {0x002b6346c1218c0cULL, "Cast Shadows", "Cienie"},

@@ -23364,29 +23364,37 @@ static float *g_dps_curve[8];
 static float g_dps_orig[8][16];
 static int g_dps_n[8], g_dps_cnt;
 static float g_dps_mul = DOWN_CRAWL_SPEED;           // the factor applied (Fortitude: x1.1 / x1.3 on top, skills.c)
+static float g_dps_f[8];                            // the factor each saved curve got (the upgraded crawl curve can differ, below)
+static int g_dps_upg;                               // Agility's prone-speed-increase was held when the factor was applied
+static int sk_prone_upg_held(void);                 // skills.c: Agility holds the engine's prone-speed-increase (story perk) right now
 // mul != 1: the prone move-speed curves scaled by mul (restored first when another factor is on); mul == 1: stock again.
 // Downed = DOWN_CRAWL_SPEED x Fortitude; up = the Agility factor (skills.c sk_movement, 1.0 without Agility). The stock prone crawl moves at
 // the lower of the clips' root motion and these curves, so Agility scales both (with the rate-lambda patch in skills.c, prone_crawl_apply).
+// Agility = the story perk's crawl speed: Agility holds the engine's prone-speed-increase upgrade, so the engine crawls on
+// *player-prone-settings-upgraded* (0.30 -> 1.10 m/s). A factor applied while it is held (downed) scales that set's crawl curve to the stock
+// top x mul, so a downed Agility player crawls exactly like anyone else (Agility does nothing while downed).
 static void prone_speed_apply(float mul, const char *why) {
-    if (g_dps_cnt && __builtin_fabsf(mul - g_dps_mul) < 1e-4f) return;
+    int upg = sk_prone_upg_held();
+    if (g_dps_cnt && __builtin_fabsf(mul - g_dps_mul) < 1e-4f && upg == g_dps_upg) return;
     if (!g_dps_cnt && __builtin_fabsf(mul - 1.0f) < 1e-4f) { g_dps_mul = 1.0f; return; }
     if (g_dps_cnt) {
         for (int i = 0; i < g_dps_cnt; i++) {     // only where our scaled values still are (a level reload frees the DC)
             float *y = g_dps_curve[i];
             int ours = !IsBadWritePtr(y, 0x40);
-            for (int j = 0; ours && j < g_dps_n[i]; j++) ours = __builtin_fabsf(y[j] - g_dps_orig[i][j] * g_dps_mul) < 1e-4f;
+            for (int j = 0; ours && j < g_dps_n[i]; j++) ours = __builtin_fabsf(y[j] - g_dps_orig[i][j] * g_dps_f[i]) < 1e-4f;
             if (ours) memcpy(y, g_dps_orig[i], g_dps_n[i] * sizeof(float));
         }
         xlog("prone speed: restored (%d curves, was x%.2f)", g_dps_cnt, g_dps_mul);
         g_dps_cnt = 0;
     }
-    g_dps_mul = mul;
+    g_dps_mul = mul; g_dps_upg = upg;
     if (__builtin_fabsf(mul - 1.0f) < 1e-4f) return;
     typedef uint64_t (*fn_lookup2)(uint64_t sid, uint64_t dflt);
     static const uint8_t expect[10] = {0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0x8B, 0xDA, 0xE8};
     uint8_t *f = (uint8_t *)GetModuleHandleW(NULL) + 0x1357770;
     if (memcmp(f, expect, sizeof expect)) return;
     static const char *SETS[2] = {"*player-prone-settings*", "*player-prone-settings-upgraded*"};
+    float stock_top = 0.0f;                                 // curve 0 top of the stock set (0.80 m/s)
     for (int k = 0; k < 2; k++) {
         uint64_t *st = (uint64_t *)((fn_lookup2)f)(fnv64(SETS[k]), 0);
         if (!st || IsBadReadPtr(st, 16)) { xlog("prone speed: %s not found - speed unchanged", SETS[k]); continue; }
@@ -23400,8 +23408,12 @@ static void prone_speed_apply(float mul, const char *why) {
             if (dup || !sane || g_dps_cnt >= 8) continue;
             g_dps_curve[g_dps_cnt] = y; g_dps_n[g_dps_cnt] = (int)pc[0];
             memcpy(g_dps_orig[g_dps_cnt], y, pc[0] * sizeof(float));
-            for (uint32_t i = 0; i < pc[0]; i++) y[i] *= mul;
-            xlog("prone speed: x%.2f (%s) - %s curve %d: %.2f..%.2f -> %.2f..%.2f m/s", mul, why, SETS[k], c,
+            float m = mul, top = y[pc[0] - 1];
+            if (k == 0 && c == 0) stock_top = top;
+            if (k == 1 && c == 0 && upg && stock_top > 0.0f && top > 0.0f) m = mul * stock_top / top;    // held upgrade: as the stock crawl x mul
+            g_dps_f[g_dps_cnt] = m;
+            for (uint32_t i = 0; i < pc[0]; i++) y[i] *= m;
+            xlog("prone speed: x%.2f (%s) - %s curve %d: %.2f..%.2f -> %.2f..%.2f m/s", m, why, SETS[k], c,
                  g_dps_orig[g_dps_cnt][0], g_dps_orig[g_dps_cnt][pc[0] - 1], y[0], y[pc[0] - 1]);
             g_dps_cnt++;
         }
