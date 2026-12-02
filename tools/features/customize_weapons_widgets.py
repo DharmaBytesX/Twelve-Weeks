@@ -1,12 +1,13 @@
 """CUSTOMIZE | WEAPONS (to1/customize-weapons): the workbench view (tools/ext/customize_weapons.c).
 
 The same header as CUSTOMIZE with the CHARACTER | WEAPONS switch, a bar of gun pictures (Q / E or a click: one gun each), the gun's name
-with a rule, one card per model of that gun (STANDARD only for now), a drag hint and the BACK prompt. The right part stays clear: the
+with a rule, one card per model of that gun (a check on the one that is used), a drag hint and the prompts. The right part stays clear: the
 bench with the gun on it is drawn there by the game, in the menu scene.
-Widget space 3840 x 2160. Images: the gun bar + Q / E + the card + the check, under gui2's 32."""
+Widget space 3840 x 2160. Images: the gun bar + Q / E + the cards + the check, under gui2's 32."""
 import copy
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,17 +18,24 @@ import customize_widgets as CW  # noqa: E402
 from clan_widgets import Builder, _templates  # noqa: E402
 
 PAGE = "customize-weapons"
-# (weapon id, shown name, HUD picture) - the order is customize_weapons.c CZW_GUN (tests/test_customize_weapons.py compares them)
-GUNS = (
-    ("pistol-beretta", "9MM PISTOL", "streaming/t2r/icons/colt.png"),
-    ("pistol-cz75-enforcer", "ENFORCER", "streaming/t2r/icons/cz75.png"),
-    ("rifle-m14-semi", "SEMI-AUTO RIFLE", "streaming/t2r/icons/m14.png"),
-    ("rifle-mpx5", "FULL-AUTO RIFLE", "hud/weapons/guns/rifle-mpx5/mpx5.png"),
-    ("rifle-burst", "BURST RIFLE", "streaming/t2r/icons/burst-rifle.png"),
-    ("rifle-remington-bolt", "HUNTING RIFLE", "hud/weapons/guns/rifle-remington-bolt/remington-bolt.png"),
-    ("rifle-frontier", "FRONTIER RIFLE", "streaming/t2r/icons/frontier.png"),
-    ("shotgun-tactical", "TACTICAL SHOTGUN", "streaming/t2r/icons/tac-shotgun.png"),
-)
+# (weapon id, shown name, HUD picture, its models' cards (name, picture)) - the list is tools/ext/gun_models.h GM_GUN (read here)
+def _guns():
+    src = open(os.path.join(HERE, "..", "ext", "gun_models.h"), encoding="utf-8").read()
+    src = src.replace('GM_IC "', '"streaming/t2r/icons/').replace('GM_HUD "', '"hud/weapons/guns/')
+    out = []
+    for line in src.split("\n"):
+        m = re.match(r'    \{"([^"]+)", "([^"]+)", "([^"]+)", (\d+), \{', line)
+        if m:
+            out.append((m.group(1), m.group(2), m.group(3), []))
+            continue
+        m = re.match(r'        \{"([^"]+)", "([^"]+)", "([^"]+)", [-0-9.]', line)
+        if m and out:             # the card's picture: a 3D render of the model (tools/models/gun_cards.py)
+            out[-1][3].append((m.group(2), CW.ICONS + "czw-%s-%s.png" % (out[-1][0], m.group(1))))
+    return tuple((w, n, ic, tuple(c)) for w, n, ic, c in out)
+
+
+GUNS = _guns()
+NCARD = 5                                      # = gun_models.h GM_NMODEL
 CELL, CELL_GAP, BAR_X0 = 190, 22, 250          # gun bar: = customize_weapons.c CZW_BAR_*
 BAR_PW, BAR_PH = 170, 84
 Q_X, E_X = 174, BAR_X0 + len(GUNS) * (CELL + CELL_GAP) + 50
@@ -59,30 +67,31 @@ def build_page(main):
     g = b.group("guns", a, b.tl(0, 0, 3840, 2160))["guid"]
     b.image("gnQ", g, b.ctr(Q_X, CW.BAR_CY, CW.GLYPH, CW.GLYPH), "menu:prev", CW.WHITE)
     b.rect("gnQHit", g, b.ctr(Q_X, CW.BAR_CY, 100, 100), CW.WHITE, CW.HIT_A)
-    for i, (_w, _n, ic) in enumerate(GUNS):
+    for i, (_w, _n, ic, _m) in enumerate(GUNS):
         x = BAR_X0 + i * (CELL + CELL_GAP) + CELL / 2
         b.image(f"gn{i}", g, b.ctr(x, CW.BAR_CY, BAR_PW, BAR_PH), ic, CW.WHITE, CW.TAB_A_OFF, scaleMode="StretchAspect")
     b.image("gnE", g, b.ctr(E_X, CW.BAR_CY, CW.GLYPH, CW.GLYPH), "menu:next", CW.WHITE)
     b.rect("gnEHit", g, b.ctr(E_X, CW.BAR_CY, 100, 100), CW.WHITE, CW.HIT_A)
-    # ------------------------------------------------------------ the gun's name + rule, the model card
+    # ------------------------------------------------------------ the gun's name + rule, the model cards
     b.text("gnName", a, CW.tlm(NAME_X, NAME_CY - 40, 1000, 80), GUNS[0][1], CW.ITEM_PT, CW.WHITE, tracking=2)
     b.rect("gnRule", a, b.tl(CW.GRID_X, NAME_CY + 46, RULE_X1 - CW.GRID_X, 2), CW.WHITE, CW.LINE_A)      # (under the name: it never has to move)
-    x, y = CW.card_xy(0)
-    c = b.group("cd", a, b.tl(x, y, CW.CARD_W, CW.CARD_H))["guid"]
-    b.rect("cdCard", c, b.fill(), 0xFF2A2826, 255)
-    b.image("cdPic", c, b.ctr(CW.CARD_W / 2, 112, 250, 124), GUNS[0][2], CW.WHITE, 255, scaleMode="StretchAspect")
-    b.text("cdNm", c, b.tl(22, 196, CW.CARD_W - 74, 70), "STANDARD", 24, 0xFFE6E6E6, tracking=1, multiline=1, valign=2)
-    b.rect("cdTop", c, b.tl(0, -1, CW.CARD_W, 2), 0xFFDADADA, 255)
-    b.rect("cdBot", c, b.tl(0, CW.CARD_H - 1, CW.CARD_W, 2), 0xFFDADADA, 255)
-    b.image("cdEq", c, b.tl(CW.CARD_W - 24 - 64, CW.CARD_H - 10 - 64, 64, 64), CW.ICONS + "cz-check.png", CW.WHITE, 255)
+    for i in range(NCARD):
+        x, y = CW.card_xy(i)
+        c = b.group(f"cd{i}", a, b.tl(x, y, CW.CARD_W, CW.CARD_H), visible=1 if i == 0 else 0)["guid"]
+        b.rect(f"cdCard{i}", c, b.fill(), 0xFF2A2826, 255)
+        b.image(f"cdPic{i}", c, b.tl(0, 0, CW.CARD_W, 200), GUNS[0][3][0][1], CW.WHITE, 255, scaleMode="StretchAspect")
+        b.text(f"cdNm{i}", c, b.tl(22, 196, CW.CARD_W - 74, 70), "STANDARD", 24, 0xFFE6E6E6, tracking=1, multiline=1, valign=2)
+        b.rect(f"cdTop{i}", c, b.tl(0, -1, CW.CARD_W, 2), 0xFFDADADA, 255, visible=1 if i == 0 else 0)
+        b.rect(f"cdBot{i}", c, b.tl(0, CW.CARD_H - 1, CW.CARD_W, 2), 0xFFDADADA, 255, visible=1 if i == 0 else 0)
+        b.image(f"cdEq{i}", c, b.tl(CW.CARD_W - 24 - 64, CW.CARD_H - 10 - 64, 64, 64), CW.ICONS + "cz-check.png", CW.WHITE, 255, visible=1 if i == 0 else 0)
     b.text("drag", a, b.ctr(BENCH_CX, 2002, 1000, 70), "DRAG TO TURN", 34, CW.PROMPT, align=1, tracking=5)
-    nr.prompt_slots(b, a, 2)
+    nr.prompt_slots(b, a, 3)
     w = {k: copy.deepcopy(v) for k, v in main.items() if k != "items"}
     w["items"] = b.items
     return w
 
 
-def preview(wdir, out_dir, gun=0, backdrop=None):
+def preview(wdir, out_dir, gun=0, backdrop=None, model=0):
     """Offline picture of the page (the bench itself is the game's: a plain dark backdrop stands in for it)."""
     import tempfile
     import widget_preview
@@ -94,9 +103,15 @@ def preview(wdir, out_dir, gun=0, backdrop=None):
     page = build_page(main)
     by = {i["name"]: i for i in page["items"]}
     by["gnName"]["text"] = GUNS[gun][1]
-    by["cdPic"]["path"] = GUNS[gun][2]
+    for i in range(NCARD):
+        m = GUNS[gun][3]
+        by[f"cd{i}"]["visible"] = int(i < len(m))
+        if i < len(m):
+            by[f"cdPic{i}"]["path"], by[f"cdNm{i}"]["text"] = m[i][1], m[i][0]
+            by[f"cdTop{i}"]["visible"] = by[f"cdBot{i}"]["visible"] = int(i == model)
+            by[f"cdEq{i}"]["visible"] = int(i == model)
     by[f"gn{gun}"]["color.a"] = 255
-    nr.demo_prompts(by, [("Z", "ZOOM IN", True, None), ("", "BACK", True, "menu:back")])
+    nr.demo_prompts(by, [("", "EQUIP", False, "menu:select"), ("Z", "ZOOM IN", True, None), ("", "BACK", True, "menu:back")])
     os.makedirs(out_dir, exist_ok=True)
     icd = os.path.join(tempfile.gettempdir(), "cz-icons")
     os.makedirs(icd, exist_ok=True)

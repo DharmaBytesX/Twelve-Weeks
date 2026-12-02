@@ -22,6 +22,7 @@
 //   best <label key> <n>     the best one match of that counter
 //   grant <item label>       that item (every list's row of that label) counts as unlocked whatever its challenge says
 //                            the challenges move when the lists change, a label does not). Not for the OG / owner rows.
+//   gun <weapon> <model>     the picked model of that gun (gun_models.h); no line = STANDARD
 // Unknown lines are skipped; an index out of range falls back to the default, so a file from another build never breaks the page.
 //
 // Wire (MSG_CUSTOM_LOOK, CZ_MSG_LEN bytes, not sent yet - see the doc's net section):
@@ -33,6 +34,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "customize_items.h"
+#include "gun_models.h"           // the picked gun models (CUSTOMIZE | WEAPONS): "gun <weapon> <model>" lines
 
 #define CZ_VER 2                        // (2: + the MASK category, one more index per faction)
 #define CZ_NWEAR 7                      // hat torso lower backpack face melee mask (the categories before CZ_SEX)
@@ -56,6 +58,7 @@ typedef struct {
     uint8_t it[CZ_NFAC][CZ_NSEX][CZ_NCAT];      // [..][CZ_SEX] unused (sex[] holds it)
     cz_fstat_t fs[CZ_NFAC];                     // progress while playing as that faction
     uint32_t flags;                             // CZF_*: saved UI state (the file's "flag <name> 1" lines)
+    uint8_t gun[GM_NGUN_C];                     // the picked model per gun (gun_models.h GM_GUN), 0 = STANDARD
     const char *grant[CZ_NGRANT];               // the file's "grant <label>" lines: labels of the lists (NULL = free place)
 } cz_profile_t;
 #define CZF_CHTIP 1u                            // the first-visit CHALLENGES tip on CUSTOMIZE was shown
@@ -193,6 +196,7 @@ CZ_API int cz_parse(cz_profile_t *p, const char *txt) {
         ln = e ? e + 1 : NULL;
         char kw[8], fa[8], fs[24], ss[8]; int v[CZ_NWEAR] = {0};
         unsigned long un = 0;
+        if (!strncmp(line, "gun ", 4)) { gm_parse_line(line, p->gun); continue; }
         if (!strncmp(line, "grant ", 6)) {              // "grant <item label>" (the label may hold spaces and commas)
             size_t e2 = strlen(line);
             while (e2 > 6 && (line[e2 - 1] == 13 || line[e2 - 1] == ' ')) line[--e2] = 0;      // (13 = CR)
@@ -280,6 +284,7 @@ CZ_API int cz_format(const cz_profile_t *p, char *out, int cap) {
     }
     for (int i = 0; i < CZF_N && n < cap; i++) if (p->flags & (1u << i)) n += snprintf(out + n, (size_t)(cap - n), "flag %s 1\n", CZF_KEY[i]);
     for (int i = 0; i < CZ_NGRANT && n < cap; i++) if (p->grant[i]) n += snprintf(out + n, (size_t)(cap - n), "grant %s\n", p->grant[i]);
+    if (n < cap) n += gm_format(p->gun, out + n, cap - n);
     return n < cap ? n : cap - 1;
 }
 // one player's outfit on the wire (the worn sex of each faction)

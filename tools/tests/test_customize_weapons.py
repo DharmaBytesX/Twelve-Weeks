@@ -16,10 +16,16 @@ def src(name):
 def test_guns_agree():
     import customize_weapons_widgets as W
     import menu_scenes
+    import gun_models
     c = src("customize_weapons.c")
-    rows = re.findall(r'^    \{"([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)",', c, re.M)
-    assert [r[:3] for r in rows] == list(W.GUNS)
-    assert all(r[3] in menu_scenes.BENCH_GUN_ACTORS for r in rows)
+    h = src("gun_models.h")
+    std = re.findall(r'^        \{"standard", "STANDARD", "([^"]+)",', h, re.M)
+    assert len(std) == len(W.GUNS) and all(g[3][0][0] == "STANDARD" and len(g[3]) <= W.NCARD for g in W.GUNS)
+    assert all(a in menu_scenes.BENCH_GUN_ACTORS for a in std)
+    assert all(a in menu_scenes.BENCH_GUN_ACTORS for a in gun_models.bench_actors())
+    assert int(re.search(r"define GM_NMODEL (\d+)", h).group(1)) == W.NCARD
+    pics = len(W.GUNS) + W.NCARD * 2 + 2 + 1 + 4
+    assert pics < 32, "pictures on the page: %d" % pics        # gun bar, cards + checks, keys, shade, prompts
     assert re.search(r'CZW_BENCH_ACTOR "([^"]+)"', c).group(1) in menu_scenes.BENCH_ACTORS
     for sc in menu_scenes.MENU_SCENES:
         if sc["side"]:

@@ -27,6 +27,7 @@ import math
 import os
 import struct
 
+import gun_models
 from dcfile import DcFile, fnv
 
 MENU_SRC_PAK = "to1-main-menu-ingame.pak"
@@ -52,7 +53,9 @@ POSE_ANIM_ACTORS = ["anim-npc-m-buddy-ambi", "anim-npc-ambi-caps"]
 # the MP menu never mounts: build_dll ships the pak with the mod, as POSE_ACTORS); the guns are the MP level's own actors.
 BENCH_ACTORS = ["t2r-hub-workbench"]
 BENCH_GUN_ACTORS = ["pistol-base", "rifle-base", "pistol-beretta", "pistol-deagle-mp", "rifle-m14-dark", "rifle-mpx5", "rifle-brst",
-                    "rifle-remington-bolt", "rifle-marlin-lever", "shotgun-pump-stock-black"]
+                    "rifle-remington-bolt", "rifle-marlin-lever", "shotgun-pump-stock-black", "pistol-revolver-taurus", "rifle-bolt-scar",
+                    "shotgun-remington-pump", "shotgun-dbl-barrel-abby", "bow-base", "bow-ellie"]
+BENCH_GUN_ACTORS += [a for a in gun_models.bench_actors() if a not in BENCH_GUN_ACTORS]      # the other models (T2R_GUN_MODELS=1)
 
 MENU_SCENES = [
     {   # no clan yet / no side: Ellie's Seattle day 1 opening, the forest ride with Dina

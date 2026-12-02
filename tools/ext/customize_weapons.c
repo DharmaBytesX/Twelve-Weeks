@@ -18,24 +18,14 @@
 // Tuning without a rebuild, t2r-cz-bench.txt (read when the view opens): "cam pitch fov k" (k = distance factor), "light k", "lamp x" (metres
 // along the bench added to the lights), "far m" (farthest camera), "drop h" (metres a chosen gun falls, 0 = none),
 // "bench y z" (metres added to the bench's height / depth), "proc 0" = the guns as plain props, "off 1" = no objects. t2r-no-customize-weapons.txt: no switch.
-// This page only shows guns: there is one model per gun (STANDARD) and nothing here changes a match.
+// A card shows its model on the bench and makes it the gun's model (click; up / down + EQUIP with keys or the pad): saved in the profile file,
+// used from the next gun made in a match, told to the other players (gun_models.c).
 
-typedef struct { const char *weapon, *name, *icon, *actor; float yc, zc, len, half; } czw_gun_t;
-// the model's own frame: z forward (muzzle), y up, x thin. yc / zc = its middle, len = its length, half = half its thickness
-// (measured from the LOD 0 meshes of the eight paks without the suppressor, which the gun's default joint list hides). The actor names
+// The guns and their models: gun_models.h GM_GUN. A model the menu scene has not loaded (a build without the paks) has no card. The actor names
 // are the engine's: remap.txt of the game folder gives the pak (pistol-beretta = pistol-a-semi-auto, rifle-mpx5 = rifle-autorifle4,
 // rifle-remington-bolt = rifle-rembrandt-bolt).
-static const czw_gun_t CZW_GUN[] = {
-    {"pistol-beretta", "9MM PISTOL", "streaming/t2r/icons/colt.png", "pistol-beretta", 0.016f, 0.060f, 0.216f, 0.019f},
-    {"pistol-cz75-enforcer", "ENFORCER", "streaming/t2r/icons/cz75.png", "pistol-deagle-mp", 0.018f, 0.085f, 0.297f, 0.023f},
-    {"rifle-m14-semi", "SEMI-AUTO RIFLE", "streaming/t2r/icons/m14.png", "rifle-m14-dark", 0.021f, 0.233f, 1.051f, 0.028f},
-    {"rifle-mpx5", "FULL-AUTO RIFLE", "hud/weapons/guns/rifle-mpx5/mpx5.png", "rifle-mpx5", -0.002f, 0.197f, 0.632f, 0.035f},
-    {"rifle-burst", "BURST RIFLE", "streaming/t2r/icons/burst-rifle.png", "rifle-brst", 0.043f, 0.146f, 0.820f, 0.033f},
-    {"rifle-remington-bolt", "HUNTING RIFLE", "hud/weapons/guns/rifle-remington-bolt/remington-bolt.png", "rifle-remington-bolt", 0.047f, 0.243f, 1.092f, 0.049f},
-    {"rifle-frontier", "FRONTIER RIFLE", "streaming/t2r/icons/frontier.png", "rifle-marlin-lever", 0.000f, 0.217f, 1.036f, 0.026f},
-    {"shotgun-tactical", "TACTICAL SHOTGUN", "streaming/t2r/icons/tac-shotgun.png", "shotgun-pump-stock-black", 0.003f, 0.198f, 0.967f, 0.028f},
-};
-#define CZW_NGUN ((int)(sizeof CZW_GUN / sizeof *CZW_GUN))
+#define CZW_NGUN GM_NGUN
+static int apply_bundle_proc(uint64_t pid, const char *bundle, uint64_t *ret);      // t2r-ext.c (upgsync)
 #define CZW_BAR_X0 250.0f                    // = customize_weapons_widgets.py BAR_X0 / CELL / CELL_GAP
 #define CZW_BAR_CELL 190.0f
 #define CZW_BAR_GAP 22.0f
@@ -46,31 +36,36 @@ static const czw_gun_t CZW_GUN[] = {
 #define CZW_CX 0.95f                         // the bench's middle on the floor: it stands on the stage spot
 #define CZW_CZ (-0.50f)
 #define CZW_RAD 0.01745329f
+#define CZW_NOBJ (GM_NGUN_C * GM_NMODEL)
 #define CZW_HOLD_MS 450                      // black between the cut and the fade in (a first visit loads the bench's textures)
 
 static struct {
     int up, quiet, closing, back_f;
     uint64_t enter_ms, key;
     int gun;                                     // kept between visits
-    int hv_gun, hv_q, hv_e, hv_pb;
-    int h_l, h_r, h_back, h_esc, h_pv, h_nx, h_q, h_e, h_z;
-    uint64_t t_l, t_r;
+    int model;                                   // the model shown (GM_GUN[gun].m)
+    int hv_gun, hv_card, hv_q, hv_e, hv_pb;
+    int h_l, h_r, h_u, h_d, h_sel, h_back, h_esc, h_pv, h_nx, h_q, h_e, h_z;
+    uint64_t t_l, t_r, t_u, t_d;
+    int n, list[GM_NMODEL];                      // the cards: models of this gun that are loaded
     int step;                                    // the fill writes a few transforms a frame
 } CZW;
 static struct {
     int bench;                                   // the stage shows the bench
     int h_tab, go;                               // the switch key's state; go: 1 to WEAPONS, -1 back (under the fade out)
     uint64_t t_go, show_at;                      // when the fade out began / when the page may fade in
-    uint64_t b_obj, g_obj[CZW_NGUN];
-    uint8_t g_bad[CZW_NGUN], b_bad;
+    uint64_t b_obj, g_obj[CZW_NOBJ], g_part[CZW_NOBJ];      // per model: the object, when it gets its long barrel (0 = no / done)
+    uint8_t g_bad[CZW_NOBJ], b_bad;
     uint64_t t_place;                            // the locators were last sent
-    int shown;                                   // the gun the locators were last sent for (-1 = all hidden)
+    int shown;                                   // the model (czw_oi) the locators were last sent for (-1 = all hidden)
     float yaw, drag_x, yaw_sent; int drag;
     float pitch, fov, k, light, by, bz, lamp, far_m, drop_h; int off, proc;
     float cd, cth, cz; double cam_s; int zoom;   // the camera's eased distance / tan of half its view / zoom, and when it last moved
     int drop_gun; uint64_t drop_wait; double drop_s; float h_sent;   // the gun that fell, when its fall may begin, when it began (0 = waits out of sight)
 } CZWS = {.pitch = 68.5f, .fov = 39.6f, .k = 1.0f, .light = 1.0f, .lamp = -0.12f, .far_m = 2.0f, .drop_h = 0.14f, .proc = 1, .shown = -1, .drop_gun = -1};
 
+static int czw_oi(void) { return CZW.gun * GM_NMODEL + CZW.model; }
+static const gm_model_t *czw_m(void) { return &GM_GUN[CZW.gun].m[CZW.model]; }
 static int czw_enabled(void) { static int off = -1; if (off < 0) { FILE *f = exe_side_open("t2r-no-customize-weapons.txt", "r"); off = f != NULL; if (f) fclose(f); } return !off; }
 static uint64_t czw_page_id(void) { static uint64_t id; if (!id) id = page_id("customize-weapons"); return id; }
 static int czw_going(void) { return CZWS.go != 0; }
@@ -170,26 +165,32 @@ static uint64_t czw_spawn(const char *actor) {
     xlog("customize: bench: spawn-object %s -> %llx%s", actor, (unsigned long long)o, o ? "" : " (not loaded in this scene?)");
     return o;
 }
-// the story workbench's own call: (weapon, locator, 1 ammo, 1, 1, name, 1, 0, no bundles). It is made out of sight: over the stage
-static uint64_t czw_spawn_gun(const float *fp, int gi) {
+// the story workbench's own call: (weapon, locator, 1 ammo, 1, 1, name, 1, 0, no bundles). It is made out of sight: over the stage.
+// g_gm_force: the weapon set-up hook (gun_models.c) gives this one the model
+static uint64_t czw_spawn_gun(const float *fp, int gi, int mi) {
+    const gm_gun_t *g = &GM_GUN[gi];
     if (CZWS.proc) {
         static __attribute__((aligned(16))) float tp[4], tq[4] = {0, 0, 0, 1};
         tp[0] = fp[0]; tp[1] = fp[1] + CZS_HIDE_Y + 2.0f * (float)gi; tp[2] = fp[2]; tp[3] = 1.0f;
         uint64_t la[5] = {(uint64_t)tp, (uint64_t)tq, 0, 0, 0};
         uint64_t bf = dc_call(0x871ec52cc86b7427ULL /* alloc-bound-frame */, 5, la);
         if (bf && bf != ~0ULL) {
-            uint64_t a[12] = {fnv64(CZW_GUN[gi].weapon), bf, 1, 1, 1, (uint64_t)"customize-bench-gun", 1, 0, 0, 0, 0, 0};
+            uint64_t a[12] = {fnv64(g->weapon), bf, 1, 1, 1, (uint64_t)"customize-bench-gun", 1, 0, 0, 0, 0, 0};
+            g_gm_force.sid = gm_sid(gi, mi); g_gm_force.tid = GetCurrentThreadId(); g_gm_force.until = GetTickCount64() + 1000; g_gm_force.w = a[0];
             uint64_t o = dc_call(fnv64("spawn-weapon-process"), 12, a);
-            xlog("customize: bench: spawn-weapon-process %s -> %llx", CZW_GUN[gi].weapon, (unsigned long long)o);
-            if (o && o != ~0ULL) return o;
+            const int used = g_gm_force.w == 0;
+            g_gm_force.w = 0;
+            xlog("customize: bench: spawn-weapon-process %s (%s) -> %llx%s", g->weapon, g->m[mi].key, (unsigned long long)o, used ? "" : " - the model was not set");
+            if (o && o != ~0ULL && (used || !gm_sid(gi, mi))) return o;
+            if (o && o != ~0ULL) { uint8_t *p = live_proc(o); if (p) dc_call(fnv64("kill-entity"), 1, &o); }
         }
     }
-    return czw_spawn(CZW_GUN[gi].actor);
+    return czw_spawn(g->m[mi].actor);
 }
 // the camera's distance for a gun and the tan of half its view; the gun's length sets it
 #define CZW_NEAR 0.80f
-static float czw_dist(int gi, float *th) {
-    const float len = CZW_GUN[gi].len;
+static float czw_dist(float *th) {
+    const float len = czw_m()->len;
     float d;
     *th = tanf(CZWS.fov * 0.5f * CZW_RAD);
     d = len / (1.2f * *th);
@@ -200,7 +201,7 @@ static float czw_dist(int gi, float *th) {
 // 0 = a pistol's distance .. 1 = the farthest: long guns lie nearer the bench's middle and the lamp goes up and opens for them
 static float czw_far(float d) { float u = (d - CZW_NEAR) / (CZWS.far_m - CZW_NEAR + 0.001f); return u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u; }
 // where the gun's middle is, in the world
-static void czw_gun_mid(const float *fp, float yaw, float u, float *out) { czw_world(fp, yaw, CZW_GUN_X + 0.10f * u, CZW_TOP_Y + CZW_GUN[CZW.gun].half, CZW_GUN_Z - 0.06f * u, out); }
+static void czw_gun_mid(const float *fp, float yaw, float u, float *out) { czw_world(fp, yaw, CZW_GUN_X + 0.10f * u, CZW_TOP_Y + czw_m()->half, CZW_GUN_Z - 0.06f * u, out); }
 // the camera: the story workbench's upgrade view (gun laid on the table, logged in No Return: 68.5 degrees down, 39.6 across). The gun's
 // length sets the distance, so each takes about the same part of the picture: CZW_NEAR for a pistol, far_m at most, past that a little
 // wider. It eases there. The gun sits right of the list (0.30 of the half picture off the middle): the camera stands to its left, for a
@@ -213,7 +214,7 @@ static double czw_now_s(void) {
     return (double)c.QuadPart / (double)f.QuadPart;
 }
 static void czw_bench_cam(const float *fp, float yaw, float *pose) {
-    float mid[3], th, d = czw_dist(CZW.gun, &th);
+    float mid[3], th, d = czw_dist(&th);
     const double s = czw_now_s();
     float dt = (float)(s - CZWS.cam_s);
     CZWS.cam_s = s;
@@ -251,8 +252,16 @@ static float czw_drop(float t, int *over) {
 static void czw_bench_tick(const float *fp, float yaw, uint64_t now) {
     if (CZWS.off) return;
     if (!CZWS.b_obj && !CZWS.b_bad) { CZWS.b_obj = czw_spawn(CZW_BENCH_ACTOR); CZWS.b_bad = !CZWS.b_obj; CZWS.shown = -1; }
-    const int gi = CZW.gun; int fresh = 0;
-    if (!CZWS.g_obj[gi] && !CZWS.g_bad[gi]) { CZWS.g_obj[gi] = czw_spawn_gun(fp, gi); CZWS.g_bad[gi] = !CZWS.g_obj[gi]; CZWS.shown = -1; CZWS.drop_gun = -1; fresh = 1; }
+    const int gi = czw_oi(); int fresh = 0;             // (the model's object)
+    if (!CZWS.g_obj[gi] && !CZWS.g_bad[gi]) {
+        CZWS.g_obj[gi] = czw_spawn_gun(fp, CZW.gun, CZW.model); CZWS.g_bad[gi] = !CZWS.g_obj[gi]; CZWS.shown = -1; CZWS.drop_gun = -1; fresh = 1;
+        // the revolver's long barrel is a part given to the gun (FREE_BUNDLES); the short one goes without
+        CZWS.g_part[gi] = !strcmp(GM_GUN[CZW.gun].weapon, "pistol-revolver-taurus") && CZW.model == 0 ? now + 120 : 0;
+    }
+    if (CZWS.g_part[gi] && now >= CZWS.g_part[gi]) {
+        uint64_t ret = 0; CZWS.g_part[gi] = 0;
+        if (CZWS.g_obj[gi] && live_proc(CZWS.g_obj[gi])) { int ok = apply_bundle_proc(CZWS.g_obj[gi], LONG_BARREL_BUNDLE, &ret); xlog("customize: bench: long barrel %s", ok ? "given" : "NOT given"); }
+    }
     float cx, cy; int lb = game_focused() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, have = ui_cursor_canvas(&cx, &cy);
     if (lb && have && !czw_going()) {
         if (!CZWS.drag && cx > 1500.0f && cy > 450.0f && cy < 1900.0f) { CZWS.drag = 1; CZWS.drag_x = cx; }
@@ -273,20 +282,22 @@ static void czw_bench_tick(const float *fp, float yaw, uint64_t now) {
         float p[3]; czw_world(fp, yaw, 0, 0, 0, p);
         const float q[4] = {0, sinf(yaw * 0.5f), 0, cosf(yaw * 0.5f)};
         if (CZWS.b_obj) czw_put(CZWS.b_obj, p, q);
-        for (int i = 0; i < CZW_NGUN; i++)
+        for (int i = 0; i < CZW_NOBJ; i++)
             if (i != gi && CZWS.g_obj[i]) { float h[3] = {fp[0], fp[1] + CZS_HIDE_Y + 2.0f * (float)i, fp[2]}; const float q0[4] = {0, 0, 0, 1}; czw_put(CZWS.g_obj[i], h, q0); }
     }
     if (CZWS.g_obj[gi]) {
         // lying on its side: rolled -90 degrees about the barrel (its top away from the camera), the muzzle to the right and a little away (the story's lying pistol: 22 degrees;
         // a long gun 12, clear of the tray at the back)
-        const czw_gun_t *g = &CZW_GUN[gi];
+        // (a bow: its limbs, the model's y, take the muzzle's place: turned a quarter)
+        const gm_model_t *g = czw_m();
+        const int bow = (g->flags & GMF_BOW) != 0;
         float th;
-        const float u = czw_far(czw_dist(gi, &th)), y = yaw + (112.0f - 10.0f * u + CZWS.yaw) * CZW_RAD;
+        const float u = czw_far(czw_dist(&th)), y = yaw + (112.0f - 10.0f * u + CZWS.yaw + (bow ? 90.0f : 0.0f)) * CZW_RAD;
         const float qy[4] = {0, sinf(y * 0.5f), 0, cosf(y * 0.5f)}, qr[4] = {0, 0, -0.70710678f, 0.70710678f};
         float q[4], mid[3], o[3]; const float c[3] = {0, g->yc, g->zc};
         czw_qmul(qy, qr, q);
         // in the air the muzzle points up a little: never so much that the other end is under the table
-        float a = h >= CZS_HIDE_Y ? 0.0f : 1.4f * h / g->len;
+        float a = h >= CZS_HIDE_Y || bow ? 0.0f : 1.4f * h / g->len;
         if (a > 0.16f) a = 0.16f;
         if (a > 0.0f) {
             const float qt[4] = {-cosf(y) * sinf(a * 0.5f), 0, sinf(y) * sinf(a * 0.5f), cosf(a * 0.5f)};
@@ -304,14 +315,14 @@ static void czw_bench_hide(const float *fp) {
     const float q0[4] = {0, 0, 0, 1};
     float h[3] = {fp[0], fp[1] + CZS_HIDE_Y + 20.0f, fp[2]};
     if (CZWS.b_obj) czw_put(CZWS.b_obj, h, q0);
-    for (int i = 0; i < CZW_NGUN; i++) if (CZWS.g_obj[i]) { h[1] += 2.0f; czw_put(CZWS.g_obj[i], h, q0); }
+    for (int i = 0; i < CZW_NOBJ; i++) if (CZWS.g_obj[i]) { h[1] += 2.0f; czw_put(CZWS.g_obj[i], h, q0); }
     CZWS.shown = -1; CZWS.drag = 0; CZWS.drop_gun = -1; CZWS.cd = 0;
 }
 // the stage went off (the page left, a match found, another scene): the objects are removed
 static void czw_bench_drop(void) {
     int n = 0;
     if (CZWS.b_obj) { uint64_t o = CZWS.b_obj; if (live_proc(o)) { dc_call(fnv64("kill-entity"), 1, &o); n++; } }
-    for (int i = 0; i < CZW_NGUN; i++) if (CZWS.g_obj[i]) { uint64_t o = CZWS.g_obj[i]; if (live_proc(o)) { dc_call(fnv64("kill-entity"), 1, &o); n++; } }
+    for (int i = 0; i < CZW_NOBJ; i++) if (CZWS.g_obj[i]) { uint64_t o = CZWS.g_obj[i]; if (live_proc(o)) { dc_call(fnv64("kill-entity"), 1, &o); n++; } }
     if (n) xlog("customize: bench: %d object(s) removed", n);
     CZWS.b_obj = 0; memset(CZWS.g_obj, 0, sizeof CZWS.g_obj); memset(CZWS.g_bad, 0, sizeof CZWS.g_bad); CZWS.b_bad = 0;
     CZWS.bench = 0; CZWS.shown = -1; CZWS.drag = 0; CZWS.drop_gun = -1; CZWS.cd = 0;
@@ -347,33 +358,61 @@ static void czw_bench_lights(const float *fp, float yaw) {
 }
 
 // ------------------------------------------------------------------ the page
+static void czw_card_xy(int i, float *x, float *y) { *x = CZ_X0 + (float)(i % 3) * (CZ_CARD_W + CZ_GAP); *y = CZ_GRID_Y + (float)(i / 3) * (CZ_CARD_H + CZ_GAP); }
+// the cards: the models of this gun the menu scene has; the shown one is always one of them
+static void czw_list(int pick_too) {
+    const int g = CZW.gun; int at = -1;
+    CZW.n = 0;
+    for (int m = 0; m < GM_GUN[g].n; m++) if (gm_model_loaded(g, m)) CZW.list[CZW.n++] = m;
+    if (pick_too) CZW.model = g_cz.gun[g] < GM_GUN[g].n ? g_cz.gun[g] : 0;
+    for (int i = 0; i < CZW.n; i++) if (CZW.list[i] == CZW.model) at = i;
+    if (at < 0) CZW.model = 0;
+}
 static void czw_scan(void) {
     float cx, cy;
-    CZW.hv_gun = -1; CZW.hv_q = CZW.hv_e = 0;
+    CZW.hv_gun = CZW.hv_card = -1; CZW.hv_q = CZW.hv_e = 0;
     CZW.hv_pb = nr_prompt_hover();
     if (g_pad_mode || !ui_cursor_canvas(&cx, &cy)) return;
     if (cy >= CZ_BAR_CY - 60.0f && cy < CZ_BAR_CY + 60.0f)
         for (int i = 0; i < CZW_NGUN; i++) { float x = CZW_BAR_X0 + (float)i * (CZW_BAR_CELL + CZW_BAR_GAP); if (cx >= x && cx < x + CZW_BAR_CELL) CZW.hv_gun = i; }
+    for (int i = 0; i < CZW.n; i++) { float x, y; czw_card_xy(i, &x, &y); if (cx >= x && cx < x + CZ_CARD_W && cy >= y && cy < y + CZ_CARD_H) CZW.hv_card = i; }
     CZW.hv_q = ui_mouse_over("anim-group.guns.gnQHit", 1);
     CZW.hv_e = ui_mouse_over("anim-group.guns.gnEHit", 1);
 }
 static int czw_click_hit(void) {
     if (!CZW.up || CZW.quiet || czw_going()) return 0;
     czw_scan();
-    return CZW.hv_gun >= 0 || CZW.hv_q || CZW.hv_e || CZW.hv_pb == 0 || czw_switch_over(1);
+    return CZW.hv_gun >= 0 || CZW.hv_card >= 0 || CZW.hv_q || CZW.hv_e || CZW.hv_pb >= 0 || czw_switch_over(1);
 }
 static void czw_set_gun(int i, const char *why) {
     i = (i + CZW_NGUN) % CZW_NGUN;
     if (i == CZW.gun) return;
     CZW.gun = i; CZWS.yaw = 0; CZWS.drop_gun = -1; CZW.key = 0;
+    czw_list(1);
     ui_sfx("sfx-cycle");
-    xlog("customize: weapons - %s (%s)", CZW_GUN[i].name, why);
+    xlog("customize: weapons - %s, %s (%s)", GM_GUN[i].name, czw_m()->label, why);
+}
+static void czw_set_model(int at, const char *why) {          // at: the card
+    if (at < 0 || at >= CZW.n || CZW.list[at] == CZW.model) return;
+    CZW.model = CZW.list[at]; CZWS.drop_gun = -1; CZW.key = 0;
+    ui_sfx("sfx-cycle");
+    xlog("customize: weapons - %s shows %s (%s)", GM_GUN[CZW.gun].name, czw_m()->label, why);
+}
+static void czw_equip(const char *why) {
+    if (g_cz.gun[CZW.gun] == CZW.model) return;
+    g_cz.gun[CZW.gun] = (uint8_t)CZW.model; CZW.key = 0;
+    cz_save();
+    gm_changed();
+    ui_sfx("sfx-select");
+    xlog("customize: weapons - %s = %s (%s; from the next gun of a match)", GM_GUN[CZW.gun].weapon, czw_m()->key, why);
 }
 static void czw_fill(void) {
-    uint64_t key = 1u + (uint64_t)CZW.gun + ((uint64_t)(CZW.hv_gun + 1) << 8) + ((uint64_t)g_pad_mode << 16) + ((uint64_t)CZWS.zoom << 18) + ((uint64_t)(uint32_t)(g_loc_cur + 1) << 32);
+    const int eq = g_cz.gun[CZW.gun];
+    uint64_t key = 1u + (uint64_t)CZW.gun + ((uint64_t)(CZW.hv_gun + 1) << 8) + ((uint64_t)g_pad_mode << 16) + ((uint64_t)CZWS.zoom << 18) + ((uint64_t)CZW.model << 20) +
+                   ((uint64_t)eq << 24) + ((uint64_t)CZW.n << 28) + ((uint64_t)(uint32_t)(g_loc_cur + 1) << 32);
     if (key == CZW.key) return;
     CZW.key = key;
-    char p[48];
+    char p[64];
     for (int i = 0; i < CZW_NGUN; i++) {
         snprintf(p, sizeof p, "anim-group.guns.gn%d", i);
         w_alpha(ui_w(p), i == CZW.gun ? 1.0f : i == CZW.hv_gun ? 0.6f : CZ_TAB_A_OFF);
@@ -381,24 +420,35 @@ static void czw_fill(void) {
     ui_text("anim-group.title", loc_tr("CUSTOMIZE"));
     ui_text("anim-group.titleSub", loc_tr("WEAPONS"));
     ui_text("anim-group.drag", loc_tr("DRAG TO TURN"));
-    ui_text("anim-group.gnName", loc_tr(CZW_GUN[CZW.gun].name));
-    ui_image("anim-group.cd.cdPic", CZW_GUN[CZW.gun].icon);
-    ui_text("anim-group.cd.cdNm", loc_tr("STANDARD"));
+    ui_text("anim-group.gnName", loc_tr(GM_GUN[CZW.gun].name));
+    for (int i = 0; i < GM_NMODEL; i++) {
+        const gm_model_t *m = i < CZW.n ? &GM_GUN[CZW.gun].m[CZW.list[i]] : NULL;
+        snprintf(p, sizeof p, "anim-group.cd%d", i); ui_visible(p, m != NULL);
+        if (!m) continue;
+        snprintf(p, sizeof p, "anim-group.cd%d.cdPic%d", i, i);
+        char pic[96]; snprintf(pic, sizeof pic, GM_IC "czw-%s-%s.png", GM_GUN[CZW.gun].weapon, m->key); ui_image(p, pic);
+        snprintf(p, sizeof p, "anim-group.cd%d.cdNm%d", i, i); ui_text(p, loc_tr(m->label));
+        snprintf(p, sizeof p, "anim-group.cd%d.cdTop%d", i, i); ui_visible(p, CZW.list[i] == CZW.model);
+        snprintf(p, sizeof p, "anim-group.cd%d.cdBot%d", i, i); ui_visible(p, CZW.list[i] == CZW.model);
+        snprintf(p, sizeof p, "anim-group.cd%d.cdEq%d", i, i); ui_visible(p, CZW.list[i] == eq);
+    }
     czw_switch_fill();
-    const nr_prompt_t pr[2] = {{"Z", "R3", loc_tr(CZWS.zoom ? "ZOOM OUT" : "ZOOM IN"), 1}, {"menu:back", NULL, loc_tr("BACK"), 1}};
-    nr_prompts(pr, 2);
+    const nr_prompt_t pr[3] = {{"menu:select", "menu:select", loc_tr("EQUIP"), CZW.model != eq}, {"Z", "R3", loc_tr(CZWS.zoom ? "ZOOM OUT" : "ZOOM IN"), 1}, {"menu:back", NULL, loc_tr("BACK"), 1}};
+    nr_prompts(pr, 3);
 }
 static void czw_enter(void) {
     const int g = CZW.gun;
     memset(&CZW, 0, sizeof CZW);
     CZW.gun = g;
+    cz_load();
+    czw_list(1);
     CZW.up = 1; CZW.enter_ms = GetTickCount64();
-    CZW.h_l = CZW.h_r = CZW.h_back = CZW.h_esc = CZW.h_pv = CZW.h_nx = CZW.h_q = CZW.h_e = CZW.h_z = 1;       // held on arrival = not a press
-    CZW.t_l = CZW.t_r = ~0ULL;
+    CZW.h_l = CZW.h_r = CZW.h_u = CZW.h_d = CZW.h_sel = CZW.h_back = CZW.h_esc = CZW.h_pv = CZW.h_nx = CZW.h_q = CZW.h_e = CZW.h_z = 1;       // held on arrival = not a press
+    CZW.t_l = CZW.t_r = CZW.t_u = CZW.t_d = ~0ULL;
     CZWS.h_tab = 1;
     czw_read_file();
     w_alpha(ui_w("anim-group"), 0.0f);
-    xlog("customize: weapons page up (%s)", CZW_GUN[CZW.gun].name);
+    xlog("customize: weapons page up (%s, %d of %d models in this scene)", GM_GUN[CZW.gun].name, CZW.n, GM_GUN[CZW.gun].n);
 }
 static void czw_close(const char *how) {
     if (CZW.closing || CZW.quiet) return;
@@ -420,6 +470,8 @@ static void czw_tick(void) {
     if (CZW.closing) return;
     uint64_t now = GetTickCount64();
     int left = gu_rep(&CZW.h_l, &CZW.t_l, fnv64("menu-left")), right = gu_rep(&CZW.h_r, &CZW.t_r, fnv64("menu-right"));
+    int up = gu_rep(&CZW.h_u, &CZW.t_u, fnv64("menu-up")), down = gu_rep(&CZW.h_d, &CZW.t_d, fnv64("menu-down"));
+    int sel = menu_edge(0x6695c5b7921bb5ddULL /* menu-select */, &CZW.h_sel);
     int back = menu_edge(fnv64("menu-back"), &CZW.h_back);
     int esc_now = game_focused() && (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0, esc = esc_now && !CZW.h_esc;
     CZW.h_esc = esc_now;
@@ -432,14 +484,18 @@ static void czw_tick(void) {
     CZW.h_z = z_now;
     int sw = czw_switch_key();
     czw_scan();
-    int click = g_click_edge;
+    int click = g_click_edge, at = 0;
+    for (int i = 0; i < CZW.n; i++) if (CZW.list[i] == CZW.model) at = i;
     if (!CZW.quiet && !czw_going()) {
-        if (back || esc || (click && CZW.hv_pb == 1)) czw_close(esc ? "Esc" : back ? "menu-back" : "BACK clicked");
+        if (back || esc || (click && CZW.hv_pb == 2)) czw_close(esc ? "Esc" : back ? "menu-back" : "BACK clicked");
         else if (sw || (click && czw_switch_over(1))) czw_go(-1, sw ? "TAB / View" : "CHARACTER clicked");
-        else if (zm || (click && CZW.hv_pb == 0)) { CZWS.zoom = !CZWS.zoom; ui_sfx("sfx-select"); }
+        else if (zm || (click && CZW.hv_pb == 1)) { CZWS.zoom = !CZWS.zoom; ui_sfx("sfx-select"); }
         else if (tab_l || left || (click && CZW.hv_q)) czw_set_gun(CZW.gun - 1, "previous");
         else if (tab_r || right || (click && CZW.hv_e)) czw_set_gun(CZW.gun + 1, "next");
         else if (click && CZW.hv_gun >= 0) czw_set_gun(CZW.hv_gun, "clicked");
+        else if (click && CZW.hv_card >= 0) { czw_set_model(CZW.hv_card, "clicked"); czw_equip("clicked"); }
+        else if (up || down) czw_set_model(at + (down ? 1 : -1), down ? "down" : "up");
+        else if ((sel && !click) || (click && CZW.hv_pb == 0)) czw_equip(sel ? "menu-select" : "EQUIP clicked");
     }
     if (CZW.back_f && g_frame >= (uint64_t)CZW.back_f + 6) {
         CZW.back_f = 0;

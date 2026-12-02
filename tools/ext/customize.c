@@ -975,6 +975,7 @@ static void cz_close(const char *how) {
     if (strcmp(how, "menu-back") && top_page() == cz_page_id()) { pop_page(); CZ.closing = 1; CZ.back_f = 0; }
 }
 #include "customize_compose.c"       // the outfit worn in a match (t2r-cz-* records, spawn hooks, MSG_CUSTOM_LOOK)
+#include "gun_models.c"              // the picked gun models in a match (MSG_GUN_MODELS, the weapon set-up hook)
 #include "customize_challenges.c"   // CUSTOMIZE | CHALLENGES + the first-visit tip (uses CZ / g_cz / cz_* above)
 #include "customize_stage.c"         // the stage: fade, two live models, the exchange, rotate (re/customize-1117.md "The stage")
 #include "customize_weapons.c"       // CUSTOMIZE | WEAPONS: the header switch, the workbench view (uses CZ / CZS)
@@ -1088,6 +1089,7 @@ static void cz_match_found_close(uint64_t top) {
     xlog("customize: match found - closing %s before the map load (%s)", page_name(top), counting ? "session matched: the countdown starts" : "lobby phase 2");
 }
 static void feature_customize(void) {
+    gm_install();
     uint64_t top = top_page();
     cz_test_tick(top);
     cz_back_gate(top);

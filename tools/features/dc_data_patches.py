@@ -1160,6 +1160,9 @@ MP_LEVEL_ADDS = [
                                                                    # the actor brings its audio module)
 ]
 MP_LEVEL_ADDS.append("actor shotgun-dbl-barrel-abby")
+# the gun models a player can pick (CUSTOMIZE | WEAPONS, gun_models.py; T2R_GUN_MODELS=1)
+import gun_models  # noqa: E402
+MP_LEVEL_ADDS += [a for a in gun_models.level_adds() if a not in MP_LEVEL_ADDS]
 # Joel locomotion for the MALE looks (re/joelanims/ANALYSIS.md, tools/models/joel_mm.py): the contributed Part I Joel walk / run / sprint / crouch / uneasy paks, renamed
 # (anim-joel-player-mm-*, clip ids order-preserving) so they sit NEXT TO the stock Abby / Ellie paks. Every client loads them (remote players replay the sender's clip
 # names, so a viewer needs the clips of a male sender even if he is a female himself); which set a life uses is the ext's (tools/ext/joelmm.c). T2R_JOEL_MM=0 builds without.

@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(TOOLS, "features"))
 import dc_modules  # noqa: E402
 import dc_data_patches  # noqa: E402
 import menu_scenes  # noqa: E402
+import gun_models  # noqa: E402
 import menu_title  # noqa: E402
 import mp_snow  # noqa: E402
 import sp_maps_build  # noqa: E402
@@ -1828,6 +1829,7 @@ def stage_modfs(salt=0):
     _prof.lap('stage_scar_female_winter (female Seraphite winter mask + gloves, T2R_MP_SNOW=1)')
     _prof.lap('stage_mp_snow (snow-capable garment material, T2R_MP_SNOW=1)')
     stage_glint_part(paths, order)
+    gun_models.stage(STAGE, paths, order)         # the gun models a player can pick (T2R_GUN_MODELS=1)
     _prof.lap('stage_glint_part (scope glint particle module)')
     dc_data_patches.EXTRA_ACTORS[:] = list(dc_data_patches.SUPP_MODELS) + [dc_data_patches.TAC_SUPP_ACTOR, dc_data_patches.BURST_ACTOR] + ([dc_data_patches.FRONTIER_SUPP_ACTOR] if dc_data_patches.FRONTIER_ON else []) + ([dc_data_patches.MILSNIPER_ACTOR] if dc_data_patches.MILSNIPER_ON else []) + ([dc_data_patches.VZ58_ACTOR, vz58_strap.ACTOR, vz58_strap.MESH_VZ] if dc_data_patches.VZ58_ON else []) +         ([dc_data_patches.DEAGLE_ACTOR] if DEAGLE else []) + ([dc_data_patches.DIABLO_ACTOR, dc_data_patches.SHORTY_ACTOR] if dc_data_patches.FACTION_GUNS else []) +         [dc_data_patches.ARMOUR_HELMET_ACTOR, dc_data_patches.ARMOUR_TORSO_ACTOR, dc_data_patches.SATCHEL_ACTOR] + dc_data_patches.HELD_BAG_ACTORS + (dc_data_patches.JOEL_MM_ACTORS if dc_data_patches.JOEL_MM_ON else []) + \
         (dc_data_patches.WINTER_ACTORS if dc_data_patches.WINTER_ON else []) + (dc_data_patches.WINTER_GLOVE_ACTORS if dc_data_patches.WINTER_GLOVES_ON else []) + dc_data_patches.WINTER_FSCAR_ACTORS + [dc_data_patches.ARMOUR_RIG_VEST_ACTOR] + ([dc_data_patches.ARMOUR_RIG_NV_HELMET] if dc_data_patches.ARMOUR_RIG_NV_ON else []) +         (list(dc_data_patches.BACKPACK_RIG.values()) if dc_data_patches.BACKPACK_RIG_ON else []) + \
@@ -1835,6 +1837,8 @@ def stage_modfs(salt=0):
         (dc_data_patches.ARMOUR_UNDER_COPIES if dc_data_patches.ARMOUR_UNDER_ON else []) +         (dc_data_patches.ARMOUR_FEMALE_ACTORS + (dc_data_patches.ARMOUR_UNDER_COPIES_F if dc_data_patches.ARMOUR_UNDER_ON else []) if dc_data_patches.ARMOUR_RIG_FEMALE_ON else [])
     if dc_data_patches.WINTER_ON and dc_data_patches.ARMOUR_UNDER_ON and dc_data_patches.ARMOUR_RIG_FEMALE_ON:      # stage_winter_under's copies
         dc_data_patches.EXTRA_ACTORS += [x for x in dc_data_patches.WINTER_UNDER_COPIES if x not in dc_data_patches.EXTRA_ACTORS]
+    if gun_models.ON:
+        dc_data_patches.EXTRA_ACTORS += gun_models.COPIES
     dc_data_patches.patch_actor_list(os.path.join(STAGE, "actor97.txt"))
     _prof.lap('actor97.txt patch')
     # Map thumbnails showed "?": the game picks <name>_1080p.png / <name>_1440p.png by screen
