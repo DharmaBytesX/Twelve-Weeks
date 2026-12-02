@@ -68,7 +68,7 @@ public sealed partial class ViewportHost
 			List<Mesh> meshes;
 			try
 			{
-				meshes = MeshBuilding.BuildMergedMeshChunks(_factory, new[] { md }, "dcc " + p.Name, _settings.MaxMeshChunkVertices, null, wire);
+				meshes = MeshBuilding.BuildMergedMeshChunks(_factory, new[] { md }, "dcc " + p.Name, _settings.MaxMeshChunkVertices, null, wire, keep: true);
 			}
 			catch (Exception ex)
 			{
@@ -80,10 +80,10 @@ public sealed partial class ViewportHost
 			{
 				_dccMeshes.Add(m);
 				ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(m, null, null, null, null, ("dcc " + p.Name).AsSpan());
-				inst.SetDefaultMaterialShadingStyle(wire ? DefaultMaterialShadingStyle.Wireframe : DefaultMaterialShadingStyle.Plain3D);
-				inst.SetDefaultMaterialBaseColor(col);
+				inst.Shade(wire ? DefaultMaterialShadingStyle.Wireframe : DefaultMaterialShadingStyle.Plain3D);
+				inst.Paint(col);
 				Matrix4x4 id = Matrix4x4.Identity;
-				inst.SetWorldMatrixWithoutUpdatingTransform(in id);
+				inst.PlaceAt(in id);
 				_dccInst.Add(inst);
 				if (_dccVisible)
 				{
@@ -100,7 +100,7 @@ public sealed partial class ViewportHost
 			for (int i = 0; i < (e.Closed ? n : n - 1); i++)
 			{
 				Vector3 a = e.Pts[i] + new Vector3(0, 0.02f, 0), b = e.Pts[(i + 1) % n] + new Vector3(0, 0.02f, 0);
-				_dccPrims.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in pb, 0.006f, includeEndpoints: false, constantScreenSize: true));
+				_dccPrims.Add(_scene.MirrorLine(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in pb, 0.006f, includeEndpoints: false, constantScreenSize: true));
 			}
 		}
 		if (!_dccVisible)

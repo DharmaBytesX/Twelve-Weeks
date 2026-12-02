@@ -177,7 +177,7 @@ public sealed partial class ViewportHost : IDisposable
 		{
 			PrimitivePaintbrush pb = kind switch { 0 => EdgeToolSegPaintbrush, 1 => EdgeToolPreviewPaintbrush, 2 => EdgeToolArrowPaintbrush, _ => EdgeToolPointPaintbrush };
 			float w = kind switch { 0 => 0.007f, 1 => 0.004f, 2 => 0.003f, _ => 0.005f };
-			_edgeToolPrims.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in pb, w, includeEndpoints: false, constantScreenSize: true));
+			_edgeToolPrims.Add(_scene.MirrorLine(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in pb, w, includeEndpoints: false, constantScreenSize: true));
 		}
 	}
 
@@ -488,14 +488,17 @@ public sealed partial class ViewportHost : IDisposable
 		Cuboid cuboidDesc = new Cuboid(0.2f);
 		ReadOnlySpan<char> name = "Marker Cube".AsSpan();
 		_cubeMarkerMesh = meshBuilder.CreateMesh(cuboidDesc, null, centreTextureOrigin: false, name);
+		Mirror.KeepCube(_cubeMarkerMesh, 0.2f);
 		IMeshBuilder meshBuilder2 = _factory.AssetLoader.MeshBuilder;
 		Sphere sphereDesc = new Sphere(0.2f);
 		name = "Marker Sphere".AsSpan();
 		_sphereMarkerMesh = meshBuilder2.CreateMesh(sphereDesc, null, 2, name);
+		Mirror.KeepSphere(_sphereMarkerMesh, 0.2f);
 		IMeshBuilder meshBuilder3 = _factory.AssetLoader.MeshBuilder;
 		Cuboid cuboidDesc2 = new Cuboid(1f);
 		name = "Unit Cube".AsSpan();
 		_unitCubeMesh = meshBuilder3.CreateMesh(cuboidDesc2, null, centreTextureOrigin: false, name);
+		Mirror.KeepCube(_unitCubeMesh, 1f);
 		Log.Phase("viewport: marker meshes created");
 		if (_settings.SafeMode)
 		{
@@ -1822,7 +1825,7 @@ public sealed partial class ViewportHost : IDisposable
 		try
 		{
 			Location pos = LabelPosition(spawner);
-			_labels[spawner] = _scene.AddPrimitiveString(pos, spawner.SpawnerName.AsSpan(), in LabelPaintbrush, _settings.LabelSize, constantScreenSize: true);
+			_labels[spawner] = _scene.MirrorText(pos, spawner.SpawnerName.AsSpan(), in LabelPaintbrush, _settings.LabelSize, constantScreenSize: true);
 			_labelState[spawner] = (spawner.SpawnerName, pos);
 		}
 		catch (Exception ex)
@@ -2032,8 +2035,8 @@ public sealed partial class ViewportHost : IDisposable
 			Mesh value2 = mesh.Value;
 			ReadOnlySpan<char> name = ("nav " + nav.Name).AsSpan();
 			modelInstance = objectBuilder.CreateModelInstance(value2, null, null, null, null, name);
-			modelInstance.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-			modelInstance.SetDefaultMaterialBaseColor(value.Color);
+			modelInstance.Shade(DefaultMaterialShadingStyle.Plain3D);
+			modelInstance.Paint(value.Color);
 			value.Instance = modelInstance;
 			_instanceToNavMesh[modelInstance] = nav;
 		}
@@ -2126,7 +2129,7 @@ public sealed partial class ViewportHost : IDisposable
 		{
 			Vector3 vector3 = vector + edge.A + vector2;
 			Vector3 vector4 = vector + edge.B + vector2;
-			_navDetailPrimitives.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(vector3.X, vector3.Y, vector3.Z), new Location(vector4.X, vector4.Y, vector4.Z)), in NavEdgePaintbrush, 0.0035f, includeEndpoints: false, constantScreenSize: true));
+			_navDetailPrimitives.Add(_scene.MirrorLine(new BoundedRay(new Location(vector3.X, vector3.Y, vector3.Z), new Location(vector4.X, vector4.Y, vector4.Z)), in NavEdgePaintbrush, 0.0035f, includeEndpoints: false, constantScreenSize: true));
 		}
 		foreach (NavLink link in navMeshInfo2.Links)
 		{
@@ -2141,7 +2144,7 @@ public sealed partial class ViewportHost : IDisposable
 					{
 						Vector3 vector5 = vector + navPoly.Verts[j] + vector2;
 						Vector3 vector6 = vector + navPoly.Verts[(j + 1) % num2] + vector2;
-						_navDetailPrimitives.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(vector5.X, vector5.Y, vector5.Z), new Location(vector6.X, vector6.Y, vector6.Z)), in NavPortalPaintbrush, 0.005f, includeEndpoints: true, constantScreenSize: true));
+						_navDetailPrimitives.Add(_scene.MirrorLine(new BoundedRay(new Location(vector5.X, vector5.Y, vector5.Z), new Location(vector6.X, vector6.Y, vector6.Z)), in NavPortalPaintbrush, 0.005f, includeEndpoints: true, constantScreenSize: true));
 					}
 				}
 			}
@@ -2259,7 +2262,7 @@ public sealed partial class ViewportHost : IDisposable
 			_navPolyHighlight.Clear();
 			for (int num2 = 0; num2 < segments.Count; num2++)
 			{
-				_navPolyHighlight.Add(_scene.AddPrimitiveShape(new BoundedRay(Location.Origin, Location.Origin), in NavHighlightPaintbrush, 0.006f, includeEndpoints: true, constantScreenSize: true));
+				_navPolyHighlight.Add(_scene.MirrorLine(new BoundedRay(Location.Origin, Location.Origin), in NavHighlightPaintbrush, 0.006f, includeEndpoints: true, constantScreenSize: true));
 			}
 		}
 		for (int num3 = 0; num3 < segments.Count; num3++)
@@ -2360,7 +2363,7 @@ public sealed partial class ViewportHost : IDisposable
 					zero += navPoly.Verts[i];
 				}
 				zero = origin + zero / num + lift;
-				_navPostsPrimitives.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(centroid.X, centroid.Y, centroid.Z), new Location(zero.X, zero.Y, zero.Z)), in NavPostsPaintbrush, 0.002f, includeEndpoints: false, constantScreenSize: true));
+				_navPostsPrimitives.Add(_scene.MirrorLine(new BoundedRay(new Location(centroid.X, centroid.Y, centroid.Z), new Location(zero.X, zero.Y, zero.Z)), in NavPostsPaintbrush, 0.002f, includeEndpoints: false, constantScreenSize: true));
 			}
 		}
 	}
@@ -2373,8 +2376,8 @@ public sealed partial class ViewportHost : IDisposable
 			Mesh unitCubeMesh = _unitCubeMesh;
 			ReadOnlySpan<char> name = "Nav Vertex Handle".AsSpan();
 			ModelInstance modelInstance = objectBuilder.CreateModelInstance(unitCubeMesh, null, null, null, null, name);
-			modelInstance.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-			modelInstance.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(15921910));
+			modelInstance.Shade(DefaultMaterialShadingStyle.Plain3D);
+			modelInstance.Paint(ColorVect.FromRgb24(15921910));
 			_scene.Add(modelInstance);
 			_gizmo.AddSelectable(modelInstance);
 			_navVertexHandleIndex[modelInstance] = _navVertexHandles.Count;
@@ -2414,8 +2417,8 @@ public sealed partial class ViewportHost : IDisposable
 				Mesh unitCubeMesh = _unitCubeMesh;
 				ReadOnlySpan<char> name = "Nav Poly Handle".AsSpan();
 				ModelInstance modelInstance = objectBuilder.CreateModelInstance(unitCubeMesh, null, null, null, null, name);
-				modelInstance.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-				modelInstance.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(16757304));
+				modelInstance.Shade(DefaultMaterialShadingStyle.Plain3D);
+				modelInstance.Paint(ColorVect.FromRgb24(16757304));
 				_scene.Add(modelInstance);
 				_gizmo.AddSelectable(modelInstance);
 				_navHelper = modelInstance;
@@ -2592,7 +2595,7 @@ public sealed partial class ViewportHost : IDisposable
 		Log.Phase("add: create model instance");
 		ModelInstance modelInstance = objectBuilder.CreateModelInstance(item, null, null, null, null, name);
 		Log.Phase("add: material setup");
-		modelInstance.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
+		modelInstance.Shade(DefaultMaterialShadingStyle.Plain3D);
 		PaintMarker(spawner, modelInstance, FilterColor(spawner, ProcessTypeColors.For(spawner.ProcessType)));
 		Log.Phase("add: scene.Add");
 		_scene.Add(modelInstance);
@@ -2749,6 +2752,7 @@ public sealed partial class ViewportHost : IDisposable
 			try
 			{
 				mesh = _factory.AssetLoader.LoadMesh(text.AsSpan(), (processType.ToString() + " placeholder").AsSpan());
+				Mirror.KeepObj(mesh.Value, text);
 			}
 			catch (Exception ex)
 			{
@@ -3889,7 +3893,7 @@ public sealed partial class ViewportHost : IDisposable
 		}
 		void Line(Vector3 a, Vector3 b, in PrimitivePaintbrush paintbrush, float width)
 		{
-			_featurePrimitives.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in paintbrush, width, includeEndpoints: false, constantScreenSize: true));
+			_featurePrimitives.Add(_scene.MirrorLine(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in paintbrush, width, includeEndpoints: false, constantScreenSize: true));
 		}
 	}
 
@@ -3907,7 +3911,7 @@ public sealed partial class ViewportHost : IDisposable
 			SyncHandleList(_featHandles, _featHandleIndex, Array.Empty<Vector3>(), _featDragging, "Climb Endpoint Handle");
 			return;
 		}
-		_featureHighlight.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(coverEdge.P0.X, coverEdge.P0.Y, coverEdge.P0.Z), new Location(coverEdge.P1.X, coverEdge.P1.Y, coverEdge.P1.Z)), in ClimbHighlightPaintbrush, 0.0065f, includeEndpoints: true, constantScreenSize: true));
+		_featureHighlight.Add(_scene.MirrorLine(new BoundedRay(new Location(coverEdge.P0.X, coverEdge.P0.Y, coverEdge.P0.Z), new Location(coverEdge.P1.X, coverEdge.P1.Y, coverEdge.P1.Z)), in ClimbHighlightPaintbrush, 0.0065f, includeEndpoints: true, constantScreenSize: true));
 		SetHelperActive(ref _featHelper, active: true, "Climb Edge Handle");
 		if (!_featDragging)
 		{
@@ -3959,8 +3963,8 @@ public sealed partial class ViewportHost : IDisposable
 				Mesh unitCubeMesh = _unitCubeMesh;
 				ReadOnlySpan<char> name2 = name.AsSpan();
 				ModelInstance modelInstance = objectBuilder.CreateModelInstance(unitCubeMesh, null, null, null, null, name2);
-				modelInstance.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-				modelInstance.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(16757304));
+				modelInstance.Shade(DefaultMaterialShadingStyle.Plain3D);
+				modelInstance.Paint(ColorVect.FromRgb24(16757304));
 				_scene.Add(modelInstance);
 				_gizmo.AddSelectable(modelInstance);
 				helper = modelInstance;
@@ -3990,8 +3994,8 @@ public sealed partial class ViewportHost : IDisposable
 			Mesh unitCubeMesh = _unitCubeMesh;
 			ReadOnlySpan<char> name2 = name.AsSpan();
 			ModelInstance modelInstance = objectBuilder.CreateModelInstance(unitCubeMesh, null, null, null, null, name2);
-			modelInstance.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-			modelInstance.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(15921910));
+			modelInstance.Shade(DefaultMaterialShadingStyle.Plain3D);
+			modelInstance.Paint(ColorVect.FromRgb24(15921910));
 			_scene.Add(modelInstance);
 			_gizmo.AddSelectable(modelInstance);
 			index[modelInstance] = handles.Count;
@@ -4145,7 +4149,7 @@ public sealed partial class ViewportHost : IDisposable
 		List<ScenePrimitive> list = new List<ScenePrimitive>();
 		foreach (var (vector, vector2) in RegionSegments(region))
 		{
-			list.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(vector.X, vector.Y, vector.Z), new Location(vector2.X, vector2.Y, vector2.Z)), in paintbrush, 0.0032f, includeEndpoints: false, constantScreenSize: true));
+			list.Add(_scene.MirrorLine(new BoundedRay(new Location(vector.X, vector.Y, vector.Z), new Location(vector2.X, vector2.Y, vector2.Z)), in paintbrush, 0.0032f, includeEndpoints: false, constantScreenSize: true));
 		}
 		_regionOutlines[region] = list;
 	}
@@ -4311,7 +4315,7 @@ public sealed partial class ViewportHost : IDisposable
 		}
 		foreach (var (vector, vector2) in RegionSegments(regionInfo))
 		{
-			_regionHighlight.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(vector.X, vector.Y, vector.Z), new Location(vector2.X, vector2.Y, vector2.Z)), in RegionHighlightPaintbrush, 0.0055f, includeEndpoints: true, constantScreenSize: true));
+			_regionHighlight.Add(_scene.MirrorLine(new BoundedRay(new Location(vector.X, vector.Y, vector.Z), new Location(vector2.X, vector2.Y, vector2.Z)), in RegionHighlightPaintbrush, 0.0055f, includeEndpoints: true, constantScreenSize: true));
 		}
 	}
 

@@ -338,7 +338,7 @@ public sealed partial class ViewportHost
 					Vector3 p0 = At(i), p1 = At(i | bit);
 					if ((p1 - p0).LengthSquared() > 1e-8f)
 					{
-						_skinBoxes.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(p0.X, p0.Y, p0.Z), new Location(p1.X, p1.Y, p1.Z)), in SkinBoxBrush, 0.0025f, includeEndpoints: false, constantScreenSize: true));
+						_skinBoxes.Add(_scene.MirrorLine(new BoundedRay(new Location(p0.X, p0.Y, p0.Z), new Location(p1.X, p1.Y, p1.Z)), in SkinBoxBrush, 0.0025f, includeEndpoints: false, constantScreenSize: true));
 					}
 				}
 			}

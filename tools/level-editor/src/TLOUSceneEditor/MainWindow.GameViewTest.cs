@@ -30,6 +30,8 @@ public partial class MainWindow
 		bool started = false;
 		MapItem? item = null;
 		Matrix4x4 was = default;
+		(int, int, int) before = default;
+		List<Spawner> placed = new List<Spawner>();
 		void Check(bool ok, string what)
 		{
 			rep.Add((ok ? "ok   " : "FAIL ") + what);
@@ -104,8 +106,67 @@ public partial class MainWindow
 					if (item != null)
 					{
 						_viewport.SetMapItemHidden(item, false);
-							Check(_viewport.GameViewHandle(out _, out _, out _, out _, out _), "the handle of a marker shows");
+						Check(_viewport.GameViewHandle(out _, out _, out _, out _, out _), "the handle of a marker shows");
 					}
+					before = (g!.LiveModels, g.LiveMeshes, g.LiveLines);
+					rep.Add($"     before: {before}");
+					placed = PlaceOneOfEach(eye, Vector3.Normalize(look - eye));
+					Check(placed.Count > 12, $"placed: {placed.Count}");
+					Log.Info("gameview test: shot live0");
+					wait = 0;
+					step++;
+					break;
+				case 8:
+					if (GameView.ModelsWaiting == 0 || ++wait > 24)
+					{
+						Check(GameView.ModelsWaiting == 0, "models read");
+						step++;
+					}
+					break;
+				case 9:
+					before.Item1 = g!.LiveModels;
+					Check(g.LiveModels >= 12, $"objects drawn with the game's shaders: {g.LiveModels}");
+					before.Item2 = g.LiveMeshes;
+					Check(g.LiveMeshes >= 10, $"markers and the rest: {g.LiveMeshes} meshes, {g.LiveLines} lines");
+					foreach (Spawner q in placed)
+					{
+						rep.Add($"     {q.SpawnerName} = {MapKit.PreviewArt(q)}: {GameView.ModelState(MapKit.PreviewArt(q))}");
+					}
+					rep.Add($"     {g.FrameMs:F1} ms per frame, {g.LiveSyncMs:F2} ms to collect");
+					Log.Info("gameview test: shot live1");
+					step++;
+					break;
+				case 10:
+					foreach (Spawner q in placed)
+					{
+						q.Position += new Vector3(0f, 1.2f, 0f);
+						_document.NotifyChanged(q);
+					}
+					SetCollisionOverlay(true);
+					step++;
+					break;
+				case 11:
+					Check(g!.LiveMeshes > before.Item2, "the collision shows");
+					rep.Add($"     moved + collision: {g!.LiveModels} / {g.LiveMeshes} / {g.LiveLines}");
+					Log.Info("gameview test: shot live2");
+					step++;
+					break;
+				case 12:
+					SetCollisionOverlay(false);
+					RunWithTicksSuspended(() => _document.RemoveSpawners(placed));
+					if (item != null && item.Meshes.Count > 0)
+					{
+						_viewport.RebuildItemWithout(item, new Dictionary<MeshData, HashSet<int>>(), item.Meshes.ToDictionary(m => m, m => Enumerable.Range(0, m.Vertices.Count).ToDictionary(i => i, i => m.Vertices[i] + new Vector3(0f, 0.6f, 0f))));
+					}
+					step++;
+					break;
+				case 13:
+					Check(g!.LiveModels <= before.Item1 - 12 && g.LiveMeshes <= before.Item2 - 3, $"removed objects are gone: {g.LiveModels}");
+					rep.Add($"     after: {g.LiveModels} / {g.LiveMeshes} / {g.LiveLines}, edited pieces {g.Edited}");
+					Log.Info("gameview test: shot live3");
+					step++;
+					break;
+				case 14:
 					ToggleGameView();
 					Check(!_viewport.GameViewOn, "the game view stops");
 					Log.Info("gameview test: shot off");
@@ -135,5 +196,37 @@ public partial class MainWindow
 			}
 		};
 		return true;
+	}
+
+	/// <summary>One of everything that can be placed, in rows in front of the camera.</summary>
+	private List<Spawner> PlaceOneOfEach(Vector3 eye, Vector3 dir)
+	{
+		Vector3 f = Vector3.Normalize(new Vector3(dir.X, 0f, dir.Z)), r = Vector3.Normalize(Vector3.Cross(f, Vector3.UnitY));
+		float floor = eye.Y + float.Parse(Environment.GetEnvironmentVariable("T2R_EDITOR_GVFLOOR") ?? "-1.6", CultureInfo.InvariantCulture);
+		float yaw = MathF.Atan2(-f.X, -f.Z) * 180f / MathF.PI;
+		List<Spawner> all = new List<Spawner>();
+		int k = 0;
+		Vector3 Next()
+		{
+			int n = k++;
+			if (n == 8 || n == 14)   // the vehicle, the prefab
+			{
+				return new Vector3(eye.X, floor, eye.Z) + f * (n == 8 ? 12f : 8f) + r * (n == 8 ? -3.5f : 3.5f);
+			}
+			return new Vector3(eye.X, floor, eye.Z) + f * (3f + n / 5 * 1.6f) + r * ((n % 5 - 2) * 1.1f);
+		}
+		foreach (MapKit.PaletteItem i in Enum.GetValues<MapKit.PaletteItem>())
+		{
+			all.AddRange(MapKit.Create(i, _document.Spawners.Concat(all).ToList(), Next(), yaw, null, i == MapKit.PaletteItem.Vehicle ? new[] { MapKit.Vehicles[0].Id } : null));
+		}
+		foreach (string art in new[] { "barrel-wood-hvk", LevelPrefabs.ArtPrefix + "gas-station-workbench-a" })
+		{
+			Spawner s = SpawnerPresets.SimpleObject(Next(), _ => _document.GenerateSpawnerName("gv-test-1"));
+			s.ArtGroup = art;
+			s.SpawnerProperties.Clear();
+			all.Add(s);
+		}
+		RunWithTicksSuspended(() => _document.AddSpawners(all));
+		return all;
 	}
 }

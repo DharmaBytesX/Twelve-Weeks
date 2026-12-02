@@ -138,6 +138,7 @@ public sealed partial class ViewportHost
 	/// <summary>Every marker colour change goes through here: an object with a Project material keeps it unless it is filtered out.</summary>
 	private void PaintMarker(Spawner s, ModelInstance inst, ColorVect color)
 	{
+		inst.NoteColor(color);
 		bool filtered = _filterSpawners != null && !_filterSpawners.Contains(s);
 		if (!filtered && _spawnerMat.TryGetValue(s, out ProjectMaterial? m))
 		{
@@ -163,9 +164,9 @@ public sealed partial class ViewportHost
 		if (_customMarkers.Remove(s))
 		{
 			inst.SetMaterial(_factory.AssetLoader.MaterialBuilder.DefaultMaterial);
-			inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
+			inst.Shade(DefaultMaterialShadingStyle.Plain3D);
 		}
-		inst.SetDefaultMaterialBaseColor(color);
+		inst.Paint(color);
 	}
 
 	private Material GpuMaterial(ProjectMaterial m)

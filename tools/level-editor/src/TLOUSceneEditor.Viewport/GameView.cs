@@ -16,7 +16,7 @@ namespace TLOUSceneEditor.Viewport;
 /// (sdk/gameview/gameview.exe, Direct3D 12). It sits as a click-through child window over the normal scene picture, so the
 /// camera, picking, selection and handles work as before. First use of a map: the map is read once (gv_bake.py) and kept in gvcache.
 /// The program is separate on purpose: a graphics driver error in it cannot take the editor down.</summary>
-public sealed class GameView : IDisposable
+public sealed partial class GameView : IDisposable
 {
 	private const int Size = 256 + 4096 * 52;
 	private const int MaxMoves = 4096;
@@ -32,6 +32,7 @@ public sealed class GameView : IDisposable
 	private uint _moveSeq;
 	private Dictionary<(string Level, uint Offset), List<int>>? _draws;
 	private Matrix4x4[]? _base;
+	private (int Verts, int Indices)[]? _counts;
 	private readonly Dictionary<MapItem, (Matrix4x4 M, bool Hidden)> _sent = new Dictionary<MapItem, (Matrix4x4, bool)>();
 	private readonly Dictionary<int, Matrix4x4?> _moved = new Dictionary<int, Matrix4x4?>();
 	private int _tick;
@@ -152,7 +153,7 @@ public sealed class GameView : IDisposable
 			{
 				TextureDictionary.GameMainDir = gameMain;
 			}
-			Textures(Path.Combine(cache, "map", "hashes.txt"), Path.Combine(Cache, "wb", "tex"));
+			Textures(Path.Combine(cache, "map", "hashes.txt"), Path.Combine(Cache, "wb", "tex"), s => Say("Game view: " + s), () => _closed);
 			LoadPlacements(Path.Combine(cache, "map"));
 			if (!_closed)
 			{
@@ -166,7 +167,7 @@ public sealed class GameView : IDisposable
 	}
 
 	/// <summary>The map's textures in full size, straight from the game's texture archives (kept, shared by every map).</summary>
-	private void Textures(string list, string dir)
+	internal static void Textures(string list, string dir, Action<string> say, Func<bool> stop)
 	{
 		Directory.CreateDirectory(dir);
 		List<ulong> need = new List<ulong>();
@@ -181,12 +182,12 @@ public sealed class GameView : IDisposable
 		{
 			return;
 		}
-		Say("Game view: textures...");
+		say("textures...");
 		TextureDictionary.EnsureIndex();
 		int n = 0, miss = 0;
 		foreach (ulong h in need)
 		{
-			if (_closed)
+			if (stop())
 			{
 				return;
 			}
@@ -209,7 +210,7 @@ public sealed class GameView : IDisposable
 			File.Move(f + ".tmp", f, true);
 			if ((++n & 15) == 0)
 			{
-				Say($"Game view: textures {n} / {need.Count}");
+				say($"textures {n} / {need.Count}");
 			}
 		}
 		Log.Info($"Game view: {n} texture(s) read, {miss} not found.");
@@ -223,11 +224,13 @@ public sealed class GameView : IDisposable
 		string[] lv = File.ReadAllLines(Path.Combine(dir, "levels.txt"));
 		int n = BitConverter.ToInt32(d, 0);
 		_base = new Matrix4x4[n];
+		_counts = new (int, int)[n];
 		Dictionary<(string, uint), List<int>> q = new Dictionary<(string, uint), List<int>>();
 		for (int i = 0; i < n; i++)
 		{
 			ReadOnlySpan<float> m = MemoryMarshal.Cast<byte, float>(d.AsSpan(8 + 1164 * i + 972, 64));
 			_base[i] = new Matrix4x4(m[0], m[4], m[8], 0, m[1], m[5], m[9], 0, m[2], m[6], m[10], 0, m[3], m[7], m[11], 1);
+			_counts[i] = (BitConverter.ToInt32(d, 8 + 1164 * i + 12 + 12) & 0x7fffff, BitConverter.ToInt32(d, 8 + 1164 * i + 4));
 			int l = BitConverter.ToInt32(p, 12 * i);
 			(string, uint) key = (l >= 0 && l < lv.Length ? lv[l] : "", BitConverter.ToUInt32(p, 12 * i + 4));
 			if (!q.TryGetValue(key, out List<int>? list))
@@ -248,6 +251,7 @@ public sealed class GameView : IDisposable
 		v.Write(48, (long)_host.HostHwnd);
 		v.Write(56, (uint)Environment.ProcessId);
 		_v = v;
+		OpenLive(name);
 		ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(folder, "gameview.exe")) { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true };
 		foreach (string a in new[] { cache, Path.Combine(Cache, "wb", "tex"), "-link", name })
 		{
@@ -386,6 +390,7 @@ public sealed class GameView : IDisposable
 	{
 		_closed = true;
 		_host.Overlay = IntPtr.Zero;
+		CloseLive();
 		MemoryMappedViewAccessor? v = _v;
 		MemoryMappedFile? map = _map;
 		_v = null;

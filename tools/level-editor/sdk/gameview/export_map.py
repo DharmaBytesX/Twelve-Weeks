@@ -3,9 +3,9 @@ import sys,os,re,itertools,struct,glob,collections,json,pickle; sys.path.insert(
 from prefab_level import le, ndpak
 import layer_blend as LB, numpy as np
 G=os.environ.get('GEO',GP.REPO+'maps-edit/gas-station/geometry/')
-OUT=os.environ.get('MAPDIR',GP.CACHE+'map').rstrip('/')+'/'; SC=os.environ.get('SC','wb')+'/'; R=float(sys.argv[1]) if len(sys.argv)>1 else 60
-LV=(sorted(os.path.basename(x)[:-4] for x in glob.glob(G+'*.pak')) if sys.argv[2]=='all' else sys.argv[2].split(',')) if len(sys.argv)>2 else ['t2r-wat-capitol-hill-int-gas-station','t2r-wat-capitol-hill-main-gas-station']
-v_=np.fromfile(SC+'v.bin','<f4').reshape(-1,4); VP=v_[101:105].astype(float); EYE=v_[12,:3].astype(float)
+OUT=os.environ.get('MAPDIR',GP.CACHE+'map').rstrip('/')+'/'; SC=os.environ.get('SC','wb')+'/'; MODEL=sys.argv[2] if len(sys.argv)>3 and sys.argv[1]=='models' else None; MOUT=sys.argv[3].rstrip('/')+'/' if MODEL else None; MVER='m1'; R=9999 if MODEL else float(sys.argv[1]) if len(sys.argv)>1 else 60
+LV=[] if MODEL else (sorted(os.path.basename(x)[:-4] for x in glob.glob(G+'*.pak')) if sys.argv[2]=='all' else sys.argv[2].split(',')) if len(sys.argv)>2 else ['t2r-wat-capitol-hill-int-gas-station','t2r-wat-capitol-hill-main-gas-station']
+v_=np.fromfile(SC+'v.bin' if os.path.exists(SC+'v.bin') else GP.HERE+'v.bin','<f4').reshape(-1,4); VP=v_[101:105].astype(float); EYE=v_[12,:3].astype(float)
 def visible(lo,hi):
     if os.environ.get("NOCULL"): return True
     c=np.array([[x,y,z,1] for x in (lo[0],hi[0]) for y in (lo[1],hi[1]) for z in (lo[2],hi[2])]); c[:,:3]-=EYE; q=c@VP.T
@@ -149,7 +149,7 @@ def skinned(d,p,s,mats):
 def q16(W):
     """positions as 16 bits per axis"""
     lo=W.min(0); sc=(W.max(0)-lo)/65535; q=np.round((W-lo)/np.where(sc>0,sc,1)).astype('<u2'); return struct.pack('<4I4f4f',put(q.tobytes())>>2,48<<24,16|16<<8|16<<16,0x80000000|len(W),*sc,0,*lo,1)
-for f_ in glob.glob(OUT+'*.d*'):
+for f_ in [] if MODEL else glob.glob(OUT+'*.d*'):
     if f_.endswith(('.dvs','.dps','.dtxt')): os.remove(f_)
 ncut=0; nmat=0; arrs=[]; shs=[]; PLC=[]; shix=[]; shps=[]; objs=[]; LP=[]
 def fnv(x):
@@ -241,6 +241,8 @@ def slotdesc(key,d,st_buf,vc,typ,bits,scale,off,size):
     if typ&64: return quant(place(key,d,st_buf,size),bits,vc,scale,off)
     if typ==130: return struct.pack('<4I2fIf4f',place(key,d,st_buf,size)>>2,4<<24,0,vc,0,0,42,0,0,0,0,0)
     return raw2q((key,'r',st_buf),d[st_buf:st_buf+size],vc,typ,tuple(bits))
+KEEP=None
+if os.environ.get('PREFAB'): q_=json.load(open(os.environ['PREFAB'])); KEEP=({int(x,16) for x in q_['kept']},q_['box'])
 LAMPS=[]
 for li,lv in enumerate(LV):
     P=G+lv+'.pak'; p=ndpak.Pak(P); d=p.d; pk=LB.Pak(P)
@@ -401,15 +403,97 @@ def spawners(p):
             a=-1 if pr.get(POSZ) else 1; M=M@np.array([[0,0,a,0],[0,1,0,0],[-a,0,0,0],[0,0,0,1.]])
         yield n_,t_,bool(struct.unpack_from('<I',d,o+0x50)[0]&0x400 or struct.unpack_from('<Q',d,o+0x40)[0]==DOORS),ov,amb,M,np.array(struct.unpack_from('<3f',d,o-0x10),float)
 START_OPEN=fnv('start-open'); POSZ=fnv('opens-pos-z'); AMBIENT=fnv('ambient-scale'); USEP=fnv('use-shader-instance-params'); SHIFT={0x5ceee0b734caa152,0x5ceedfb734ca9f9f}; DOORS=0x357e3049b8b9173d
-def whole(p):
+def whole(p,part=None):
     """parts of an object's model drawn while it is whole and near: GEOMETRY_1 +0x60 -> its +0x3c detail levels, +0x30 name ("....lod1" = a coarser one), +0x84 count and +0x40 list of parts"""
-    b=[i for i in p.items if i[1]=='GEOMETRY_1'][0][3]; t=p.ptr(b+0x60); S=set()
+    b=[i for i in p.items if i[1]=='GEOMETRY_1'][0][3]; t=p.ptr(b+0x60); S=set(); A_=set()
     for k in range(p.u32(b+0x3c)):
         r=p.ptr(t+8*k); n=bytes(p.d[p.ptr(r+0x30):p.ptr(r+0x30)+300]).split(bytes(1))[0] if (r+0x30) in p.fix else b''
-        if not re.search(rb'[.]lod[1-9]$',n): S.update(p.ptr(p.ptr(r+0x40)+16*j) for j in range(p.u32(r+0x84)))
+        if not re.search(rb'[.]lod[1-9]$',n): q=[p.ptr(p.ptr(r+0x40)+16*j) for j in range(p.u32(r+0x84))]; S.update(q); A_.update(q if part and n.decode('latin1').replace('pmCollection0.','')==part else ())
+    S=A_ or S
     L=[s for s in p.submeshes if s['offset'] in S]; u=any('|unbroken' in s['name'] for s in L)
     return [s for s in L if not(u and re.search(r'[|]piece_',s['name']))]
 
+def save():
+    with open(OUT+'draws.bin','wb') as f:
+        f.write(struct.pack('<II',len(draws),nmat))
+        for dr in draws: f.write(struct.pack('<III',*dr[:3])+dr[3]+dr[4])
+    open(OUT+'geo.bin','wb').write(bytes(bufs)+b'\0'*256)
+    open(OUT+'hashes.txt','w').write('\n'.join('%016x %s'%x for x in hashes.items()))
+    open(OUT+'mode.bin','wb').write(struct.pack('<%dI'%len(modes),*modes)); json.dump([dr[5:]+(dr[0],m) for dr,m in zip(draws,modes)],open(OUT+'names.json','w'))
+    pickle.dump({h:pakof[h] for h in hashes if h in pakof},open(OUT+'pakof.pkl','wb'))
+    print(len(draws),'draws',nmat,'mats',len(hashes),'tex',len(bufs)>>20,'MB','modes',collections.Counter(modes)); print(skipped); print(kinds); print('resolved',resolved); print('unresolved',unres); print('own list',remapped)
+
+    open(OUT+'arr.txt','w').write(chr(10).join('%d %d'%x for x in arrs)+chr(10))
+
+    if LP:                                                            # glass of spawned objects: the light where the object stands, out of the light points
+        import lp
+        os.environ['MAPDIR']=OUT.rstrip('/'); pickle.dump((np.concatenate([x[0] for x in LP]),np.concatenate([x[1] for x in LP])),open(OUT+'lp.pkl','wb')); I_=[i for i,x in enumerate(draws) if i>=n0 and shps[i]<0 and 'G' in open(OUT+'%d.txt'%x[0]).read().split(chr(10))]
+        if I_:
+            O_=np.array([objs[i] for i in I_]); R_=lp.sh(O_[:,:3],O_); df_=lp.default(G)
+            for i,r in zip(I_,R_):
+                if not r.any() and df_ is not None: r=df_
+                shps[i]=len(shs); shs.append(np.concatenate([r,np.zeros(4)]).astype('<f4').tobytes())
+            print('glass of objects',len(I_))
+    open(OUT+'sh.bin','wb').write(b''.join(shs)); open(OUT+'shi.bin','wb').write(struct.pack('<%di'%len(shix),*shix)); open(OUT+'shp.bin','wb').write(struct.pack('<%di'%len(shps),*shps)); print(len(shs),'probes')
+
+    open(OUT+'obj.bin','wb').write(np.array(objs,'<f4').tobytes()); pickle.dump((np.concatenate([x[0] for x in LP]),np.concatenate([x[1] for x in LP])) if LP else None,open(OUT+'lp.pkl','wb'))
+
+    print(ncut,'cut-out materials')
+
+    open(OUT+'inst.bin','wb').write(b''.join(insts)); print('materials with object settings',sum(1 for x in icode.values() if x))
+    open(OUT+'place.bin','wb').write(b''.join(struct.pack('<3I',*x) for x in PLC)); open(OUT+'levels.txt','w').write(chr(10).join(LV)+chr(10))
+    pickle.dump(LAMPS,open(OUT+'lamps.pkl','wb')); print(len(LAMPS),'lamps')
+def objpieces(t_,apk,F_,sc_,ov_,amb_,lv,part=None):
+    """the drawn pieces of one spawned object"""
+    P,p,pk,MAT,pool,_=apk; d=p.d; Rm=F_[:3,:3]; M=np.eye(4); M[:3,:3]=Rm*sc_; M[:3,3]=F_[:3,3]; N4=np.eye(4); N4[:3,:3]=np.linalg.inv(M[:3,:3]).T
+    for s in whole(p,part):
+        m=MAT.get(s['material'])
+        if not m: skipped['object no shader']+=1; continue
+        mp_,mk_,mpool_=p,pk,pool; mkey=s['material']
+        if 'utilities/rainbow' in m[0]:
+            mid=struct.unpack_from('<Q',d,s['offset']+0xB0)[0]; r_=byid(mid)
+            if not r_: skipped['object no material']+=1; continue
+            mp_,mk_,m,mpool_=r_; mkey=('x',mid)
+        if 'fg-inside-face-glass' in m[0]: continue               # the faces between the pieces, only there once the glass breaks
+        n1_=nmat; mi=material((P,mkey,amb_),m,mp_,mk_,mpool_)
+        if mi is None: skipped['object glass']+=1; continue
+        if nmat>n1_ and amb_!=1: open(OUT+'%d.txt'%mi,'a').write('A %g%s'%(amb_,chr(10)))
+        tab=bytearray(960); lo_=hi_=None
+        for st in s['streams']:
+            if st['type']==130 and not packed_ok(m[2]):
+                q1,q2=unpack_frame((P,'f',st['buf']),d[st['buf']:st['buf']+4*st['vcount']],st['vcount']); tab[48*5:48*6]=q1; tab[48*6:48*7]=q2; continue
+            if st['type']&63==0:                              # movable objects get plain float positions
+                k_=(P,'p',st['buf']); n_v=st['vcount']
+                if k_ not in bufpos:
+                    V=np.frombuffer(bytes(d[st['buf']:st['buf']+8*n_v]),'<f2').reshape(n_v,4)[:,:3].astype(float) if tuple(st['bits'])==(16,16,16,16) else np.asarray(p.positions(s))[:,:3].astype(float); bufpos[k_]=(struct.pack('<4I8f',put(np.c_[V,np.ones(len(V))].astype('<f4').tobytes())>>4,0,0,n_v,*[0]*8),V.min(0),V.max(0))
+                tab[0:48],lo_,hi_=bufpos[k_]; continue
+            sl=SEMSLOT.get(st['type']&63)
+            if sl is None: skipped['sem %d'%(st['type']&63)]+=1; continue
+            q=slotdesc(P,d,st['buf'],st['vcount'],st['type'],st['bits'],st['scale'],st['off'],st['size'])
+            if q is None: skipped['stream type %d %s'%(st['type'],st['bits'])]+=1; continue
+            tab[48*sl:48*sl+48]=q
+        if lo_ is None: lo_,hi_=np.array([-1.5,-.5,-1.5]),np.array([1.5,3,1.5])
+        c_=np.array([[a_,b_,e_,1] for a_ in (lo_[0],hi_[0]) for b_ in (lo_[1],hi_[1]) for e_ in (lo_[2],hi_[2])])@M.T; c_=c_[:,:3]
+        modes.append(2); insts.append(inst_data(*icode[mi],ov_) if icode.get(mi) else bytes(64)); PLC.append((0xffffffff,0,0)); shix.append(len(shix)); shps.append(-1)
+        objs.append(list((c_.min(0)+c_.max(0))/2)+[np.linalg.norm(c_.max(0)-c_.min(0))/2])
+        draws.append((mi,s['icount'],place(P,d,s['index'],s['icount']*2),bytes(tab),M.astype('<f4').tobytes()+N4.astype('<f4').tobytes()+M.astype('<f4').tobytes(),t_[-60:],s['name'][-40:],lv))
+
+if MODEL:                                                         # single models for the live view: every one gets its own folder
+    def fresh():
+        global nmat,ncut
+        nmat=ncut=0
+        for x in (bufs,bufpos,draws,modes,mats,hashes,skipped,kinds,icode,insts,SKN,SKQ,arrs,shs,PLC,shix,shps,objs): x.clear()
+    for r in json.load(open(MODEL,encoding='utf-8')):
+        fresh(); OUT=MOUT+r['name'].lower()+'/'; os.makedirs(OUT,exist_ok=True); n0=0
+        try:
+            for q in r['parts']:
+                P=q['pak'] if os.path.isabs(q['pak']) else actor(os.path.splitext(os.path.basename(q['pak']))[0])
+                if not P or not os.path.exists(P): print('! no model',q['pak']); continue
+                objpieces(q['art'],(P,)+tuple(loadpak(P)),np.eye(4),np.ones(3),{},1.,'',q['art'])
+            save(); open(OUT+'ok','w').write(MVER)
+        except Exception as e: print('!',r['name'],repr(e)); open(OUT+'bad','w').write(MVER+' '+repr(e))
+        print('M',r['name'],len(draws),flush=True)
+    sys.exit()
 HID=re.compile(r'^(script-icon|light-skel|trap-mine-.*|invisible-.*|t2r-invis-.*|=.*)$'); n0=len(draws); nd_=0; seen_=set(); APK={}
 for lv in LV:                                                     # objects the game spawns when the level loads (flag 0x400, and all doors; the rest comes later, by a script); doors also block the lamps behind them
     try: f_=ingame(lv)
@@ -424,67 +508,11 @@ for lv in LV:                                                     # objects the 
         try:
             if t_ not in APK: P=actor(t_); APK[t_]=P and (P,)+tuple(loadpak(P))
             if not APK[t_]: skipped['object without model']+=1; print('! no model',t_); continue
-            P,p,pk,MAT,pool,_=APK[t_]
         except Exception as e: skipped['object not readable']+=1; print('!',t_,repr(e)[:80]); continue
-        d=p.d; Rm=F_[:3,:3]; M=np.eye(4); M[:3,:3]=Rm*sc_; M[:3,3]=pos_; N4=np.eye(4); N4[:3,:3]=np.linalg.inv(M[:3,:3]).T; nd_+=1
-        for s in whole(p):
-            m=MAT.get(s['material'])
-            if not m: skipped['object no shader']+=1; continue
-            mp_,mk_,mpool_=p,pk,pool; mkey=s['material']
-            if 'utilities/rainbow' in m[0]:
-                mid=struct.unpack_from('<Q',d,s['offset']+0xB0)[0]; r_=byid(mid)
-                if not r_: skipped['object no material']+=1; continue
-                mp_,mk_,m,mpool_=r_; mkey=('x',mid)
-            if 'fg-inside-face-glass' in m[0]: continue               # the faces between the pieces, only there once the glass breaks
-            n1_=nmat; mi=material((P,mkey,amb_),m,mp_,mk_,mpool_)
-            if mi is None: skipped['object glass']+=1; continue
-            if nmat>n1_ and amb_!=1: open(OUT+'%d.txt'%mi,'a').write('A %g%s'%(amb_,chr(10)))
-            tab=bytearray(960); lo_=hi_=None
-            for st in s['streams']:
-                if st['type']==130 and not packed_ok(m[2]):
-                    q1,q2=unpack_frame((P,'f',st['buf']),d[st['buf']:st['buf']+4*st['vcount']],st['vcount']); tab[48*5:48*6]=q1; tab[48*6:48*7]=q2; continue
-                if st['type']&63==0:                              # movable objects get plain float positions
-                    k_=(P,'p',st['buf']); n_v=st['vcount']
-                    if k_ not in bufpos:
-                        V=np.frombuffer(bytes(d[st['buf']:st['buf']+8*n_v]),'<f2').reshape(n_v,4)[:,:3].astype(float) if tuple(st['bits'])==(16,16,16,16) else np.asarray(p.positions(s))[:,:3].astype(float); bufpos[k_]=(struct.pack('<4I8f',put(np.c_[V,np.ones(len(V))].astype('<f4').tobytes())>>4,0,0,n_v,*[0]*8),V.min(0),V.max(0))
-                    tab[0:48],lo_,hi_=bufpos[k_]; continue
-                sl=SEMSLOT.get(st['type']&63)
-                if sl is None: skipped['sem %d'%(st['type']&63)]+=1; continue
-                q=slotdesc(P,d,st['buf'],st['vcount'],st['type'],st['bits'],st['scale'],st['off'],st['size'])
-                if q is None: skipped['stream type %d %s'%(st['type'],st['bits'])]+=1; continue
-                tab[48*sl:48*sl+48]=q
-            if lo_ is None: lo_,hi_=np.array([-1.5,-.5,-1.5]),np.array([1.5,3,1.5])
-            c_=np.array([[a_,b_,e_,1] for a_ in (lo_[0],hi_[0]) for b_ in (lo_[1],hi_[1]) for e_ in (lo_[2],hi_[2])])@M.T; c_=c_[:,:3]
-            modes.append(2); insts.append(inst_data(*icode[mi],ov_) if icode.get(mi) else bytes(64)); PLC.append((0xffffffff,0,0)); shix.append(len(shix)); shps.append(-1)
-            objs.append(list((c_.min(0)+c_.max(0))/2)+[np.linalg.norm(c_.max(0)-c_.min(0))/2])
-            draws.append((mi,s['icount'],place(P,d,s['index'],s['icount']*2),bytes(tab),M.astype('<f4').tobytes()+N4.astype('<f4').tobytes()+M.astype('<f4').tobytes(),t_[-60:],s['name'][-40:],lv))
+        objpieces(t_,APK[t_],F_,sc_,ov_,amb_,lv); nd_+=1
 print('objects',nd_,len(draws)-n0,'pieces')
-with open(OUT+'draws.bin','wb') as f:
-    f.write(struct.pack('<II',len(draws),nmat))
-    for dr in draws: f.write(struct.pack('<III',*dr[:3])+dr[3]+dr[4])
-open(OUT+'geo.bin','wb').write(bytes(bufs)+b'\0'*256)
-open(OUT+'hashes.txt','w').write('\n'.join('%016x %s'%x for x in hashes.items()))
-open(OUT+'mode.bin','wb').write(struct.pack('<%dI'%len(modes),*modes)); json.dump([dr[5:]+(dr[0],m) for dr,m in zip(draws,modes)],open(OUT+'names.json','w'))
-pickle.dump({h:pakof[h] for h in hashes if h in pakof},open(OUT+'pakof.pkl','wb'))
-print(len(draws),'draws',nmat,'mats',len(hashes),'tex',len(bufs)>>20,'MB','modes',collections.Counter(modes)); print(skipped); print(kinds); print('resolved',resolved); print('unresolved',unres); print('own list',remapped)
-
-open(OUT+'arr.txt','w').write(chr(10).join('%d %d'%x for x in arrs)+chr(10))
-
-if LP:                                                            # glass of spawned objects: the light where the object stands, out of the light points
-    import lp
-    os.environ['MAPDIR']=OUT.rstrip('/'); pickle.dump((np.concatenate([x[0] for x in LP]),np.concatenate([x[1] for x in LP])),open(OUT+'lp.pkl','wb')); I_=[i for i,x in enumerate(draws) if i>=n0 and shps[i]<0 and 'G' in open(OUT+'%d.txt'%x[0]).read().split(chr(10))]
-    if I_:
-        O_=np.array([objs[i] for i in I_]); R_=lp.sh(O_[:,:3],O_); df_=lp.default(G)
-        for i,r in zip(I_,R_):
-            if not r.any() and df_ is not None: r=df_
-            shps[i]=len(shs); shs.append(np.concatenate([r,np.zeros(4)]).astype('<f4').tobytes())
-        print('glass of objects',len(I_))
-open(OUT+'sh.bin','wb').write(b''.join(shs)); open(OUT+'shi.bin','wb').write(struct.pack('<%di'%len(shix),*shix)); open(OUT+'shp.bin','wb').write(struct.pack('<%di'%len(shps),*shps)); print(len(shs),'probes')
-
-open(OUT+'obj.bin','wb').write(np.array(objs,'<f4').tobytes()); pickle.dump((np.concatenate([x[0] for x in LP]),np.concatenate([x[1] for x in LP])) if LP else None,open(OUT+'lp.pkl','wb'))
-
-print(ncut,'cut-out materials')
-
-open(OUT+'inst.bin','wb').write(b''.join(insts)); print('materials with object settings',sum(1 for x in icode.values() if x))
-open(OUT+'place.bin','wb').write(b''.join(struct.pack('<3I',*x) for x in PLC)); open(OUT+'levels.txt','w').write(chr(10).join(LV)+chr(10))
-import pickle as pk_; pk_.dump(LAMPS,open(OUT+'lamps.pkl','wb')); print(len(LAMPS),'lamps')
+if KEEP:                                                          # level prefab: only its own pieces
+    K_=[i for i,x in enumerate(draws) if PLC[i][1] in KEEP[0] and all(KEEP[1][k]-.3<=objs[i][k]<=KEEP[1][k+3]+.3 for k in range(3)) and objs[i][3]<max(KEEP[1][k+3]-KEEP[1][k] for k in range(3))]
+    for x in (draws,modes,insts,PLC,shix,shps,objs): x[:]=[x[i] for i in K_]
+save()
+if KEEP: open(OUT+'ok','w').write(MVER); print('M',LV[0],len(draws))

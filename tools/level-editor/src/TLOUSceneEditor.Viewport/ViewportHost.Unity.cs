@@ -408,8 +408,8 @@ public sealed partial class ViewportHost
 			}
 			_collisionMeshes.Add(mesh.Value);
 			ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mesh.Value, null, null, null, null, (level + "-follow").AsSpan());
-			inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-			inst.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(0xFF9F2E));
+			inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+			inst.Paint(ColorVect.FromRgb24(0xFF9F2E));
 			_scene.Add(inst);
 			_follow.Add(inst);
 		}
@@ -419,7 +419,7 @@ public sealed partial class ViewportHost
 	{
 		foreach (ModelInstance inst in _follow)
 		{
-			inst.SetWorldMatrixWithoutUpdatingTransform(in delta);
+			inst.PlaceAt(in delta);
 		}
 	}
 
@@ -677,8 +677,8 @@ public sealed partial class ViewportHost
 			}
 			_collisionMeshes.Add(mesh.Value);
 			ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mesh.Value, null, null, null, null, (level + "-collision").AsSpan());
-			inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-			inst.SetDefaultMaterialBaseColor(CollisionColor);
+			inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+			inst.Paint(CollisionColor);
 			if (_collisionVisible && !_colEditActive)
 			{
 				_scene.Add(inst);
@@ -753,10 +753,11 @@ public sealed partial class ViewportHost
 		{
 			return null;
 		}
-		return _factory.AssetLoader.MeshBuilder.CreateMesh(verts.AsSpan(0, vi), idx.AsSpan(0, ti), new MeshCreationConfig
+		Mesh made = _factory.AssetLoader.MeshBuilder.CreateMesh(verts.AsSpan(0, vi), idx.AsSpan(0, ti), new MeshCreationConfig
 		{
 			Name = name.AsSpan()
 		});
+		return Mirror.Keep(made, verts.AsSpan(0, vi), idx.AsSpan(0, ti), name);
 	}
 
 	// ------------------------------------------------------------------ prop collision overlay (spawned props: their actor's Havok shapes)
@@ -860,14 +861,14 @@ public sealed partial class ViewportHost
 		{
 			RemovePropCollision(s);
 			ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mesh.Value, null, null, null, null, (s.SpawnerName + "-collision").AsSpan());
-			inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
+			inst.Shade(DefaultMaterialShadingStyle.Plain3D);
 			_scene.Add(inst);
 			e = (inst, art);
 			_propColInst[s] = e;
 		}
 		Vector3 sc = s.Scale;
 		e.Inst.SetTransform(new Transform(new Vect(s.Position.X, s.Position.Y, s.Position.Z), s.EffectiveRotationQuaternion, new Vect(sc.X, sc.Y, sc.Z)));
-		e.Inst.SetDefaultMaterialBaseColor(_document.Selection.Contains(s) ? PropCollisionSelectedColor : PropCollisionColor);
+		e.Inst.Paint(_document.Selection.Contains(s) ? PropCollisionSelectedColor : PropCollisionColor);
 	}
 
 	/// <summary>Selection changed: selected props' collision turns yellow.</summary>
@@ -875,7 +876,7 @@ public sealed partial class ViewportHost
 	{
 		foreach (KeyValuePair<Spawner, (ModelInstance Inst, string Art)> kv in _propColInst)
 		{
-			kv.Value.Inst.SetDefaultMaterialBaseColor(_document.Selection.Contains(kv.Key) ? PropCollisionSelectedColor : PropCollisionColor);
+			kv.Value.Inst.Paint(_document.Selection.Contains(kv.Key) ? PropCollisionSelectedColor : PropCollisionColor);
 		}
 	}
 
@@ -980,8 +981,8 @@ public sealed partial class ViewportHost
 				continue;
 			}
 			ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mesh.Value, null, null, null, null, ("coledit-" + key).AsSpan());
-			inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-			inst.SetDefaultMaterialBaseColor(col);
+			inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+			inst.Paint(col);
 			_scene.Add(inst);
 			list.Add((inst, mesh.Value));
 		}
@@ -1084,8 +1085,8 @@ public sealed partial class ViewportHost
 				}
 				_collisionMeshes.Add(mesh.Value);
 				ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mesh.Value, null, null, null, null, (kv.Key + "-other-collision").AsSpan());
-				inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-				inst.SetDefaultMaterialBaseColor(OtherCollisionColor);
+				inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+				inst.Paint(OtherCollisionColor);
 				_scene.Add(inst);
 				list.Add(inst);
 			}
@@ -1493,9 +1494,9 @@ public sealed partial class ViewportHost
 			void Add(Mesh mesh, Matrix4x4 m, int rgb)
 			{
 				ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mesh, null, null, null, null, "open-crate".AsSpan());
-				inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-				inst.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(rgb));
-				inst.SetWorldMatrixWithoutUpdatingTransform(in m);
+				inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+				inst.Paint(ColorVect.FromRgb24(rgb));
+				inst.PlaceAt(in m);
 				_scene.Add(inst);
 				_openCrate.Add(inst);
 			}
@@ -1683,10 +1684,10 @@ public sealed partial class ViewportHost
 			return null;
 		}
 		ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mo.Value, null, null, null, null, name.AsSpan());
-		inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-		inst.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(rgb));
+		inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+		inst.Paint(ColorVect.FromRgb24(rgb));
 		Matrix4x4 w = item.Transform;
-		inst.SetWorldMatrixWithoutUpdatingTransform(in w);
+		inst.PlaceAt(in w);
 		_scene.Add(inst);
 		return (inst, mo.Value);
 	}
@@ -1731,6 +1732,7 @@ public sealed partial class ViewportHost
 	/// <summary>Redraws an item without the removed triangles of some of its submeshes (empty = everything back). Reversible.</summary>
 	public void RebuildItemWithout(MapItem item, Dictionary<MeshData, HashSet<int>> removed, Dictionary<MeshData, Dictionary<int, Vector3>>? moved = null)
 	{
+		NoteLiveEdit(item, removed, moved);
 		List<MeshData> list = new List<MeshData>();
 		foreach (MeshData m in item.Meshes)
 		{
@@ -1817,8 +1819,8 @@ public sealed partial class ViewportHost
 			return false;
 		}
 		ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mo.Value, null, null, null, null, "geo-detach".AsSpan());
-		inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-		inst.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(0xFF8A00));
+		inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+		inst.Paint(ColorVect.FromRgb24(0xFF8A00));
 		inst.SetTransform(new Transform(new Vect(pivot.X, pivot.Y, pivot.Z), Quaternion.Identity, new Vect(1, 1, 1)));
 		_scene.Add(inst);
 		_gizmo.AddSelectable(inst);
@@ -1892,8 +1894,8 @@ public sealed partial class ViewportHost
 			return;
 		}
 		ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mo.Value, null, null, null, null, "geo-detached".AsSpan());
-		inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-		inst.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(0xC87A2A));
+		inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+		inst.Paint(ColorVect.FromRgb24(0xC87A2A));
 		Vector3 p = pivot + new Vector3(g.Translation[0], g.Translation[1], g.Translation[2]);
 		inst.SetTransform(new Transform(new Vect(p.X, p.Y, p.Z), new Quaternion(g.Rotation[0], g.Rotation[1], g.Rotation[2], g.Rotation[3]), new Vect(1, 1, 1)));
 		_scene.Add(inst);
@@ -1993,8 +1995,8 @@ public sealed partial class ViewportHost
 			return false;
 		}
 		ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(mo.Value, null, null, null, null, "col-proxy".AsSpan());
-		inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-		inst.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(0xFFE23A));
+		inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+		inst.Paint(ColorVect.FromRgb24(0xFFE23A));
 		inst.SetTransform(new Transform(new Vect(pos.X, pos.Y, pos.Z), Quaternion.Identity, new Vect(1, 1, 1)));
 		_scene.Add(inst);
 		_gizmo.AddSelectable(inst);
@@ -2193,8 +2195,8 @@ public sealed partial class ViewportHost
 			return;
 		}
 		ModelInstance inst = _factory.ObjectBuilder.CreateModelInstance(m.Value, null, null, null, null, ("seal-" + id).AsSpan());
-		inst.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-		inst.SetDefaultMaterialBaseColor(ColorVect.FromRgb24(0xFF2828));
+		inst.Shade(DefaultMaterialShadingStyle.Plain3D);
+		inst.Paint(ColorVect.FromRgb24(0xFF2828));
 		SealMarker s = new SealMarker { Id = id, Inst = inst };
 		_seals.Add(s);
 		RefreshSeal(s);

@@ -41,7 +41,7 @@ public static class MeshBuilding
 	public static Mesh? BuildMergedMesh(LocalTinyFfrFactory factory, IEnumerable<MeshData> meshDatas, string name)
 	{
 		ValidationReport report = default(ValidationReport);
-		Mesh? result = BuildMergedMeshValidated(factory, meshDatas, name, ref report);
+		Mesh? result = BuildMergedMeshValidated(factory, meshDatas, name, ref report, keep: true);
 		if (report.Any)
 		{
 			Log.Warn($"Mesh '{name}': dropped {report.BadTriangles} invalid triangle(s), {report.BadVertices} non-finite/out-of-range vertex(es), {report.DroppedMeshes} oversized mesh(es).");
@@ -50,7 +50,7 @@ public static class MeshBuilding
 	}
 
 	/// <summary>Splits the mesh list into chunks of at most maxVertices vertices (a single oversized MeshData is skipped) and builds one mesh per chunk.</summary>
-	public static List<Mesh> BuildMergedMeshChunks(LocalTinyFfrFactory? factory, IEnumerable<MeshData> meshDatas, string name, int maxVertices, Action<MeshVertex[], VertexTriangle[]>? headlessSink = null, bool wireframe = false, bool canopyNormals = false)
+	public static List<Mesh> BuildMergedMeshChunks(LocalTinyFfrFactory? factory, IEnumerable<MeshData> meshDatas, string name, int maxVertices, Action<MeshVertex[], VertexTriangle[]>? headlessSink = null, bool wireframe = false, bool canopyNormals = false, bool keep = false)
 	{
 		maxVertices = Math.Clamp(maxVertices, 3000, MaxVerticesPerUpload);
 		List<Mesh> list = new List<Mesh>();
@@ -99,7 +99,7 @@ public static class MeshBuilding
 					num = 0;
 					return;
 				}
-				Mesh? mesh = BuildMergedMeshValidated(factory, list2, num2 == 0 ? name : (name + "#" + num2), ref report, wireframe, canopyNormals);
+				Mesh? mesh = BuildMergedMeshValidated(factory, list2, num2 == 0 ? name : (name + "#" + num2), ref report, wireframe, canopyNormals, keep);
 				num2++;
 				if (mesh.HasValue)
 				{
@@ -111,7 +111,7 @@ public static class MeshBuilding
 		}
 	}
 
-	private static Mesh? BuildMergedMeshValidated(LocalTinyFfrFactory factory, IEnumerable<MeshData> meshDatas, string name, ref ValidationReport report, bool wireframe = false, bool canopyNormals = false)
+	private static Mesh? BuildMergedMeshValidated(LocalTinyFfrFactory factory, IEnumerable<MeshData> meshDatas, string name, ref ValidationReport report, bool wireframe = false, bool canopyNormals = false, bool keep = false)
 	{
 		(MeshVertex[] Vertices, VertexTriangle[] Triangles)? built = BuildMergedArrays(meshDatas, ref report, canopyNormals);
 		if (!built.HasValue)
@@ -119,11 +119,12 @@ public static class MeshBuilding
 			return null;
 		}
 		// wireframe data = a de-indexed copy (3 vertices per triangle) uploaded beside the mesh: only built while the Wireframe draw mode is on
-		return factory.AssetLoader.MeshBuilder.CreateMesh(built.Value.Vertices.AsSpan(), built.Value.Triangles.AsSpan(), new MeshCreationConfig
+		Mesh mesh = factory.AssetLoader.MeshBuilder.CreateMesh(built.Value.Vertices.AsSpan(), built.Value.Triangles.AsSpan(), new MeshCreationConfig
 		{
 			Name = name.AsSpan(),
 			GenerateWireframeData = wireframe
 		});
+		return keep ? Mirror.Keep(mesh, built.Value.Vertices, built.Value.Triangles, name) : mesh;
 	}
 
 	/// <summary>Device-free half of the mesh build: validates + merges MeshData into the arrays that get uploaded. Used by the headless --selftest-import.</summary>

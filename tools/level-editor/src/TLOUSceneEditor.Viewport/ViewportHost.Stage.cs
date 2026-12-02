@@ -39,7 +39,7 @@ public sealed partial class ViewportHost
 			{
 				continue;
 			}
-			_stagePrims.Add(_scene.AddPrimitiveShape(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in pb, 0.0035f, includeEndpoints: false, constantScreenSize: true));
+			_stagePrims.Add(_scene.MirrorLine(new BoundedRay(new Location(a.X, a.Y, a.Z), new Location(b.X, b.Y, b.Z)), in pb, 0.0035f, includeEndpoints: false, constantScreenSize: true));
 		}
 	}
 
@@ -107,6 +107,7 @@ public sealed partial class ViewportHost
 		try
 		{
 			mesh = _factory.AssetLoader.MeshBuilder.CreateMesh(_stageVerts.AsSpan(0, n), tris.AsSpan(), new MeshCreationConfig { Name = ("stage-pose-" + s.SpawnerName).AsSpan() });
+			Mirror.Keep(mesh, _stageVerts.AsSpan(0, n), tris.AsSpan(), "stage-pose");
 		}
 		catch (Exception ex)
 		{
