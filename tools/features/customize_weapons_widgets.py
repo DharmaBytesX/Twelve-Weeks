@@ -1,9 +1,9 @@
 """CUSTOMIZE | WEAPONS (to1/customize-weapons): the workbench view (tools/ext/customize_weapons.c).
 
 The same header as CUSTOMIZE with the CHARACTER | WEAPONS switch, a bar of gun pictures (Q / E or a click: one gun each), the gun's name
-with a rule, one card per model of that gun (a check on the one that is used), a drag hint and the prompts. The right part stays clear: the
+with a rule, one card per model of that gun (a check on the one that is used, a padlock on one that is not unlocked), a drag hint and the prompts. The right part stays clear: the
 bench with the gun on it is drawn there by the game, in the menu scene.
-Widget space 3840 x 2160. Images: the gun bar + Q / E + the cards + the check, under gui2's 32."""
+Widget space 3840 x 2160. Images: the gun bar + Q / E + the cards + the check + the padlock, under gui2's 32."""
 import copy
 import json
 import os
@@ -42,6 +42,8 @@ Q_X, E_X = 174, BAR_X0 + len(GUNS) * (CELL + CELL_GAP) + 50
 NAME_X, NAME_CY = CW.ITEM_X, CW.ITEM_CY
 RULE_X1 = 1310
 FADE = "streaming/t2r/clan/menu-shade.png"
+FADES = {"bgLeft0": (-2300, -2500, 4100, 7000, 255), "bgLeft1": (-2300, -2500, 4100, 7000, 255), "bgLeft2": (-2300, -2500, 4100, 7000, 255),
+         "bgRight": (2950, -2500, 4600, 7000, 190), "bgLow": (-2500, 1560, 9000, 4200, 230), "bgTop": (-2500, -3790, 9000, 4200, 200)}
 BENCH_CX = 2500                                # the drag hint: under the gun
 
 
@@ -54,9 +56,7 @@ def build_page(main):
     a = anim["guid"]
     # the list's side is nearly black and clears over the middle; the other edges darken a little (the gun lies in a pool of light). The
     # main menu's feathered shade, stretched so that one feather is on the screen: strips of rects would show as bands over a lit table
-    for n, (x, y, gw, gh, al) in {"bgLeft0": (-2300, -2500, 4100, 7000, 255), "bgLeft1": (-2300, -2500, 4100, 7000, 255),
-                                  "bgLeft2": (-2300, -2500, 4100, 7000, 255), "bgRight": (2950, -2500, 4600, 7000, 190),
-                                  "bgLow": (-2500, 1560, 9000, 4200, 230), "bgTop": (-2500, -3790, 9000, 4200, 200)}.items():
+    for n, (x, y, gw, gh, al) in FADES.items():
         b.image(n, a, b.tl(x, y, gw, gh), FADE, 0xFFFFFFFF, al)
     b.text("title", a, CW.tlm(CW.HEAD_X, CW.HEAD_CY - 45, 440, 90), "CUSTOMIZE", CW.HEAD_PT, CW.PREV, tracking=2)
     b.rect("titleDiv", a, b.tl(CW.HEAD_DIV_X - 1, CW.HEAD_CY - 25, 2, 50), CW.WHITE, CW.LINE_A * 2)
@@ -84,6 +84,7 @@ def build_page(main):
         b.rect(f"cdTop{i}", c, b.tl(0, -1, CW.CARD_W, 2), 0xFFDADADA, 255, visible=1 if i == 0 else 0)
         b.rect(f"cdBot{i}", c, b.tl(0, CW.CARD_H - 1, CW.CARD_W, 2), 0xFFDADADA, 255, visible=1 if i == 0 else 0)
         b.image(f"cdEq{i}", c, b.tl(CW.CARD_W - 24 - 64, CW.CARD_H - 10 - 64, 64, 64), CW.ICONS + "cz-check.png", CW.WHITE, 255, visible=1 if i == 0 else 0)
+        b.image(f"cdLock{i}", c, b.tl(24, 10, 64, 64), CW.ICONS + "cz-lock.png", CW.WHITE, 255, visible=0)     # (shown by nothing yet)
     b.text("drag", a, b.ctr(BENCH_CX, 2002, 1000, 70), "DRAG TO TURN", 34, CW.PROMPT, align=1, tracking=5)
     nr.prompt_slots(b, a, 3)
     w = {k: copy.deepcopy(v) for k, v in main.items() if k != "items"}
@@ -91,8 +92,11 @@ def build_page(main):
     return w
 
 
-def preview(wdir, out_dir, gun=0, backdrop=None, model=0):
-    """Offline picture of the page (the bench itself is the game's: a plain dark backdrop stands in for it)."""
+LOCK_PIC_A = 120                               # a locked model's picture and name are dimmed
+
+
+def preview(wdir, out_dir, gun=0, backdrop=None, model=0, locked=()):
+    """Offline picture of the page, the models in locked drawn locked (the bench itself is the game's: a plain dark backdrop stands in for it)."""
     import tempfile
     import widget_preview
     sys.path.insert(0, os.path.join(HERE, "..", "models"))
@@ -110,6 +114,10 @@ def preview(wdir, out_dir, gun=0, backdrop=None, model=0):
             by[f"cdPic{i}"]["path"], by[f"cdNm{i}"]["text"] = m[i][1], m[i][0]
             by[f"cdTop{i}"]["visible"] = by[f"cdBot{i}"]["visible"] = int(i == model)
             by[f"cdEq{i}"]["visible"] = int(i == model)
+            if i in locked:
+                by[f"cdLock{i}"]["visible"] = 1
+                by[f"cdPic{i}"]["color.a"] = LOCK_PIC_A
+                by[f"cdNm{i}"]["tint.start"] = by[f"cdNm{i}"]["tint.end"] = CW.DIM
     by[f"gn{gun}"]["color.a"] = 255
     nr.demo_prompts(by, [("", "EQUIP", False, "menu:select"), ("Z", "ZOOM IN", True, None), ("", "BACK", True, "menu:back")])
     os.makedirs(out_dir, exist_ok=True)
@@ -119,7 +127,16 @@ def preview(wdir, out_dir, gun=0, backdrop=None, model=0):
         fn().save(os.path.join(icd, n + ".png"))
     real_icons.MOD_DIRS.append(icd)
     bg = os.path.join(tempfile.gettempdir(), "cz-weapons-bg.png")
-    (Image.open(backdrop).convert("RGB").resize((1920, 1080)) if backdrop else Image.new("RGB", (1920, 1080), (34, 30, 26))).save(bg)
+    im = Image.open(backdrop).convert("RGBA").resize((1920, 1080)) if backdrop else Image.new("RGBA", (1920, 1080), (34, 30, 26, 255))
+    shade = real_icons.mod("menu-shade.png")                # (the preview draws no picture that starts off the screen: the fades go into the backdrop)
+    for n, (x, y, gw, gh, al) in FADES.items():
+        by[n]["visible"] = 0
+        if shade is not None:
+            part = shade.convert("RGBA").transform((1920, 1080), Image.AFFINE, (2 * shade.width / gw, 0, -x * shade.width / gw,
+                                                                                0, 2 * shade.height / gh, -y * shade.height / gh), Image.BILINEAR)
+            part.putalpha(part.getchannel("A").point(lambda v, al=al: v * al // 255))
+            im.alpha_composite(part)
+    im.convert("RGB").save(bg)
     tmp = os.path.join(tempfile.gettempdir(), "t2r-cz-weapons.widget.json")
     json.dump(page, open(tmp, "w", encoding="utf-8"))
     return [widget_preview.render(tmp, os.path.join(out_dir, "weapons.png"), bg=bg)]
