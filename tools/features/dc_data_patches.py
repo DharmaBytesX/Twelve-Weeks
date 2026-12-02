@@ -2108,6 +2108,12 @@ for _r in _czi.FACEFIT:
         _l.insert(_l.index("actor " + _r["source"]), "actor " + _r["pak"])
     else:
         _l.append("actor " + _r["pak"])
+# CUSTOMIZE: our own Seraphite coats, hoods, bags and masks (customize_items.SERA, staged by build_dll.stage_sera); only paks a row wears
+for _sx in "mf":
+    _l = MP_LEVEL_ADDS if _sx == "m" else FEMALE_LEVEL_ADDS
+    for _a in sorted(_czi.sera_paks(_sx)):
+        if "actor " + _a not in _l:
+            _l.append("actor " + _a)
 # CUSTOMIZE: the rebuilt Seraphite garments (customize_items.PORTED_PAKS, staged by build_dll.stage_scar_ports out of PORTS_DIR)
 if _czi.PORTS_ON:
     for (_sx, _lb), _po in _czi.PORTED.items():

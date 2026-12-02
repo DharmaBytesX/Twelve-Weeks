@@ -266,8 +266,16 @@ static int cz_compose(int body, int fac, int sex, const uint8_t *it, char out[0x
         B->pair[i].orig = B->pn[i][0]; B->pair[i].copy = B->pn[i][1]; B->pair[i].mask = m[i];
     }
     const cz_item_t *hat = cz_item(fac, sex, CZ_HAT, it[CZ_HAT]);
-    if (fac) snprintf(B->clash, sizeof B->clash, "scar-%s-hoodup", sex ? "female" : "male");         // (the helmet hides the hood, as the pool looks)
-    else if (hat && hat->parts && hat->parts[0]) snprintf(B->clash, sizeof B->clash, "%s", hat->parts[0]);
+    if (fac) {
+        snprintf(B->clash, sizeof B->clash, "scar-%s-hoodup", sex ? "female" : "male");         // (the helmet hides the hood, as the pool looks)
+        // a coat with a hood of its own raises THAT hood (customize_items.OWN_HOODS, the HOOD rows' own parts): the helmet hides the hood drawn
+        for (const char *const *hp = hat && hat->parts ? hat->parts : NULL; hp && *hp; hp++) {
+            const size_t hl = strlen(*hp);
+            if (strncmp(*hp, "scar-t2r-", 9) || hl < 13 || strcmp(*hp + hl - 4, "hd-u")) continue;
+            for (uint32_t i = 0; i < s->n; i++)
+                if (keep[i] && !sup[i].hidden && !strcmp(sup[i].name, *hp)) { snprintf(B->clash, sizeof B->clash, "%s", *hp); break; }
+        }
+    } else if (hat && hat->parts && hat->parts[0]) snprintf(B->clash, sizeof B->clash, "%s", hat->parts[0]);
     // Only the hair parts this outfit DRAWS: kept with the record shown at spawn. A hat / mask hide list keeps its parts as the record
     // hidden at spawn (cz_select: cz_take(.., 1)), and the armour rig turns every listed part on whenever the helmet is off - a listed
     // hidden part would come on beside the drawn one (two crowns: KELLIE's bare and gas-mask crowns, a fitted face's bare and under-hat
