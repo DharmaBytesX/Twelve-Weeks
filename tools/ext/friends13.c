@@ -1556,6 +1556,17 @@ static void fr_lobby_party_rows(void) {
 // - members join a party READY and stay ready after a match (daemon), so the usual round is: the leader presses FIND MATCH, everyone goes in.
 static uint64_t g_pq_auto;                              // GetTickCount64 of our own follow-the-leader push (its mmreq must go through); also set by move_rejoin_tick
 static int fr_in_party(void) { return N13.have && g_f13.has_party && g_f13.nm >= 2; }
+// a row name is the party member `m`: the same name, or the daemon's 24-byte cut of a longer one (searching_frame)
+static int fr_name_is(const char *row, const char *m) {
+    size_t n = strlen(row);
+    return row[0] && m[0] && (!_stricmp(row, m) || (n >= 24 && strlen(m) > n && !_strnicmp(row, m, n)));
+}
+// t2r-ext.c srch_name_write: the searching page row `name` (bare, srch_bare) is one of our party mates (not us)
+static int fr_row_mate(const char *name) {
+    if (!fr_in_party() || !name || !name[0]) return 0;
+    for (int i = 0; i < g_f13.nm; i++) if (!g_f13.m[i].me && fr_name_is(name, g_f13.m[i].name)) return 1;
+    return 0;
+}
 // 0 = the search request goes on; 1 = a member's READY UP / UNREADY press (toggled here, the caller pops the page); 2 = the leader is held back (a mate is not ready)
 static int ch_in_party(void) { return fr_in_party(); }          // chat.c: the PARTY tab can send
 static int fr13_page_up(void) { return F13.up; }        // t2r-ext.c menu_hud_hide_tick: no health / ammo ring under the page (it showed over the page opened from ESC)
@@ -1776,7 +1787,7 @@ static void fr_lobby_party_marks(void) {
         for (int r = 0; r < used && r < 8; r++) {
             const fr_m_t *m = NULL;
             if (me[r]) { for (int i = 0; i < g_f13.nm; i++) if (g_f13.m[i].me) m = &g_f13.m[i]; }
-            else if (nm[r][0]) { for (int i = 0; i < g_f13.nm && !m; i++) if (!g_f13.m[i].me && g_f13.m[i].name[0] && !_stricmp(g_f13.m[i].name, nm[r])) m = &g_f13.m[i]; }
+            else if (nm[r][0]) { for (int i = 0; i < g_f13.nm && !m; i++) if (!g_f13.m[i].me && fr_name_is(nm[r], g_f13.m[i].name)) m = &g_f13.m[i]; }
             if (!m) continue;
             mk[r][0] = 1; mk[r][1] = m->leader != 0;
             int idle = st <= 2 || g_srch_tab[r] == 3;      // menu, or a mate that is not in the search
