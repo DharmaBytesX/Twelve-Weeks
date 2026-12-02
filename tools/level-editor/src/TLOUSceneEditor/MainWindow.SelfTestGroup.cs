@@ -115,6 +115,10 @@ public partial class MainWindow
 		{
 			return;
 		}
+		if (MaybeRunGameViewTest())   // T2R_EDITOR_SELFTEST=gameview (MainWindow.GameViewTest.cs)
+		{
+			return;
+		}
 		if (MaybeRunDesignTest())   // T2R_EDITOR_SELFTEST=design (MainWindow.DesignTest.cs), after the OPENMAP hook so the map loads
 		{
 			return;

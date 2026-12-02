@@ -633,7 +633,10 @@ public sealed partial class ViewportHost : IDisposable
 		}
 		GroupTick();
 		long frameStart = _frameClock.ElapsedTicks;
-		RenderMainFrame();
+		if (!TickGameView() || _frameCount % 30 == 0)
+		{
+			RenderMainFrame();
+		}
 		double frameMs = (_frameClock.ElapsedTicks - frameStart) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
 		_frameCount++;
 		if (_frameCount <= 10)
@@ -3692,6 +3695,7 @@ public sealed partial class ViewportHost : IDisposable
 
 	private void OnSceneReset()
 	{
+		StopGameView();
 		_highlighted.Clear();
 		foreach (ScenePrimitive value in _labels.Values)
 		{
@@ -4365,6 +4369,7 @@ public sealed partial class ViewportHost : IDisposable
 	public void Dispose()
 	{
 		_disposedForAsync = true;
+		StopGameView();
 		_uiLoop?.Dispose();
 		_previewActive = false;
 		ClearPreviewInstance();

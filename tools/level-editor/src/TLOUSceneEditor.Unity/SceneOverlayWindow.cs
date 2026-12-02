@@ -247,6 +247,7 @@ public sealed class OverlaySurface : FrameworkElement
 				return;
 			}
 			DrawSelectionBox(dc);
+			DrawGameHandle(dc);
 			Kit?.Draw(dc, w, h, this);
 			StageDraw?.Invoke(dc, w, h);
 			DesignDraw?.Invoke(dc, w, h);
@@ -391,6 +392,56 @@ public sealed class OverlaySurface : FrameworkElement
 		Freeze(new SolidColorBrush(Color.FromRgb(0x7A, 0xC9, 0x43))),
 		Freeze(new SolidColorBrush(Color.FromRgb(0x3E, 0x8E, 0xF0)))
 	};
+
+	private static readonly Pen[] AxisPens = Array.ConvertAll(AxisBrushes, b => FreezePen(new Pen(b, 2.5) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }));
+
+	/// <summary>Move / rotate / scale handle in the Game draw mode (the 3D one is under that picture).</summary>
+	private void DrawGameHandle(DrawingContext dc)
+	{
+		if (!_viewport.GameViewHandle(out Vector3 at, out Vector3 ax, out Vector3 ay, out Vector3 az, out int mode) || !_viewport.WorldToView(at, out Point o))
+		{
+			return;
+		}
+		float len = _viewport.GameViewHandleLength(at);
+		Vector3[] axes = { ax, ay, az };
+		for (int i = 0; i < 3; i++)
+		{
+			if (mode == 1)
+			{
+				Vector3 u = axes[(i + 1) % 3], v = axes[(i + 2) % 3];
+				Point? last = null;
+				for (int k = 0; k <= 48; k++)
+				{
+					float a = k * MathF.PI * 2f / 48f;
+					if (!_viewport.WorldToView(at + (u * MathF.Cos(a) + v * MathF.Sin(a)) * len, out Point p))
+					{
+						last = null;
+						continue;
+					}
+					if (last.HasValue)
+					{
+						dc.DrawLine(AxisPens[i], last.Value, p);
+					}
+					last = p;
+				}
+				continue;
+			}
+			if (!_viewport.WorldToView(at + axes[i] * len, out Point e))
+			{
+				continue;
+			}
+			dc.DrawLine(AxisPens[i], o, e);
+			if (mode == 2)
+			{
+				dc.DrawRectangle(AxisBrushes[i], null, new Rect(e.X - 5, e.Y - 5, 10, 10));
+			}
+			else
+			{
+				dc.DrawEllipse(AxisBrushes[i], null, e, 5, 5);
+			}
+		}
+		dc.DrawEllipse(LabelBrush, null, o, 3.5, 3.5);
+	}
 
 	private static readonly Brush NegBrush = Freeze(new SolidColorBrush(Color.FromRgb(0x9A, 0x9A, 0x9A)));
 

@@ -51,6 +51,9 @@ internal sealed class NativeViewportHost : HwndHost
 
 	public IntPtr HostHwnd => _hostHwnd;
 
+	/// <summary>Second child window over the picture (game view, owned by another process): kept when docking rebuilds the host.</summary>
+	public IntPtr Overlay { get; set; }
+
 	public IntPtr ChildHwnd => _childHwnd;
 
 	[DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -155,6 +158,11 @@ internal sealed class NativeViewportHost : HwndHost
 				_childHwnd = IntPtr.Zero;
 				Adopt(child);
 			}
+			if (Overlay != IntPtr.Zero)
+			{
+				SetParent(Overlay, _hostHwnd);
+				SetWindowPos(Overlay, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+			}
 		}
 		return new HandleRef(this, _hostHwnd);
 	}
@@ -166,6 +174,11 @@ internal sealed class NativeViewportHost : HwndHost
 			// never let DestroyWindow take the renderer window (a child) with it: park it hidden at the desktop
 			ShowWindow(_childHwnd, 0);
 			SetParent(_childHwnd, IntPtr.Zero);
+		}
+		if (Overlay != IntPtr.Zero)
+		{
+			ShowWindow(Overlay, 0);
+			SetParent(Overlay, IntPtr.Zero);
 		}
 		DestroyWindow(hwnd.Handle);
 		_hostHwnd = IntPtr.Zero;

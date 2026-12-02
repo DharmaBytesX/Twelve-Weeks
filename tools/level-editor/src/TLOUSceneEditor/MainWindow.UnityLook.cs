@@ -854,10 +854,11 @@ public partial class MainWindow
 			_settings.FlySpeedMultiplier = 1f;
 			UpdateUnityToolbar();
 		});
-		_drawBtn = S(U.PathIcon(U.IconCube, 13, stroke: true), "Shaded", "Draw mode: Shaded (grey) / Wireframe / Textured (the level's low-res texture previews, lit by a sun). Switching rebuilds the level meshes", () => U.DropMenu(_drawBtn!,
-			("Shaded", () => SetDrawMode(SceneDrawMode.Shaded), _viewport?.DrawMode == SceneDrawMode.Shaded),
-			("Wireframe", () => SetDrawMode(SceneDrawMode.Wireframe), _viewport?.DrawMode == SceneDrawMode.Wireframe),
-			("Textured", () => SetDrawMode(SceneDrawMode.Textured), _viewport?.DrawMode == SceneDrawMode.Textured)), drop: true);
+		_drawBtn = S(U.PathIcon(U.IconCube, 13, stroke: true), "Shaded", "Draw mode: Shaded (grey) / Wireframe / Textured (the level's low-res texture previews, lit by a sun) / Game (the game's own shaders and light). Switching rebuilds the level meshes", () => U.DropMenu(_drawBtn!,
+			("Shaded", () => SetDrawMode(SceneDrawMode.Shaded), _viewport?.DrawMode == SceneDrawMode.Shaded && _viewport?.GameViewOn != true),
+			("Wireframe", () => SetDrawMode(SceneDrawMode.Wireframe), _viewport?.DrawMode == SceneDrawMode.Wireframe && _viewport?.GameViewOn != true),
+			("Textured", () => SetDrawMode(SceneDrawMode.Textured), _viewport?.DrawMode == SceneDrawMode.Textured && _viewport?.GameViewOn != true),
+			("Game (real shaders)", ToggleGameView, _viewport?.GameViewOn == true)), drop: true);
 		// "Textured + Lighting" taken out of the menu on user request (light values are guesses until an in-game capture);
 		// the mode code stays (ViewportHost.Lit.cs) and the drawtest can still reach it through T2R_EDITOR_DRAWSEQ.
 		right.Children.Add(_hiddenBtn);
@@ -925,9 +926,34 @@ public partial class MainWindow
 		{
 			return;
 		}
+		_viewport.StopGameView();
 		_settings.SceneDrawMode = m.ToString();
 		_settings.Save();
 		_viewport.SetDrawMode(m);
+		UpdateUnityToolbar();
+	}
+
+	/// <summary>Draw mode "Game": the open map with the game's own shaders and baked light (GameView.cs). Not remembered between sessions.</summary>
+	internal void ToggleGameView()
+	{
+		if (_viewport == null)
+		{
+			return;
+		}
+		if (_viewport.GameViewOn)
+		{
+			_viewport.StopGameView();
+		}
+		else
+		{
+			string? dir = _viewport.GameViewGeometryDir(_sceneKey != null ? System.IO.Path.Combine(MapsEditRoot, _sceneKey, "geometry") : null);
+			if (dir == null)
+			{
+				NoticeKit("Game view: open a map first (its geometry must be loaded).");
+				return;
+			}
+			_viewport.StartGameView(dir, System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(dir)) ?? "map", _settings.GameDirectoryMain);
+		}
 		UpdateUnityToolbar();
 	}
 
@@ -947,7 +973,7 @@ public partial class MainWindow
 		SetActive(_regionsBtn, _settings.ShowRegions);
 		SetActive(_climbBtn, _settings.ShowCover);
 		SetText(_pivotBtn, (_viewport?.HandleAtCenter ?? true) ? "Center" : "Pivot");
-		SetText(_drawBtn, DrawModeLabel(_viewport?.DrawMode ?? SceneDrawMode.Shaded) + ((_viewport?.DrawModeBusy ?? false) ? " …" : ""));
+		SetText(_drawBtn, (_viewport?.GameViewOn == true ? "Game" : DrawModeLabel(_viewport?.DrawMode ?? SceneDrawMode.Shaded)) + ((_viewport?.DrawModeBusy ?? false) ? " …" : ""));
 		if (_pivotBtn?.Content is StackPanel sp && sp.Children.Count > 0 && sp.Children[0] is Path p)
 		{
 			p.Data = Geometry.Parse((_viewport?.HandleAtCenter ?? true) ? U.IconCenter : U.IconPivot);

@@ -796,6 +796,11 @@ public partial class MainWindow
 					UpdateUnityToolbar();
 				};
 				_viewport.DrawModeApplied += ApplyGeoEditsToViewport;
+				_viewport.GameViewStatus += s =>
+				{
+					SetSceneStatus(s);
+					UpdateUnityToolbar();
+				};
 				if (Enum.TryParse(_settings.SceneDrawMode, out SceneDrawMode dm0) && dm0 != SceneDrawMode.TexturedLit)
 				{
 					_viewport.SetDrawMode(dm0);
