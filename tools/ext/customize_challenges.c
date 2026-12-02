@@ -52,7 +52,7 @@ static int czc_rows_of(int fac, int sex, int *rcat, int *rn, int rk[][CZC_MAXIT]
         int n = 0;
         for (int k = 0; k < cz_count(fac, sex, c) && n < CZC_MAXIT; k++) {
             const cz_item_t *it = cz_item(fac, sex, c, k);
-            if (it && it->uk && it->uk < CZ_NCHAL && (!cz_plain_kind(CZ_CHAL[it->uk].kind) || CZ_CHAL[it->uk].kind == CZK_ACH) && !cz_story_mask_off(it) && !cz_tier_hidden(it)) rk[nr][n++] = k;     // (OG / KELLIE: not a challenge; an achievement item is)
+            if (it && it->uk && it->uk < CZ_NCHAL && (!cz_plain_kind(CZ_CHAL[it->uk].kind) || CZ_CHAL[it->uk].kind == CZK_ACH) && !cz_tier_hidden(it)) rk[nr][n++] = k;     // (OG / KELLIE: not a challenge; an achievement item is)
         }
         if (n) { rcat[nr] = c; rn[nr] = n; nr++; }
     }

@@ -59,7 +59,7 @@ static void pmu_build(int fac_first) {                 // the lists as they are 
         for (int c = 0; c < CZ_NWEAR; c++)
             for (int k = 0; k < cz_count(f, s, c) && k < CZC_MAXIT; k++) {
                 const cz_item_t *it = cz_item(f, s, c, k);
-                if (!it || !it->uk || it->tier > 1 || g_czu.was[f][s][c][k] || !cz_unlocked(&g_cz, it) || cz_story_mask_off(it)) continue;
+                if (!it || !it->uk || it->tier > 1 || g_czu.was[f][s][c][k] || !cz_unlocked(&g_cz, it)) continue;
                 PMU.ngt++;
                 if (PMU.ng < PMU_MAXG) { PMU.g[PMU.ng].f = (uint8_t)f; PMU.g[PMU.ng].s = (uint8_t)s; PMU.g[PMU.ng].c = (uint8_t)c; PMU.g[PMU.ng].k = (uint8_t)k; PMU.ng++; }
             }

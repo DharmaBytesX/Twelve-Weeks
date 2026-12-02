@@ -76,35 +76,6 @@ static int cz_enabled(void) {
     if (v < 0 || now - t > 2000) { t = now; FILE *f = exe_side_open("t2r-no-customize.txt", "r"); v = !f; if (f) fclose(f); }
     return v;
 }
-// The story gas masks (DINA'S / ELLIE'S / ABBY'S / LEV'S / BONG MASK: wlf_gasmasks paks, card pictures "...-grp-t2r-gm-<sex>-<mask>") are
-// out of the public lists for the release (the gas masks make the entire body disappear while the coats usually stay; the
-// cause is not proven yet). They stay in the table (saved indices are append-only); the page lists the other rows only, and a saved look that
-// wears one falls back to GAS MASK. Dev builds: t2r-cz-story-masks.txt next to the exe lists them again (the camera-hide test on A).
-static int cz_story_mask(const cz_item_t *it) { return it && it->pic && strstr(it->pic, "-grp-t2r-gm-") != NULL; }
-static int cz_story_masks_shown(void) {
-#ifdef T2R_RELEASE
-    return 0;
-#else
-    static int v = -1; static uint64_t t;
-    uint64_t now = GetTickCount64();
-    if (v < 0 || now - t > 2000) { t = now; v = GetFileAttributesA("t2r-cz-story-masks.txt") != INVALID_FILE_ATTRIBUTES; }
-    return v;
-#endif
-}
-static int cz_story_mask_off(const cz_item_t *it) { return cz_story_mask(it) && !cz_story_masks_shown(); }   // not offered: no card, no challenge row, no unlock line
-static void cz_story_mask_fallback(cz_profile_t *s, const char *why) {
-    if (cz_story_masks_shown()) return;
-    for (int f = 0; f < CZ_NFAC; f++)
-        for (int x = 0; x < CZ_NSEX; x++) {
-            const cz_item_t *it = cz_item(f, x, CZ_MASK, s->it[f][x][CZ_MASK]);
-            if (!cz_story_mask(it)) continue;
-            int g = 0;
-            for (int k = 0; k < cz_count(f, x, CZ_MASK); k++) { const cz_item_t *m = cz_item(f, x, CZ_MASK, k); if (m && !strcmp(m->label, "GAS MASK")) { g = k; break; } }
-            xlog("customize: %s %s mask %s is not offered - worn as %s (%s)", CZ_FAC_NAME[f], CZ_SEX_KEY[x], it->label, cz_item(f, x, CZ_MASK, g)->label, why);
-            s->it[f][x][CZ_MASK] = (uint8_t)g;
-        }
-}
-#if __has_include("cz_seal.h")
 #include "cz_seal.h"            // optional module, not in the public tree
 #else
 static void cz_seal_hex(const char *msg, size_t n, const char *tok, char hex[65]) { (void)msg; (void)n; (void)tok; memset(hex, '0', 64); hex[64] = 0; }
@@ -162,7 +133,6 @@ static void cz_load(void) {
     if (!ok) {                                   // first visit: each faction starts with the player's current sex choice (t2r-female.txt "always" = female)
         cz_defaults(&g_cz);
     }
-    cz_story_mask_fallback(&g_cz, "saved look");
     if (ok && (g_cz_reseal || migrated)) { g_cz_reseal = 0; cz_save(); }   // an older seal / the old shared file: write the account's own sealed file now    // an old whole-token seal: write the install-id seal before a rename can break it
     xlog("customize: profile %s (table %04x, %d / %d / %d / %d items)", ok ? "loaded" : "defaults", cz_table_id(), cz_count(0, 0, CZ_TORSO), cz_count(0, 1, CZ_TORSO),
          cz_count(1, 0, CZ_TORSO), cz_count(1, 1, CZ_TORSO));
@@ -210,7 +180,7 @@ static int cz_is_kellie(void) {
     return v;
 }
 static int cz_plain_kind(int kind) { return kind == CZK_OG || kind == CZK_KELLIE || kind == CZK_ACH; }      // no challenge: a plain line, no bar (customize_items.U_PLAIN)
-// the rows of a list the page shows: hidden rows (hid: only their owner's page lists them; the story gas masks: nobody's, see cz_story_mask)
+// the rows of a list the page shows: hidden rows (hid: only their owner's page lists them)
 // are left out. The page works in ROW positions (CZ.foc / CZ.off / the cards); cz_r2k / cz_k2r convert to and from the table index that the
 // profile, the compose and the network carry.
 // an item that cannot be worn in a match (tier > 1:
@@ -220,7 +190,7 @@ static int cz_tier_hidden(const cz_item_t *it) {
     if (show < 0) show = GetFileAttributesA("t2r-cz-show-tier.txt") != INVALID_FILE_ATTRIBUTES;
     return it->tier > 1 && !show;
 }
-static int cz_unlisted(const cz_item_t *it) { return !it || (it->hid && !cz_is_kellie()) || cz_story_mask_off(it) || cz_tier_hidden(it); }
+static int cz_unlisted(const cz_item_t *it) { return !it || (it->hid && !cz_is_kellie()) || cz_tier_hidden(it); }
 // UNLOCKED ONLY (U / pad L3 / a click on the tab bar's toggle; saved as profile flag uonly): every category's grid leaves out the
 // locked rows. The worn item always stays listed (the grid never loses its check), SEX is never filtered.
 static int cz_locked(int fac, int sex, int cat, int k);
