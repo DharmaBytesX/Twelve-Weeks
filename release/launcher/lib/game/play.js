@@ -544,6 +544,7 @@ async function startPlayHelper({
         );
     }
   } catch (e) {
+    if (e.helperBlocked) throw e; // matches need the helper: the player reads the reason here, not a wrong text in the game
     log(`Steam helper could not start (${e.message}) - playing without it.`);
   }
   return { helper, steamName };

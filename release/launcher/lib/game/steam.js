@@ -14,6 +14,56 @@ const { testHooks } = require('./state');
 const { killSteamHelpers } = require('./processes');
 
 // ---------------------------------------------------------------- Steam helper (Start-SteamHelper)
+const BLOCKED_TRIES = 3;
+const BLOCKED_WAIT_MS = 3000;
+
+/**
+ * Error for a Steam helper that cannot run at all. Play stops on it (err.helperBlocked): matches need the helper, and a game started
+ * without it only tells the player to use the launcher.
+ * @param {string} clientDir
+ * @param {boolean} missing
+ * @returns {Error}
+ */
+function helperBlockedError(clientDir, missing) {
+  const e = missing
+    ? new Error(
+        `The Steam helper (t2r-steam.exe) is missing: an antivirus probably removed it. Matches do not work without it. Open the protection history of your antivirus (Windows Security > Virus & threat protection > Protection history), restore t2r-steam.exe and add this folder to the exclusions: ${clientDir}. Then press Verify / Repair in Settings > Files and Play again.`,
+      )
+    : new Error(
+        `Windows refused to start the Steam helper (t2r-steam.exe): an antivirus or Smart App Control probably blocked it. Matches do not work without it. Open the protection history of your antivirus (Windows Security > Virus & threat protection > Protection history), allow t2r-steam.exe and add this folder to the exclusions: ${clientDir}. Then restart the PC and press Play again.`,
+      );
+  e.helperBlocked = true;
+  return e;
+}
+
+// Node reports every Windows error it does not know as UNKNOWN. This asks Windows for the real number (225 = virus found, 1260 / 4551 = blocked
+// by a policy), the installed antivirus names and the Smart App Control state (0 off, 1 on, 2 evaluation). Log only. The helper without
+// arguments exits at once.
+const BLOCK_REASON_PS = [
+  "$c = '?';",
+  'try {',
+  '  $i = New-Object Diagnostics.ProcessStartInfo $env:T2R_HELPER_EXE;',
+  '  $i.UseShellExecute = $false; $i.CreateNoWindow = $true;',
+  '  $i.WorkingDirectory = Split-Path -Parent $env:T2R_HELPER_EXE;',
+  '  $p = [Diagnostics.Process]::Start($i);',
+  "  $c = 'none, it started this time'; if (-not $p.WaitForExit(3000)) { $p.Kill() }",
+  '} catch { $x = $_.Exception; while ($x.InnerException) { $x = $x.InnerException }; $c = $x.NativeErrorCode }',
+  "$av = (Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct -ErrorAction SilentlyContinue | ForEach-Object { $_.displayName }) -join ', ';",
+  "$s = (Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\CI\\Policy' -ErrorAction SilentlyContinue).VerifiedAndReputablePolicyState;",
+  "'Windows error ' + $c + ', antivirus: ' + $av + ', Smart App Control: ' + $s",
+].join(' ');
+/**
+ * Ask Windows why the helper cannot start.
+ * @param {string} exe
+ * @returns {Promise<string>}
+ */
+async function blockReason(exe) {
+  const r = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', BLOCK_REASON_PS], {
+    env: { ...process.env, T2R_HELPER_EXE: exe },
+  });
+  return r.stdout.trim() || 'no answer from Windows';
+}
+
 /**
  * Start the Steam helper in its own prefix.
  * @param {string} clientDir
@@ -24,17 +74,25 @@ const { killSteamHelpers } = require('./processes');
  */
 async function startSteamHelper(clientDir, cfg, server, log, deps = {}) {
   const exe = path.join(clientDir, 'steam', 't2r-steam.exe');
-  if (!exists(exe)) return null;
+  // a client without the steam folder (a dev setup) has no helper at all; the folder without the exe = something removed it
+  if (!exists(exe)) {
+    if (!exists(path.dirname(exe))) return null;
+    log('Steam helper: t2r-steam.exe is missing from the client files - not starting the game.');
+    throw helperBlockedError(clientDir, true);
+  }
   const sleep = deps.sleep || ((ms) => new Promise((r) => setTimeout(r, ms)));
   const probe = deps.steamRunning || steamRunning;
   const spawnHelper = deps.spawn || spawn;
   const killHelpers = deps.kill || killSteamHelpers;
+  const askWindows = deps.blockReason || blockReason;
+  let blocked = 0;
   const out = path.join(os.tmpdir(), 't2r-steam-name.txt');
   const tok = path.join(cfg.game_dir, 'tlou-ii-mp.json');
   const logf = path.join(os.tmpdir(), 't2r-steam.log');
   // Steam that was started after the launcher (or only just now) is a running process long before it is logged in: the helper's Steam
   // init fails and it exits at once. That failure is never remembered: it is retried while Steam is up (a few times, ~25 s), so the helper
   // comes up as soon as Steam is ready, without restarting the launcher.
+  // A start that Windows refuses (antivirus, Smart App Control) is counted apart: an antivirus scan may pass on a later try.
   for (let attempt = 1; attempt <= 4; attempt++) {
     await killHelpers();
     try {
@@ -43,27 +101,46 @@ async function startSteamHelper(clientDir, cfg, server, log, deps = {}) {
     try {
       fs.renameSync(logf, path.join(os.tmpdir(), 't2r-steam.prev.log'));
     } catch {} // keep the previous run's helper log (the helper opens its log with "w"): a report after a relaunch still has the match
-    const child = spawnHelper(
-      exe,
-      [out, deps.gameExe || 'tlou-ii.exe', '--server', server, '--token', tok, '--port', '7777', '--log', logf],
-      {
-        cwd: path.dirname(exe),
-        windowsHide: true,
-        detached: true,
-        stdio: 'ignore',
-      },
-    );
     let exited = false;
     let code = null;
-    child.on('exit', (c) => {
+    let refused = null;
+    try {
+      const child = spawnHelper(
+        exe,
+        [out, deps.gameExe || 'tlou-ii.exe', '--server', server, '--token', tok, '--port', '7777', '--log', logf],
+        {
+          cwd: path.dirname(exe),
+          windowsHide: true,
+          detached: true,
+          stdio: 'ignore',
+        },
+      );
+      child.on('exit', (c) => {
+        exited = true;
+        code = c;
+      });
+      child.on('error', (e) => {
+        exited = true;
+        refused = e;
+      });
+      child.unref();
+    } catch (e) {
       exited = true;
-      code = c;
-    });
-    child.on('error', () => {
-      exited = true;
-    });
-    child.unref();
+      refused = e; // Node throws most refused starts at once (spawn UNKNOWN)
+    }
     for (let i = 0; i < 40 && !exists(out) && !exited; i++) await sleep(250);
+    if (refused) {
+      blocked++;
+      const missing = !exists(exe);
+      log(`Steam helper could not start (${refused.message}), try ${blocked} of ${BLOCKED_TRIES}${missing ? ': the file is gone' : ''}.`);
+      if (blocked < BLOCKED_TRIES && !missing) {
+        attempt--;
+        await sleep(BLOCKED_WAIT_MS);
+        continue;
+      }
+      if (!missing) log(`Steam helper blocked: ${await askWindows(exe)} - not starting the game.`);
+      throw helperBlockedError(clientDir, missing);
+    }
     await sleep(200);
     if (exists(out)) {
       const n = cleanName(fs.readFileSync(out, 'utf8').split(/\r?\n/)[0]);
@@ -170,6 +247,7 @@ function playerName(cfg, steam, plat = process.platform) {
 
 module.exports = {
   startSteamHelper,
+  blockReason,
   startFailure,
   STEAM_MSG,
   STEAM_LOGIN_MSG,
