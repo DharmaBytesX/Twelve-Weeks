@@ -75,7 +75,7 @@ def build_page(main):
     b.rect("cdTop", c, b.tl(0, -1, CW.CARD_W, 2), 0xFFDADADA, 255)
     b.rect("cdBot", c, b.tl(0, CW.CARD_H - 1, CW.CARD_W, 2), 0xFFDADADA, 255)
     b.image("cdEq", c, b.tl(CW.CARD_W - 24 - 64, CW.CARD_H - 10 - 64, 64, 64), CW.ICONS + "cz-check.png", CW.WHITE, 255)
-    b.text("drag", a, b.ctr(BENCH_CX, 1760, 1200, 70), "DRAG TO TURN", 34, CW.PROMPT, align=1, tracking=5)
+    b.text("drag", a, b.ctr(BENCH_CX, 2002, 1000, 70), "DRAG TO TURN", 34, CW.PROMPT, align=1, tracking=5)
     nr.prompt_slots(b, a, 2)
     w = {k: copy.deepcopy(v) for k, v in main.items() if k != "items"}
     w["items"] = b.items
