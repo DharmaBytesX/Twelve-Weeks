@@ -2376,7 +2376,13 @@ static int psync_play(void) {
                 if (mi >= 0 && MELEE2013[mi].kind == MX_SHIV_GROUND) {
                     FILE *sf = exe_side_open("t2r-shiv-ground-slow-blend.txt", "r");
                     if (sf) fclose(sf);
-                    else { blend = d / 4.5f + 0.15f; if (blend < PS_BLEND) blend = PS_BLEND; if (blend > 0.60f) blend = 0.60f; }
+                    else {
+                        blend = d / 4.5f + 0.15f;
+                        float bt = dy / 420.0f;      // the attacker walks to his spot and arrives facing the way he walked: at most 420 deg/s of turn
+                        if (blend < bt) blend = bt;
+                        if (blend < PS_BLEND) blend = PS_BLEND;
+                        if (blend > 0.60f) blend = 0.60f;
+                    }
                 }
             }
             xlog("psync: u%08x start %.2f m / %.0f deg from the attacker's authored spot -> blend-in %.2f s", g_ps.uid, d, dy, blend);

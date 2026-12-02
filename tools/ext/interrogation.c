@@ -200,7 +200,25 @@ static int g_lb_opened[2];                        // the crate's open animation 
 // the blend lands in the crouch idle and the player stays crouched (no force-stand; the player stands up with their own crouch / sprint input).
 #define LB_OPEN_BLEND 0.45f
 #define LB_CROUCH_HOLD_MS 700
-static struct { int on, team, phase; uint64_t t0, last_seen, idle_at, block_until, open_end; float from[3], from_yaw, hp0; const char *clip; } g_lbp;
+// the glide onto the spot was one teleport-player per frame, which ends the clip on our body every frame (log: 'idle clip not playing 109 / 218 / 328 ms after
+// the start' for as long as the glide ran) = the slide in the bind pose. Now the body WALKS to the spot (phase 3, own_walk_step, the engine's own locomotion) and the
+// clip is played on an apReference solved so that it stands on the spot: its blend-in carries the last <= 0.4 m and the turn, as it does for every execution. No
+// teleport. t2r-lockbox-teleport-old.txt = the old glide.
+static struct { int on, team, phase; uint64_t t0, last_seen, idle_at, block_until, open_end, settle, play_ms; float from[3], from_yaw, hp0, anchor[8]; const char *clip; uint64_t end_f; float end_p[3]; } g_lbp;
+static int psync_solve_ap(uint64_t ent, uint64_t sid, const float *anchor, float *ap7);      // paired.c
+static uint64_t psync_animate(uint64_t ent, uint64_t sid, const psync_bf *bf, float phase, float blend);
+static int lb_tp_old(void) { static int v = -1; static uint64_t c; if (v < 0 || GetTickCount64() - c > 2000) { c = GetTickCount64(); v = GetFileAttributesA("t2r-lockbox-teleport-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+// a safe clip on our body: standing on the spot in front of the safe (g_lbp.anchor; anchor[3] 0 = in place)
+static uint64_t lb_play(const char *clip, float blend) {
+    float ap7[7];
+    static psync_bf bf;
+    g_lbp.play_ms = GetTickCount64();
+    if (!lb_tp_old() && g_lbp.anchor[3] == 1.0f && psync_solve_ap(SID_PLAYER, fnv64(clip), g_lbp.anchor, ap7)) {
+        psync_bf_make(&bf, ap7);
+        return psync_animate(SID_PLAYER, fnv64(clip), &bf, 0.0f, blend);
+    }
+    return animate_now(SID_PLAYER, clip);
+}
 static uint64_t g_lb_crouch_until;
 static void lb_clip_out(const char *anim, float bl) {
     uint64_t a[5] = {SID_PLAYER, ANIM_LAYER, 0, fnv64(anim), 0};
@@ -214,6 +232,7 @@ static void lb_pose_end(const char *why) {
     if (g_lbp.phase >= 1 || g_lbp.clip) lb_clip_out(g_lbp.clip ? g_lbp.clip : LB_POSE_CLIP, opening ? LB_OPEN_BLEND : STUN_BLEND_OUT);
     if (opening && !g_downed && local_hp() > 0.0f) { uint64_t none = 0; dc_call(fnv64("player-force-crouch"), 0, &none); g_lb_crouch_until = GetTickCount64() + (uint64_t)(LB_OPEN_BLEND * 1000.0f) + LB_CROUCH_HOLD_MS; }
     xlog("lockbox pose: ended (%s) after %.2f s%s", why, (double)(GetTickCount64() - g_lbp.t0) / 1000.0, opening ? " - into the crouch, the player stays crouched" : "");
+    { float eb[16]; const float *el = player_locator(eb); if (el) { memcpy(g_lbp.end_p, el, 12); g_lbp.end_f = g_frame ? g_frame : 1; } }
     g_lbp.on = 0; g_lbp.phase = 0; g_lbp.clip = NULL;
 }
 static float lb_angdiff(float a, float b) { float d = b - a; while (d > 3.14159265f) d -= 6.2831853f; while (d < -3.14159265f) d += 6.2831853f; return d; }
@@ -242,23 +261,54 @@ static void lb_pose_tick(int enemy, const float *mp) {
               xlog("lockbox pose: hands emptied for the safe (held %llx -> holster-player-weapon-instantly %llx)", (unsigned long long)held, (unsigned long long)r); } }
         // The dial idle clip started only after the 0.3 s glide (the body slid
         // in its locomotion pose). It starts with the glide now (the clip's root is static; the glide places the body every frame).
-        { float ln = anim_len(SID_PLAYER, LB_POSE_CLIP); uint64_t r = animate_now(SID_PLAYER, LB_POSE_CLIP); g_lbp.clip = LB_POSE_CLIP; g_lbp.idle_at = now + (uint64_t)((ln > 0.5f ? ln : 2.9f) * 1000.0f) - 50;
+        {   const float *sp = g_lb_pose_pos[enemy]; float sy = g_lb_pose_yaw[enemy];
+            g_lbp.anchor[0] = sp[0]; g_lbp.anchor[1] = mp[1]; g_lbp.anchor[2] = sp[2]; g_lbp.anchor[3] = 1.0f;
+            g_lbp.anchor[4] = 0.0f; g_lbp.anchor[5] = __builtin_sinf(sy * 0.5f); g_lbp.anchor[6] = 0.0f; g_lbp.anchor[7] = __builtin_cosf(sy * 0.5f);
+            g_lbp.clip = NULL;
+            if (!lb_tp_old()) { g_lbp.phase = 3; own_walk_begin(); }
+        }
+        if (g_lbp.phase == 0) { float ln = anim_len(SID_PLAYER, LB_POSE_CLIP); uint64_t r = animate_now(SID_PLAYER, LB_POSE_CLIP); g_lbp.clip = LB_POSE_CLIP; g_lbp.idle_at = now + (uint64_t)((ln > 0.5f ? ln : 2.9f) * 1000.0f) - 50;
           xlog("lockbox pose: idle clip with the glide (%.2f s) -> %llx", (double)ln, (unsigned long long)r); }
         xlog("lockbox pose: start at team %d safe, from %.2f %.2f %.2f to %.2f %.2f %.2f yaw %.0f", enemy, (double)mp[0], (double)mp[1], (double)mp[2],
              (double)g_lb_pose_pos[enemy][0], (double)g_lb_pose_pos[enemy][1], (double)g_lb_pose_pos[enemy][2], (double)(g_lb_pose_yaw[enemy] * 57.29578f));
     }
     g_lbp.last_seen = g_frame;
+    if (g_lbp.phase == 3) {                                  // walking to the spot (the move stick is ours: jump / roll / draw stay locked, the stick is not disabled)
+        uint64_t no_a = 0;
+        dc_call(fnv64("player-disable-jump"), 0, &no_a); dc_call(fnv64("player-disable-roll"), 0, &no_a); dc_call(fnv64("player-disable-unholstering"), 0, &no_a);
+        float gap = 0.0f;
+        int w = own_walk_step(mp, g_lb_pose_pos[enemy][0], g_lb_pose_pos[enemy][2], 1500, &gap);
+        if (w == 0) return;
+        float dy = __builtin_fabsf(lb_angdiff(2.0f * __builtin_atan2f(mp[5], mp[7]), g_lb_pose_yaw[enemy])) * 57.29578f;
+        float bl = 0.30f + (gap > 0.3f ? 0.45f * (gap - 0.3f) : 0.0f), bt = dy / 300.0f;      // at most 300 deg/s of turn
+        if (bl < bt) bl = bt;
+        if (bl > 0.80f) bl = 0.80f;
+        float ln = anim_len(SID_PLAYER, LB_POSE_CLIP);
+        g_lbp.anchor[1] = mp[1];
+        uint64_t r = lb_play(LB_POSE_CLIP, bl);
+        g_lbp.phase = 0; g_lbp.clip = LB_POSE_CLIP; g_lbp.idle_at = now + (uint64_t)((ln > 0.5f ? ln : 2.9f) * 1000.0f) - 50; g_lbp.settle = now + (uint64_t)(bl * 1000.0f) + 120;
+        xlog("lockbox pose: walked for %llu ms%s, %.2f m / %.0f deg from the spot - the dial clip blends in over %.2f s -> %llx (t2r-lockbox-teleport-old.txt = old glide)",
+             (unsigned long long)(now - g_lbp.t0), w == 2 ? " (could not get closer)" : w == 3 ? " (no walk native)" : "", (double)gap, (double)dy, (double)bl, (unsigned long long)r);
+    }
     lb_lock_input();
     if (g_lbp.phase == 2) return;                            // the open-success clip owns the body (lb_pose_watch ends it)
     // The character glided into position in an A pose and was then free to move for 2-3 seconds, even while holding E, before the unlocking anim snapped in.
     // The idle clip started in the same frame as holster-player-weapon-instantly, the holster reset the body's animation (bind pose in the
     // glide, then plain locomotion: free to walk) and the clip only came back at its 2.9 s re-issue. Every 100 ms the clip is checked (get-animation-playing?) and started
     // again at once when it is not running.
-    { static uint64_t chk; if (now - chk >= 100) { chk = now; int pl = pb_anim_playing(SID_PLAYER, LB_POSE_CLIP);
-        if (pl == 0) { float ln = anim_len(SID_PLAYER, LB_POSE_CLIP); uint64_t r = animate_now(SID_PLAYER, LB_POSE_CLIP); g_lbp.clip = LB_POSE_CLIP; g_lbp.idle_at = now + (uint64_t)((ln > 0.5f ? ln : 2.9f) * 1000.0f) - 50;
+    { static uint64_t chk; if (now - chk >= 100 && (lb_tp_old() || now - g_lbp.play_ms >= 150)) { chk = now; int pl = pb_anim_playing(SID_PLAYER, LB_POSE_CLIP);
+        if (pl == 0) { float ln = anim_len(SID_PLAYER, LB_POSE_CLIP); uint64_t r = lb_play(LB_POSE_CLIP, ANIM_BLEND); g_lbp.clip = LB_POSE_CLIP; g_lbp.idle_at = now + (uint64_t)((ln > 0.5f ? ln : 2.9f) * 1000.0f) - 50;
             static int nr; if (LOGCAP(nr, 12)) xlog("lockbox pose: idle clip not playing %llu ms after the start (phase %d) - started again -> %llx", (unsigned long long)(now - g_lbp.t0), g_lbp.phase, (unsigned long long)r); } } }
     const float *to = g_lb_pose_pos[enemy]; float ty = g_lb_pose_yaw[enemy];
-    if (g_lbp.phase == 0) {                                  // smoothing: smoothstep over 0.3 s, position (xz; our own height) + shortest-arc yaw
+    if (g_lbp.phase == 0 && !lb_tp_old()) {                  // the clip's blend-in carries the body onto the spot
+        if (now < g_lbp.settle) return;
+        g_lbp.phase = 1;
+        float ex = mp[0] - to[0], ez = mp[2] - to[2];
+        static int ns; if (LOGCAP(ns, 12)) xlog("lockbox pose: the clip is in, the body stands %.2f m / %.0f deg off the spot", (double)__builtin_sqrtf(ex * ex + ez * ez), (double)(lb_angdiff(2.0f * __builtin_atan2f(mp[5], mp[7]), ty) * 57.29578f));
+        if (ex * ex + ez * ez > 0.35f * 0.35f) { g_lbp.anchor[3] = 0.0f; memcpy(g_lbp.from, mp, 12); }      // (not carried: the hold is measured from where it stands, the clip goes on in place)
+        else memcpy(g_lbp.from, to, 12);
+    }
+    if (g_lbp.phase == 0) {                                  // the old glide. smoothing: smoothstep over 0.3 s, position (xz; our own height) + shortest-arc yaw
         float k = (float)(now - g_lbp.t0) / (float)LB_POSE_SMOOTH_MS; if (k > 1.0f) k = 1.0f;
         float e = k * k * (3.0f - 2.0f * k);
         float pos[3] = {g_lbp.from[0] + (to[0] - g_lbp.from[0]) * e, mp[1], g_lbp.from[2] + (to[2] - g_lbp.from[2]) * e};
@@ -268,15 +318,21 @@ static void lb_pose_tick(int enemy, const float *mp) {
         if (k >= 1.0f) g_lbp.phase = 1;   // (the idle clip already runs: idle_at kept)
         return;
     }
-    float dx = mp[0] - to[0], dz = mp[2] - to[2];
+    const float *at = lb_tp_old() ? to : g_lbp.from;
+    float dx = mp[0] - at[0], dz = mp[2] - at[2];
     if (dx * dx + dz * dz > 0.4f * 0.4f) { lb_pose_end("walked off the spot"); g_lbp.block_until = now + 1500; return; }
     float len = anim_len(SID_PLAYER, LB_POSE_CLIP);
-    if (now >= g_lbp.idle_at) { uint64_t r = animate_now(SID_PLAYER, LB_POSE_CLIP); g_lbp.clip = LB_POSE_CLIP; g_lbp.idle_at = now + (uint64_t)((len > 0.5f ? len : 2.9f) * 1000.0f) - 50;
+    if (now >= g_lbp.idle_at) { uint64_t r = lb_play(LB_POSE_CLIP, ANIM_BLEND); g_lbp.clip = LB_POSE_CLIP; g_lbp.idle_at = now + (uint64_t)((len > 0.5f ? len : 2.9f) * 1000.0f) - 50;
         static int nl; if (LOGCAP(nl, 6)) xlog("lockbox pose: idle clip (%.2f s) -> %llx", (double)len, (unsigned long long)r); }
 }
 // called every tick of the lockbox logic: ends the pose when the hold went away
 static void lb_pose_watch(int dead_or_down) {
     uint64_t none = 0, now = GetTickCount64();
+    if (g_lbp.end_f && g_frame - g_lbp.end_f >= 30) {        // measurement: does the body stay where the pose ended?
+        float eb[16]; const float *el = player_locator(eb); static int ne;
+        if (el && LOGCAP(ne, 12)) xlog("lockbox pose: 30 frames after its end the body is %.2f m from where it ended", (double)__builtin_sqrtf((el[0] - g_lbp.end_p[0]) * (el[0] - g_lbp.end_p[0]) + (el[2] - g_lbp.end_p[2]) * (el[2] - g_lbp.end_p[2])));
+        g_lbp.end_f = 0;
+    }
     if (!g_lbp.on) {
         if (g_lb_crouch_until) {                             // the open's blend-out lands in the crouch: held a moment so the stance latches, then left to the player
             if (now < g_lb_crouch_until && !dead_or_down && local_hp() > 0.0f) dc_call(fnv64("player-force-crouch"), 0, &none);
@@ -905,7 +961,7 @@ static void feature_interrogation(void) {
             float olen = g_lbp.on ? anim_len(SID_PLAYER, LB_POSE_OPEN) : 0.0f;
             if (olen > 0.5f) {
                 uint64_t none = 0; dc_call(fnv64("player-force-crouch"), 0, &none);      // (the stance changes under the clip, unseen: its blend-out lands in the crouch)
-                uint64_t r = animate_now(SID_PLAYER, LB_POSE_OPEN);
+                uint64_t r = lb_play(LB_POSE_OPEN, ANIM_BLEND);
                 g_lbp.phase = 2; g_lbp.clip = LB_POSE_OPEN; g_lbp.open_end = GetTickCount64() + (uint64_t)(olen * 1000.0f); g_lbp.idle_at = g_lbp.open_end + 5000;
                 xlog("lockbox pose: open-success clip (%.2f s) -> %llx, blends into the crouch %.2f s before its end", (double)olen, (unsigned long long)r, (double)LB_OPEN_BLEND);
             }

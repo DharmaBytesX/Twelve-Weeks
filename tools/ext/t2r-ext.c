@@ -27054,7 +27054,7 @@ static void dm_glide_tick(void) {
 // glide above; remote screens follow our streamed locator). When it has arrived, the next retry starts the pair as always - so psync's t0, the clip phases, kill_s, the exec
 // timeline (sfx / shivkit / execplus rows), the exec camera and the shiv prop timer all begin at that frame by construction, nothing needs shifting and both screens agree
 // (the victim hears nothing until the START that is sent on arrival: its downed body is untouched meanwhile). t2r-shiv-ground-no-approach.txt = the old start from where we stand.
-static struct { int on, done; uint32_t slot; int m, use_shiv; uint64_t arm_f, dur, last_f; float from[3], to[3], yaw0, dyaw, vp[3], wrote[3]; int wrote_ok, held; } g_gsa;
+static struct { int on, done; uint32_t slot; int m, use_shiv; uint64_t arm_f, dur, last_f; float from[3], to[3], yaw0, dyaw, vp[3], wrote[3]; int wrote_ok, held; uint64_t walk_f; } g_gsa;
 // (a player was teleported out of bounds trying to execute; t2r-ext.log [31757]-[33072]): the approach wrote the ABSOLUTE point of its
 // line every frame. The line ran through the downed body (the right-side spot was 2.63 m away on the far side of it) and the body's collider held ours,
 // so the written point ran away from where we stood until set_obj_loc's "> 1.5 m in one call" rule turned it into teleport-player ([31779] 1.54 m,
@@ -27075,8 +27075,65 @@ static struct { int on, done; uint32_t slot; int m, use_shiv; uint64_t arm_f, du
 #define GSA_HELD_N 3               // frames in a row of that = truly held: stop
 static struct { uint32_t slot; uint64_t f; } g_gsa_fail = {99, 0};
 static int ps_loc_ok(const float *l);   // paired.c
+// a teleport-player event ends the clip on our body, so a body moved by one teleport per frame stands in the bind pose for the whole slide (log: "lockbox
+// pose: idle clip not playing 109 / 218 / 328 ms after the start" for exactly as long as the glide ran, never after it). The body walks there instead with its own
+// locomotion: player-force-move-stick-dir, every frame (the match intro's walk). World direction, stick 0..1. 0 = the native is missing.
+static int own_walk_dir(float dx, float dz, float stick) {
+    static void (*force_dir)(float *);
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        uint8_t *rec = (uint8_t *)((fn_lookup)VMA(0x18000A190))(fnv64("player-force-move-stick-dir"));
+        if (rec && !IsBadReadPtr(rec + 0x10, 8) && is_code(*(void **)(rec + 0x10))) force_dir = *(void (**)(float *))(rec + 0x10);
+        xlog("own walk: player-force-move-stick-dir impl %p", (void *)force_dir);
+    }
+    float n = __builtin_sqrtf(dx * dx + dz * dz);
+    if (!force_dir || !(n > 1e-4f)) return 0;
+    static __attribute__((aligned(16))) float v[4];
+    v[0] = dx / n * stick; v[1] = 0.0f; v[2] = dz / n * stick; v[3] = 0.0f;
+    force_dir(v);
+    return 1;
+}
+// walk state shared by the two users (the ground shiv's approach, the safe): one call a frame. 0 = walking, 1 = near enough, 2 = cannot get closer (no 3 cm of
+// progress for OWN_WALK_STALL_MS, or the time is up), 3 = no native
+#define OWN_WALK_NEAR 0.40f        // m: closer than this the clip's own blend-in carries the body onto the spot (the pairs already start from up to 0.5 m)
+#define OWN_WALK_STALL_MS 350
+static struct { uint64_t t0, best_t; float best; } g_owalk;
+static void own_walk_begin(void) { g_owalk.t0 = g_owalk.best_t = GetTickCount64(); g_owalk.best = 1e9f; }
+static int own_walk_step(const float *l, float tx, float tz, uint64_t max_ms, float *gap_out) {
+    uint64_t now = GetTickCount64();
+    float dx = tx - l[0], dz = tz - l[2], gap = __builtin_sqrtf(dx * dx + dz * dz);
+    if (gap_out) *gap_out = gap;
+    if (gap <= OWN_WALK_NEAR) return 1;
+    if (gap < g_owalk.best - 0.03f) { g_owalk.best = gap; g_owalk.best_t = now; }
+    if (now - g_owalk.best_t > OWN_WALK_STALL_MS || now - g_owalk.t0 > max_ms) return 2;
+    return own_walk_dir(dx, dz, gap > 1.0f ? 1.0f : 0.7f) ? 0 : 3;
+}
+#define GSA_WALK_MS 2500           // the whole walk (a typical one is 0.7-1.9 m)
+#define GSA_WALK_REST 1.20f        // m: the walk cannot get closer (the downed body / a prop in the way) but is this near: the pair's own blend-in takes the rest
+static int gsa_tp_old(void) { static int v = -1; static uint64_t c; if (v < 0 || GetTickCount64() - c > 2000) { c = GetTickCount64(); v = GetFileAttributesA("t2r-gsa-teleport-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
 static void gsa_tick(void) {
     if (!g_gsa.on) return;
+    if (!gsa_tp_old()) {
+        if (g_downed || psync_own() || g_frame - g_gsa.last_f > 6) { g_gsa.on = 0; return; }
+        if (g_gsa.done) return;
+        if (g_gsa.walk_f != g_gsa.arm_f) { g_gsa.walk_f = g_gsa.arm_f; own_walk_begin(); }
+        float wb[16]; const float *wl = player_locator(wb);
+        if (!wl || !ps_loc_ok(wl)) { g_gsa.on = 0; return; }
+        float gap = 0.0f;
+        int w = own_walk_step(wl, g_gsa.to[0], g_gsa.to[2], GSA_WALK_MS, &gap);
+        if (w == 0) return;
+        unsigned long long ms = GetTickCount64() - g_owalk.t0;
+        if (w == 1 || w == 3 || gap <= GSA_WALK_REST) {
+            g_gsa.done = 1;
+            xlog("shiv approach: walked for %llu ms, %.2f m from the authored spot%s - the pair's blend-in takes the rest (t2r-gsa-teleport-old.txt = old)", ms, (double)gap,
+                 w == 2 ? " (could not get closer)" : w == 3 ? " (no walk native)" : "");
+        } else {
+            g_gsa.on = 0; g_gsa_fail.slot = g_gsa.slot; g_gsa_fail.f = g_frame ? g_frame : 1;
+            xlog("shiv approach: the walk stopped %.2f m from the authored spot after %llu ms - something holds the body, the execution does not start", (double)gap, ms);
+        }
+        return;
+    }
     // (a player 'couldnt execute'): psync_active() is also true for a BYSTANDER copy (role 3) of two other players' pair - the approach was
     // dropped every frame while slot 2 shivved slot 5 nearby, so E on our downed enemy walked nowhere for 8 s. Only OUR pair (role 1 / 2) stops it; our own START drops the watched copy.
     if (g_downed || psync_own() || g_frame - g_gsa.last_f > 6 || g_frame - g_gsa.arm_f > 120) {
@@ -33361,7 +33418,7 @@ static int meleeexec_2013(uint32_t slot, uint64_t cur, int weapon) {
                 g_gsa.dur = secs_frames(dist / 4.0f); if (g_gsa.dur < 6) g_gsa.dur = 6;
                 memcpy(g_gsa.from, me2, 12); g_gsa.to[0] = ax; g_gsa.to[1] = me2[1]; g_gsa.to[2] = az;
                 g_gsa.yaw0 = myaw; g_gsa.dyaw = dyaw; memcpy(g_gsa.vp, pv, 12);
-                xlog("shiv approach: %s - %.2f m / %.0f deg from the authored attacker spot, walking there at ~4 m/s over %.2f s before the move starts", MELEE2013[m].name, dist, dyaw * 57.29578f, dist / 4.0f);
+                xlog("shiv approach: %s - %.2f m / %.0f deg from the authored attacker spot, walking there before the move starts (%.2f s at 4 m/s)", MELEE2013[m].name, dist, dyaw * 57.29578f, dist / 4.0f);
                 g_pg_wait = 1; return 1;
             }
         }
