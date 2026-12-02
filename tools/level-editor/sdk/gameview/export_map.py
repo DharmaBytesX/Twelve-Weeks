@@ -52,6 +52,25 @@ def unpack_frame(key,b,vc):
         for a_ in (nrm,tan): r.append(struct.pack('<4I8f',put(a_.astype('<f4').tobytes())>>4,0,0,vc,*[0]*8))
         bufpos[key]=r
     return bufpos[key]
+os.makedirs('wb/inst42',exist_ok=True)
+def inst_struct(b):
+    """(register, parts) of the buffer with the per-object settings (tint colours, picture shifts) that a shader reads, or None"""
+    f='wb/inst42/'+hashlib.md5(b).hexdigest()
+    if not os.path.exists(f):
+        open(f+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.s',f+'.ll'],capture_output=True); t=open(f+'.ll',encoding='latin1').read(); os.remove(f+'.s'); os.remove(f+'.ll')
+        a=re.search(r'%struct\.instance_optionalInstanceParameters_instanced = type \{ (.*?) \}',t); r=re.search(r'instance_optionalInstanceParameters_instanced>"\* undef, !"", i32 3, i32 (\d+)',t)
+        open(f,'w').write(r.group(1)+' '+''.join({'float':'1','<2 x float>':'2','<3 x float>':'3','<4 x float>':'4'}.get(x,'i') for x in re.split(r', (?=[<i f]|half|double)',a.group(1))) if a and r else '')
+    t=open(f).read().split(); return (int(t[0]),t[1]) if len(t)==2 else None
+def inst_data(code,vs,ov):
+    """one object's settings packed the way the shader reads them; numbers 0-3 = picture shifts, 8-11 = tint colours (none = white), 7 and 21 = single values, 23 = plane"""
+    o=b''; n=collections.Counter()
+    for c in code:
+        k=n[c]; n[c]+=1
+        if c=='i': o+=bytes(4)
+        else:
+            q=ov.get({'1':21 if vs else 7,'2':k,'3':8+k,'4':23}[c],(1.,)*4 if c=='3' else (0.,)*4); o+=struct.pack('<%df'%int(c),*q[:int(c)])
+    return (o+bytes(64))[:64]
+icode={}; insts=[]
 SEMSLOT={0:0,1:1,0x0C:2,5:3,0x0B:4,2:5,4:7,6:8}
 def put(b):
     while len(bufs)&15: bufs.append(0)
@@ -70,6 +89,8 @@ def raw2q(key,b,vc,typ,bits):
         a=np.stack([f(w&2047,6),f((w>>11)&2047,6),f(w>>22,5)],-1)
     elif bits==(8,8,8,8) and (typ&63) in (4,6):
         at=put(b[:vc*4]); r=struct.pack('<4I4f4f',at>>2,32<<24,8|8<<8|8<<16,0x80000000|vc,1/255,1/255,1/255,0,0,0,0,0); bufpos[key]=r; return r
+    elif bits==(8,8,0,0) and (typ&63)==19:   # baked open direction and width, plain bytes
+        at=put(b[:vc*2]); r=struct.pack('<4I4f4f',at>>2,16<<24,8|8<<8,0x80000000|vc,1/255,1/255,0,0,0,0,0,0); bufpos[key]=r; return r
     elif bits==(8,8,8,8) and typ==2: a=np.frombuffer(b,np.int8,vc*4).reshape(vc,4).astype(float)/127   # normal in signed bytes
     elif bits[0]==32 and len(b)>=4*vc*sum(x==32 for x in bits):
         n=sum(x==32 for x in bits); a=np.frombuffer(b,'<f4',vc*n).reshape(vc,n).astype(float)
@@ -126,6 +147,7 @@ def byid(h):
         p,pk,M,pool,ids=loadpak(P)
         if h in ids: r=(p,pk,ids[h],pool); break
     _rid[h]=r; return r
+LAMPS=[]
 for li,lv in enumerate(LV):
     P=G+lv+'.pak'; p=ndpak.Pak(P); d=p.d; pk=LB.Pak(P)
     U=lambda o:struct.unpack_from('<I',d,o)[0]
@@ -147,6 +169,13 @@ for li,lv in enumerate(LV):
         if typ==130: return struct.pack('<4I2fIf4f',place(st_buf,size)>>2,4<<24,0,vc,0,0,42,0,0,0,0,0)
         return raw2q((li,'r',st_buf),d[st_buf:st_buf+size],vc,typ,tuple(bits))
     n0=len(draws)
+    # lamps of the level: LIGHT_TABLE_1 +0x30 = counts at +0x10 (points), +0x18 (spots), +0x20 (boxes); records at +0x28 / +0x38 / +0x48
+    for t_ in (i for i in p.items if i[1]=='LIGHT_TABLE_1'):
+        a_=t_[3]+0x30
+        for kd_,nc_,rp_,st_ in ((0,0x10,0x28,0x54),(2,0x18,0x38,0x64),(1,0x20,0x48,0xc0)):
+            nl_=U(a_+nc_)
+            if not 0<nl_<2000 or a_+rp_ not in p.fix or p.ptr(a_+rp_)+st_*nl_>len(d): continue
+            for i_ in range(nl_): LAMPS.append((kd_,bytes(d[p.ptr(a_+rp_)+st_*i_:p.ptr(a_+rp_)+st_*(i_+1)])))
     # light points of the level: LIGHT_TABLE_1 +0x88 -> header, +0x24 count, +0x40 positions, +0x48 40-byte compressed records
     lt=[i for i in p.items if i[1]=='LIGHT_TABLE_1']
     for k_ in range(0,0x100,8) if lt else ():
@@ -167,6 +196,9 @@ for li,lv in enumerate(LV):
       if not ia or ni>4096: ni=1; ia=0
       for ii in range(ni):
         it=type('I',(),{})(); it.pak_off=it0.pak_off; it.proto=it0.proto
+        ov={}; r_i=ia+128*ii
+        if ia and (r_i+112) in p.fix and 0<U(r_i+124)<=64:
+            for k in range(U(r_i+124)): q_i=p.ptr(r_i+112)+32*k; ov[U(q_i)]=struct.unpack_from('<4f',d,q_i+16)
         it.M=(np.frombuffer(d,'<f4',16,ia+128*ii).reshape(4,4).astype(float)@it0.M) if ia else it0.M
         bo=ia+128*ii+64 if ia else 0; blo=np.frombuffer(d,'<f4',3,bo) if ia else it0.lo; bhi=np.frombuffer(d,'<f4',3,bo+16) if ia else it0.hi
         cor_=np.array([[x,y,z,1] for x in (blo[0],bhi[0]) for y in (blo[1],bhi[1]) for z in (blo[2],bhi[2])])@it.M
@@ -203,7 +235,8 @@ for li,lv in enumerate(LV):
                 if gl_ and not (mk_.U(m[5]+0xb4)==0xc02 and len(tg)<=2 and os.environ.get('GLASS','1')=='1'): mats[key]=None; kinds[(m[0][:40],tuple(tg),hex(mk_.U(m[5]+0xb4)))]+=1
                 else:
                     mi=nmat; nmat+=1; mats[key]=mi
-                    open(OUT+'%d.vs'%mi,'wb').write(m[2]); open(OUT+'%d.ps'%mi,'wb').write(m[3]); L=[]
+                    open(OUT+'%d.vs'%mi,'wb').write(m[2]); open(OUT+'%d.ps'%mi,'wb').write(m[3]); L=[]; i_=inst_struct(m[3]); v_i=inst_struct(m[2]); i_=i_ or v_i; icode[mi]=(i_[1],bool(v_i)) if i_ and i_[1].strip('i') else None
+                    if icode[mi]: L.append('I %d'%i_[0])
                     if gl_: L.append('G')
                     for st,b in (('V',m[2]),('P',m[3])):
                         for t,sp,lo,hi,kd2 in res6(b): L.append(f'R {st} {T[t]} {sp} {lo} {hi} {t} {kd2}')
@@ -253,7 +286,7 @@ for li,lv in enumerate(LV):
             try: N=np.linalg.inv(M[:3,:3]).T
             except Exception: continue
             N4=np.eye(4); N4[:3,:3]=N; ib=place(s['index'],s['icount']*2)
-            modes.append(mode if mode else 2); PLC.append((li,it.pak_off,ii)); shix.append(len(shix)); shps.append(shi); wc_=cor[:,:3] if ni==1 and (elo<=ehi).all() else cor_[:,:3]; objs.append(list((wc_.min(0)+wc_.max(0))/2)+[np.linalg.norm(wc_.max(0)-wc_.min(0))/2]); draws.append((mi,s['icount'],ib,bytes(tab),M.astype('<f4').tobytes()+N4.astype('<f4').tobytes()+M.astype('<f4').tobytes(),(it.proto or '')[-60:],s['name'][-40:],lv))
+            modes.append(mode if mode else 2); insts.append(inst_data(*icode[mi],ov) if icode.get(mi) else bytes(64)); PLC.append((li,it.pak_off,ii)); shix.append(len(shix)); shps.append(shi); wc_=cor[:,:3] if ni==1 and (elo<=ehi).all() else cor_[:,:3]; objs.append(list((wc_.min(0)+wc_.max(0))/2)+[np.linalg.norm(wc_.max(0)-wc_.min(0))/2]); draws.append((mi,s['icount'],ib,bytes(tab),M.astype('<f4').tobytes()+N4.astype('<f4').tobytes()+M.astype('<f4').tobytes(),(it.proto or '')[-60:],s['name'][-40:],lv))
     print(lv,len(draws)-n0,'draws')
 with open(OUT+'draws.bin','wb') as f:
     f.write(struct.pack('<II',len(draws),nmat))
@@ -272,4 +305,6 @@ open(OUT+'obj.bin','wb').write(np.array(objs,'<f4').tobytes()); pickle.dump((np.
 
 print(ncut,'cut-out materials')
 
+open(OUT+'inst.bin','wb').write(b''.join(insts)); print('materials with object settings',sum(1 for x in icode.values() if x))
 open(OUT+'place.bin','wb').write(b''.join(struct.pack('<3I',*x) for x in PLC)); open(OUT+'levels.txt','w').write(chr(10).join(LV)+chr(10))
+import pickle as pk_; pk_.dump(LAMPS,open(OUT+'lamps.pkl','wb')); print(len(LAMPS),'lamps')

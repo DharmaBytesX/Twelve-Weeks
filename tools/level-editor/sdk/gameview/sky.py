@@ -14,7 +14,31 @@ def find(G):
             if 'g_tNdFetchColorHdr01Map' not in m[1] or 'sky' not in m[0]: continue
             j=m[1].index('g_tNdFetchColorHdr01Map'); q=pk.P(pk.P(m[4]+0x20)+0x30*j+0x18); h=struct.unpack_from('<Q',p.d,q+8)[0]
             o=p.ptr(ge[0][3]+0x88)+4*struct.unpack_from('<I',p.d,m[4]+0x124)[0]
-            c=np.frombuffer(p.d[o:o+256],'<f4').reshape(-1,4).copy(); c[3,3]=radius(p); return c,h,P      # row 3 w (seam threshold, not used) carries the dome's radius
+            c=np.frombuffer(p.d[o:o+256],'<f4').reshape(-1,4).copy(); k=layout(pk,m[5],m[6])
+            if k:
+                st,mix=k; s_=c[st]; g=(c[mix].copy(),c[mix+1].copy()) if mix is not None else (np.float32([0,0,0,1]),np.float32([-10,-9,0,0]))      # no mix: the ramp is always full
+                c[2]=g[0]; c[3]=g[1]; c[3,2]=s_
+            c[3,3]=radius(p); return c,h,P      # row 3 w (seam threshold, not used) carries the dome's radius
+    return None
+def layout(pk,pa,n):
+    """the sky shaders place their constants differently: read (strength (row, part), first row of the colour near the horizon or None) from the shader itself"""
+    import re,subprocess
+    for k in range(n):
+        a=pa+0x58+0xb8*k
+        try: b=pk.shader_blob(pk.Q(a),pk.U(a-4))
+        except Exception: continue
+        if not b: continue
+        f=GP.CACHE+'wb/skytex/pass'; os.makedirs(os.path.dirname(f),exist_ok=True); open(f+'.ps','wb').write(b)
+        subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.ps',f+'.ll'],capture_output=True)
+        try: t=open(f+'.ll',encoding='latin1').read()
+        except OSError: return None
+        row=dict(re.findall(r'(%\d+) = call %dx\.types\.CBufRet\.f32 @dx\.op\.cbufferLoadLegacy\.f32\(i32 59, %dx\.types\.Handle %\d+, i32 (\d+)\)',t))
+        han=dict(re.findall(r'(%\d+) = call %dx\.types\.CBufRet\.f32 @dx\.op\.cbufferLoadLegacy\.f32\(i32 59, %dx\.types\.Handle (%\d+),',t))
+        val={v:(han[r],int(row[r]),int(q)) for v,r,q in re.findall(r'(%\d+) = extractvalue %dx\.types\.CBufRet\.f32 (%\d+), (\d)',t) if r in row}
+        for x,y in re.findall(r'= fmul (?:fast )?float (%\d+), (%\d+)',t):
+            for u,v in((x,y),(y,x)):
+                if u in val and v in val and val[u][1:]==(151,0) and val[v][1]<16:
+                    h,r,q=val[v]; mix=[val[w][1] for w in re.findall(r'= fsub (?:fast )?float (%\d+), %\d+',t) if w in val and val[w][0]==h and val[w][2]==0 and val[w][1]<15]; return (r,q),(mix[0] if mix else None)
     return None
 def radius(p):
     """metres from the dome's centre to its side (the sky height setting is in metres)"""

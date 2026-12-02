@@ -10,13 +10,15 @@ cbuffer F:register(b0){
  float3 LO; float CELL; uint3 DIM; uint NLP;
  float4 AOF[32];               // 64 sample offsets (layer*16 + y*4 + x)
  uint NOBJ,ACC,HASSKY,DBG; uint2 VIS[64];
- float4 PP[8],FG[12],HB[6],SM[3],EX;   // picture and fog settings, see gameview.c
+ float4 PP[8],FG[12],HB[6],SM[3],EX,GR,GO;uint NLAMP;   // picture and fog settings, see gameview.c
 };cbuffer KC:register(b1){uint K;};
 Texture2D<uint4> T0:register(t0),T1:register(t1);Texture2D<float4> T4:register(t2),T5:register(t3);Texture2D<float> Z:register(t4);
 Texture2D<float2> DFG:register(t5);Texture2D<float4> SKYT:register(t6);StructuredBuffer<float4> OBJ:register(t7);
 struct LP_{float3 p;float d[6];float3 u,a;float r[28];};StructuredBuffer<LP_> LPB:register(t8);StructuredBuffer<uint2> GRID:register(t9);StructuredBuffer<uint> LIST:register(t10);
 struct PR{float4 i0,i1,i2;float3 inner;uint cube;float4 b0,b1,b2;float4 cap,lo,hi;};StructuredBuffer<PR> PROBE:register(t11);
 Texture2D<float4> G9:register(t12);Texture2D<float> ZG:register(t13);Texture2D<float> SHM:register(t14);Texture3D<float4> LUT:register(t15);
+Texture2D<uint> T2:register(t16);Texture2D<uint4> T6:register(t17);Texture2D<float4> GRAIN:register(t18);
+struct LAMP{float3 p;float R;float3 c;float fl;float3 d;float kind;float4 at;float cub,ca,cb,na;float nb,size,rmin,spec;float slot,k;float3 rx,ux;};StructuredBuffer<LAMP> LAMPS:register(t19);Texture2D<float> LSHM:register(t20);
 TextureCube<float4> CUBE[]:register(t0,space1);
 RWTexture2D<float4> HDR:register(u0),OUTC:register(u1),ACCT:register(u3);RWStructuredBuffer<uint> HIST:register(u2);RWStructuredBuffer<float4> BL:register(u4),FX:register(u5);
 SamplerState LC:register(s0),LW:register(s1),LA:register(s2);
@@ -37,21 +39,28 @@ void lpsh(float3 p,float4 ob,out float s[28]){
  [loop]for(uint j=0;j<cnt;j++){uint ix=LIST[g.x+j];float3 lp=LPB[ix].p,lu=LPB[ix].u,la=LPB[ix].a;float3 dd=lp-p;float d2=dot(dd,dd);float3 q=lp-ob.xyz;float cc=.5*dot(vn,q/max(length(q),1e-6));
   float w=(cc+.5+(.5-cc)*os)*exp2(-d2/3);float3 rr=v*.25+ob.xyz-lp;float l=length(rr);float3 d=rr/max(l,1e-5);float x=dot(la,d),y=dot(cross(lu,la),d),z=dot(lu,d);
   float dx=x<0?LPB[ix].d[1]:LPB[ix].d[0],dy=y>=0?LPB[ix].d[2]:LPB[ix].d[3],dz=z>=0?LPB[ix].d[4]:LPB[ix].d[5];
-  float D=saturate((dx*x*x+dy*y*y+dz*z*z)/max(x*x+y*y+z*z,1e-9)),m=.8*D,f=saturate((-.2+saturate(l/6)-m)/max(D-m,1e-9));
+  float D=saturate((dx*x*x+dy*y*y+dz*z*z)/max(x*x+y*y+z*z,1e-9)),m=HB[4].y*D,f=saturate((HB[4].z+saturate(l/6)-m)/max(D-m,1e-9));
   ws[j]=d2>36?0:w*(D<1?1-f*f*(3-2*f):1);}
  float tw=0;[loop]for(uint e=0;e<cnt;e++){float we=ws[e];if(we>0){uint rank=0;[loop]for(uint h=0;h<cnt;h++)rank+=ws[h]>we;if(rank<10){uint ix=LIST[g.x+e];[unroll]for(k=0;k<28;k++)s[k]+=LPB[ix].r[k]*we;tw+=we;}}}
  if(tw>0){for(k=0;k<28;k++)s[k]/=tw;}else for(k=0;k<28;k++)s[k]=LPB[NLP-1].r[k];}   // no light point near: the map's default light
 float3 shev(float3 c[9],float3 v){float x=v.x,y=v.y,z=v.z;return c[0]+c[1]*y+c[2]*z+c[3]*x+c[4]*x*y+c[5]*y*z+c[6]*(z*z*.946175-.315392)+c[7]*x*z+c[8]*(x*x-y*y);}
-void probe(float3 P,float4 ob,float3 n,float3 c5,bool q,inout float3 t4,inout float3 t5,inout float3 L){
+void probe(float3 P,float4 ob,float3 n,float3 c5,bool q,float trans,inout float3 t4,inout float3 t5,inout float3 L){
  float s[28];lpsh(P,ob,s);float3 c[9];
  [unroll]for(int k=0;k<3;k++){c[0][k]=s[4*k]*.282095;[unroll]for(int j=0;j<3;j++)c[1+j][k]=s[4*k+1+j]*.666669*.488602;
   c[4][k]=s[12+4*k]*.25*1.09255;c[5][k]=s[13+4*k]*.25*1.09255;c[6][k]=s[14+4*k]*.25;c[7][k]=s[15+4*k]*.25*1.09255;c[8][k]=s[24+k]*.25*.546274;}
- float3 d=float3(s[3]+s[7]+s[11],s[1]+s[5]+s[9],s[2]+s[6]+s[10]);float ln=length(d);d=ln>0?d/max(ln,1e-9):float3(1,0,0);
- float3 dc=max(saturate(1+dot(n,d))*.5,.01)*shev(c,d);float x=n.x,y=n.y,zz=n.z,dx=d.x,dy=d.y,dz=d.z;
+ // strongest light direction as the surface sees it (only the half of the sky in front of it counts)
+ float x=n.x,y=n.y,zz=n.z;float a[9];[unroll]for(int m=0;m<4;m++){a[m]=s[m]+s[4+m]+s[8+m];a[4+m]=s[12+m]+s[16+m]+s[20+m];}a[8]=s[24]+s[25]+s[26];float z2=zz*zz,xy=x*x-y*y;
+ float3 d=float3(a[3]*(4.98503-1.66168*z2+1.66168*xy)-2.28824*x*a[6]+5.11665*a[0]*x+3.87298*(.858086*(a[1]*x*y+a[2]*x*zz)+1.02333*(a[7]*zz+a[4]*y+a[8]*x)),
+  a[1]*(4.43113-2.23607*(.743124*z2-.247708+.743124*xy))-2.28824*y*a[6]+5.11665*a[0]*y+3.87298*(.858086*(a[3]*x*y+a[2]*y*zz)+1.02333*(a[4]*x+a[5]*zz-a[8]*y)),
+  (a[6]*4.47214+5*a[0])*1.02333*zz+a[2]*3.32335*(z2+1)+3.87298*(.858086*(a[3]*x*zz+a[1]*y*zz)+1.02333*(a[5]*y+a[7]*x)));
+ float3 dw=float3(a[3],a[1],a[2]);float ln=length(d),lw=length(dw);d=ln>0?d/max(ln,1e-9):float3(1,0,0);dw=lw>0?dw/max(lw,1e-9):float3(1,0,0);
+ float3 dc=max(saturate(1+dot(n,dw))*.5,.01)*shev(c,d);float dx=d.x,dy=d.y,dz=d.z;
  float f=.25+((dz*dz*.743124-.247708)*(zz*zz*.946175-.315392))+(dx*dx-dy*dy)*(x*x-y*y)*.234375+((dx*dz)*(x*zz)+(dx*dy)*(x*y)+(dy*dz)*(y*zz))*1.09255*.858086+(dx*x+dy*y+dz*zz)*1.02333*.488602;
  float3 tot=shev(c,n),hc=dc*f;const float3 l1=float3(.2125,.7154,.0721),l2=float3(.3,.59,.11);
  float3 amb=max(q?(dot(tot,l2)-dot(hc,l2))*tot/max(dot(tot,l1),1e-5):tot-hc,0);
- t4=q?amb*c5.y/max(dot(amb,l1),1e-5):amb*c5.x;t5=max(q?dc*c5.z/max(dot(dc,l1),1e-5):dc*c5.x,0);L=d;}
+ t4=q?amb*c5.y/max(dot(amb,l1),1e-5):amb*c5.x;
+ if(trans>0){float3 bk=0;[unroll]for(int u=0;u<3;u++)bk[u]=max(.31831*(s[4*u]*.886227-1.02333*(s[4*u+1]*y+s[4*u+2]*zz+s[4*u+3]*x)+.858086*(s[12+4*u]*x*y+s[13+4*u]*y*zz+s[15+4*u]*x*zz)+s[14+4*u]*(zz*zz*.743124-.247708)+s[24+u]*(x*x-y*y)*.429043),0);t4+=trans*(q?bk*c5.y/max(dot(bk,l1),1e-5):bk*c5.x);}
+ t5=max(q?dc*c5.z/max(dot(dc,l1),1e-5):dc*c5.x,0);L=d;}
 float3 ibl(float3 P,float3 N,float3 V,float rough,float2 ddx_){
  float3 R=normalize(2*dot(V,N)*N-V);float s=saturate(1-rough);float k=(sqrt(s)+rough)*s;float3 D=N+k*(R-N);float3 o=0,last=0;float rem=1;bool done=false;
  [loop]for(uint i=0;i<NPROBE;i++){if(!(VIS[i>>6][(i>>5)&1]>>(i&31)&1))continue;PR p=PROBE[i];if(any(P<p.lo.xyz)||any(P>p.hi.xyz))continue;float4 P1=float4(P,1);
@@ -62,13 +71,36 @@ float3 ibl(float3 P,float3 N,float3 V,float rough,float2 ddx_){
   bool outer=any(a>p.inner);float w=1;if(outer){float3 z=1-max(a-p.inner,0)/(1-p.inner);w=z.x*z.y*z.z;}
   o+=col*w*rem;last=col;rem*=outer?1-w:1;if(!outer){done=true;break;}}
  if(!done)o+=last*rem;return o*IBL;}
+// how a surface kind answers light from L: plain, coated / wet (own normal for the paint under the coat), fuzzy, leaves (light through from behind)
+struct MAT{float3 alb,N,Nd,V;float metal,rough,fz,trans;bool sn;};
+float3 fuzz(MAT m,float nl,float3 L){float l=dot(m.alb,float3(.3,.59,.11)),nv=saturate(dot(m.Nd,m.V)),e=exp2(m.fz*-.360674*(1.2/(nv+.2))*((1-nv)*m.rough+1)),w=m.rough*.15,k=saturate((w+.15+nl)/(w+1.15)),k2=(k*k-k)*m.rough+k;
+ return (((1-k2)*(1-e)+k2)*m.alb+(e*4*(1-k)*saturate(dot(-L,m.V))*k2)*(m.alb*2-l))*k;}
+float coat(MAT m,float3 X,float nl){float xn=dot(m.N,X),a=1-saturate(xn),b=1-xn;a*=a;a*=a;float b2=b*b;return (nl*.2+.8+a*a*7)*(saturate(1.05-b2*b2*b)+.05);}
+float3 direct(MAT m,float3 L){float n=dot(m.Nd,L),nl=saturate(n);float3 o=m.fz!=1?nl*(1-m.metal)*m.alb:0;if(m.sn)o*=coat(m,L,nl);
+ if(m.trans>0){float l=dot(m.alb,float3(.3,.59,.11)),q=dot(m.V,L);q*=q;q*=q;o+=(m.alb-(l-m.alb)*.3)*(saturate(-n)*m.trans*(q*q*m.trans*.25+1));}
+ return m.fz>0?lerp(o,fuzz(m,n,L),m.fz):o;}
+float3 ambientk(MAT m){float3 o=m.fz!=1?(1-m.metal)*m.alb:0;if(m.sn)o*=coat(m,m.Nd,1);return m.fz>0?lerp(o,fuzz(m,1,m.Nd),m.fz):o;}
 float2 dfg(float r,float nv){return DFG.SampleLevel(LC,float2(saturate(r)*31+.5,saturate(nv)*31+.5)/32,0);}
-float3 sunl(float3 alb,float metal,float ao,float r,float spec,float3 N,float3 V,float mask){
+float3 sunl(MAT mt,float3 alb,float metal,float ao,float r,float spec,float3 N,float3 V,float mask){
  if(!any(SUN>0))return 0;float ns=dot(N,SUND);float m=saturate(saturate(2*ao*ao-1+abs(ns))*saturate(mask-.004));float vn=dot(V,N);float3 Rf=2*vn*N-V,L10=SUND*10;float k=dot(Rf,L10);
  float3 c=Rf*k-L10;float q=saturate(SUNR/max(length(c),1e-7));float3 l=normalize(c*q+L10);float w=SUNR*.05,a=max(r,.06);a*=a;float e=a/clamp(a+w,1e-7,1);float3 h=normalize(l+V);
  float nl=saturate(dot(N,l)),nv=max(vn,1e-7),nh=saturate(dot(N,h)),a2=r*r,d=a2/max(nh*nh*(a2*a2-1)+1,1e-7);float3 F0=spec*.000313725;F0+=metal*(alb-F0);float f=pow(1-saturate(dot(h,l)),5);float g=r*.5+.5;g*=g;g*=g;
  float vis=.5/max(sqrt((nl-nl*g)*nl+g)*nv+sqrt((nv-nv*g)*nv+g)*nl,1e-9);float s=d*d*vis*e*e*saturate(ns/max(w,1e-7)*.5+.5)*nl;
- return SUN*m*((saturate(ns)*(1-metal))*alb+s*(f*(1-F0)+F0));}
+ return SUN*m*(direct(mt,SUND)+(1-mt.fz)*s*(f*(1-F0)+F0));}
+float lampsh(LAMP l,float3 P,float3 N){   // lamp shadow picture, soft edges
+ float3 d=P+N*.02-l.p;float z=max(dot(l.d,d),.1);bool bx=l.kind==1;float2 u=float2(-dot(l.rx,d),dot(l.ux,d))*(bx?float2(l.k,l.cb):l.k/z);if(any(abs(u)>=.99))return 1;
+ float zf=l.R+.05,ref=bx?(z-.08)/l.R:zf/(zf-.05)*(1-.05/(z-.03));uint s=uint(l.slot);float2 t=float2(u.x*.5+.5,.5-u.y*.5)*512-.5;int2 b=int2(floor(t));float2 f=t-b;int2 o=int2(s&7,s>>3)*512;float v=0;
+ for(int y=-1;y<=2;y++)for(int x=-1;x<=2;x++){float w=(x==-1?1-f.x:x==2?f.x:1)*(y==-1?1-f.y:y==2?f.y:1);v+=w*(LSHM.Load(int3(o+clamp(b+int2(x,y),0,511),0))>=ref);}return v/9;}
+float3 lamps(MAT mt,float3 P,float3 N,float3 V,float ao,float r0,float spec){
+ float3 o=0;[loop]for(uint i=0;i<NLAMP;i++){LAMP l=LAMPS[i];float3 q=l.p-P;float dp=-dot(q,l.d),d2=dot(q,q),d=max(sqrt(d2),1e-5),ed=1;if(l.kind==1){d=dp;d2=d*d;float2 e=abs(float2(dot(l.rx,q)*l.k,dot(l.ux,q)*l.cb));if(d<=0||any(e>1))continue;if(l.ca>0){float2 w=saturate((1-e)/(float2(l.k,l.cb)*l.ca));ed=w.x*w.y;}}if(d2>l.R*l.R)continue;float3 L=q/d;float dn=l.kind==2?dp:d;
+  float at=ed*(l.nb>0?saturate((dn-l.na)/l.nb):dn>l.na)*saturate(l.at.z/((d*l.at.x+1)+(d*l.cub+l.at.y)*d2)+l.at.w);if(l.kind==2)at*=saturate(dot(L,l.d)*l.cb+l.ca);if(at<=0)continue;
+  float sh=l.slot>=0?lampsh(l,P,N):(l.kind==1?1:saturate((ao-1)*(l.kind==2?.6:1)+1));if(sh<=0)continue;uint fl=uint(l.fl);float ns=dot(N,L);float3 c=0;
+  if(fl&1)c=direct(mt,L);
+  if(fl&2){float r=(1-l.rmin)*r0+l.rmin,vn=dot(V,N);float3 Rf=2*vn*N-V,m=Rf*dot(q,Rf)-q;float w=saturate(l.size/max(length(m),1e-7));float3 s=normalize(m*w+q);float g=l.size/max(d*2,1e-7),a=max(r,.06);a*=a;float e=a/max(saturate(a+g),1e-7);
+   float3 h=normalize(s+V);float nl=saturate(dot(N,s)),nv=max(vn,1e-7),nh=saturate(dot(N,h)),a2=r*r,D=a2/max(nh*nh*(a2*a2-1)+1,1e-7);float3 F0=spec*.000313725;F0+=mt.metal*(mt.alb-F0);float f=pow(1-saturate(dot(h,s)),5),k=r*.5+.5;k*=k;k*=k;
+   float vis=.5/max(sqrt((nl-nl*k)*nl+k)*nv+sqrt((nv-nv*k)*nv+k)*nl,1e-9);c+=(1-mt.fz)*(D*D*vis*e*e*l.spec*saturate(ns/max(g,1e-7)*.5+.5)*nl)*(f*(1-F0)+F0);}
+  o+=l.c*(at*sh)*c;}
+ return o;}
 float3 domedir(float3 d){d=d*max(SC3.w,1);d.y-=SKYH;return normalize(d);}
 float3 sky(float3 d){if(!HASSKY)return 0;d=domedir(d);float a=SKYH/6000,k0=-d.y*a;float3 q=d*(sqrt(max(k0*k0-a*a+1,0))-k0)-float3(0,a,0);float u=atan2(q.z,q.x)/6.2831853+SKYR/360,v=2*asin(clamp(q.y,-1,1))/3.14159265;float3 t=SKYT.SampleLevel(LW,float2(u,max(v,0)),0).rgb;
  float den=SC3.y-SC3.x;if(den==0)den=1e-6;float k=pow(1-saturate((d.y-SC3.x)/den),SC2.w);t+=saturate(k)*(SC2.xyz-t);t*=SKYM*SC3.z;float l=dot(t,float3(.3,.59,.11));t+=SKYS*(l-t);return pow(max(t,0),SKYG);}
@@ -80,10 +112,11 @@ float3 fix(float3 x){return (isnan(x)|isinf(x))?0:x;}
  float3 N=octa(((t0.z&255)|(t0.w&3840))*0.000488401-1,(((t0.w>>4)&1792)|(t0.z>>8))*0.00097704-1),L=octa((t1.z&255)*0.00784314-1,((t1.z>>8)&255)*0.00784314-1);
  float metal=(t1.y&8192)?((t1.y>>8)&31)/31.:0,gao=((t1.w>>2)&63)/63.,rough=(t0.w&255)/255.,spec=t0.y>>8;
  float3 r=rel(p+.5,z),P=r+EYE,V=-normalize(r),t4=fix(T4[p].rgb),t5=fix(T5[p].rgb);
- if(t1.x&32768){int3 ix=int3(round(t4));uint o=min(uint((ix.x<<11)|(ix.y<<5)|ix.z),NOBJ-1);probe(P,OBJ[o],N,t5,(t1.x&16384)!=0,t4,t5,L);}
- float ao=min(gao,ssao(p,r,N));float3 diff=((saturate(dot(N,L))*ao*(1-metal))*t5+((1-metal)*ao)*t4)*alb;
+ uint t2=T2[p];MAT mt;mt.alb=alb;mt.N=mt.Nd=N;mt.V=V;mt.metal=metal;mt.rough=rough;mt.fz=(t2&8)?(t1.x&255)/255.:0;mt.trans=((t2&4)&&!(t1.y&8192))?((t1.y>>8)&31)/31.:0;mt.sn=(t2&32)!=0;if(mt.sn){uint n2=T6[p].y;mt.Nd=octa((n2&255)*0.00784314-1,(n2>>8)*0.00784314-1);}
+ if(t1.x&32768){int3 ix=int3(round(t4));uint o=min(uint((ix.x<<11)|(ix.y<<5)|ix.z),NOBJ-1);probe(P,OBJ[o],N,t5,(t1.x&16384)!=0,(t2&132)==4?mt.trans:0,t4,t5,L);}
+ float ao=min(gao,ssao(p,r,N));float3 diff=ao*(direct(mt,L)*t5+ambientk(mt)*t4);
  float3 F0=spec*.000313725;F0+=metal*(alb-F0);float nv=dot(N,V);float2 e=dfg(rough,nv);float occ=min(saturate(ao-1+exp2(log2(max(nv+ao,1e-6))*rough)),((t1.x>>8)&63)/63.);
- float3 Rr=ibl(P,N,V,rough,0);float3 sp=max(0,e.x*F0+e.y)*Rr*occ;float3 c=(diff+sp+sunl(alb,metal,gao,rough,spec,N,V,(t1.y&255)/255.))*(1+(1-ao)*ao*CAO);
+ float3 Rr=ibl(P,N,V,rough,0);float3 sp=(1-mt.fz)*max(0,e.x*F0+e.y)*Rr*occ;float3 c=(diff+sp+sunl(mt,alb,metal,gao,rough,spec,N,V,(t1.y&255)/255.)+lamps(mt,P,N,V,ao,rough,spec))*(1+(1-ao)*ao*CAO);
  if(DBG==1)c=alb;if(DBG==2)c=diff;if(DBG==3)c=Rr;if(DBG==4)c=ao;HDR[p]=float4(fix(c),1);}
 [numthreads(8,8,1)]void Glass(uint3 id:SV_DispatchThreadID){
  int2 p=id.xy;if(p.x>=(int)W||p.y>=(int)H)return;float4 g=G9[p];g=(isnan(g)|isinf(g))?0:g;if(g.a<=0)return;float3 c=HDR[p].rgb*(1-saturate(g.a))+g.rgb;float z=ZG[p];
@@ -156,4 +189,6 @@ float blw(uint k){return k==0?PP[1].z:k==1?PP[1].w:PP[2][k-2];}
  float3 x=max(c*ex,0);bool lut_=DBG!=8&&(PP[6].x>0||PP[6].y>0),raw_=lut_&&PP[6].w<2;float3 y=raw_?x:(-0.75455*x-0.13182)/((x+0.90909)*x+0.13636)+0.96667;y=y<0.0031308?y*12.92:1.055*pow(max(y,1e-9),1/2.4)-0.055;if(!raw_)y=saturate(y);
  if(lut_){float3 s=y*PP[6].w,u=(raw_?saturate((max(pow(max(s,1e-9),.75)-1,0)+saturate(s))/PP[6].w*.5):y)*.96875+.015625;
   float3 a=PP[6].x>0?LUT.SampleLevel(LC,float3(u.xy,(PP[6].x-1+u.z)/PP[7].x),0).rgb:y,b=PP[6].y>0?LUT.SampleLevel(LC,float3(u.xy,(PP[6].y-1+u.z)/PP[7].x),0).rgb:y;y=lerp(a,b,PP[6].z);}
- float3 a=ACC>1?lerp(ACCT[p].rgb,y,1./ACC):y;ACCT[p]=float4(a,1);OUTC[p]=float4(a,1);}
+ float3 a=ACC>1?lerp(ACCT[p].rgb,y,1./ACC):y;ACCT[p]=float4(a,1);
+ if(GR.x>0&&DBG==0){float3 n=GRAIN.SampleLevel(LW,frac(uv*GO.xy+GO.zw),0).rgb-.5,v=saturate(a);a=saturate(a+n*(GR.x*.3)*(v*(GR.z-1)+1)*(v*(1-GR.y)+GR.y)*((1-v*4*(1-v))*(1-GR.w)+GR.w)*sqrt(saturate(v*4*(1-v))));}
+ OUTC[p]=float4(a,1);}
