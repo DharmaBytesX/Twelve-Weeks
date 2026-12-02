@@ -98,7 +98,8 @@ static int ntf_kind_of(const char *t) {
     // checked in this order, first match wins
     if (!t) return NTF_INFO;
     if (!_stricmp(t, "Last One Standing")) return NTF_LAST;                         // lms.c's popup: the 2013 figure over the text
-    if (!_stricmp(t, "One vs One!") || !_stricmp(t, "Sudden Death") || !_stricmp(t, "Last enemy left, hunt them down!"))
+    if (!_stricmp(t, "One vs One!") || !_stricmp(t, "Sudden Death") || !_stricmp(t, "Last enemy left, hunt them down!") ||
+        !_stricmp(t, "Only 8 Reinforcements Left"))                                // (the 2013 HUD shows this one with the figure too, not the 'i')
         return NTF_LAST;                                                           // lms.c's other end-state popups: the same figure 
     if (!_strnicmp(t, "Gift:", 5) || ntf_has(t, "crafted a gift")) return NTF_CRAFT;       // Crafter gifts (gift.c)
     if (ntf_has(t, "Covert")) return NTF_COVERT;                                   // "Player can't be marked due to Covert Training III"
