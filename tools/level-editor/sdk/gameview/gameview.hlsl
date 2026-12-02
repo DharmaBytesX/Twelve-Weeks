@@ -108,9 +108,9 @@ float sunvis(float3 r){float4 q=float4(r,1);float3 u=float3(dot(SM[0],q),dot(SM[
  float T=1;float3 acc=0;
  [loop]for(uint i=0;i<64;i++){float e=exp2((i+j.z+8)/8),z=e-2;float3 r=dv*z,P=EYE+r;float dist=z*len,h2=length(r.xz);
   float v=1-saturate(max(0,abs(FG[2].y-P.y)-FG[2].w)*FG[2].z),k=1-saturate(max(0,abs(FG[4].y-P.y)-FG[4].w)*FG[4].z);
-  float ds=FG[1].y*exp2((FG[1].z-P.y)*FG[1].w)+saturate((FG[1].x-P.y)*.0625)*FG[0].w+v*v*FG[2].x*saturate((h2+16-FG[3].x)*.0625)*saturate((FG[3].y-h2)*.125);ds*=.5;
+  float ds=FG[1].y*exp2((FG[1].z-P.y)*FG[1].w)+saturate((FG[1].x-P.y)*.0625)*FG[0].w+v*v*FG[2].x*saturate((h2+16-FG[3].x)*.0625)*saturate((FG[3].y-h2)*.125);
   float sk=k*k*FG[4].x*saturate((FG[5].y-h2)*.0078125)*saturate((16-FG[5].x+h2)*.0625);sk=sk>.001?sk:0;
-  float den=min(1,2*saturate(ds+saturate(sk)))*FG[0].x;
+  float den=min(1,2*saturate(ds+saturate(sk))*saturate((8-FG[5].z+dist)*.25))*FG[0].x;
   float3 L=ambient(P)*(saturate((4-FG[5].w+dist)*.25)*lerp(FG[6].xyz,FG[7].xyz,saturate(sk*50)));
   if(sun){float3 pt=normalize(r-tr*1024);float c=saturate((FG[7].w-dist)*.25)*(FG[11].x>0?saturate(FG[11].x*(P.y-FG[10].w)):1)*saturate((dot(pt,-tr)-FG[10].x)*1024)*saturate((4-FG[6].w+dist)*.25);
    if(FG[10].z>0)c*=pow(max(1e-4,saturate((-FG[10].y+dot(vd,pt))/(1-FG[10].y))),FG[10].z);float nb=saturate((FG[8].w-h2*h2)*.03125*saturate((FG[9].w-P.y)*.25))*(FG[3].w-1)+1;
