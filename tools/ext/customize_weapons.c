@@ -339,8 +339,9 @@ static void czw_bench_lights(const float *fp, float yaw) {
     uint8_t *s = czs_pm_slots();
     if (!s) return;
     if (!CZS.lit) { if (!czs_pm_gate(1)) { CZS.lights = 0; return; } CZS.lit = 1; }
-    // the Seraphite menu scene is a night: its exposure shows the same lamps five times as bright (seen in game)
-    const float lk = CZWS.light * g_czs_light_k * (g_ms_cur == 2 ? 0.2f : 1.0f);
+    // the Seraphite menu scene is a night: its exposure shows the same lamps far brighter (seen in game: at 0.3 the table was burnt out,
+    // at 0.2 it was still brighter than on the WLF side). Not the CHARACTER page's light setting: that one is for the models
+    const float lk = CZWS.light * (g_ms_cur == 2 ? 0.15f : 1.0f);
     const float u = CZWS.cd > 0.0f ? czw_far(CZWS.cd) : 0.0f, lx = CZWS.lamp + 0.10f * u, ly = 0.55f * u, lz = -0.06f * u;
     for (int i = 0; i < 3; i++) {
         uint8_t *q = s + i * 0x70;
@@ -349,7 +350,7 @@ static void czw_bench_lights(const float *fp, float yaw) {
         czw_world(fp, yaw, L[i].x + lx, L[i].y + ly, L[i].z + lz, pos); pos[3] = 1.0f;
         czw_world(fp, yaw, L[i].x + lx + L[i].dx, L[i].y + ly + L[i].dy, L[i].z + lz + L[i].dz, tgt); tgt[3] = 1.0f;
         col[0] = L[i].r; col[1] = L[i].g; col[2] = L[i].b;
-        *(float *)(q + 0x40) = L[i].i * lk * (1.0f + 1.1f * u);          // (the higher lamp is as bright on the table)
+        *(float *)(q + 0x40) = L[i].i * lk * (1.0f + 0.6f * u);          // (the higher lamp still lights the table; 1.1 was too bright)
         *(float *)(q + 0x44) = 1.0f;
         *(float *)(q + 0x48) = L[i].cone;
         *(float *)(q + 0x4c) = L[i].cone * 0.7f;

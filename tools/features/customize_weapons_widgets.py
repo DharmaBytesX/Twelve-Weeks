@@ -43,7 +43,10 @@ NAME_X, NAME_CY = CW.ITEM_X, CW.ITEM_CY
 RULE_X1 = 1310
 FADE = "streaming/t2r/clan/menu-shade.png"
 FADES = {"bgLeft0": (-2300, -2500, 4100, 7000, 255), "bgLeft1": (-2300, -2500, 4100, 7000, 255), "bgLeft2": (-2300, -2500, 4100, 7000, 255),
-         "bgRight": (2950, -2500, 4600, 7000, 190), "bgLow": (-2500, 1560, 9000, 4200, 230), "bgTop": (-2500, -3790, 9000, 4200, 200)}
+         "bgRight": (2950, -2500, 4600, 7000, 190), "bgLow": (-2500, 1560, 9000, 4200, 230), "bgTop": (-2500, -3790, 9000, 4200, 200),
+         # soft black behind the gun bar and the CHARACTER | WEAPONS switch (top right), and behind the prompts (bottom right): they
+         # were hard to read over the lit table. The shade's own edges fade over 1/4 of its width and 1/8 of its height
+         "bgSwitch": (900, -1250, 5400, 1800, 255), "bgPrompts": (1150, 1620, 5200, 2400, 255)}
 BENCH_CX = 2500                                # the drag hint: under the gun
 
 
