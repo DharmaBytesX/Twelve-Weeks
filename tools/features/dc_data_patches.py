@@ -3979,7 +3979,9 @@ FRONTIER = "rifle-frontier"
 FRONTIER_SRC = "rifle-remington-bolt"
 FRONTIER_ACTOR = "rifle-marlin-lever"
 FRONTIER_ON = os.environ.get("T2R_FRONTIER", "1") != "0"
-FRONTIER_STATS = (None, 4, 115.0, 115.0, 5.0)       # interval, magazine, pitch min / max, yaw (2013: 1.10 s / yaw 10; tighter yaw 5 here)
+# T2R_FRONTIER_TIGHT=1 (build time) = the tighter yaw 5 and 0.45 x spread
+FRONTIER_TIGHT = os.environ.get("T2R_FRONTIER_TIGHT") == "1"
+FRONTIER_STATS = (None, 4, 115.0, 115.0, 5.0 if FRONTIER_TIGHT else 10.0)       # interval, magazine, pitch min / max, yaw (2013: 1.10 s / yaw 10)
 # The recock animation finished but there was still a delay before shooting: the 1.10 s def interval ran ON TOP
 # of the bolt-style rechamber (the lever clip, frontier_anims WEDGE_SEC 1.10 s), so the gun waited after the lever had closed. None = the
 # hunting rifle clone's own interval: the lever cycle alone paces the shots (as the hunting rifle / Military Sniper bolt).
@@ -3994,7 +3996,9 @@ FRONTIER_RECHAMBER_GUN = "npc-m-marlin-lever-idle-rechamber--gun"
 AIM_2013["rifle-short"] = ("rifle-short", 0.20, 0.3, 20, [(0, .20), (1.5, .40), (1000, .45)], [(0, 0), (5, 0), (40, .30), (1000, .40)])
 # More accurate: the Frontier's own spread = 0.6 x the 2013 rifle-short bloom (the 2013 key stays for the record)
 # 0.45 x the 2013 rifle-short (was 0.6 x): standing / per shot 0.09 (was 0.12), moving 0.18 / 0.20, turning 0.135 / 0.18
-AIM_2013[FRONTIER] = ("rifle-short", 0.09, 0.3, 20, [(0, .09), (1.5, .18), (1000, .20)], [(0, 0), (5, 0), (40, .135), (1000, .18)])
+# default: the 2013 row itself (standing / per shot 0.20, moving 0.40 / 0.45, turning 0.30 / 0.40)
+AIM_2013[FRONTIER] = (("rifle-short", 0.09, 0.3, 20, [(0, .09), (1.5, .18), (1000, .20)], [(0, 0), (5, 0), (40, .135), (1000, .18)])
+                      if FRONTIER_TIGHT else AIM_2013["rifle-short"])
 FRONTIER_OVERLAY_HOST = ("ellie-guns/rifle-rembrandt-bolt.bin", "anim-overlay-player-specific-weapon-rifle-remington-bolt")
 # gun-layer clips the hunting rifle's rechamber (the cycle after every shot) plays, as the overlay chain names them: all become the
 # NPC Marlin's lever cycle (rifle-base rig like the bolt's: ClipData sig 0xd39433bb)
