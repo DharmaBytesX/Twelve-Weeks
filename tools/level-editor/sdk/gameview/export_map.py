@@ -70,6 +70,15 @@ def inst_data(code,vs,ov):
         else:
             q=ov.get({'1':21 if vs else 7,'2':k,'3':8+k,'4':23}[c],(1.,)*4 if c=='3' else (0.,)*4); o+=struct.pack('<%df'%int(c),*q[:int(c)])
     return (o+bytes(64))[:64]
+CBKIND={'g_instance_lightenv':2,'g_instance_lightprobe':3,'g_lightenv_general':4,'g_subinstance_general':5,'g_instance_closestProbeConstants':6,'g_instance_general':7}
+os.makedirs('wb/cbn',exist_ok=True)
+def cbnames(b):
+    """slot -> kind of the per-object constant buffers a shader reads (their order differs between level pieces and spawned objects)"""
+    f='wb/cbn/'+hashlib.md5(b).hexdigest()
+    if not os.path.exists(f):
+        open(f+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.s',f+'.ll'],capture_output=True); t=open(f+'.ll',encoding='latin1').read(); os.remove(f+'.s'); os.remove(f+'.ll')
+        open(f,'w').write(' '.join('%s:%d'%(l_,CBKIND[n]) for n,l_ in re.findall(r'%"?(?:hostlayout\.)?(\w+)"?\* undef, !"", i32 3, i32 (\d+), i32 1',t) if n in CBKIND))
+    return dict(x.split(':') for x in open(f).read().split())
 icode={}; insts=[]; SKN={}; SKQ={}
 SEMSLOT={0:0,1:1,0x0C:2,5:3,0x0B:4,2:5,4:7,6:8}
 def put(b):
@@ -202,6 +211,7 @@ def material(key,m,mp_,mk_,mpool_,own_p=None,LMH={}):
             if gl_: L.append('G')
             for st,b in (('V',m[2]),('P',m[3])):
                 for t,sp,lo,hi,kd2 in res6(b): L.append(f'R {st} {T[t]} {sp} {lo} {hi} {t} {kd2}')
+            for r_,k_ in {**cbnames(m[2]),**cbnames(m[3])}.items(): L.append('S %s %s'%(r_,k_))
             for t in tg: L.append('T %d %d %d'%t)
             if not mk_.U(m[5]+0xb0)>>24: L.append('C')      # pass state +0xb3: 0 = two-sided, 1 = back faces culled
             if mk_.U(m[5]+0xa8)!=3: L.append('B %x'%mk_.U(m[5]+0xa8))
@@ -364,40 +374,71 @@ def actor(n):
         os.makedirs(GP.CACHE+'actor',exist_ok=True); b_=EG.extract(*EG.open_files(os.path.join(EG.MAIN,x[0])),x[1]); open(f,'wb').write(b_)
     return f
 def spawners(p):
-    """spawned objects of a level: +0 name, +8 fnv64 of it, +0x48 model name, +0x58 settings; position at -0x30, quaternion at -0x20, scale at -0x10"""
-    d=p.d; cs=lambda a:bytes(d[a:a+80]).split(b'\0')[0].decode('latin1')
+    """spawned objects of a level: +0 name, +8 fnv64 of it, +0x48 model name, +0x40 kind, +0x50 flags, +0x58 settings, +0x60 parent (its record start, the object is placed in its frame, without its scale), +0x88 properties, +0x90 count; position at -0x30, quaternion at -0x20, scale at -0x10"""
+    d=p.d; cs=lambda a:bytes(d[a:a+80]).split(b'\0')[0].decode('latin1'); S_={}
+    def quat(q):
+        x,y,z,w=q/np.linalg.norm(q); return np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
+    def frame(o,k=0):
+        M=np.eye(4); M[:3,:3]=quat(np.array(struct.unpack_from('<4f',d,o-0x20),float)); M[:3,3]=struct.unpack_from('<3f',d,o-0x30)
+        if (o+0x60) in p.fix and k<8 and p.ptr(o+0x60)+0x30 in S_: M=frame(p.ptr(o+0x60)+0x30,k+1)@M
+        return M
     for o in sorted(p.fix):
         if o>0x40 and (o+0x48) in p.fix and (o+0x58) in p.fix and struct.unpack_from('<f',d,o-0x24)[0]==1:
             n_,t_=cs(p.ptr(o)),cs(p.ptr(o+0x48))
-            if n_ and t_ and struct.unpack_from('<Q',d,o+8)[0]==fnv(n_): yield n_,t_,np.array(struct.unpack_from('<3f',d,o-0x30),float),np.array(struct.unpack_from('<4f',d,o-0x20),float),np.array(struct.unpack_from('<3f',d,o-0x10),float)
-DOOR=re.compile(r'(^|-)doors?(-|$)'); n0=len(draws); nd_=0; seen_=set()
-for lv in LV:                                                     # doors are spawned closed; they also block the lamps behind them
+            if n_ and t_ and struct.unpack_from('<Q',d,o+8)[0]==fnv(n_): S_[o]=n_,t_
+    for o,(n_,t_) in S_.items():
+        pr={}; ov={}; amb=1.
+        if (o+0x88) in p.fix:
+            t=p.ptr(o+0x88)
+            for k in range(struct.unpack_from('<I',d,o+0x90)[0]):
+                if t+16*k+8 not in p.fix: continue
+                h=struct.unpack_from('<Q',d,t+16*k)[0]; v=p.ptr(t+16*k+8); ty_,n=struct.unpack_from('<2H',d,v); pr[h]=struct.unpack_from('<I',d,v+0x10)[0]
+                if ty_==4 and h==AMBIENT: amb=struct.unpack_from('<f',d,v+0x10)[0]
+                if ty_==9 and n==16 and (v+8) in p.fix: ov[0 if h in SHIFT else 8]=struct.unpack_from('<4f',d,p.ptr(v+8))
+        M=frame(o)
+        if not pr.get(USEP): ov={}
+        if pr.get(START_OPEN):                                        # an open door: 90 degrees about its hinge, the side is a setting
+            a=-1 if pr.get(POSZ) else 1; M=M@np.array([[0,0,a,0],[0,1,0,0],[-a,0,0,0],[0,0,0,1.]])
+        yield n_,t_,bool(struct.unpack_from('<I',d,o+0x50)[0]&0x400 or struct.unpack_from('<Q',d,o+0x40)[0]==DOORS),ov,amb,M,np.array(struct.unpack_from('<3f',d,o-0x10),float)
+START_OPEN=fnv('start-open'); POSZ=fnv('opens-pos-z'); AMBIENT=fnv('ambient-scale'); USEP=fnv('use-shader-instance-params'); SHIFT={0x5ceee0b734caa152,0x5ceedfb734ca9f9f}; DOORS=0x357e3049b8b9173d
+def whole(p):
+    """parts of an object's model drawn while it is whole and near: GEOMETRY_1 +0x60 -> its +0x3c detail levels, +0x30 name ("....lod1" = a coarser one), +0x84 count and +0x40 list of parts"""
+    b=[i for i in p.items if i[1]=='GEOMETRY_1'][0][3]; t=p.ptr(b+0x60); S=set()
+    for k in range(p.u32(b+0x3c)):
+        r=p.ptr(t+8*k); n=bytes(p.d[p.ptr(r+0x30):p.ptr(r+0x30)+300]).split(bytes(1))[0] if (r+0x30) in p.fix else b''
+        if not re.search(rb'[.]lod[1-9]$',n): S.update(p.ptr(p.ptr(r+0x40)+16*j) for j in range(p.u32(r+0x84)))
+    L=[s for s in p.submeshes if s['offset'] in S]; u=any('|unbroken' in s['name'] for s in L)
+    return [s for s in L if not(u and re.search(r'[|]piece_',s['name']))]
+
+HID=re.compile(r'^(script-icon|light-skel|trap-mine-.*|invisible-.*|t2r-invis-.*|=.*)$'); n0=len(draws); nd_=0; seen_=set(); APK={}
+for lv in LV:                                                     # objects the game spawns when the level loads (flag 0x400, and all doors; the rest comes later, by a script); doors also block the lamps behind them
     try: f_=ingame(lv)
     except Exception as e: print('no spawned objects',lv,e); continue
     if not f_: continue
-    for n_,t_,pos_,q_,sc_ in spawners(ndpak.Pak(f_)):
-        if not DOOR.search(t_) or pos_[1]<-500: continue
+    for n_,t_,fl_,ov_,amb_,F_,sc_ in spawners(ndpak.Pak(f_)):
+        pos_=F_[:3,3]
+        if not fl_ or HID.match(t_) or pos_[1]<-500: continue
         k_=(t_,)+tuple(np.round(pos_,2))
         if k_ in seen_: continue
         seen_.add(k_)
         try:
-            P=actor(t_)
-            if not P: skipped['door without model']+=1; continue
-            p,pk,MAT,pool,_=loadpak(P)
-        except Exception as e: skipped['door not readable']+=1; print('!',t_,repr(e)[:80]); continue
-        d=p.d; x,y,z,w=q_/np.linalg.norm(q_); Rm=np.array([[1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w)],[2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w)],[2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)]])
-        M=np.eye(4); M[:3,:3]=Rm*sc_; M[:3,3]=pos_; N4=np.eye(4); N4[:3,:3]=np.linalg.inv(M[:3,:3]).T; nd_+=1
-        for s in p.submeshes:
-            if re.search(r'_LOD(Shape)?[1-9]',s['name']): continue
+            if t_ not in APK: P=actor(t_); APK[t_]=P and (P,)+tuple(loadpak(P))
+            if not APK[t_]: skipped['object without model']+=1; print('! no model',t_); continue
+            P,p,pk,MAT,pool,_=APK[t_]
+        except Exception as e: skipped['object not readable']+=1; print('!',t_,repr(e)[:80]); continue
+        d=p.d; Rm=F_[:3,:3]; M=np.eye(4); M[:3,:3]=Rm*sc_; M[:3,3]=pos_; N4=np.eye(4); N4[:3,:3]=np.linalg.inv(M[:3,:3]).T; nd_+=1
+        for s in whole(p):
             m=MAT.get(s['material'])
-            if not m: skipped['door no shader']+=1; continue
+            if not m: skipped['object no shader']+=1; continue
             mp_,mk_,mpool_=p,pk,pool; mkey=s['material']
             if 'utilities/rainbow' in m[0]:
                 mid=struct.unpack_from('<Q',d,s['offset']+0xB0)[0]; r_=byid(mid)
-                if not r_: skipped['door no material']+=1; continue
+                if not r_: skipped['object no material']+=1; continue
                 mp_,mk_,m,mpool_=r_; mkey=('x',mid)
-            mi=material((P,mkey),m,mp_,mk_,mpool_)
-            if mi is None: skipped['door glass']+=1; continue
+            if 'fg-inside-face-glass' in m[0]: continue               # the faces between the pieces, only there once the glass breaks
+            n1_=nmat; mi=material((P,mkey,amb_),m,mp_,mk_,mpool_)
+            if mi is None: skipped['object glass']+=1; continue
+            if nmat>n1_ and amb_!=1: open(OUT+'%d.txt'%mi,'a').write('A %g%s'%(amb_,chr(10)))
             tab=bytearray(960); lo_=hi_=None
             for st in s['streams']:
                 if st['type']==130 and not packed_ok(m[2]):
@@ -405,7 +446,7 @@ for lv in LV:                                                     # doors are sp
                 if st['type']&63==0:                              # movable objects get plain float positions
                     k_=(P,'p',st['buf']); n_v=st['vcount']
                     if k_ not in bufpos:
-                        V=np.asarray(p.positions(s))[:,:3].astype(float); bufpos[k_]=(struct.pack('<4I8f',put(np.c_[V,np.ones(len(V))].astype('<f4').tobytes())>>4,0,0,n_v,*[0]*8),V.min(0),V.max(0))
+                        V=np.frombuffer(bytes(d[st['buf']:st['buf']+8*n_v]),'<f2').reshape(n_v,4)[:,:3].astype(float) if tuple(st['bits'])==(16,16,16,16) else np.asarray(p.positions(s))[:,:3].astype(float); bufpos[k_]=(struct.pack('<4I8f',put(np.c_[V,np.ones(len(V))].astype('<f4').tobytes())>>4,0,0,n_v,*[0]*8),V.min(0),V.max(0))
                     tab[0:48],lo_,hi_=bufpos[k_]; continue
                 sl=SEMSLOT.get(st['type']&63)
                 if sl is None: skipped['sem %d'%(st['type']&63)]+=1; continue
@@ -414,10 +455,10 @@ for lv in LV:                                                     # doors are sp
                 tab[48*sl:48*sl+48]=q
             if lo_ is None: lo_,hi_=np.array([-1.5,-.5,-1.5]),np.array([1.5,3,1.5])
             c_=np.array([[a_,b_,e_,1] for a_ in (lo_[0],hi_[0]) for b_ in (lo_[1],hi_[1]) for e_ in (lo_[2],hi_[2])])@M.T; c_=c_[:,:3]
-            modes.append(2); insts.append(inst_data(*icode[mi],{}) if icode.get(mi) else bytes(64)); PLC.append((0xffffffff,0,0)); shix.append(len(shix)); shps.append(-1)
+            modes.append(2); insts.append(inst_data(*icode[mi],ov_) if icode.get(mi) else bytes(64)); PLC.append((0xffffffff,0,0)); shix.append(len(shix)); shps.append(-1)
             objs.append(list((c_.min(0)+c_.max(0))/2)+[np.linalg.norm(c_.max(0)-c_.min(0))/2])
             draws.append((mi,s['icount'],place(P,d,s['index'],s['icount']*2),bytes(tab),M.astype('<f4').tobytes()+N4.astype('<f4').tobytes()+M.astype('<f4').tobytes(),t_[-60:],s['name'][-40:],lv))
-print('doors',nd_,len(draws)-n0,'pieces')
+print('objects',nd_,len(draws)-n0,'pieces')
 with open(OUT+'draws.bin','wb') as f:
     f.write(struct.pack('<II',len(draws),nmat))
     for dr in draws: f.write(struct.pack('<III',*dr[:3])+dr[3]+dr[4])
@@ -429,6 +470,15 @@ print(len(draws),'draws',nmat,'mats',len(hashes),'tex',len(bufs)>>20,'MB','modes
 
 open(OUT+'arr.txt','w').write(chr(10).join('%d %d'%x for x in arrs)+chr(10))
 
+if LP:                                                            # glass of spawned objects: the light where the object stands, out of the light points
+    import lp
+    os.environ['MAPDIR']=OUT.rstrip('/'); pickle.dump((np.concatenate([x[0] for x in LP]),np.concatenate([x[1] for x in LP])),open(OUT+'lp.pkl','wb')); I_=[i for i,x in enumerate(draws) if i>=n0 and shps[i]<0 and 'G' in open(OUT+'%d.txt'%x[0]).read().split(chr(10))]
+    if I_:
+        O_=np.array([objs[i] for i in I_]); R_=lp.sh(O_[:,:3],O_); df_=lp.default(G)
+        for i,r in zip(I_,R_):
+            if not r.any() and df_ is not None: r=df_
+            shps[i]=len(shs); shs.append(np.concatenate([r,np.zeros(4)]).astype('<f4').tobytes())
+        print('glass of objects',len(I_))
 open(OUT+'sh.bin','wb').write(b''.join(shs)); open(OUT+'shi.bin','wb').write(struct.pack('<%di'%len(shix),*shix)); open(OUT+'shp.bin','wb').write(struct.pack('<%di'%len(shps),*shps)); print(len(shs),'probes')
 
 open(OUT+'obj.bin','wb').write(np.array(objs,'<f4').tobytes()); pickle.dump((np.concatenate([x[0] for x in LP]),np.concatenate([x[1] for x in LP])) if LP else None,open(OUT+'lp.pkl','wb'))

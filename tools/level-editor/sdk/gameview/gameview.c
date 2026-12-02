@@ -55,8 +55,10 @@ static int loadtex(u64 h){int i=findtex(h);if(i>=0)return TX[i].r?i:-1;if(nt>=16
  for(u32 j=s;j<m;j++){D3D12_TEXTURE_COPY_LOCATION a,t;memset(&a,0,sizeof a);memset(&t,0,sizeof t);a.pResource=UPB;a.Type=1;a.PlacedFootprint=fp[j];a.PlacedFootprint.Offset=upuse+fp[j].Offset-base;t.pResource=r;t.SubresourceIndex=j-s;ID3D12GraphicsCommandList_CopyTextureRegion(ul,&t,0,0,0,&a,0);}
  bar(ul,r,D3D12_RESOURCE_STATE_COPY_DEST,D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE);upuse=(upuse+need+511)&~511ull;free(b);TX[i].r=r;TX[i].f=f;TX[i].m=m-s;return i;}
 // ---- materials
-typedef struct{char st,ty;u32 sp,lo,hi,kk,kd;}R;
-typedef struct{R r[MAXR];int n;ID3D12RootSignature*rs;ID3D12PipelineState*ps;u64 tx[64];u32 cull,ok;int mr,gl,ir,pIP,pS,pT,pTB,pIM,pIR,pG,pV,pOB,pLM,pGM,pGZ,pGL;u8 pb[MAXR];u32 tab;int psoid,spid;ID3D12PipelineState*sps;u8 arr[64];}M;
+typedef struct{char st,ty;u32 sp,lo,hi,kk,kd,lg;}R;
+typedef struct{R r[MAXR];int n;ID3D12RootSignature*rs;ID3D12PipelineState*ps;u64 tx[64];u32 cull,ok,amb;int mr,gl,ir,pIP,pS,pT,pTB,pIM,pIR,pG,pV,pOB,pLM,pGM,pGZ,pGL;u8 pb[MAXR];u32 tab;int psoid,spid;ID3D12PipelineState*sps;u8 arr[64];}M;
+#define NAMB 64
+static float AMB_[NAMB]={1}; /* brightness of single objects, slot 0 = normal */
 static M*mt,*md;typedef struct{u32 m,ic,ib;u8 tab[960];float mat[48];}DRW;static DRW*dr;static u32 nd,nm;
 static const u32 RF[8]={DXGI_FORMAT_R16G16B16A16_UINT,DXGI_FORMAT_R16G16B16A16_UINT,DXGI_FORMAT_R16_UINT,DXGI_FORMAT_R16G16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_FLOAT,DXGI_FORMAT_R16G16B16A16_UINT};
 static u64 hsh(const void*p,SIZE_T n,u64 h){const u8*b=p;for(SIZE_T i=0;i<n;i++)h=(h^b[i])*0x100000001b3ull;return h;}
@@ -70,9 +72,11 @@ static void materials(void){
  for(u32 k=0;k<nm*2;k++){int dp=k&1;u32 kk=k>>1;M*m=dp?&md[kk]:&mt[kk];char fn[32],ln[512];SIZE_T vn,pn;u64 vh=0,ph=0;m->psoid=-1;m->ir=-1;
   sprintf(fn,dp?"map/%u.dtxt":"map/%u.txt",kk);FILE*t=fopen(C(fn),"r");if(!t)continue;sprintf(fn,dp?"map/%u.dvs":"map/%u.vs",kk);void*vs=blob(C(fn),&vn,&vh);sprintf(fn,dp?"map/%u.dps":"map/%u.ps",kk);void*ps=blob(C(fn),&pn,&ph);if(!vs||!ps){fclose(t);continue;}
   if(dp){m->cull=mt[kk].cull;memcpy(m->tx,mt[kk].tx,sizeof m->tx);}
-  while(fgets(ln,512,t)){R q;int a;u64 h;q.kd=2;if(sscanf(ln,"R %c %c %u %u %u %u %u",&q.st,&q.ty,&q.sp,&q.lo,&q.hi,&q.kk,&q.kd)>=6){int dup=0;for(int i=0;i<m->n;i++)if(m->r[i].ty==q.ty&&m->r[i].sp==q.sp&&m->r[i].lo==q.lo)dup=1;if(!dup&&m->n<MAXR)m->r[m->n++]=q;}
-   else if(sscanf(ln,"X %d %llx",&a,&h)==2){if(a<64)m->tx[a]=h;}else if(ln[0]=='I')m->ir=atoi(ln+1);else if(ln[0]=='G')m->gl=1;else if(ln[0]=='C')m->cull=1;}
-  fclose(t);{int h0=0,h1=0;for(int i=0;i<m->n;i++)if(m->r[i].st=='V'&&m->r[i].ty=='t'&&m->r[i].sp==3){if(m->r[i].lo==0)h0=1;if(m->r[i].lo==1)h1=1;}m->mr=h1&&!h0;}
+  while(fgets(ln,512,t)){R q;int a,b_;u64 h;q.kd=2;if(sscanf(ln,"R %c %c %u %u %u %u %u",&q.st,&q.ty,&q.sp,&q.lo,&q.hi,&q.kk,&q.kd)>=6){int dup=0;for(int i=0;i<m->n;i++)if(m->r[i].ty==q.ty&&m->r[i].sp==q.sp&&m->r[i].lo==q.lo)dup=1;q.lg=q.lo;if(!dup&&m->n<MAXR)m->r[m->n++]=q;}
+   else if(sscanf(ln,"S %d %d",&a,&b_)==2){for(int i=0;i<m->n;i++)if(m->r[i].ty=='b'&&m->r[i].sp==3&&m->r[i].lo==(u32)a)m->r[i].lg=100+b_;}
+   else if(sscanf(ln,"X %d %llx",&a,&h)==2){if(a<64)m->tx[a]=h;}else if(ln[0]=='I')m->ir=atoi(ln+1);else if(ln[0]=='A'){float v=(float)atof(ln+1);u32 k=1;while(k<NAMB&&AMB_[k]!=0&&AMB_[k]!=v)k++;if(k<NAMB){AMB_[k]=v;m->amb=k;}}else if(ln[0]=='G')m->gl=1;else if(ln[0]=='C')m->cull=1;}
+  fclose(t);for(int i=0;i<m->n;i++)if(m->r[i].lg>=100&&m->r[i].lg<108){static const u8 LV_[8]={0,0,2,3,4,5,6,1},GL_[8]={0,0,4,5,6,7,2,3};m->r[i].lg=(m->gl?GL_:LV_)[m->r[i].lg-100];} /* the order of the per-object inputs of level pieces, whatever slot the shader has them in */
+  {int h0=0,h1=0;for(int i=0;i<m->n;i++)if(m->r[i].st=='V'&&m->r[i].ty=='t'&&m->r[i].sp==3){if(m->r[i].lo==0)h0=1;if(m->r[i].lo==1)h1=1;}m->mr=h1&&!h0;}
   // root signature: sampler table, material table, then everything that changes per draw or per frame as root views
   static D3D12_DESCRIPTOR_RANGE rr[MAXR*2];D3D12_ROOT_PARAMETER rp[64];memset(rp,0,sizeof rp);int np=0,nr=0,off=0;m->pIP=m->pS=m->pT=m->pTB=m->pIM=m->pIR=m->pG=m->pV=m->pOB=m->pLM=m->pGM=m->pGZ=m->pGL=-1;
   u8 root[MAXR]={0};
@@ -80,7 +84,7 @@ static void materials(void){
    if(q->ty=='t'&&q->kk==5&&q->sp==6000){w=&m->pTB;ty=3;}else if(q->ty=='t'&&q->kk==5&&q->sp==3&&q->lo==(u32)m->mr){w=&m->pIM;ty=3;}else if(q->ty=='t'&&q->kk==5&&q->sp==3&&q->lo==0&&m->mr==1){w=&m->pIR;ty=3;}else if(q->ty=='t'&&q->kk==5&&q->sp==3&&(int)q->lo==m->ir){w=&m->pIP;ty=3;}
    else if(q->ty=='t'&&q->kk==5&&m->gl&&q->sp==4&&q->lo==9){w=&m->pGZ;ty=3;}
    else if(q->ty=='b'&&q->sp==2&&q->lo==0){w=&m->pG;ty=2;}else if(q->ty=='b'&&q->sp==2&&q->lo==3){w=&m->pV;ty=2;}else if(q->ty=='b'&&q->sp==0&&q->lo==1){w=&m->pOB;ty=2;}
-   else if(q->ty=='b'&&q->sp==3&&q->lo==5){w=&m->pLM;ty=2;}else if(q->ty=='b'&&m->gl&&q->sp==3&&q->lo==0){w=&m->pGM;ty=2;}else if(q->ty=='b'&&m->gl&&q->sp==3&&q->lo==7){w=&m->pGL;ty=2;}
+   else if(q->ty=='b'&&q->sp==3&&q->lg==5){w=&m->pLM;ty=2;}else if(q->ty=='b'&&m->gl&&q->sp==3&&q->lg==0){w=&m->pGM;ty=2;}else if(q->ty=='b'&&m->gl&&q->sp==3&&q->lg==7){w=&m->pGL;ty=2;}
    if(w){root[i]=1;*w=np;rp[np].ParameterType=ty;rp[np].Descriptor.ShaderRegister=q->lo;rp[np].Descriptor.RegisterSpace=q->sp;np++;}}
   for(int pass=0;pass<3;pass++)for(int i=0,st=nr,first=1;i<=m->n;i++){
    if(i<m->n){R*q=&m->r[i];int smp=q->ty=='s',bl=!smp&&q->hi==0xffffffff;if(root[i]||(pass==0)!=smp||(pass==2)!=bl)continue;
@@ -141,9 +145,9 @@ static u32 NH,hpn;static u32 UB;static ID3D12Resource*GB,*CB,*TB,*IM,*IRB,*GI,*Z
 static u32*MD_;static int*SI,*GZ;static float(*OB)[4];
 static u32 mtable(M*m,u32 mi,int dp){ // material descriptor table
  u32 start=hpn;for(int k=0;k<m->n;k++){R*q=&m->r[k];if(q->ty=='s'||q->hi==0xffffffff)continue;int root=0;
-  if(q->hi==q->lo){if(q->ty=='t'&&q->kk==5&&(q->sp==6000||(q->sp==3&&(q->lo==(u32)m->mr||(int)q->lo==m->ir||(q->lo==0&&m->mr==1)))||(m->gl&&q->sp==4&&q->lo==9)))root=1;if(q->ty=='b'&&((q->sp==2&&(q->lo==0||q->lo==3))||(q->sp==0&&q->lo==1)||(q->sp==3&&q->lo==5)||(m->gl&&q->sp==3&&(q->lo==0||q->lo==7))))root=1;}if(root)continue;
+  if(q->hi==q->lo){if(q->ty=='t'&&q->kk==5&&(q->sp==6000||(q->sp==3&&(q->lo==(u32)m->mr||(int)q->lo==m->ir||(q->lo==0&&m->mr==1)))||(m->gl&&q->sp==4&&q->lo==9)))root=1;if(q->ty=='b'&&((q->sp==2&&(q->lo==0||q->lo==3))||(q->sp==0&&q->lo==1)||(q->sp==3&&q->lg==5)||(m->gl&&q->sp==3&&(q->lg==0||q->lg==7))))root=1;}if(root)continue;
   for(u32 reg_=q->lo;reg_<=q->hi;reg_++){u32 at=hpn++;if(hpn>=UB)die("descriptor heap full",__LINE__,0);
-   if(q->ty=='b'){D3D12_CONSTANT_BUFFER_VIEW_DESC cd;cd.SizeInBytes=65536;u64 o=3*CBS;if(q->sp==6001)o=2*CBS;if(q->sp==2&&reg_==2)o=16*CBS+1024ull*mi;if(q->sp==3&&!m->gl){if(reg_==2)o=5*CBS;if(reg_==3)o=10*CBS;if(reg_==4)o=12*CBS;}if(q->sp==3&&m->gl){if(reg_==4)o=12*CBS;if(reg_==7)o=8*CBS;}
+   if(q->ty=='b'){D3D12_CONSTANT_BUFFER_VIEW_DESC cd;cd.SizeInBytes=65536;u64 o=3*CBS;if(q->sp==6001)o=2*CBS;if(q->sp==2&&reg_==2)o=16*CBS+1024ull*mi;u32 lg=q->hi==q->lo?q->lg:reg_;if(q->sp==3&&!m->gl){if(lg==2)o=5*CBS+256*m->amb;if(lg==3)o=10*CBS;if(lg==4)o=12*CBS;}if(q->sp==3&&m->gl){if(lg==4)o=5*CBS+256*m->amb;if(lg==7)o=8*CBS;}
     if(q->sp==2&&reg_==2)cd.SizeInBytes=1024;cd.BufferLocation=va(CB)+o;ID3D12Device_CreateConstantBufferView(dev,&cd,cpu(at));}
    else if(q->ty=='u')uav(at,0,DXGI_FORMAT_R32_UINT,0);
    else{D3D12_SHADER_RESOURCE_VIEW_DESC sd;memset(&sd,0,sizeof sd);sd.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;ID3D12Resource*res=0;
@@ -206,7 +210,7 @@ int main(int ac,char**av){
  // constants
  u8*cm;u64 cbn=CBS*16+1024ull*(nm+64)+256ull*(nd+256)+65536;CB=buf(cbn,2,(void**)&cm,0);memset(cm,0,cbn);for(u32 k=0;k<nm;k++){char fn[32];sprintf(fn,"map/%u.cb",k);FILE*t=fopen(C(fn),"rb");if(t){fread(cm+16*CBS+1024ull*k,1,1024,t);fclose(t);}}
  u64 OBO=(16*CBS+1024ull*(nm+64)+255)&~255ull;for(u32 i=0;i<nd;i++)*(u32*)(cm+OBO+256ull*i)=i;
- u32*bt=(u32*)(cm+2*CBS);bt[0]=bt[1]=bt[2]=bt[3]=1;{float*q=(float*)(cm+5*CBS);q[0]=1;}((float*)(cm+8*CBS))[4]=1;((float*)(cm+9*CBS))[4]=((float*)(cm+9*CBS))[5]=3;((float*)(cm+11*CBS))[4]=2;for(int i=0;i<4;i++)((float*)(cm+12*CBS))[i]=1;
+ u32*bt=(u32*)(cm+2*CBS);bt[0]=bt[1]=bt[2]=bt[3]=1;for(int k=0;k<NAMB;k++)((float*)(cm+5*CBS+256*k))[0]=k?AMB_[k]:1;((float*)(cm+8*CBS))[4]=1;((float*)(cm+9*CBS))[4]=((float*)(cm+9*CBS))[5]=3;((float*)(cm+11*CBS))[4]=2;for(int i=0;i<4;i++)((float*)(cm+12*CBS))[i]=1;
  {FILE*t=fopen(C("g.bin"),"rb");if(t){fread(g0T,1,2928,t);fclose(t);}t=fopen(C("v.bin"),"rb");if(t){fread(v0T,1,2864,t);fclose(t);}((u32*)v0T)[178*4+1]|=16;v0T[131*4+3]=0;}
  {u8*t=malloc((u64)nd*960+960);for(u32 i=0;i<nd;i++)memcpy(t+960ull*i,dr[i].tab,960);TB=gbuf(t,(u64)nd*960);free(t);}IM=buf((u64)nd*192+192,2,(void**)&imm,0);{SIZE_T in;u8*ib=rd(C("map/inst.bin"),&in);u8*t=calloc(nd+1,64);if(ib&&in>=64ull*nd)memcpy(t,ib,64ull*nd);IPB=gbuf(t,(u64)nd*64+64);free(t);}IRB=buf((u64)nd*4+64,2,(void**)&irm,0);for(u32 i=0;i<nd;i++)irm[i]=irnd(dr[i].mat);GI=buf((u64)nd*256+256,2,(void**)&gim,0);for(u32 i=0;i<nd;i++){memcpy(imm+192ull*i,dr[i].mat,192);memcpy(gim+256ull*i,dr[i].mat,192);}
  int gn2=0;for(u32 i=0;i<nd;i++)GZ[i]=mt[dr[i].m].gl?gn2++:-1;if(!gn2)gn2=1;if(gn2>GLC)gn2=GLC;u8*zm;ZB=buf((u64)gn2*64+256,2,(void**)&zm,0);memset(zm,0,gn2*64+256);
