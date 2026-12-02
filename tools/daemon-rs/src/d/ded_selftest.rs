@@ -392,6 +392,109 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         MM.dequeue_search(&sim[0]);
         let f = MM.try_form();
         check!(f.is_none(), "simple: a cancelled lead's party does not start");
+        // whole parties: the lead leaves the searching page and its search ends (QUEUE_TTL); a mate that is off the page too for a moment
+        // does not start alone with the solos, the solos start without it, and the party starts together again
+        if *PARTY_WHOLE && *MM_SIMPLE && book_on() {
+            let quiet = || {
+                let mut g = MM.lock.lock();
+                let lids: Vec<String> = g.book.lobbies.keys().cloned().collect();
+                for l in lids {
+                    if let Some(lb) = g.book.lobbies.get_mut(&l) {
+                        lb.last_join -= 130.0;
+                        for v in lb.away.values_mut() {
+                            *v -= 130.0; // (the seat kept for a player that left the search)
+                        }
+                    }
+                }
+            };
+            let two: Vec<String> = sim[..2].to_vec(); // lead + 1 mate
+            for m in &sim[2..4] {
+                PARTIES.leave(m);
+            }
+            let mut eight = two.clone();
+            eight.extend(sim[4..8].iter().cloned()); // + 4 solos = 6
+            reset(&eight);
+            let f = MM.try_form();
+            check!(f.is_none(), "whole: 6 with a party of 2 wait first");
+            let shared = {
+                let g = MM.lock.lock();
+                let a = g.book.lobby_of(&two[0]).map(|l| l.to_string());
+                let b = g.book.lobby_of(&sim[4]).map(|l| l.to_string());
+                a.is_some() && a == b
+            };
+            check!(shared, "whole: party and solos share a lobby");
+            MM.dequeue_search(&two[0]);
+            quiet();
+            let f = MM.try_form();
+            check!(f.is_none(), "whole: no start while the lead is off the searching page");
+            {
+                let mut g = MM.lock.lock();
+                let now = clock::now();
+                g.seen.insert(two[0].clone(), now - MatchMaker::QUEUE_TTL - 1.0);
+            }
+            MM.dequeue_search(&two[1]); // (live: the mate's game left the page as well, one second later)
+            let _ = MM.try_form();
+            let (lead_in, mate_in) = {
+                let g = MM.lock.lock();
+                (g.queue.contains_key(&two[0]), g.queue.contains_key(&two[1]))
+            };
+            check!(!lead_in && mate_in, "whole: the lead's search ended, the mate's not yet");
+            quiet();
+            let mut got: Vec<String> = Vec::new();
+            for _ in 0..3 {
+                if let Some((mid, p)) = MM.try_form() {
+                    got = p.clone();
+                    MM.lock.lock().forget_locked(&mid);
+                    break;
+                }
+                quiet();
+            }
+            check!(got.len() == 4 && !got.contains(&two[1]), format!("whole: the 4 solos start without the lone party mate ({} players, mate in: {})", got.len(), got.contains(&two[1])));
+            // the lead searches again: the party starts together
+            reset(&eight);
+            let _ = MM.try_form();
+            quiet();
+            let f = MM.try_form();
+            check!(f.as_ref().is_some_and(|(_, p)| p.len() == 6 && p.contains(&two[0]) && p.contains(&two[1])), "whole: a party that searches together starts together");
+            if let Some((mid, _)) = &f {
+                MM.lock.lock().forget_locked(mid);
+            }
+            // running match: the lead's own seat is in a match past the join limit, its mate may not follow: nobody goes
+            let pl: Vec<String> = vec![sim[4].clone(), sim[5].clone(), two[0].clone(), sim[6].clone(), sim[7].clone(), sim[8].clone()];
+            let put = |used: f64| {
+                reset(&two);
+                let now = clock::now();
+                let mut g = MM.lock.lock();
+                g.matches.insert("w1".into(), pl.clone());
+                g.formed.insert("w1".into(), now - 400.0);
+                g.launched.insert("w1".into());
+                g.started.insert("w1".into());
+                g.started_t.insert("w1".into(), now - 300.0);
+                g.departed.insert("w1".into(), [two[0].clone()].into_iter().collect());
+                g.departed_t.insert(two[0].clone(), now - 200.0);
+                g.clock.insert("w1".into(), (1000.0 - used, 1000.0, false, now));
+                g.lives.insert("w1".into(), (20, 20, now));
+            };
+            MATCH_MAP.lock().insert(key_of(&pl), 1);
+            DED.assign(match_sid(&pl), &DED.regions[0]);
+            let _ = crate::log::take_captured();
+            put(850.0);
+            let alone = MM.lock.lock().jip_pick(&two[0], &mut Vec::new(), None, 2, None, None).map(|p| p.1);
+            let mut why = Vec::new();
+            let whole = MM.lock.lock().jip_unit_pick(&two[0], &two[1..].to_vec(), &mut why, None, 2, None).map(|p| p.1);
+            check!(*JIP_MAX_PROG <= 0.0 || whole.is_none(), format!("whole: a late match takes nobody of the party (alone {:?}, whole {:?}, {})", alone, whole, why.join("; ")));
+            put(50.0);
+            let mut why = Vec::new();
+            let whole = MM.lock.lock().jip_unit_pick(&two[0], &two[1..].to_vec(), &mut why, None, 2, None).map(|p| p.1);
+            let _ = writeln!(out, "     early match: alone {:?} whole {:?} {}", alone, whole, why.join("; "));
+            check!(whole.is_some(), format!("whole: an early match takes the whole party ({})", why.join("; ")));
+            MM.lock.lock().forget_locked("w1");
+            for m in &sim[2..4] {
+                PARTIES.invite_token(&sim[0], m);
+                let _ = PARTIES.accept_token(m, &sim[0]);
+            }
+            let _ = crate::log::take_captured();
+        }
         // search page out of every lobby: a party member sees its own party, not the whole queue (strangers with team marks)
         if book_on() {
             reset(&who);
