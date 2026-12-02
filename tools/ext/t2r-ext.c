@@ -480,6 +480,15 @@ static uint8_t g_dn_ep_in[T2R_MAX_PEERS]; static uint64_t g_dn_ep_ms[T2R_MAX_PEE
 static uint8_t g_peer_knock_dir[T2R_MAX_PEERS], g_peer_die_dir[T2R_MAX_PEERS];   // their MSG_DOWNED [2] / [3]: UC4 knock-down / death side + 1 (0 = none)
 static int g_no_clan;              // t2r-no-clan.txt: clan system off (feature_clan)
 static uint64_t g_intro_tags_until; // match intro camera: no nametags before this GetTickCount64 (feature_nametags)
+static int rj_hold_own(void);                              // rejoin.c
+static int rj_wait(void);
+static int rj_row_back(void);
+static int rj_req_tail(uint8_t *req, int flags);
+static void rj_reply(const uint8_t *p, int n, int at);
+static void rj_srv_clear(void);
+static void rj_quit_note(void);
+static int rf_hold(void);
+static int g_rj_deaths_base;       // back in a match after a lost connection: the deaths our first clan report already has
 static int g_clan_parts;           // parts awarded to our slot this match (clan: 50 parts = 1 supply)
 // (a player who only ran and died, with no looting, kills, assists or shots, still got paid - the lost match
 // paid 400 parts and fed the clan): the free rows (Match Won / Lost, Last One Standing and the bonus rows on top of them) only pay
@@ -40861,6 +40870,7 @@ static void kit_carry_take(void) {
 }
 // in the match, alive, out of the spawn routine: 1 = handled (given back or dropped) for this match
 static int kit_carry_give(void) {
+    if (rj_wait()) return 0;                                   // rejoin.c: the row (and after a game restart the kit itself) comes first
     if (!g_carry.valid) return 1;
     if (GetTickCount64() - g_carry.at > 300000) { g_carry.valid = 0; xlog("kit carry: expired (5 min)"); return 1; }
     LONG late = g_jip_late_ans, back = g_jip_back_ans;
@@ -40882,7 +40892,8 @@ static int kit_carry_give(void) {
     keep_restore();
     int32_t cur = ((int32_t (*)(void))VMA(0x180018E90))();
     uint32_t me = *(uint32_t *)VMA(0x180138090);
-    if (g_carry.parts > cur && me < T2R_MAX_PEERS) award_raw(g_carry.parts - cur, me, "Parts Kept");
+    if (rj_row_back()) { if (g_carry.parts > 0) *(int32_t *)(VMA(0x180135388) + 0x2c64) -= g_carry.parts; }      // rejoin.c gave the row's parts back as spent: ours are free again
+    else if (g_carry.parts > cur && me < T2R_MAX_PEERS) award_raw(g_carry.parts - cur, me, "Parts Kept");
     xlog("kit carry: back in the same match - gave back %d upgrade(s), armour %.0f/%.0f, purchasable %d, machete %d, parts %d -> %d",
          g_nupg, g_helm, g_vest, g_carry.bought, g_machete_owned, cur, g_carry.parts);
     return 1;
@@ -52971,7 +52982,7 @@ static void feature_clan(void) {
     }
     // a late joiner's supply multiplier (2013 d68 = min(3, 1 / (1 - progress)) = start lives / min team lives at the join; clan.py gets the
     // same from the lives reports, daemon late_mult): kept for the supply counter's buff note
-    if (ms >= 4 && ms <= 6 && g_jip_late_ans == 2 && !g_late_mult10) {
+    if (ms >= 4 && ms <= 6 && g_jip_late_ans == 2 && !g_jip_back_ans && !g_late_mult10) {
         uint8_t *llo = ((uint8_t *(*)(void))VMA(0x18004BF70))();
         if (llo) {
             int al = ((int (*)(void *))VMA(0x18004C120))(llo), en = ((int (*)(void *))VMA(0x18004C150))(llo), mn = al < en ? al : en;
@@ -53021,7 +53032,7 @@ static void feature_clan(void) {
                 }
             }
             {   // extended labels for the clan saga (old daemons keep unknown label ids as plain counts and ignore them)
-                int sbd = me < T2R_ENGINE_PEERS && sb_ok_deaths(me) > 0 ? sb_ok_deaths(me) : 0;
+                int sbd = me < T2R_ENGINE_PEERS && sb_ok_deaths(me) > g_rj_deaths_base ? sb_ok_deaths(me) - g_rj_deaths_base : 0;
                 int xv[4] = {g_cw_downs, sbd > g_cw_deaths ? sbd : g_cw_deaths, g_cw_best, 0}, bw = 0;
                 for (int k = 1; k < 12; k++) if (g_cw_wn[k] > g_cw_wn[bw]) bw = k;
                 xv[3] = bw;
@@ -53040,7 +53051,7 @@ static void feature_clan(void) {
             int ok = clan_send(0xE2, pl, 10 + 3 * nl);
             ach_match_over();                           // the achievement report follows (op 0xA9, achieve.c)
             {   // CUSTOMIZE unlock progress: the result, the map and every counter of the match (all ids, not only the reported ones)
-                int czd = me < T2R_ENGINE_PEERS && sb_ok_deaths(me) > 0 ? sb_ok_deaths(me) : 0;
+                int czd = me < T2R_ENGINE_PEERS && sb_ok_deaths(me) > g_rj_deaths_base ? sb_ok_deaths(me) - g_rj_deaths_base : 0;
                 cz_career_match(cz_end_win >= 0 && cz_end_win != 2 && cz_end_win == cz_end_team, cz_end_map, g_mis_cnt, MIS_N, g_cw_best,
                                 czd > g_cw_deaths ? czd : g_cw_deaths);
             }
@@ -53223,7 +53234,7 @@ static void feature_clan(void) {
         if (c.st == 1) { cl13_open_check(); cz_open_check(); panel_tick(&c, fresh); }     // (the CLAN row opens the CLAN page while searching too)
         return;
     }
-    if (top != PAGE_MAIN || ln_busy() || kn_busy() || rc_busy()) return;   // (launchnote.c / kicknote.c / reconnect.c: the launch notice and the kick box go first, the clan pages wait)
+    if (top != PAGE_MAIN || ln_busy() || kn_busy() || rc_busy() || rf_hold()) return;   // (launchnote.c / kicknote.c / reconnect.c: the launch notice and the kick box go first, the clan pages wait)
     if (ce_test_push()) return;                         // t2r-ce-test.txt: the end screens on demand (clanend.c)
     ev_offer(&c, now);                                  // a clan event's screen (announcement / result) when one is due
     if (g_pm.pending && g_pm.sb < 2) {                  // back on the MP menu after a clan match: the scoreboard of both teams comes first
@@ -62519,6 +62530,7 @@ static void me_leave_hook(void *ctx, uint8_t mode) {
             return;
         }
         g_lq.open = 0;
+        rj_quit_note();
         xlog("leave confirm: LEAVE MATCH %s %llu ms after the box came up - leaving", g_lq.click_at ? "clicked" : "selected", (unsigned long long)(now - g_lq.t0));
     }
     if (mode == 0 && g_me_hold_on && (uint8_t *)ctx == lc && match_substate() == 6 && lc && lc[0x2ca4] && !g_me_released) {
@@ -62789,6 +62801,7 @@ static uint64_t lq_site_g1, lq_tail_g[4], lq_tail_b, lq_tail_d, lq_tail_fn;   //
 // (4 globals = 0, the session close 0x180057800, a byte and a dword = 0) - the bare leave alone would leave the session open.
 static int g_lq_src;                                    // source winmm: lq_tail_fn is LeaveMatchTail() (the globals are its own)
 static void lq_leave_now(void *ctx) {
+    rj_quit_note();
     g_me_orig(ctx, 0);
     if (!lq_tail_fn) return;
     if (g_lq_src) { ((void (*)(void))lq_tail_fn)(); return; }
@@ -72410,8 +72423,9 @@ static int g_no_jip;
 static volatile LONG g_jip_busy, g_jip_have;   // request in flight / reply waiting (1 ok, 2 none)
 static volatile LONG g_jip_gen, g_jip_rep_gen;  // match generation a request was asked in: a reply from the previous match is dropped (as g_hm_arm_gen)
 static volatile LONG g_jip_late_ans;           // reply to the 'did I join a running match' query (jip_late_query): 0 none yet, 1 no, 2 yes
-#define JIP_REP_MAX (2 + 8 * 0x32 + 1 + 2 + 8 * 2 + 2)    // roster + wave byte + team-swap block [0xA7][k][k x (slot, team)] (asked for with flag 0x10) + [0xA8][note tag] (flag 0x40)
-static uint8_t g_jip_req[80], g_jip_rep[JIP_REP_MAX];   // [token 64][flags][rem f32][dur f32][my team][ally lives][enemy lives] (the last 3: late-join bonus, 0xFF = unknown)
+#define JIP_REP_MAX (2 + 8 * 0x32 + 1 + 2 + 8 * 2 + 2 + 2 + 255)    // roster + wave byte + team-swap block [0xA7][k][k x (slot, team)] (asked for with flag 0x10) + [0xA8][note tag] (flag 0x40)
+static int g_jip_req_n = 80;                            // rejoin.c: [0xB5][n][our totals] may follow
+static uint8_t g_jip_req[80 + 2 + 255], g_jip_rep[JIP_REP_MAX];   // [token 64][flags][rem f32][dur f32][my team][ally lives][enemy lives] (the last 3: late-join bonus, 0xFF = unknown)
                                                         // [0xAF][u16 idle s][afk flags] (anti-AFK, afk.c afk_req_tail; an older daemon reads up to [75] only)
 static int rq_off(void);                                // requeue.c: t2r-no-requeue.txt
 static void afk_req_tail(uint8_t *p);                   // afk.c
@@ -72424,9 +72438,9 @@ static DWORD WINAPI jip_worker(LPVOID arg) {
     LONG res = 2;
     if (ws && hm_server(&a) && t2r_net_load(&net, ws)) {
         uint8_t frame[3 + sizeof g_jip_req];
-        int n = (int)sizeof g_jip_req + 1;
-        frame[0] = (uint8_t)n; frame[1] = 0; frame[2] = 0xE3;
-        memcpy(frame + 3, g_jip_req, sizeof g_jip_req);
+        int n = g_jip_req_n + 1;
+        frame[0] = (uint8_t)n; frame[1] = (uint8_t)(n >> 8); frame[2] = 0xE3;
+        memcpy(frame + 3, g_jip_req, (size_t)g_jip_req_n);
         char rep[3 + JIP_REP_MAX];
         int got = t2r_rpc(&net, &a, frame, n + 2, rep, sizeof rep, 3000, 1500, 1500, NULL);
         int want = got >= 3 ? 2 + (uint8_t)rep[0] + ((uint8_t)rep[1] << 8) : 0;      // [u16 len][op][payload]
@@ -72437,8 +72451,9 @@ static DWORD WINAPI jip_worker(LPVOID arg) {
             srv_mark_alive();
             if (g_jip_req[64] & 4) {      // our 'did I join a running match?' query: trailing byte bit 1 (older servers send no such bit = not late)
                 int rn = (uint8_t)rep[4] > 8 ? 8 : (uint8_t)rep[4], at = 2 + rn * 0x32;
-                InterlockedExchange(&g_jip_late_ans, (g_jip_rep_n > at && (g_jip_rep[at] & 0x80) && (g_jip_rep[at] & 2)) ? 2 : 1);
+                rj_reply(g_jip_rep, g_jip_rep_n, at + 1);          // (before the answer is seen)
                 InterlockedExchange(&g_jip_back_ans, (g_jip_rep_n > at && (g_jip_rep[at] & 0x80) && (g_jip_rep[at] & 4)) ? 1 : 0);   // bit 2: back into the match we left (kit carry)
+                InterlockedExchange(&g_jip_late_ans, (g_jip_rep_n > at && (g_jip_rep[at] & 0x80) && (g_jip_rep[at] & 2)) ? 2 : 1);
             }
         }
     }
@@ -72460,13 +72475,14 @@ static void jip_ask(int flags, float rem, float dur, int myteam, int ally, int e
     memcpy(g_jip_req + 69, &dur, 4);
     g_jip_req[73] = (uint8_t)myteam; g_jip_req[74] = (uint8_t)ally; g_jip_req[75] = (uint8_t)enemy;
     afk_req_tail(g_jip_req + 76);
+    g_jip_req_n = rj_req_tail(g_jip_req, flags);
     HANDLE h = CreateThread(NULL, 0, jip_worker, (LPVOID)(intptr_t)g_jip_gen, 0, NULL);
     if (!h) { InterlockedExchange(&g_jip_busy, 0); return; }
     CloseHandle(h);
 }
 // Late joiner? Asked once per match load (state 4 / 5, up to 4 tries 1.5 s apart): op 0xE3 with flags 0x04, the server answers bit 1 of the
 // trailing byte when it put us into a RUNNING match (daemon jip_is_late). Returns 1 late joiner, 0 not (or never answered), -1 still asking.
-static void jip_late_reset(void) { InterlockedExchange(&g_jip_late_ans, 0); InterlockedExchange(&g_jip_back_ans, 0); }
+static void jip_late_reset(void) { InterlockedExchange(&g_jip_late_ans, 0); InterlockedExchange(&g_jip_back_ans, 0); rj_srv_clear(); }
 static int jip_late_query(void) {
     static uint64_t next;
     static int tries, answered;
@@ -73851,6 +73867,8 @@ static void mv3_net_set_hp(int idx, int16_t hp10);             // INTERFACE REQU
 #include "clanperk.c"         // clan supply perks: free medkit / clip / crafting set / sprint recovery / bleed-out time from the clan's surplus, card + voice, log clanperk:
 #include "visdiag.c"        // Body visibility change log (bodies flickered / vanished during special executions)
 #include "requeue.c"        // The queue stays after a match - search again by ourselves after the post-match screens, WAITING FOR PLAYERS... (t2r-no-requeue.txt = off)
+#include "rejoin.c"         // back into a running match: the kept totals and the server side of RECONNECT? (t2r-no-rejoin-stats.txt / t2r-no-reconnect.txt = off)
+#include "stuck.c"          // FIX STUCK PLAYER: hold prompt + back to the own trail (t2r-no-unstuck.txt = off)
 #include "afk.c"            // Anti-AFK - idle warning at 60 s, the daemon removes at 90 s (t2r-no-afk.txt = off)
 
 #include "sendoff.c"        // menu send-off: birds fly off + crows after the war horn, WLF vehicles / Seraphite horses into the loading screen (re/menu-sendoff-impl-1115.md)
@@ -74828,6 +74846,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PROF(5, feature_finisher_weapon_break());
     // feature_finisher_teleport_back();   // reverted (did not work)
     PROF(6, feature_no_auto_throw());
+    PF(rj_tick());                                 // rejoin.c: before the kit carry (the row comes back first)
     PROF(7, feature_keep_track());
     // feature_banner_vs_backpack();   // menu2-player-menu-active? kills the game at match start
     PROF(8, feature_mark_position());
@@ -74909,7 +74928,9 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(ui_click_gate_tick());                      // mouse clicks count only over a clickable widget (hook of the menu-select query)
     PF(ln_tick());                                 // launch notice (launchnote.c), before the clan pages
     PF(kn_tick());                                 // kick box (kicknote.c), after the launch notice, before the clan pages
+    PF(rf_tick());                                 // rejoin.c: asks the server for a held spot, feeds RECONNECT?
     PF(rc_tick());                                 // RECONNECT? (reconnect.c), after the kick box
+    PF(stk_tick());                                // stuck.c: FIX STUCK PLAYER
     if (!g_no_clan) PF(feature_clan());
     PF(feature_menu_scene());                      // faction MP menu background (after the clan state)
     PF(feature_menu_scout());

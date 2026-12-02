@@ -129,7 +129,7 @@ static void lms_late_join(uint8_t *lo) {
     if (g_lms.late_done) return;
     if (g_jip_late_ans == 0) return;                   // no answer yet
     g_lms.late_done = 1;
-    if (g_jip_late_ans != 2) return;
+    if (g_jip_late_ans != 2 || g_jip_back_ans) return;      // (back in the match it left: no late join parts)
     uint32_t me = *(uint32_t *)VMA(0x180138090);
     if (me > T2R_MAX_PEERS - 1 || IsBadReadPtr(lo + 0x2b8c, 12)) return;
     float dur = *(float *)(lo + 0x2b8c), rem = *(float *)(lo + 0x2b90);

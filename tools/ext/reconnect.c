@@ -4,7 +4,7 @@
 //   rc_offer()   puts it up (the next time the MP menu is on top, after the title, the launch notice and the kick box)
 //   rc_update()  a newer match state while it is up
 //   rc_answer()  1 RECONNECT, 2 LEAVE MATCH, 3 the time ran out (once), 0 nothing yet
-// The server side (a held spot, the ticket back) does not exist yet: nothing calls rc_offer but the dev file t2r-test-reconnect.txt
+// Fed by rejoin.c (the server's held spot, op 0x9A) and by the dev file t2r-test-reconnect.txt
 // ("<map index> <mode 0 supply raid / 1 interrogation> <held seconds>"; a release build never reads it). Its clock, lives and stages run, so the texts change.
 // Texts: mb_text (double-buffered twins, written only on change). Logs: 'reconnect: ...'. Included from t2r-ext.c after kicknote.c.
 #define RC_BOX "anim-group.rcBox"
@@ -28,7 +28,11 @@ static int rc_offer(const rc_match_t *m, int held_ms) {       // 0 = no page in 
     return 1;
 }
 static void rc_update(const rc_match_t *m) { if (g_rc.st) g_rc.m = *m; }
-static __attribute__((unused)) int rc_answer(void) { int a = g_rc.ans; g_rc.ans = 0; return a; }
+static void rc_left(int ms) { if (g_rc.st && !g_rc.ans) g_rc.until = GetTickCount64() + (uint64_t)(ms > 0 ? ms : 0); }      // the server's own count
+static void rc_total(int ms) { if (ms > 0) g_rc.total = (uint64_t)ms; }
+static int g_rc_drop;                                        // the server has no spot any more: the box closes without an answer
+static void rc_cancel(void) { if (g_rc.st == 3) g_rc_drop = 1; else if (g_rc.st) g_rc.st = 0; }
+static int rc_answer(void) { int a = g_rc.ans; g_rc.ans = 0; return a; }
 static void rc_test(uint64_t now) {
     static int done;
     if (!done) {
@@ -91,6 +95,7 @@ static void rc_page(int entered) {
         xlog("reconnect: page up");
     }
     if (gone) { w_alpha(ui_w("anim-group"), 0.0f); w_alpha(ui_w("rcDimG"), 0.0f); return; }
+    if (g_rc_drop) { g_rc_drop = 0; if (!out_at) { out_at = now; xlog("reconnect: the spot is gone - closed"); } }
     int sel = menu_edge(0x6695c5b7921bb5ddULL /* menu-select */, &h_sel), back = menu_edge(fnv64("menu-back"), &h_back);
     int lf = menu_edge(0xe087ad207d99e6a0ULL /* menu-left */, &h_l), rt = menu_edge(0xa23d5059e72fc835ULL /* menu-right */, &h_r);
     if (out_at) {                                   // leaving: box + dim fade out in 0.25 s, then the page pops

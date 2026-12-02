@@ -209,7 +209,7 @@ static void requeue_tick(void) {
     if (!g_rq.armed || g_rq.pushed) return;
     if (off) { rq_disarm("off"); return; }
     if (sub == 6 || top != P_MM || st != 2 || g_pm.pending || cl13_post_active() || g_ev.pending || g_lo_state != LO_NONE || g_mm_back
-        || ms_world_busy()) { g_rq.menu_since = 0; g_rq.asked = 0; return; }      // (not before a side pick's scene reload - its level load drops the session)
+        || ms_world_busy() || rf_hold() || rc_busy()) { g_rq.menu_since = 0; g_rq.asked = 0; return; }      // (not before a side pick's scene reload - its level load drops the session)
     if (rq_ms_hold(now)) { g_rq.menu_since = 0; return; }       // the clan event screen + the mission picker come first (ms_requeue_hold)
     if (g_steam_only && !steam_connected()) { g_rq.menu_since = 0; return; }           // (FIND MATCH is refused then anyway)
     if (fr_in_party() && !g_f13.me_leader) { rq_disarm("party member - the leader's search takes us along (ready state kept)"); return; }

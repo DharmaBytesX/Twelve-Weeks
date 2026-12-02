@@ -1743,15 +1743,18 @@ static void imm_hon_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
     g_hon_rx_ok = 1;
     xlog("mvp: received the host's list from slot %u (%d line(s))", slot, g_hon_rx.n);
 }
-// Every player is the authority for its OWN totals (msg 0xAE [u8 1][i32 downs][i32 parts][u32 executions][u32 revives]): parts paid only to `me` (Match Won, Survived,
+// Every player is the authority for its OWN totals (msg 0xAE [u8 1][i32 downs][i32 parts][u32 executions][u32 revives][i32 deaths]): parts paid only to `me` (Match Won, Survived,
 // Revive, Supplies, skill bonuses) are booked on the owner's screen alone. Sent every 1.5 s during a match and 4x in the first 0.8 s after the end; every receiver writes the
 // owner's values over its local count for that slot, so the scoreboard columns and the honours read the same numbers on every client.
 static void imm_own_send(void) {
     uint32_t me = *(uint32_t *)VMA(0x180138090);
     if (!g_send_tramp || me >= (uint32_t)T2R_ENGINE_PEERS) return;
-    uint8_t m[17]; int32_t d = *(int32_t *)(SB_STATS + me * 12), p = *(int32_t *)(SB_STATS + me * 12 + 8);
+    if (rj_hold_own()) return;                                       // rejoin.c: not before the server said whether this is the match we left (the row may still come back)
+    uint8_t m[21]; int32_t dt = *(int32_t *)(SB_STATS + me * 12 + 4); int32_t d = *(int32_t *)(SB_STATS + me * 12), p = *(int32_t *)(SB_STATS + me * 12 + 8);
     uint32_t ex = g_sb_exec[me * 3], rv = g_revives[me];
     m[0] = 1; memcpy(m + 1, &d, 4); memcpy(m + 5, &p, 4); memcpy(m + 9, &ex, 4); memcpy(m + 13, &rv, 4);
+    if (g_cw_deaths + g_rj_deaths_base > dt) dt = g_cw_deaths + g_rj_deaths_base;
+    memcpy(m + 17, &dt, 4);                                          // (older receivers read 17 bytes)
     g_send_tramp(0xAE, m, sizeof m, 0xff);
 }
 static void imm_own_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
@@ -1760,6 +1763,7 @@ static void imm_own_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
     int32_t d, p; uint32_t ex, rv;
     memcpy(&d, buf + 1, 4); memcpy(&p, buf + 5, 4); memcpy(&ex, buf + 9, 4); memcpy(&rv, buf + 13, 4);
     *(int32_t *)(SB_STATS + slot * 12) = d; *(int32_t *)(SB_STATS + slot * 12 + 8) = p;
+    if (len >= 21) { int32_t dt; memcpy(&dt, buf + 17, 4); if (dt > *(int32_t *)(SB_STATS + slot * 12 + 4) && dt < 500) *(int32_t *)(SB_STATS + slot * 12 + 4) = dt; }   // deaths only go up (a rejoiner's row started at 0 here)
     g_sb_exec[slot * 3] = ex; g_revives[slot] = rv;
 }
 static void imm_honours_compute(void) {

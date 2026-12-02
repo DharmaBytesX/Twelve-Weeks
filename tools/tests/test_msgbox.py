@@ -130,7 +130,8 @@ check('ui_text_raw("anim-group.nb' not in src("gearup13.c") and 'pl_text("anim-g
 pl = open(os.path.join(ROOT, "tools", "ext", "loc_pl.h"), encoding="utf-8").read()
 for s in ("RECONNECT?", "RECONNECT", "LEAVE MATCH", "STAY", "JOIN", "CANCEL", "CREATE", "SAVE", "SPOT HELD", "Leaving counts as quitting.", "Up to 20 letters.",
           "You lost connection to a match that is still running.", "Your spot, score and items are kept until the time is up.", "will suffer.",
-          "You are about to leave the match. Your clan", "You are about to leave the match.", "Type the lobby code your friend sees.", "SUPPLY RAID", "INTERROGATION"):
+          "You are about to leave the match. Your clan", "You are about to leave the match.", "Type the lobby code your friend sees.", "SUPPLY RAID", "INTERROGATION",
+          "This match can no longer be joined.", "Fix stuck player"):
     check('{"%s", ' % s in pl, "Polish: " + s)
 print("FAILED: %d" % len(FAILS) if FAILS else "all ok")
 sys.exit(1 if FAILS else 0)

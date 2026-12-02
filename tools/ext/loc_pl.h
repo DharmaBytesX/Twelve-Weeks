@@ -1372,6 +1372,8 @@ static const loc_ent_t LOC_PL[] = {
     {"Your spot, score and items are kept until the time is up.", "Twoje miejsce, wynik i przedmioty są zachowane do końca czasu."},
     {"SPOT HELD", "MIEJSCE CZEKA"},
     {"Leaving counts as quitting.", "Wyjście liczy się jako porzucenie meczu."},
+    {"This match can no longer be joined.", "Do tego meczu nie można już dołączyć."},
+    {"Fix stuck player", "Uwolnij postać"},
     {"CUSTOMIZE", "WYGLĄD"},
     {"HEADWEAR", "NAKRYCIE GŁOWY"},
     {"TORSO", "TUŁÓW"},
@@ -2146,7 +2148,7 @@ static const loc_ent_t LOC_PL[] = {
     {"Your dodge is ready again 15% sooner.", "Twój unik jest gotowy o 15% szybciej."},
     {"Your dodge is ready again 20% sooner.", "Twój unik jest gotowy o 20% szybciej."},
 };
-#define LOC_PL_N 2138
+#define LOC_PL_N 2140
 static const loc_probe_t LOC_PL_PROBES[] = {
     {0x0023d491ee35c696ULL, "CONTINUE", "KONTYNUUJ"},
     {0x002b6346c1218c0cULL, "Cast Shadows", "Cienie"},
