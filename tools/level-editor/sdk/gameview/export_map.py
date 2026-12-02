@@ -113,7 +113,7 @@ def loadpak(P):
         for t in ndpak.textures(p): pakof.setdefault(t['hash'],(P,t['data'],t['size'],t['fmt'],t['mips'],t['w'],t['h']))
         _lp[P]=(p,pk,M,p.ptr([i for i in p.items if i[1]=='GEOMETRY_1'][0][3]+0x88),ids)
     return _lp[P]
-ALL=sorted(glob.glob(G+'*.pak')); resolved=collections.Counter(); unres=collections.Counter()
+ALL=sorted(glob.glob(G+'*.pak')); resolved=collections.Counter(); remapped=collections.Counter(); unres=collections.Counter()
 def realmat(li,P,off):
     '''material offset of a submesh -> (pak, pk, m, pool); a rainbow placeholder is looked up by its id'''
     p,pk,M,pool,ids=loadpak(P); return p,pk,M.get(off),pool
@@ -137,6 +137,7 @@ for li,lv in enumerate(LV):
                 q_=pk.P(tl_+0x30*j+0x18)
                 if q_: LMH.setdefault(nm_,struct.unpack_from('<Q',d,q_+8)[0])
     subof={s['offset']:i for i,s in enumerate(p.submeshes)}
+    gb_=[b for t,b,pi in pk.items if t=='GEOMETRY_1'][0]; nm_,mt_=pk.U(gb_+0x18),pk.P(gb_+0x48)
     def place(off,size):
         k=(li,off,size)
         if k not in bufpos: bufpos[k]=put(d[off&~3:off+size+16])
@@ -170,6 +171,13 @@ for li,lv in enumerate(LV):
         bo=ia+128*ii+64 if ia else 0; blo=np.frombuffer(d,'<f4',3,bo) if ia else it0.lo; bhi=np.frombuffer(d,'<f4',3,bo+16) if ia else it0.hi
         cor_=np.array([[x,y,z,1] for x in (blo[0],bhi[0]) for y in (blo[1],bhi[1]) for z in (blo[2],bhi[2])])@it.M
         if not visible(cor_[:,:3].min(0),cor_[:,:3].max(0)): continue
+        # material list of the placed object: +0xC0 -> {u64 material id, u64 index in this pak's material table}, +0xD8 count
+        rt_=p.ptr(it0.pak_off+0xC0) if (it0.pak_off+0xC0) in p.fix else 0; rn_=U(it0.pak_off+0xD8) if rt_ else 0
+        own={}
+        if 0<rn_<256 and rt_+16*rn_<=len(d):
+            for j in range(rn_):
+                q1_,q2_=struct.unpack_from('<2Q',d,rt_+16*j)
+                if q2_<nm_: own[q1_]=mt_+0x130*q2_
         o=it.pak_off; cnt=U(o+0xD4); arr=p.ptr(o+0x98) if (o+0x98) in p.fix else 0
         if not arr or cnt>4096: skipped['no items']+=1; continue
         for k in range(cnt):
@@ -180,8 +188,10 @@ for li,lv in enumerate(LV):
             s=p.submeshes[si]; m=MAT.get(s['material'])
             if not m: skipped['no shader']+=1; continue
             mp_,mk_,mpool_=p,pk,pool; mkey=s['material']
+            mid=struct.unpack_from('<Q',d,s['offset']+0xB0)[0]
+            if mid in own and own[mid] in MAT: mkey=own[mid]; m=MAT[mkey]; remapped['rainbow' if s['material']!=mkey and 'utilities/rainbow' in MAT[s['material']][0] else ('same' if s['material']==mkey else 'other')]+=1
             if 'utilities/rainbow' in m[0]:
-                mid=struct.unpack_from('<Q',d,s['offset']+0xB0)[0]; r_=byid(mid)
+                r_=byid(mid)
                 if r_: mp_,mk_,m,mpool_=r_; mkey=('x',mid); resolved[m[0].split(':')[0]]+=1
                 else: unres['%016x'%mid]+=1; continue
             elo=np.array(struct.unpack_from('<3f',d,a)); ehi=np.array(struct.unpack_from('<3f',d,a+16)); cor=np.array([[x,y,z,1] for x in (elo[0],ehi[0]) for y in (elo[1],ehi[1]) for z in (elo[2],ehi[2])])@it.M
@@ -252,7 +262,7 @@ open(OUT+'geo.bin','wb').write(bytes(bufs)+b'\0'*256)
 open(OUT+'hashes.txt','w').write('\n'.join('%016x %s'%x for x in hashes.items()))
 open(OUT+'mode.bin','wb').write(struct.pack('<%dI'%len(modes),*modes)); json.dump([dr[5:]+(dr[0],m) for dr,m in zip(draws,modes)],open(OUT+'names.json','w'))
 pickle.dump({h:pakof[h] for h in hashes if h in pakof},open(OUT+'pakof.pkl','wb'))
-print(len(draws),'draws',nmat,'mats',len(hashes),'tex',len(bufs)>>20,'MB','modes',collections.Counter(modes)); print(skipped); print(kinds); print('resolved',resolved); print('unresolved',unres)
+print(len(draws),'draws',nmat,'mats',len(hashes),'tex',len(bufs)>>20,'MB','modes',collections.Counter(modes)); print(skipped); print(kinds); print('resolved',resolved); print('unresolved',unres); print('own list',remapped)
 
 open(OUT+'arr.txt','w').write(chr(10).join('%d %d'%x for x in arrs)+chr(10))
 
