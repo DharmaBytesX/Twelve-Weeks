@@ -1110,11 +1110,12 @@ static void imm_spl_regions_tick(int k, const float *cp) {
     if (nprobe < 3 && nl && t - last_pr >= 1500) { last_pr = t; imm_p1_probe(&nprobe); }       // tonemap range / set point at the camera after the engine's own blend
     (void)ncall; (void)nin;
 }
+static int g_imm_ev_on;                                    // the winter exposure forces an EV right now
 static void imm_winter_exposure_tick(int in_match) {
     static float R[6] = {0, 0, 0, 0, 4.0f, 0.0f}, ev = 0.0f;
-    static int on, nl, from_file; static uint64_t last_rd;
+    static int nl, from_file; static uint64_t last_rd;
     if (!in_match || g_imm_rs_level < 1 || g_imm_rs_level > SPL_N) {
-        if (on) { on = 0; imm_exposure_release(); if (nl < 8) { nl++; xlog("immersion: winter exposure off (level left): forced EV released (auto exposure)"); } }
+        if (g_imm_ev_on) { g_imm_ev_on = 0; imm_exposure_release(); if (nl < 8) { nl++; xlog("immersion: winter exposure off (level left): forced EV released (auto exposure)"); } }
         return;
     }
     {
@@ -1122,7 +1123,7 @@ static void imm_winter_exposure_tick(int in_match) {
         if (cam_pos_dir(cp0, cd0)) imm_spl_regions_tick(g_imm_rs_level - 1, cp0);
     }
     static uint64_t nf_a; static int nf_v;
-    if (imm_noflag("t2r-no-winter-exposure.txt", &nf_a, &nf_v)) { if (on) { on = 0; imm_exposure_release(); } return; }
+    if (imm_noflag("t2r-no-winter-exposure.txt", &nf_a, &nf_v)) { if (g_imm_ev_on) { g_imm_ev_on = 0; imm_exposure_release(); } return; }
     uint64_t t = GetTickCount64();
     if (t - last_rd >= 2000) {
         last_rd = t;
@@ -1132,7 +1133,7 @@ static void imm_winter_exposure_tick(int in_match) {
     const spl_map *sp = &g_spl[g_imm_rs_level - 1];
     if (!from_file) { R[4] = sp->ev_in; R[5] = sp->ev_out; }
     if (!from_file && !sp->forced) {         // SP's way: no forced EV (spec has no ev_in / ev_out), the regions above drive the engine's auto exposure
-        if (on) { on = 0; imm_exposure_release(); }
+        if (g_imm_ev_on) { g_imm_ev_on = 0; imm_exposure_release(); }
         return;
     }
     float cp[3], cd[3];
@@ -1142,7 +1143,7 @@ static void imm_winter_exposure_tick(int in_match) {
     static int was_in = -1, nsw; static uint64_t last_pl;
     if ((in != was_in && nsw < 40) || (t - last_pl >= 3000 && nsw < 6)) { nsw++; last_pl = t; xlog("immersion: winter exposure: camera %.1f %.1f %.1f %s the store (EV now %.2f -> %.2f)", cp[0], cp[1], cp[2], in ? "IN" : "outside", ev, tgt); }
     was_in = in;
-    if (!on) { on = 1; ev = tgt; if (nl < 8) { nl++; xlog("immersion: winter exposure on: %d interior box(es) of %s%s, EV in %.2f out %.2f", from_file ? 1 : sp->nbox, sp->level, from_file ? " (t2r-winter-exposure.txt rectangle)" : "", R[4], R[5]); } }
+    if (!g_imm_ev_on) { g_imm_ev_on = 1; ev = tgt; if (nl < 8) { nl++; xlog("immersion: winter exposure on: %d interior box(es) of %s%s, EV in %.2f out %.2f", from_file ? 1 : sp->nbox, sp->level, from_file ? " (t2r-winter-exposure.txt rectangle)" : "", R[4], R[5]); } }
     float step = (R[4] - R[5]) / 48.0f; if (step < 0) step = -step; if (step < 0.01f) step = 0.01f;   // ~0.8 s at 60 fps
     ev = ev < tgt ? (ev + step > tgt ? tgt : ev + step) : (ev - step < tgt ? tgt : ev - step);
     static int released;
@@ -1150,6 +1151,38 @@ static void imm_winter_exposure_tick(int in_match) {
     released = 0;
     uint64_t a = imm_f2u(ev);
     dc_call(fnv64("force-exposure-value"), 1, &a);
+}
+// Dark map check: reports of a nearly black map (a stock one) with no line that says why. The log gets the tonemap / light values the renderer uses at the
+// camera 10 s into a match and then every 60 s. A forced exposure we did not set (the engine keeps a forced value until someone clears it, also into the next map)
+// is cleared: auto exposure is the only mode our maps use.
+static void imm_light_check(int in_match) {
+    static uint64_t next_at, flag_at; static int n, nfix;
+    const uint64_t t = GetTickCount64();
+    if (!in_match) { next_at = 0; n = 0; return; }
+    if (!next_at) next_at = t + 10000;
+    if (t - flag_at >= 1000 && !g_imm_ev_on) {
+        flag_at = t;
+        uint8_t *tab = (uint8_t *)GetModuleHandleA(NULL) + 0x8334e40;
+        for (int i = 0; i < 2; i++) {
+            uint8_t *r = tab + i * 0x23c;
+            if (IsBadReadPtr(r + 0x234, 5) || !r[0x238]) continue;
+            float ev; memcpy(&ev, r + 0x234, 4);
+            if (nfix < 8) { nfix++; xlog("immersion: light check: forced exposure %.2f left on (view %d) - cleared, auto exposure again", (double)ev, i); }
+            imm_exposure_release();
+            break;
+        }
+    }
+    if (t < next_at || n >= 20) return;
+    next_at = t + 60000;
+    static const char *const K[] = {"tonemap:tonemap-light-range-min", "tonemap:tonemap-light-range-max", "tonemap:tonemap-set-point", "tonemap:final-exposure-bias",
+        "lighting:ambient-background-scale", "lighting:ibl-scale-background", "lighting:sun-light:rgbi-i", "lighting:sun-light:dir-y"};
+    char out[480]; size_t at = 0;
+    for (size_t i = 0; i < sizeof K / sizeof K[0] && at < sizeof out - 1; i++) {
+        uint64_t one = fnv64(K[i]), r = dc_call(fnv64("get-render-setting-value-float"), 1, &one);
+        float f; uint32_t l = (uint32_t)r; memcpy(&f, &l, 4);
+        at += snprintf(out + at, sizeof out - at, " %s=%g", strchr(K[i], ':') + 1, (double)f);
+    }
+    xlog("immersion: light check #%d:%s (engine defaults -5 / 5 / 0 = no map settings = black)", ++n, out);
 }
 // Part I's own per-zone lighting (re/p1_bookstore_1104/NOTES.md). The p1tracer walk of the Part I Bookstore (outside, ground floor, top floor) showed that Part I's
 // renderer at the camera = exactly its hun-const render-settings regions (camera inside the region's convex volumes, highest priority wins per key, region blend
@@ -1589,6 +1622,7 @@ static void immersion_tick(void) {
     imm_rsdump_tick(in_match);
     rslog_tick(in_match);
     imm_winter_exposure_tick(in_match);  // (reads the level the bookstore tick found last frame)
+    imm_light_check(in_match);
     imm_p1_bookstore_tick(in_match);                                // every frame: the override-render-settings call is per frame (and its absence = cleared)
     imm_p1_fire_tick(in_match);                                     // every frame: the fire-barrel light flicker
     int stun_on = in_match && g_stun_until && g_t60 < g_stun_until && !g_downed && !g_down_dying && !g_uc4_dying_until && !psync_active();
