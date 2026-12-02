@@ -16,6 +16,17 @@ const EXE_IMAGE_SIZE = 0x9a68000;
 const EXE_L = 'tlou-ii-l.exe';
 const EXE_L_TIMESTAMP = 0x687dfaa4;
 const EXE_L_IMAGE_SIZE = 0x9aa0000;
+// Epic Games: the same compile as Steam's (same timestamps), only the store code differs, so SizeOfImage tells the stores apart (both
+// files checked). One winmm.dll runs on all four exes (exe-build.cpp); the ext needs its own byte patches per exe (t2r-exe-<variant>).
+const EXE_EPIC_IMAGE_SIZE = 0x9a6a000;
+const EXE_EPIC_L_IMAGE_SIZE = 0x9aa1000;
+/** The exe builds the mod has addresses for. variant = the t2r-exe-<variant> patch set ('steam' = none, the files as shipped). */
+const EXE_BUILDS = [
+  { variant: 'steam', store: 'steam', name: 'tlou-ii.exe', ts: EXE_TIMESTAMP, size: EXE_IMAGE_SIZE },
+  { variant: 'l', store: 'steam', name: EXE_L, ts: EXE_L_TIMESTAMP, size: EXE_L_IMAGE_SIZE },
+  { variant: 'epic', store: 'epic', name: 'tlou-ii.exe', ts: EXE_TIMESTAMP, size: EXE_EPIC_IMAGE_SIZE },
+  { variant: 'epicl', store: 'epic', name: EXE_L, ts: EXE_L_TIMESTAMP, size: EXE_EPIC_L_IMAGE_SIZE },
+];
 
 /**
  * Return the platform Steam root used by the launcher.
@@ -166,12 +177,12 @@ const isGameDir = (d) => !!d && exists(path.join(d, 'tlou-ii.exe'));
 // tools/ext/t2r_shared.h). Older t2r-ext.c builds had no guard of their own: on another build (a Steam update) they patched the wrong bytes and
 // the game crashed or misbehaved with no message (the ext checks the stamp and stays off). name: tlou-ii.exe or tlou-ii-l.exe. known: true / false, or null when the exe is not a readable PE (a test stub): never blocks then.
 /**
- * Read the executable build stamp.
+ * Read the executable build stamp. variant / store: which of EXE_BUILDS it is, by the file itself and not by its folder (a player can have
+ * Steam's exe in an Epic folder).
  * @param {string} gameDir
- * @returns {string|number|null}
+ * @returns {{known: boolean|null, ts?: number, size?: number, variant?: string, store?: string}}
  */
 function exeBuild(gameDir, name = 'tlou-ii.exe') {
-  const want = name === EXE_L ? [EXE_L_TIMESTAMP, EXE_L_IMAGE_SIZE] : [EXE_TIMESTAMP, EXE_IMAGE_SIZE];
   try {
     const fd = fs.openSync(path.join(gameDir, name), 'r');
     try {
@@ -182,11 +193,8 @@ function exeBuild(gameDir, name = 'tlou-ii.exe') {
       if (nt + 24 + 60 > 4096 || b.readUInt32LE(nt) !== 0x4550) return { known: null };
       const ts = b.readUInt32LE(nt + 8),
         size = b.readUInt32LE(nt + 24 + 56);
-      return {
-        known: ts === want[0] && size === want[1],
-        ts,
-        size,
-      };
+      const hit = EXE_BUILDS.find((x) => x.name === name && x.ts === ts && x.size === size);
+      return hit ? { known: true, ts, size, variant: hit.variant, store: hit.store } : { known: false, ts, size };
     } finally {
       fs.closeSync(fd);
     }
@@ -227,17 +235,19 @@ async function cpuHasAvx2(plat = process.platform) {
  * @param {string} gameDir
  * @param {object} cfg
  * @param {{avx2?: boolean|null, plat?: string}} [o]
- * @returns {Promise<{name: string, variant: 'steam'|'l', why: string}>}
+ * @returns {Promise<{name: string, variant: 'steam'|'l'|'epic'|'epicl', why: string}>}
  */
 async function chooseGameExe(gameDir, cfg = {}, o = {}) {
   const pick = String(cfg.game_exe || 'auto').toLowerCase();
   const hasL = exists(path.join(gameDir, EXE_L));
-  if (pick === EXE_L) return { name: EXE_L, variant: 'l', why: 'picked in the settings' };
-  if (pick === 'tlou-ii.exe') return { name: 'tlou-ii.exe', variant: 'steam', why: 'picked in the settings' };
+  // the variant comes from the file: Steam's and Epic's exe have the same name. A file that is none of EXE_BUILDS = the Steam pair, as before
+  const of = (name, why) => ({ name, variant: exeBuild(gameDir, name).variant || (name === EXE_L ? 'l' : 'steam'), why });
+  if (pick === EXE_L) return of(EXE_L, 'picked in the settings');
+  if (pick === 'tlou-ii.exe') return of('tlou-ii.exe', 'picked in the settings');
   const avx2 = 'avx2' in o ? o.avx2 : await cpuHasAvx2(o.plat);
-  if (avx2 === false && hasL) return { name: EXE_L, variant: 'l', why: 'this CPU has no AVX2' };
-  if (avx2 === false) return { name: 'tlou-ii.exe', variant: 'steam', why: `this CPU has no AVX2, but ${EXE_L} is not in the game folder` };
-  return { name: 'tlou-ii.exe', variant: 'steam', why: avx2 ? 'this CPU has AVX2' : 'the CPU features could not be read' };
+  if (avx2 === false && hasL) return of(EXE_L, 'this CPU has no AVX2');
+  if (avx2 === false) return of('tlou-ii.exe', `this CPU has no AVX2, but ${EXE_L} is not in the game folder`);
+  return of('tlou-ii.exe', avx2 ? 'this CPU has AVX2' : 'the CPU features could not be read');
 }
 
 module.exports = {
@@ -247,6 +257,9 @@ module.exports = {
   EXE_L,
   EXE_L_TIMESTAMP,
   EXE_L_IMAGE_SIZE,
+  EXE_EPIC_IMAGE_SIZE,
+  EXE_EPIC_L_IMAGE_SIZE,
+  EXE_BUILDS,
   cpuHasAvx2,
   chooseGameExe,
   steamPath,

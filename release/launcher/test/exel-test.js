@@ -113,6 +113,7 @@ T('Play starts the chosen exe and hands its name to the Steam helper (source che
   const steam = fs.readFileSync(path.join(__dirname, '..', 'lib', 'game', 'steam.js'), 'utf8');
   const procs = fs.readFileSync(path.join(__dirname, '..', 'lib', 'game', 'processes.js'), 'utf8');
   assert.ok(/function spawnGameExe\(cfg, name = \(ctx\.exe && ctx\.exe\.name\)/.test(play));
+  assert.ok(/ctx\.exe = await chooseGameExe\(cfg\.game_dir, cfg, \{ plat \}\)/.test(play) && !/ctx\.exe = lx/.test(play), 'Linux picks by CPU too');
   assert.ok(/extra\.exeVariant = ctx\.exe\.variant/.test(play));
   assert.ok(/modCurrent\(clientDir, cfg, extra && extra\.exeVariant\)/.test(play));
   assert.ok(/gameExe: ctx\.exe && ctx\.exe\.name/.test(play));

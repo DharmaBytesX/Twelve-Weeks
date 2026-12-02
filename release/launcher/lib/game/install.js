@@ -17,34 +17,43 @@ const slimdata = require('./slimdata');
 const exepatch = require('./exepatch');
 const { chooseGameExe, EXE_L } = require('./discovery');
 
-// tlou-ii-l.exe (no-AVX2 CPUs): the client ships byte patches that turn the installed winmm.dll / t2r-ext.dll into the pair for that exe
-// (lib/game/exepatch.js). t2r-exe-variant.txt in the game folder says which pair is installed ('steam' / 'l'): a change of exe = reinstall.
+// Other game exes (tlou-ii-l.exe on no-AVX2 CPUs, Epic's two exes): the client ships byte patches that turn the installed winmm.dll / t2r-ext.dll
+// into the pair for that exe (lib/game/exepatch.js), one folder per exe. t2r-exe-variant.txt in the game folder says which pair is installed
+// ('steam' / 'l' / 'epic' / 'epicl'): a change of exe = reinstall.
 const EXE_L_DIR = 't2r-exe-l';
+const VARIANT_DIR = { l: EXE_L_DIR, epic: 't2r-exe-epic', epicl: 't2r-exe-epicl' };
+const VARIANT_NAME = { l: EXE_L, epic: 'the Epic Games tlou-ii.exe', epicl: `the Epic Games ${EXE_L}` };
 const VARIANT_FILE = 't2r-exe-variant.txt';
 const EXE_L_FILES = ['winmm.dll', 't2r-ext.dll'];
 const NO_EXE_L_MSG = `This PC needs ${EXE_L} (the game exe for CPUs without AVX2), and this mod version has no files for it yet. Press Update client and try again; if it still says this, please press REPORT A BUG once.`;
-const clientHasExeL = (clientDir) => EXE_L_FILES.every((f) => exists(path.join(clientDir, EXE_L_DIR, f + '.patch')));
+const NO_EPIC_MSG =
+  'This is the Epic Games version of the game, and this mod version has no files for it yet. Press Update client and try again; if it still says this, please press REPORT A BUG once.';
+const noVariantMsg = (variant) => (variant === 'l' ? NO_EXE_L_MSG : NO_EPIC_MSG);
+/** Does the client have what this exe needs? 'steam' needs nothing extra. */
+const clientHasVariant = (clientDir, variant) =>
+  !VARIANT_DIR[variant] || EXE_L_FILES.every((f) => exists(path.join(clientDir, VARIANT_DIR[variant], f + '.patch')));
+const clientHasExeL = (clientDir) => clientHasVariant(clientDir, 'l');
 const installedVariant = (gameDir) => readTrim(path.join(gameDir, VARIANT_FILE)) || 'steam';
 
 /**
- * After a fresh copy: patch the pair for tlou-ii-l.exe when that is the exe, then record which pair is installed.
+ * After a fresh copy: patch the pair for the exe when it is not Steam's tlou-ii.exe, then record which pair is installed.
  * @param {{clientDir: string, game: string, variant: string, log?: Function}} o
  * @returns {Promise<void>}
  */
 async function applyExeVariant({ clientDir, game, variant, log }) {
-  if (variant === 'l') {
-    if (!clientHasExeL(clientDir)) throw new Error(NO_EXE_L_MSG);
+  const dir = VARIANT_DIR[variant];
+  if (dir) {
+    if (!clientHasVariant(clientDir, variant)) throw new Error(noVariantMsg(variant));
+    const exe = VARIANT_NAME[variant];
     for (const f of EXE_L_FILES) {
       const r = await withTimeout(
-        Promise.resolve().then(() => exepatch.applyPatch(path.join(game, f), path.join(clientDir, EXE_L_DIR, f + '.patch'))),
+        Promise.resolve().then(() => exepatch.applyPatch(path.join(game, f), path.join(clientDir, dir, f + '.patch'))),
         60000,
-        `Preparing ${f} for ${EXE_L}`,
+        `Preparing ${f} for ${exe}`,
       );
       if (r.state === 'mismatch')
-        throw new Error(
-          `Could not prepare ${f} for ${EXE_L} (${r.why}). Press Verify / Repair in Settings > Files, then Play again.`,
-        );
-      if (log) log(`${f}: ${r.state === 'patched' ? 'prepared' : 'already prepared'} for ${EXE_L}`);
+        throw new Error(`Could not prepare ${f} for ${exe} (${r.why}). Press Verify / Repair in Settings > Files, then Play again.`);
+      if (log) log(`${f}: ${r.state === 'patched' ? 'prepared' : 'already prepared'} for ${exe}`);
     }
   }
   fs.writeFileSync(path.join(game, VARIANT_FILE), variant + '\n');
@@ -534,7 +543,7 @@ function removeDevSwitches(game) {
 async function installMod(clientDir, cfg, log, progress = noProgress, onChild = null, extra = {}) {
   // extra.exeVariant: the exe Play starts ('steam' / 'l'); Verify / Repair gives none, so it is chosen here the same way
   const variant = extra.exeVariant || (await chooseGameExe(cfg.game_dir, cfg, { plat: extra.platform })).variant;
-  if (variant === 'l' && !clientHasExeL(clientDir)) throw new Error(NO_EXE_L_MSG);
+  if (!clientHasVariant(clientDir, variant)) throw new Error(noVariantMsg(variant));
   const p = prepareInstall(clientDir, cfg);
   if (exists(p.slimDat))
     await buildSlimMod({
@@ -676,6 +685,8 @@ module.exports = {
   MARKER,
   writeInstallStamp,
   EXE_L_DIR,
+  VARIANT_DIR,
+  clientHasVariant,
   VARIANT_FILE,
   clientHasExeL,
   installedVariant,

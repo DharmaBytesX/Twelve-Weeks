@@ -3,8 +3,8 @@
  *
  * ARCHIVES: every .psarc the mod's winmm.dll accepts in build/pc/main, keyed by the FNV-1a 64 hash of the lowercase path
  * relative to build/pc/main (the same key and sizes as the winmm manifest). Any other .psarc there, or a listed one of
- * another size, makes winmm treat the install as modified; the server then refuses every search .
- * ROOT_DLLS: the .dll files a clean Steam install has next to tlou-ii.exe.
+ * another size, makes winmm treat the install as modified; the server then refuses every search.
+ * ROOT_DLLS: the .dll files a clean Steam install has next to tlou-ii.exe, and Epic's store DLL.
  */
 'use strict';
 
@@ -137,6 +137,7 @@ const ROOT_DLLS = [
   'sl.pcl.dll',
   'sl.reflex.dll',
   'steam_api64.dll',
+  'eossdk-win64-shipping.dll',
 ];
 
 module.exports = { ARCHIVES, ROOT_DLLS };
