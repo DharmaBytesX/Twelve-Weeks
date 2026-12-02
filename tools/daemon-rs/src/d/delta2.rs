@@ -55,8 +55,22 @@ pub fn region_lock_of(unit: &[String]) -> Option<&'static str> {
     None
 }
 
+/// A party of EU and NA players could not be matched: locked EU players refused the NA member, locked NA players the EU ones.
+/// with the simple launch and a match server up in the lock's area, a region lock means the match SERVER's area, not each player's home area.
+/// A player without a lock (ANY) may then share the match whatever area they live in: the plan only picks a server of the lock's area
+/// (DED.region_ok) and its ping limit still drops a player too far from it. Both sides need the dedicated capability, so the match cannot
+/// fall back to a player host of the other area. T2R_REGION_LOCK_SERVER=0 = the per-player rule.
+pub fn region_lock_by_server(lock: &str, unit_a: &[String], unit_b: &[String]) -> bool {
+    *MM_SIMPLE && *REGION_LOCK_SERVER && DED.area_up(lock) && DED.caps_ok(unit_a) && DED.caps_ok(unit_b)
+}
+
 // py: daemon.py:314 region_lock_ok: may two units share a match under the region lock? `why` gets the reason when not
-pub fn region_lock_ok(unit_a: &[String], unit_b: &[String], mut why: Option<&mut Vec<String>>) -> bool {
+pub fn region_lock_ok(unit_a: &[String], unit_b: &[String], why: Option<&mut Vec<String>>) -> bool {
+    region_lock_ok_x(unit_a, unit_b, why, true)
+}
+
+/// region_lock_ok; `server` = false keeps the per-player rule (join in progress into a player-hosted match)
+pub fn region_lock_ok_x(unit_a: &[String], unit_b: &[String], mut why: Option<&mut Vec<String>>, server: bool) -> bool {
     let (la, lb) = (region_lock_of(unit_a), region_lock_of(unit_b));
     if la.is_none() && lb.is_none() {
         return true;
@@ -71,6 +85,9 @@ pub fn region_lock_ok(unit_a: &[String], unit_b: &[String], mut why: Option<&mut
     }
     for (lock, other) in [(la, unit_b), (lb, unit_a)] {
         if let Some(lock) = lock {
+            if server && region_lock_by_server(lock, unit_a, unit_b) {
+                continue; // (any lock of `other` is the same one, checked above)
+            }
             for t in other {
                 // (smoke) a player whose measured region is unknown counts in the area of their own pick;
                 // an explicit pick is the player's area, whatever was measured
@@ -107,13 +124,18 @@ pub fn region_lock_note(a: &[String], b: &[String], why: &[String]) {
 
 // py: daemon.py:345 region_lock_fits: every player of A may share a match with every player of B; locks are per unit, so a party is judged whole
 pub fn region_lock_fits(units_a: &[Vec<String>], units_b: &[Vec<String>], note: bool) -> bool {
+    region_lock_fits_x(units_a, units_b, note, true)
+}
+
+/// region_lock_fits; `server` as in region_lock_ok_x
+pub fn region_lock_fits_x(units_a: &[Vec<String>], units_b: &[Vec<String>], note: bool, server: bool) -> bool {
     if !DED.has_prefs() {
         return true;
     }
     let mut why: Vec<String> = Vec::new();
     for a in units_a {
         for b in units_b {
-            if !region_lock_ok(a, b, Some(&mut why)) {
+            if !region_lock_ok_x(a, b, Some(&mut why), server) {
                 if note {
                     region_lock_note(a, b, &why);
                 }

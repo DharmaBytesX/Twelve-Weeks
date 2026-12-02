@@ -65,6 +65,7 @@ pub struct MMState {
     pub late_prog: HashMap<String, (String, f64, i64)>,
     /// (lobby, missing mates) -> last log time (R-5ZCJ wait line)
     pub party_split_log: HashMap<(String, Vec<String>), f64>,
+    pub carry_log: HashMap<String, f64>,
     // the getattr(self, '_x_logged', 0.0) throttles
     pub qhold_logged: f64,
     pub pwait_logged: f64,
@@ -98,6 +99,49 @@ fn throttle(last: &mut f64, now: f64, every: f64) -> bool {
         true
     } else {
         false
+    }
+}
+
+/// what `simple_launch` decided for one lobby
+enum SimpleGo {
+    Launch((String, Vec<String>)),
+    Wait,
+    Fallback(&'static str),
+}
+
+/// simple split: the members of a mixed-mode lobby that stay: the mode most members search (QUICK MATCH searchers fit every mode;
+/// a tie keeps the mode of the earliest member)
+fn simple_mode_keep(mem: &[String]) -> Vec<String> {
+    let ms: Vec<i64> = mem.iter().map(|t| _search_mode(t)).collect();
+    let mut best: Option<(usize, usize, i64)> = None; // (members, earliness, mode)
+    for (i, m) in ms.iter().enumerate() {
+        if *m == modeq::ANY {
+            continue;
+        }
+        let c = ms.iter().filter(|x| *x == m).count();
+        let key = (c, usize::MAX - i, *m);
+        if best.is_none_or(|b| (key.0, key.1) > (b.0, b.1)) {
+            best = Some(key);
+        }
+    }
+    match best {
+        Some((_, _, m)) => mem.iter().zip(ms.iter()).filter(|(_, x)| **x == m || **x == modeq::ANY).map(|(t, _)| t.clone()).collect(),
+        None => mem.to_vec(),
+    }
+}
+
+/// simple split: the members that stay when PART I MAPS = ALWAYS searchers share a lobby with players without Part I: the larger side
+/// (the ALWAYS searchers with every Part I owner, or everybody but the ALWAYS searchers); a tie keeps the side of the earliest member
+fn simple_p1_keep(mem: &[String]) -> Vec<String> {
+    let ld = |t: &str| PARTIES.leader(t);
+    let al: Vec<&String> = mem.iter().filter(|t| p1_always(t, ld(t).as_deref())).collect();
+    let own: Vec<String> = mem.iter().filter(|t| al.contains(t) || p1_owner(t, ld(t).as_deref())).cloned().collect();
+    let rest: Vec<String> = mem.iter().filter(|t| !al.contains(t)).cloned().collect();
+    let first_al = mem.first().is_some_and(|t| al.contains(&t));
+    if own.len() > rest.len() || (own.len() == rest.len() && first_al) {
+        own
+    } else {
+        rest
     }
 }
 
@@ -175,9 +219,17 @@ pub fn book_fits(members: &[String], newcomers: &[String], rq: &Requeue, queue: 
             }
         }
     }
+    if *MM_SIMPLE && *MM_SIMPLE_SPLIT && !members.is_empty() && DED.region_up() {
+        // players whose game reports dedicated servers and players whose game does not (yet) are kept in separate lobbies: a mixed
+        // lobby could only start player-hosted, and the simple launch sends the ones without a report out of it again
+        let fresh: Vec<String> = newcomers.iter().filter(|t| !members.contains(t)).cloned().collect();
+        if !fresh.is_empty() && DED.caps_ok(members) != DED.caps_ok(&fresh) {
+            return false;
+        }
+    }
     if *MM_PING_GATE && *PING_KICK_MS > 0 && allp.len() >= 2 {
         let now = clock::now();
-        let dp = if DED.enabled() && allp.len() as i64 <= *MAX_PLAYERS { DED.plan(&allp, dedicated_limit_ms(), Some(&|t: &str| PARTIES.members(t))) } else { None };
+        let dp =if DED.enabled() && allp.len() as i64 <= *MAX_PLAYERS { DED.plan(&allp, dedicated_limit_ms(), Some(&|t: &str| PARTIES.members(t))) } else { None };
         if let Some(dp) = dp {
             return dp.2.is_empty(); // dedicated: everybody's RTT to one region (no pair pings)
         }
@@ -245,6 +297,7 @@ impl MMState {
             late_mult: HashMap::new(),
             late_prog: HashMap::new(),
             party_split_log: HashMap::new(),
+            carry_log: HashMap::new(),
             qhold_logged: 0.0,
             pwait_logged: 0.0,
             pwait_out_logged: 0.0,
@@ -531,6 +584,18 @@ impl MMState {
             if act.len() as i64 + need > (if !pl.is_empty() && DED.is_dedicated(pl) { *MAX_PLAYERS } else { *MATCH_SIZE }) {
                 continue;
             }
+            if *JIP_GAP_ONLY && now - self.queue.get(token).copied().unwrap_or(now) < *JIP_EVEN_WAIT_S {
+                // (JIP_GAP_ONLY: this young match takes the searcher later only into a short-handed team)
+                let mut cnt = [0i64; 2];
+                for (i, t) in pl.iter().enumerate() {
+                    if !dep.is_some_and(|d| d.contains(t)) {
+                        cnt[team_in(mid, i as i64, Some(t)).clamp(0, 1) as usize] += 1;
+                    }
+                }
+                if (cnt[0] - cnt[1]).abs() < need {
+                    continue;
+                }
+            }
             let joining: HashSet<String> = self.joining.keys().cloned().collect();
             // the current host (after a host migration pl[0] is the old one), like jip_pick
             let hs = (if HM.enabled { HM.host_info(mid) } else { None }).map(|h| h.host).filter(|h| *h < pl.len()).unwrap_or(0);
@@ -543,6 +608,260 @@ impl MMState {
     }
 
     // py: daemon.py:5077 _book_form
+    /// Party carry (T2R_PARTY_CARRY, default on): a searching party lead searches for the whole party. Every online mate that is not
+    /// in a match is put in the queue (at the lead's queue time, no settle wait) and counts as fresh as long as the lead does, so the
+    /// "every member must be searching" gate and a lobby's "every member ready" check see the party as one.
+    fn party_carry(&mut self, online: &HashSet<String>, now: f64) {
+        if self.carry_log.len() > 5000 {
+            self.carry_log.clear();
+        }
+        let leads: Vec<String> = self.queue.keys().filter(|t| PARTIES.is_leader(t)).cloned().collect();
+        for l in leads {
+            let lseen = self.seen.get(&l).copied().unwrap_or(0.0);
+            if now - lseen > *QUEUE_FRESH || !online.contains(&l) {
+                continue;
+            }
+            let since = self.queue.get(&l).copied().unwrap_or(now);
+            for m in PARTIES.members(&l) {
+                if m == l || !online.contains(&m) || self.in_match_locked(&m) {
+                    continue;
+                }
+                if !self.queue.contains_key(&m) {
+                    self.queue.insert(m.clone(), since);
+                    self.settle.insert(m.clone(), now);
+                    if throttle(self.carry_log.entry(m.clone()).or_insert(0.0), now, 30.0) {
+                        dlog!("PARTY-CARRY:", tag(&m), "queued with party lead", tag(&l));
+                    }
+                }
+                let ms = self.seen.get(&m).copied().unwrap_or(0.0);
+                if lseen > ms {
+                    self.seen.insert(m.clone(), lseen);
+                }
+                if self.settle.get(&m).copied().unwrap_or(0.0) > now {
+                    self.settle.insert(m.clone(), now);
+                }
+            }
+        }
+    }
+
+    /// Book a formed match: team order, queue times, dedicated region flag, requeue tickets, the match table. Shared by the simple lobby
+    /// launch and `form_pick`.
+    fn create_match(&mut self, players_in: &[String], ded: Option<std::sync::Arc<Region>>, grp_mode: Option<&str>, grp_p1: bool, lob: &[String], lob_keep: i64) -> (String, Vec<String>) {
+        let players = team_order_d(players_in, ded.is_some());
+        let mid = rnd::token_hex("daemon:_form_pick", 4);
+        let mut qt = IndexMap::new();
+        for t in &players {
+            qt.insert(t.clone(), self.queue.get(t).copied().unwrap_or(0.0));
+        }
+        self.qtime.insert(mid.clone(), qt);
+        for t in &players {
+            self.queue.shift_remove(t);
+        }
+        if let Some(ded) = &ded {
+            // the per-match flag: the region's match server is a hub outside the seats, slot = index as ever
+            DED.assign(match_sid(&players), ded);
+            dlog!("MATCH dedicated", mid, "region", ded.name, format!("sid {:08x}", match_sid(&players)));
+        } else {
+            DED.unflag(match_sid(&players)); // (the same lineup that played dedicated before hashes to the same sid)
+        }
+        let gs: HashSet<String> = if *REQUEUE { self.rq.formed(&mid, &players) } else { HashSet::new() };
+        for t in &players {
+            self.rq.drop(t);
+        }
+        self.matches.insert(mid.clone(), players.clone());
+        self.formed.insert(mid.clone(), clock::now());
+        self.hold_since = 0.0;
+        if !lob.is_empty() || !gs.is_empty() {
+            let mut gsv: Vec<String> = gs.iter().cloned().collect();
+            gsv.sort();
+            let back: Vec<String> = players.iter().filter(|t| !lob.contains(*t)).cloned().collect();
+            dlog!("LOBBY: next match", mid, "of the lobby of match(es)", py::list_str(&gsv), "members", tags(lob), "| backfill", tags(&back),
+                "| seats kept for", lob_keep, "still on the post-match screens");
+        }
+        MODEQ.formed(&mid, grp_mode);
+        if p1_pref_on() {
+            let mut m = MATCH_P1.lock();
+            m.insert(mid.clone(), grp_p1);
+            while m.len() > 256 {
+                m.shift_remove_index(0);
+            }
+        }
+        dlog!("MATCH formed", mid, tags(&players), grp_mode.unwrap_or_default(), if grp_p1 { "(PART I MAPS: ALWAYS)" } else { "" });
+        (mid, players)
+    }
+
+    /// Simple lobby launch (T2R_MM_SIMPLE, default on: "once 8/8, or after a wait, start the match"). A lobby on the
+    /// searching page starts when every member is online and still searching, and it is full (MAX_PLAYERS) or has MIN_PLAYERS+ and no new
+    /// player for MM_SIMPLE_WAIT_S. It goes to the dedicated region every member reaches within the ping limit (parties stay whole);
+    /// members over the limit leave the lobby, the rest stay. No not-ready / party / queue holds.
+    /// (T2R_MM_SIMPLE_SPLIT, default on): a lobby that cannot start as it is sends the members that do not fit out of it (whole
+    /// parties, blocked from that lobby for BACKOUT_BLOCK_S) and the rest start on a later pass; the book places the ones sent out in a lobby
+    /// that fits them. Order: game mode, PART I MAPS, region preference, dedicated capability (no fresh report after MM_SIMPLE_CAPS_S in the
+    /// queue), party room, ping limit. A lobby with fewer than MIN_PLAYERS within the ping limit of any region starts on the region that
+    /// keeps everybody within MM_SIMPLE_FAR_MS, so far-away players get a match instead of waiting. Left for the old way (`Fallback`): no
+    /// healthy region, nobody with a capability report, nobody within MM_SIMPLE_FAR_MS of a region.
+    fn simple_launch(&mut self, lb: &Lobby, now: f64, online: &HashSet<String>) -> SimpleGo {
+        let mem = &lb.members;
+        let size = *MAX_PLAYERS as usize;
+        if mem.iter().any(|t| !online.contains(t) || !self.queue.contains_key(t) || self.in_match_locked(t)) {
+            return SimpleGo::Wait;
+        }
+        let full = mem.len() >= size;
+        let quiet = now - lb.last_join;
+        if !full && !((mem.len() as i64) >= *MIN_PLAYERS && quiet >= *MM_SIMPLE_WAIT_S) {
+            return SimpleGo::Wait;
+        }
+        let split = *MM_SIMPLE_SPLIT;
+        let (g, grp_mode) = MODEQ.group(mem, &leader_of);
+        if g.len() != mem.len() {
+            if !split {
+                return SimpleGo::Fallback("modes");
+            }
+            let keep = simple_mode_keep(mem);
+            return self.simple_split(lb, &keep, "searches another game mode", now);
+        }
+        let grp_p1 = if p1_pref_on() {
+            let (g, f) = map_packs::group_p1(mem, &|t| p1_always(t, PARTIES.leader(t).as_deref()), &|t| p1_owner(t, PARTIES.leader(t).as_deref()));
+            if g.len() != mem.len() {
+                if !split {
+                    return SimpleGo::Fallback("Part I maps");
+                }
+                let keep = simple_p1_keep(mem);
+                return self.simple_split(lb, &keep, "PART I MAPS setting does not fit the lobby", now);
+            }
+            f
+        } else {
+            false
+        };
+        let rl = region_lock_filter(mem);
+        if rl.len() != mem.len() {
+            if !split {
+                return SimpleGo::Fallback("region preference");
+            }
+            return self.simple_split(lb, &rl, "region preference does not fit the lobby", now);
+        }
+        if split && DED.region_up() {
+            let units = |t: &str| PARTIES.members(t);
+            let miss = DED.caps_missing(mem, Some(&units));
+            if !miss.is_empty() && miss.len() < mem.len() {
+                // a new searcher's game reports within seconds: only a member queued for MM_SIMPLE_CAPS_S without a report goes
+                if miss.iter().any(|t| now - self.queue.get(t).copied().unwrap_or(now) < *MM_SIMPLE_CAPS_S) {
+                    return SimpleGo::Wait;
+                }
+                let keep: Vec<String> = mem.iter().filter(|t| !miss.contains(*t)).cloned().collect();
+                return self.simple_split(lb, &keep, "no dedicated server report from its game", now);
+            }
+        }
+        let lim = dedicated_limit_ms();
+        let units = |t: &str| PARTIES.members(t);
+        let plan = DED.plan(mem, lim, Some(&units));
+        let few = plan.as_ref().is_none_or(|p| (p.1.len() as i64) < *MIN_PLAYERS && !p.2.is_empty());
+        let far_lim = *MM_SIMPLE_FAR_MS as i64;
+        // far away from every region (or only a few near one): the region that keeps everybody within MM_SIMPLE_FAR_MS
+        let relaxed = if split && few && far_lim > 0 && lim.is_some_and(|l| far_lim > l) {
+            DED.plan(mem, Some(far_lim), Some(&units)).filter(|p| p.2.is_empty()).map(|p| p.0)
+        } else {
+            None
+        };
+        let is_relaxed = relaxed.is_some();
+        let reg = match relaxed {
+            Some(r) => r,
+            None => {
+                let Some((reg, kept, far)) = plan else {
+                    return SimpleGo::Fallback("no dedicated region");
+                };
+                if !far.is_empty() {
+                    let lim_s = lim.map(|l| l.to_string()).unwrap_or_else(|| "None".to_string());
+                    let s: Vec<String> = far.iter().map(|t| format!("{} {} ms", tag(t), oi(DED.rtt(t, &reg)))).collect();
+                    dlog!("MM-SIMPLE: lobby", lb.lid, "region", reg.name, format!("- over {} ms, out of the lobby:", lim_s), s.join(", "), "| kept", tags(&kept));
+                    for t in &far {
+                        self.book.remove(t, &format!("over {} ms to the match server region", lim_s), Some(now), lobbybook::BACKOUT_BLOCK_S);
+                    }
+                    return SimpleGo::Wait;
+                }
+                reg
+            }
+        };
+        let players = social::pick_units(mem, &PARTIES, size as i64);
+        if players.len() != mem.len() {
+            if !split || players.is_empty() {
+                return SimpleGo::Fallback("parties do not fit");
+            }
+            return self.simple_split(lb, &players, "no room for the whole party", now);
+        }
+        if *MM_SIMPLE_EVEN && !full && mem.len() % 2 == 1 {
+            // odd: one team would be a player short for the whole match. Wait for one more; then the newest odd-sized unit leaves
+            if quiet < *MM_SIMPLE_WAIT_S + *MM_SIMPLE_ODD_WAIT_S {
+                return SimpleGo::Wait;
+            }
+            let qt = |t: &str| self.queue.get(t).copied().unwrap_or(now);
+            let mut units: Vec<Vec<String>> = Vec::new();
+            for t in mem {
+                let u: Vec<String> = book_unit(t).into_iter().filter(|x| mem.contains(x)).collect();
+                if !u.is_empty() && !units.contains(&u) {
+                    units.push(u);
+                }
+            }
+            let out = units
+                .iter()
+                .filter(|u| {
+                    let rest: Vec<String> = mem.iter().filter(|t| !u.contains(*t)).cloned().collect();
+                    // (the rest must still start: MIN_PLAYERS, and room for every party in it)
+                    u.len() % 2 == 1 && rest.len() as i64 >= (*MIN_PLAYERS).max(2) && social::pick_units(&rest, &PARTIES, size as i64).len() == rest.len()
+                })
+                .max_by(|a, b| {
+                    let (qa, qb) = (a.iter().map(|t| qt(t)).fold(f64::NEG_INFINITY, f64::max), b.iter().map(|t| qt(t)).fold(f64::NEG_INFINITY, f64::max));
+                    b.len().cmp(&a.len()).then(qa.partial_cmp(&qb).unwrap_or(std::cmp::Ordering::Equal))
+                });
+            if split {
+                if let Some(u) = out {
+                    let keep: Vec<String> = mem.iter().filter(|t| !u.contains(*t)).cloned().collect();
+                    let u = u.clone();
+                    let go = self.simple_split(lb, &keep, &format!("{} players: teams would be uneven - the newest player(s) wait for the next lobby", mem.len()), now);
+                    for t in &u {
+                        // (the book would merge its new lobby straight back: it fits this one)
+                        self.book.keep_apart(t, &lb.lid, now + lobbybook::BACKOUT_BLOCK_S);
+                    }
+                    return go;
+                }
+            }
+            if throttle(self.carry_log.entry(format!("~odd {}", lb.lid)).or_insert(0.0), now, 60.0) {
+                dlog!("MM-SIMPLE: lobby", lb.lid, format!("{} players, nobody to send out for even teams (parties) - starts uneven", mem.len()));
+            }
+        }
+        if is_relaxed {
+            let s: Vec<String> = mem.iter().map(|t| format!("{} {} ms", tag(t), oi(DED.rtt(t, &reg)))).collect();
+            dlog!("MM-SIMPLE: lobby", lb.lid, if full { "full" } else { "waited" }, format!("({} players, quiet {} s)", mem.len(), fmt0(quiet)),
+                format!("- start on {} with the ping limit relaxed to {} ms:", reg.name, far_lim), s.join(", "));
+        } else {
+            dlog!("MM-SIMPLE: lobby", lb.lid, if full { "full" } else { "waited" }, format!("({} players, quiet {} s)", mem.len(), fmt0(quiet)), "- start on", reg.name);
+        }
+        SimpleGo::Launch(self.create_match(&players, Some(reg), grp_mode.as_deref(), grp_p1, &[], 0))
+    }
+
+    /// the members of `lb` not in `keep` (with their party mates in the lobby) leave it, blocked from it for BACKOUT_BLOCK_S; the book
+    /// places them in a lobby that fits them on its next pass. Nobody to send out, or nobody left: the old way.
+    fn simple_split(&mut self, lb: &Lobby, keep: &[String], why: &str, now: f64) -> SimpleGo {
+        let mem = &lb.members;
+        let mut out: Vec<String> = Vec::new();
+        for t in mem.iter().filter(|t| !keep.contains(*t)) {
+            for u in book_unit(t) {
+                if mem.contains(&u) && !out.contains(&u) {
+                    out.push(u);
+                }
+            }
+        }
+        let kept: Vec<String> = mem.iter().filter(|t| !out.contains(*t)).cloned().collect();
+        if out.is_empty() || kept.is_empty() {
+            return SimpleGo::Fallback("split found no side to keep");
+        }
+        dlog!("MM-SIMPLE: lobby", lb.lid, "-", why, "- out of the lobby:", tags(&out), "| kept", tags(&kept));
+        for t in &out {
+            self.book.remove(t, why, Some(now), lobbybook::BACKOUT_BLOCK_S);
+        }
+        SimpleGo::Wait
+    }
+
     fn book_form(&mut self, ready: &[String], held: &IndexMap<String, Vec<String>>, now: f64, online: &HashSet<String>) -> Formed {
         {
             let (matches, started, ended) = (&self.matches, &self.started, &self.ended);
@@ -651,6 +970,20 @@ impl MMState {
             let mem = lb.members.clone();
             if mem.is_empty() || !lb.away.is_empty() || lb.hold || now < lb.wait_until {
                 continue;
+            }
+            if *MM_SIMPLE {
+                match self.simple_launch(&lb, now, online) {
+                    SimpleGo::Launch((mid, players)) => {
+                        self.book.launched(&lb.lid, &mid);
+                        return Some((mid, players));
+                    }
+                    SimpleGo::Wait => continue,
+                    SimpleGo::Fallback(why) => {
+                        if throttle(self.carry_log.entry(format!("~fb {}", lb.lid)).or_insert(0.0), now, 60.0) {
+                            dlog!("MM-SIMPLE: lobby", lb.lid, "-> old formation path:", why, tags(&mem));
+                        }
+                    }
+                }
             }
             let nr: Vec<String> = mem.iter().filter(|t| !rset.contains(*t)).cloned().collect();
             if !nr.is_empty() {
@@ -1070,47 +1403,7 @@ impl MMState {
                 players.pop();
             }
             let ded = dplan.as_ref().map(|p| p.0.clone());
-            let players = team_order_d(&players, ded.is_some());
-            let mid = rnd::token_hex("daemon:_form_pick", 4);
-            let mut qt = IndexMap::new();
-            for t in &players {
-                qt.insert(t.clone(), self.queue.get(t).copied().unwrap_or(0.0));
-            }
-            self.qtime.insert(mid.clone(), qt);
-            for t in &players {
-                self.queue.shift_remove(t);
-            }
-            if let Some(ded) = &ded {
-                // the per-match flag: the region's match server is a hub outside the seats, slot = index as ever
-                DED.assign(match_sid(&players), ded);
-                dlog!("MATCH dedicated", mid, "region", ded.name, format!("sid {:08x}", match_sid(&players)));
-            } else {
-                DED.unflag(match_sid(&players)); // (the same lineup that played dedicated before hashes to the same sid)
-            }
-            let gs: HashSet<String> = if *REQUEUE { self.rq.formed(&mid, &players) } else { HashSet::new() };
-            for t in &players {
-                self.rq.drop(t);
-            }
-            self.matches.insert(mid.clone(), players.clone());
-            self.formed.insert(mid.clone(), clock::now());
-            self.hold_since = 0.0;
-            if !lob.is_empty() || !gs.is_empty() {
-                let mut gsv: Vec<String> = gs.iter().cloned().collect();
-                gsv.sort();
-                let back: Vec<String> = players.iter().filter(|t| !lob.contains(*t)).cloned().collect();
-                dlog!("LOBBY: next match", mid, "of the lobby of match(es)", py::list_str(&gsv), "members", tags(&lob), "| backfill", tags(&back),
-                    "| seats kept for", lob_keep, "still on the post-match screens");
-            }
-            MODEQ.formed(&mid, grp_mode.as_deref());
-            if p1_pref_on() {
-                let mut m = MATCH_P1.lock();
-                m.insert(mid.clone(), grp_p1);
-                while m.len() > 256 {
-                    m.shift_remove_index(0);
-                }
-            }
-            dlog!("MATCH formed", mid, tags(&players), grp_mode.clone().unwrap_or_default(), if grp_p1 { "(PART I MAPS: ALWAYS)" } else { "" });
-            return Some((mid, players));
+            return Some(self.create_match(&players, ded, grp_mode.as_deref(), grp_p1, &lob, lob_keep));
         }
         if throttle(&mut self.wait_logged, now, 20.0) {
             let fr = fill_rule();
@@ -1227,6 +1520,9 @@ impl MatchMaker {
         let online: HashSet<String> = PRES_TOKENS().into_iter().collect();
         let mut gd = self.lock.lock();
         let g = &mut *gd;
+        if *PARTY_CARRY {
+            g.party_carry(&online, now);
+        }
         let gone: Vec<String> = g.queue.keys().filter(|t| now - g.seen.get(*t).copied().unwrap_or(0.0) >= Self::QUEUE_TTL || !online.contains(*t)).cloned().collect();
         for t in &gone {
             dlog!("QUEUE drop (no matchmaking poll / offline)", tag(t));
@@ -1473,6 +1769,32 @@ impl MatchMaker {
     }
 
     // py: daemon.py:5660 dequeue
+    /// The searching page's own leave (op 0x02). With T2R_PARTY_CARRY a party member stays queued (see below); every other caller
+    /// (admin kick, crashed player) uses `dequeue`.
+    pub fn dequeue_search(&self, token: &str) -> bool {
+        let online: HashSet<String> = if *PARTY_CARRY { PRES_TOKENS().into_iter().collect() } else { HashSet::new() };
+        {
+            let mut g = self.lock.lock();
+            // Party carry: a party member whose game leaves the searching page (0x02) stays in the queue and in its lobby (seen: the
+            // 4-party's games, the lead's too, dropped out every 20-60 s and re-entered, so all four never searched at once and the lobby
+            // re-shuffled). A mate stays as fresh as its searching lead; a lead that really stopped goes stale (not ready after QUEUE_FRESH,
+            // out after QUEUE_TTL) unless it searches again.
+            if *PARTY_CARRY && g.queue.contains_key(token) && PARTIES.members(token).len() > 1 {
+                if online.contains(token) {
+                    let now = clock::now();
+                    // not ready from now on (a lead that really cancelled never starts a match), but kept in the queue and its lobby for
+                    // QUEUE_TTL; a mate is made fresh again by its searching lead (party_carry), a lead by its own next search poll
+                    g.seen.insert(token.to_string(), now - *QUEUE_FRESH - 0.001);
+                    if throttle(g.carry_log.entry(token.to_string()).or_insert(0.0), now, 30.0) {
+                        dlog!("PARTY-CARRY:", tag(token), "left the searching page - kept in the search (party)");
+                    }
+                    return false;
+                }
+            }
+        }
+        self.dequeue(token)
+    }
+
     pub fn dequeue(&self, token: &str) -> bool {
         let mut g = self.lock.lock();
         let since = g.queue.shift_remove(token);
