@@ -258,6 +258,9 @@ static float g_nr_pb_x0[NR_NPROMPT], g_nr_pb_x1[NR_NPROMPT];   // laid out boxes
 static int g_nr_pb_n;
 static uint8_t g_nr_pb_on[NR_NPROMPT];                          // the box's action is available now (a dimmed hint takes no hover box)
 static int g_nr_pb_hv = -1;                                     // the box drawn hovered (box index k, -1 = none) - nr_prompt_hover_fx
+static uint64_t g_nr_pb_page;                                   // the top page nr_prompts last drew on (0 = none): nr_prompt_hover_fx runs only under it
+static uint64_t g_nr_pb_w, g_nr_pb_wtop;                        // anim-group.pbar of that page and the top it was looked up under (0 = look up again)
+static uint64_t top_page(void);
 // the outline alpha: hovered + available = full white (the native legend's hover box), else 70 (available) / 30 (dimmed)
 static float nr_pb_edge_a(int k) { return k == g_nr_pb_hv && g_nr_pb_on[k] ? 1.0f : g_nr_pb_on[k] ? 70.0f / 255.0f : 30.0f / 255.0f; }
 static void nr_prompts(const nr_prompt_t *it, int n) {
@@ -265,6 +268,8 @@ static void nr_prompts(const nr_prompt_t *it, int n) {
     float x = NR_R1;
     if (n > NR_NPROMPT) n = NR_NPROMPT;
     g_nr_pb_n = n;
+    g_nr_pb_page = top_page();
+    g_nr_pb_wtop = 0;                                               // (a rebuilt page may sit at the old page's address: look the widget up again next frame)
     for (int k = 0; k < NR_NPROMPT; k++) {
         snprintf(p, sizeof p, "anim-group.pbar.pb%d", k);
         if (k >= n) { ui_visible(p, 0); continue; }
@@ -342,8 +347,19 @@ static void nr_pb_paint(int k) {
     snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dHv", k, k);
     if (ui_w(p)) ui_visible(p, k == g_nr_pb_hv && g_nr_pb_on[k]);
 }
+// 12-02 perf: this ran ui_w("anim-group.pbar") every frame. In a match that path does not exist, and a failed ui_w lookup is a walk through
+// the engine's script VM: 1.07 ms a frame in every perf30 line since 202 (our tick 2.4 -> 3.4 ms, the top PF feature). Now it does nothing
+// until nr_prompts has drawn, only while that page is the top page, and the widget is looked up once per prompt draw.
 static void nr_prompt_hover_fx(void) {
-    if (!ui_w("anim-group.pbar")) { g_nr_pb_hv = -1; return; }   // (no NR page up)
+    if (!g_nr_pb_page) return;                                      // no NR prompts drawn yet
+    const uint64_t top = top_page();                                // (a plain menu stack read, feature_clan13 does it every frame too)
+    if (top != g_nr_pb_page) { g_nr_pb_wtop = 0; return; }          // another page on top (a dialog, the match HUD): keep the hover state, look up again after
+    if (g_nr_pb_wtop != top || !g_nr_pb_w) {                        // first frame under this page: one lookup (retry every 30 frames while the page builds)
+        static uint64_t tried;
+        if (g_nr_pb_wtop == top && !g_nr_pb_w && g_frame - tried < 30) return;
+        tried = g_frame; g_nr_pb_wtop = top; g_nr_pb_w = ui_w("anim-group.pbar");
+    }
+    if (!g_nr_pb_w) { g_nr_pb_hv = -1; return; }                   // (no NR page up)
     const int h = nr_prompt_hover(), k = h >= 0 ? g_nr_pb_n - 1 - h : -1;
     if (k == g_nr_pb_hv) return;
     const int old = g_nr_pb_hv;

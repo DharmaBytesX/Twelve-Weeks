@@ -43,6 +43,40 @@ static int mp_vram(int group, mp_vmi *o) {            // group 0 = local, 1 = no
     typedef long (__stdcall *fn_q)(void *, UINT, int, mp_vmi *);
     return ((fn_q)((void **)*(void **)g_mp_adapter)[14])(g_mp_adapter, 0, group, o) >= 0;   // IDXGIAdapter3::QueryVideoMemoryInfo(node 0, group)
 }
+// Video memory hold: when another program wants video memory, Windows moves whole 256 MB heaps of the game to system memory, even while the game is
+// under its budget, and brings them back minutes later or never. The GPU then waits on the bus: low fps at ~60 % GPU use until they return. A
+// reservation (IDXGIAdapter3::SetVideoMemoryReservation, at most about half the card) tells Windows to keep that much for us. Only on the adapter the
+// game renders on (usage over 1 GB), never above our own usage, moved only on a 64 MB change; two refusals in a row turn it off.
+static void mp_vram_hold(void) {
+    static uint64_t last_ms; static int fails;
+    const uint64_t now = GetTickCount64();
+    if (g_mp_vram_state != 1 || fails >= 2 || now - last_ms < 10000) return;
+    last_ms = now;
+    mp_vmi l = {0};
+    if (!mp_vram(0, &l) || l.usage < (1ull << 30) || !l.avail) return;
+    const uint64_t want = (l.usage < l.avail ? l.usage : l.avail) & ~((1ull << 20) - 1);
+    const uint64_t d = want > l.reserved ? want - l.reserved : l.reserved - want;
+    if (d < (64ull << 20)) return;
+    typedef long (__stdcall *fn_set)(void *, UINT, int, uint64_t);
+    const long hr = ((fn_set)((void **)*(void **)g_mp_adapter)[15])(g_mp_adapter, 0, 0, want);   // IDXGIAdapter3::SetVideoMemoryReservation(node 0, local)
+    if (hr < 0) { fails++; xlog("mem: video memory hold of %llu MB refused (hr %lx)", (unsigned long long)(want >> 20), hr); return; }
+    fails = 0;
+    static int logged;
+    if (logged++ < 20) xlog("mem: video memory hold %llu MB (was %llu, usage %llu, the most we may hold %llu)", (unsigned long long)(want >> 20), (unsigned long long)(l.reserved >> 20),
+                            (unsigned long long)(l.usage >> 20), (unsigned long long)(l.avail >> 20));
+}
+// One line when heaps leave the card and one when they come back: system-side usage up by 150 MB+ while card-side usage fell since the last 10 s sample.
+static void mp_vram_moves(const mp_vmi *l, const mp_vmi *nl, int edge) {
+    static uint64_t pl, pn;
+    const int64_t dl = (int64_t)(l->usage >> 20) - (int64_t)(pl >> 20), dn = (int64_t)(nl->usage >> 20) - (int64_t)(pn >> 20);
+    static int logged;
+    if (pl && !edge && logged < 60 && ((dn >= 150 && dl <= -100) || (dn <= -150 && dl >= 100))) {
+        logged++;
+        xlog("mem: video memory moved %s: %lld MB (card %+lld MB, system %+lld MB, budget %llu MB, held %llu MB)", dn > 0 ? "OFF the card to system memory (low fps until it returns)" : "back to the card",
+             (long long)(dn > 0 ? dn : -dn), (long long)dl, (long long)dn, (unsigned long long)(l->budget >> 20), (unsigned long long)(l->reserved >> 20));
+    }
+    pl = l->usage; pn = nl->usage;
+}
 // Own-resource summary (leak audit): one line at every match start / end with what the ext itself holds, so growth over a long session is visible in
 // bug reports without a debugger: process handles / GDI / USER objects / threads (the engine's and ours together; a handle or thread count that climbs
 // match after match is a leak, ours or not), our VirtualAlloc count + KB (all one-time installs: must be flat), the object ledger of dc_call (spawn-object
@@ -97,6 +131,7 @@ static void mem_probe_tick(void) {
     // perf: the DXGI factory + adapter enumeration (a few ms of driver calls) used to run on the first match tick, in the middle of the
     // level-start streaming; do it in the menus instead (10 s after boot), the match edge only finds it done
     if (!g_mp_vram_state && !in && !edge && g_frame > 600) mp_vram_init();
+    mp_vram_hold();                                  // menus too: the hold must stand before the level load fills the card
     if (!in && !edge) return;
     if (!edge && now - last_ms < 10000) return;
     last_ms = now;
@@ -105,11 +140,13 @@ static void mem_probe_tick(void) {
     if (!K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof pmc)) return;
     uint64_t pf = pmc.PageFaultCount, dpf = pf_prev && pf >= pf_prev ? pf - pf_prev : 0;
     pf_prev = pf;
-    char v[160] = "vram n/a";
+    char v[256] = "vram n/a";
     mp_vmi l = {0}, nl = {0};
     if (g_mp_vram_state == 1 && mp_vram(0, &l) && mp_vram(1, &nl)) {
-        snprintf(v, sizeof v, "vram used %llu / budget %llu MB (local), non-local %llu / %llu MB", (unsigned long long)(l.usage >> 20), (unsigned long long)(l.budget >> 20),
-                 (unsigned long long)(nl.usage >> 20), (unsigned long long)(nl.budget >> 20));
+        snprintf(v, sizeof v, "vram used %llu / budget %llu MB (local), non-local %llu / %llu MB, held %llu / %llu MB", (unsigned long long)(l.usage >> 20), (unsigned long long)(l.budget >> 20),
+                 (unsigned long long)(nl.usage >> 20), (unsigned long long)(nl.budget >> 20),
+                 (unsigned long long)(l.reserved >> 20), (unsigned long long)(l.avail >> 20));
+        mp_vram_moves(&l, &nl, edge);
         if (l.budget && l.usage > l.budget && !over_logged) { over_logged = 1; g_perf_vram_over = 1; xlog("mem: budget exceeded - local vram used %llu MB > budget %llu MB (the driver pages video memory: stutters)", (unsigned long long)(l.usage >> 20), (unsigned long long)(l.budget >> 20)); }
     }
     xlog("mem: %s ws %llu MB, private %llu MB, commit %llu MB, pagefaults +%llu/10s, %s", edge ? (in ? "[match start]" : "[match end]") : "", (unsigned long long)(pmc.WorkingSetSize >> 20),
