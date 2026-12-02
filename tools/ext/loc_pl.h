@@ -655,6 +655,7 @@ static const loc_ent_t LOC_PL[] = {
     {"Found game, waiting for players...", "Znaleziono grę, czekam na graczy..."},
     {"FINDING MATCH...", "SZUKANIE MECZU..."},
     {"WAITING FOR PLAYERS...", "OCZEKIWANIE NA GRACZY..."},
+    {"WAITING FOR MORE PLAYERS...", "OCZEKIWANIE NA WIĘCEJ GRACZY..."},
     {"SEARCHING", "SZUKANIE"},
     {"%d SEARCHING", "SZUKA: {1}"},
     {"STARTING MATCH IN %d...", "MECZ ROZPOCZNIE SIĘ ZA {1}..."},

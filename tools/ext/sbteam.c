@@ -37,6 +37,7 @@ static const char *const SBT_COLS[5] = {"parts", "downs", "executions", "deaths"
 static uint64_t g_sbw[2][4][6];                                  // [team][row][0 name, 1.. SBT_NUMS]
 static char g_sbt[2][4][6][48];
 static uint64_t g_sbtn[2]; static char g_sbtname[2][64];
+static char g_sbt_want[2][64];                                  // the faction name we put on each block (sbt_name_swap keeps winmm's rewrites on it)
 static uint64_t g_sblv[2]; static char g_sblvt[2][16];
 static volatile int g_sbn_up; static volatile LONG g_sbn_ver;
 static int g_sbn_pause, g_sbn_frame;                              // this page instance: the pause page (pauseTimer) / carries the frame (hdPar)
@@ -50,9 +51,18 @@ static void sbt_note(uint64_t w, const char *t) {                 // settext_hoo
         if (g_sblv[tm] == w) { snprintf(g_sblvt[tm], sizeof g_sblvt[tm], "%s", t ? t : ""); InterlockedIncrement(&g_sbn_ver); return; }
     }
 }
+// winmm rewrites team<t>_name with its own fixed row name over and over. With the source winmm's setTxt going through settext_hook, every rewrite reached
+// sbt_note and the block name flipped between winmm's and ours each frame: the US / THE ENEMY tag was placed for our name while winmm's showed. The hook
+// now swaps winmm's write of a block name for ours, so one name stays and the tag fits it.
+static const char *sbt_name_swap(uint64_t w, const char *t) {
+    if (!g_sbn_up || !w || !t) return t;
+    for (int tm = 0; tm < 2; tm++)
+        if (g_sbtn[tm] == w && g_sbt_want[tm][0] && strcmp(t, g_sbt_want[tm])) return g_sbt_want[tm];
+    return t;
+}
 static void sbt_resolve(void) {                                   // a new page instance: new handles, nothing noted yet
     g_sbn_up = 0;
-    memset(g_sbw, 0, sizeof g_sbw); memset(g_sbt, 0, sizeof g_sbt); memset(g_sbtn, 0, sizeof g_sbtn); memset(g_sbtname, 0, sizeof g_sbtname);
+    memset(g_sbw, 0, sizeof g_sbw); memset(g_sbt, 0, sizeof g_sbt); memset(g_sbtn, 0, sizeof g_sbtn); memset(g_sbtname, 0, sizeof g_sbtname); memset(g_sbt_want, 0, sizeof g_sbt_want);
     memset(g_sblv, 0, sizeof g_sblv); memset(g_sblvt, 0, sizeof g_sblvt);
     g_settext_in = 1;
     for (int tm = 0; tm < 2; tm++) {
@@ -150,6 +160,7 @@ static void sbt_live(int our, uint64_t now) {
             // the enemy block = the other one. Written only when it differs, so winmm's own rewrite is corrected and our write does not loop.
             int fac = tm == our ? music_faction() : !music_faction();
             const char *want = loc_tr(fac ? "SERAPHITES" : "WLF");
+            snprintf(g_sbt_want[tm], sizeof g_sbt_want[tm], "%s", want);
             if (g_sbtn[tm] && strcmp(g_sbtname[tm], want)) {
                 static int said; if (LOGCAP(said, 6)) xlog("sbteam: block team%d named %s (winmm wrote '%s', ours = team%d)", tm, want, g_sbtname[tm], our);
                 snprintf(p, sizeof p, "anim-group.scoreboard.team%d_name", tm); ui_text(p, want);

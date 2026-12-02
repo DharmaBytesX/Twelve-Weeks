@@ -87,9 +87,8 @@ static void spx_check(int qi) {
     if (!(cnt >= 1 && cnt <= 60)) cnt = 1;
     if (!l || !kill_pos_ok(l)) { xlog("stock pickup: %llx has no position - left as it is", (unsigned long long)h); return; }
     float p[3] = {l[0], l[1], l[2]};
-    uint64_t k[1] = {h};
-    dc_call(fnv64("kill-entity"), 1, k);
-    if (((void *(*)(uint64_t))VMA(0x18000A200))(ap)) { uint64_t k2[1] = {ap}; dc_call(fnv64("kill-entity"), 1, k2); }
+    sk_kill(h, "stock pickup");
+    if (((void *(*)(uint64_t))VMA(0x18000A200))(ap)) sk_kill(ap, "stock pickup ammo process");
     uint64_t ret[4] = {0};
     box_spawn_like(ret, item, p, cnt);
     xlog("stock pickup: ps50 enemy-gun pickup %llx (%s x%llu) -> the box ammo pickup at %.2f %.2f %.2f -> %llx", (unsigned long long)h, b13_name(item),

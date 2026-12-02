@@ -306,8 +306,8 @@ static void lb_pose_watch(int dead_or_down) {
 static void int_lockbox_props(int want) {                 // spawn / remove the visible lockboxes
     if (!want) {
         lb_pose_end("safe removed");
-        for (int t = 0; t < 2; t++) if (g_lb_obj[t]) { dc_call(fnv64("kill-entity"), 1, &g_lb_obj[t]); g_lb_obj[t] = 0; }
-        for (int t = 0; t < 2; t++) for (int k = 0; k < 2; k++) if (g_lb_blk[t][k]) { dc_call(fnv64("kill-entity"), 1, &g_lb_blk[t][k]); g_lb_blk[t][k] = 0; }
+        for (int t = 0; t < 2; t++) if (g_lb_obj[t]) { sk_kill(g_lb_obj[t], "interrogation safe"); g_lb_obj[t] = 0; }
+        for (int t = 0; t < 2; t++) for (int k = 0; k < 2; k++) if (g_lb_blk[t][k]) { sk_kill(g_lb_blk[t][k], "interrogation safe blocker"); g_lb_blk[t][k] = 0; }
         g_lb_opened[0] = g_lb_opened[1] = 0;
         return;
     }

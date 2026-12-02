@@ -281,7 +281,7 @@ static void mk_tick(void) {
         if (c->kill) {
             c->kill = 0;
             uint64_t h = c->kh; c->kh = 0;
-            if (h && drops_alive(h)) { mk_snap_diff(i, h); dc_call(fnv64("kill-entity"), 1, &h); xlog("medkit: kit %d kill-entity on the consumed pickup %llx", i + 1, (unsigned long long)h); }
+            if (h && drops_alive(h)) { mk_snap_diff(i, h); sk_kill(h, "medkit pickup"); xlog("medkit: kit %d kill-entity on the consumed pickup %llx", i + 1, (unsigned long long)h); }
         }
         if (c->st == MK_ENGINE || c->st == MK_HOLD + 100) {
             int alive = drops_alive(c->sid);

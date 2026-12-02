@@ -5060,10 +5060,41 @@ static uint64_t rgq_run(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint
     rgq_note((uint32_t)a1, asked, path);
     return r;
 }
+// Puppet grants too: exe+eccf27 on the frame of 'respawn: grant for slot N' (a puppet), a null rip one
+// frame after a puppet was replaced: the same race as the own grant (the old puppet killed and the new one spawned from the tick beside the jobs that update
+// it). Both callers return right after the grant (0x1800336d1: epilogue; 0x180036c2a: tail jump), so a puppet grant can run at the compaction point with
+// the same arguments, one queue entry per slot (a newer grant for the slot replaces a waiting one). t2r-no-puppet-defer.txt = puppets at once (as before).
+#define RGP_N 16
+static struct { volatile LONG on; uint64_t a1, a2, a3, a4, asked; } g_rgp[RGP_N];
+static volatile LONG g_rgp_queued, g_rgp_superseded;
+static int rgp_off(void) {
+    static int off = -1;
+    if (off < 0) { FILE *f_ = exe_side_open("t2r-no-puppet-defer.txt", "r"); off = f_ != NULL; if (f_) fclose(f_); if (off) xlog("respawn defer: puppet grants at once (t2r-no-puppet-defer.txt)"); }
+    return off;
+}
 static uint64_t resp_grant_hook(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
     uint32_t slot = (uint32_t)a1;
     uint32_t own = ((uint32_t (*)(void))VMA(0x18005DA60))();
     int cm_live = g_cm_hook_frame && g_frame - g_cm_hook_frame <= 2;
+    if (slot != own && slot < RGP_N && !g_rgq_in && !rgq_off() && !rgp_off() && cm_live) {
+        if (g_rgp[slot].on) {
+            LONG s = InterlockedIncrement(&g_rgp_superseded);
+            xlog("respawn defer: a queued grant for slot %u (asked frame %llu) replaced by a newer one (frame %llu; %ld so far)", slot, (unsigned long long)g_rgp[slot].asked,
+                 (unsigned long long)g_frame, (long)s);
+        }
+        g_rgp[slot].on = 0;
+        MemoryBarrier();
+        g_rgp[slot].a1 = a1; g_rgp[slot].a2 = a2; g_rgp[slot].a3 = a3; g_rgp[slot].a4 = a4; g_rgp[slot].asked = g_frame;
+        MemoryBarrier();
+        g_rgp[slot].on = 1;
+        LONG n = InterlockedIncrement(&g_rgp_queued);
+        if (n <= 6 || n % 200 == 0) xlog("respawn defer: grant for slot %u queued for the compaction point (frame %llu; %ld so far)", slot, (unsigned long long)g_frame, (long)n);
+        return 0;
+    }
+    if (slot < RGP_N && InterlockedCompareExchange(&g_rgp[slot].on, 0, 1)) {      // a grant for this slot runs / is queued below: a waiting puppet grant for it is stale
+        static int ns; if (LOGCAP(ns, 8)) xlog("respawn defer: the queued grant for slot %u (asked frame %llu) dropped - a newer grant for the slot came (frame %llu)", slot,
+                                              (unsigned long long)g_rgp[slot].asked, (unsigned long long)g_frame);
+    }
     if (slot != own || g_rgq_in || rgq_off() || !cm_live) {
         if (slot == own && !g_rgq_in && !rgq_off()) {
             static int nl; if (nl++ < 8) xlog("respawn defer: own grant runs at once from the tick (frame %llu, compaction hook last seen frame %llu)", (unsigned long long)g_frame, (unsigned long long)g_cm_hook_frame);
@@ -5090,9 +5121,27 @@ static void rgq_drain(const char *where, char path) {
     if (n <= 12 || n % 100 == 0) xlog("respawn defer: own grant done %s (frame %llu, asked frame %llu, thread %lu, dead list cleaned %d)", where,
                                      (unsigned long long)g_frame, (unsigned long long)asked, (unsigned long)GetCurrentThreadId(), reaped);
 }
+// cm_hook (after rgq_drain): queued puppet grants. path 'q' = compaction point, 'l' = from the tick, late
+static void rgp_drain(const char *where, char path, int late_only) {
+    for (uint32_t s = 0; s < RGP_N; s++) {
+        if (!g_rgp[s].on || (late_only && g_frame - g_rgp[s].asked < RGQ_TICK_FRAMES)) continue;
+        if (!InterlockedCompareExchange(&g_rgp[s].on, 0, 1)) continue;
+        if (s == ((uint32_t (*)(void))VMA(0x18005DA60))()) {                      // the slot became our own (intro / rejoin): the own grant path owns it now
+            xlog("respawn defer: queued grant for slot %u (asked frame %llu) dropped - it is our own slot now", s, (unsigned long long)g_rgp[s].asked);
+            continue;
+        }
+        uint64_t a1 = g_rgp[s].a1, a2 = g_rgp[s].a2, a3 = g_rgp[s].a3, a4 = g_rgp[s].a4, asked = g_rgp[s].asked;
+        rgq_run(a1, a2, a3, a4, asked, path);
+        g_cm_skip_until = g_frame + 2;
+        LONG n = g_rgq_n;
+        if (n <= 12 || n % 100 == 0) xlog("respawn defer: grant for slot %u done %s (frame %llu, asked frame %llu, thread %lu)", s, where,
+                                         (unsigned long long)g_frame, (unsigned long long)asked, (unsigned long)GetCurrentThreadId());
+    }
+}
 // t2r_tick: a grant cm_hook did not take within RGQ_TICK_FRAMES runs here (the old path)
 static void rgq_tick(void) {
     if (g_rgq.on && g_frame - g_rgq.asked >= RGQ_TICK_FRAMES) rgq_drain("from the tick (no compaction call came)", 'L');
+    rgp_drain("from the tick (no compaction call came)", 'l', 1);
 }
 static void rgq_crash_report(void) {
     LONG n = g_rgq_n;
@@ -5102,7 +5151,8 @@ static void rgq_crash_report(void) {
     for (LONG j = 0; j < 4 && j < n; j++) {
         LONG k = (n - 1 - j) & 7;
         xlog("  respawn defer: grant -%ld slot %u path %c (%s), asked frame %llu, done frame %llu (%llu frames ago) on thread %llu", (long)j, g_rgq_log[k].slot, g_rgq_log[k].path,
-             g_rgq_log[k].path == 'Q' ? "compaction point" : g_rgq_log[k].path == 'L' ? "tick, late" : g_rgq_log[k].path == 'P' ? "puppet, at once" : "tick, at once",
+             g_rgq_log[k].path == 'Q' ? "compaction point" : g_rgq_log[k].path == 'L' ? "tick, late" : g_rgq_log[k].path == 'P' ? "puppet, at once" :
+             g_rgq_log[k].path == 'q' ? "puppet, compaction point" : g_rgq_log[k].path == 'l' ? "puppet, tick, late" : "tick, at once",
              (unsigned long long)g_rgq_log[k].asked, (unsigned long long)g_rgq_log[k].done, (unsigned long long)(g_frame - g_rgq_log[k].done), (unsigned long long)g_rgq_log[k].tid);
     }
 }
@@ -9787,6 +9837,84 @@ static void ck_cm_overdue(void) {                        // tick: a queued body 
         uint64_t h = (uint64_t)InterlockedExchange64(&g_ckq[i].h, 0);
         if (h) ck_kill_now(h, g_ckq[i].slot, " (directly: no compaction pass took it)");
     }
+}
+// Safe kill (re/crashes-1127.md): our other in-match kill-entity calls (item spot pickups and bags, container / medkit / stock pickups, placed bombs,
+// puppet backpack props) go through the same point as the corpse kill above. Crashes seen: exe+242258c (rcx 0) one frame after
+// 'item spots: ... granted to slot 1 - our copy removed', and the supply box / pickup crashes (exe+2872b0b memcpy in the anim job's pose copy, 7 players)
+// 10-50 frames after a pickup / satchel / container kill of ours. The kill came from t2r_tick, which is one of the frame's process updates, so the
+// jobs updating that object run beside it. cm_hook's entry is the one point where no process update runs (respawn defer and czs_kill_drain use it).
+// The tick queues the handle; cm_hook kills it first thing at its entry (before the queued grants, whose removals take attached objects with them, and
+// before the hold-back test: the kill holds this pass and the next 2 back, as every kill of ours). The handle must still resolve then (the liveness checks
+// at the call sites ran up to SK_TICK_FRAMES earlier: a pickup taken, a copy burst, a prop gone with its owner); a dead one is skipped.
+// At once (the old path) outside a running match (substate 6: match end / unload kill while the world is still there), when cm_hook was not entered in
+// the last 2 frames (loading, hook missing), when the queue is full, or with t2r-kill-direct.txt. A handle cm_hook did not take within SK_TICK_FRAMES,
+// or one still queued when the match stops running, is killed from the tick.
+// Known window: the object stays (interactable) until the compaction point of the same frame - at most one frame next to a replacement spawned at once.
+#define SK_N 64
+#define SK_TICK_FRAMES 3
+static struct { volatile LONG64 h; uint64_t frame; const char *who; } g_skq[SK_N];
+static volatile LONG g_sk_queued, g_sk_done, g_sk_direct, g_sk_late, g_sk_gone;
+static int sk_off(void) {
+    static int off = -1;
+    if (off < 0) { FILE *f = exe_side_open("t2r-kill-direct.txt", "r"); off = f != NULL; if (f) { fclose(f); xlog("safe kill: off (t2r-kill-direct.txt) - our kill-entity calls run from the tick"); } }
+    return off;
+}
+static void sk_kill_now(uint64_t h) { uint64_t hh = h; dc_call(fnv64("kill-entity"), 1, &hh); }
+static int sk_queued(uint64_t h) {
+    if (!h) return 0;
+    for (int i = 0; i < SK_N; i++) if ((uint64_t)g_skq[i].h == h) return 1;
+    return 0;
+}
+static void sk_kill(uint64_t h, const char *who) {
+    if (!h || h == ~0ULL) return;
+    const int cm_live = g_cm_hook_frame && g_frame - g_cm_hook_frame <= 2;
+    if (!sk_off() && cm_live && match_substate() == 6) {
+        if (sk_queued(h)) return;                                                        // already queued (a repeated kill of the same object)
+        for (int i = 0; i < SK_N; i++) {
+            if (g_skq[i].h) continue;
+            g_skq[i].frame = g_frame; g_skq[i].who = who;
+            if (InterlockedCompareExchange64(&g_skq[i].h, (LONG64)h, 0) != 0) continue;
+            LONG n = InterlockedIncrement(&g_sk_queued);
+            if (n <= 6 || n % 500 == 0) xlog("safe kill: %s %llx queued for the compaction point (frame %llu; %ld so far)", who, (unsigned long long)h, (unsigned long long)g_frame, (long)n);
+            return;
+        }
+        static int nf; if (LOGCAP(nf, 4)) xlog("safe kill: queue full (%d) - %s %llx killed from the tick", SK_N, who, (unsigned long long)h);
+    }
+    InterlockedIncrement(&g_sk_direct);
+    sk_kill_now(h);
+}
+// take entry i and kill it if it still resolves; returns 1 if a kill ran
+static int sk_take(int i, const char *how, volatile LONG *cnt, int every) {
+    const char *who = g_skq[i].who; uint64_t asked = g_skq[i].frame;
+    uint64_t h = (uint64_t)InterlockedExchange64(&g_skq[i].h, 0);
+    if (!h) return 0;
+    if (!((void *(*)(uint64_t))VMA(0x18000A200))(h)) {
+        LONG g = InterlockedIncrement(&g_sk_gone);
+        if (g <= 6 || g % 200 == 0) xlog("safe kill: %s %llx already gone when its kill came due (asked frame %llu, frame %llu) - skipped (%ld so far)", who ? who : "?",
+                                         (unsigned long long)h, (unsigned long long)asked, (unsigned long long)g_frame, (long)g);
+        return 0;
+    }
+    sk_kill_now(h);
+    LONG n = InterlockedIncrement(cnt);
+    if (n <= 6 || n % every == 0) xlog("safe kill: %s %llx removed %s (asked frame %llu, frame %llu, thread %lu; %ld so far)", who ? who : "?", (unsigned long long)h, how,
+                                       (unsigned long long)asked, (unsigned long long)g_frame, (unsigned long)GetCurrentThreadId(), (long)n);
+    return 1;
+}
+static void sk_drain(void) {                             // cm_hook entry, first thing
+    for (int i = 0; i < SK_N; i++) if (g_skq[i].h) sk_take(i, "at the compaction point", &g_sk_done, 500);
+}
+static void sk_tick(void) {                              // t2r_tick: a queued kill no cm_hook took, or the match stopped running
+    const int run = match_substate() == 6;
+    for (int i = 0; i < SK_N; i++) {
+        if (!g_skq[i].h || (run && g_frame - g_skq[i].frame < SK_TICK_FRAMES)) continue;
+        sk_take(i, run ? "from the tick (no compaction call came)" : "from the tick (the match stopped running)", &g_sk_late, 100);
+    }
+}
+static void sk_crash_report(void) {
+    if (!g_sk_queued && !g_sk_direct) return;
+    int w = 0; for (int i = 0; i < SK_N; i++) if (g_skq[i].h) w++;
+    xlog("  safe kill: frame %llu, %ld queued, %ld at the compaction point, %ld late from the tick, %ld already gone, %ld at once, %d waiting, compaction hook last seen frame %llu",
+         (unsigned long long)g_frame, (long)g_sk_queued, (long)g_sk_done, (long)g_sk_late, (long)g_sk_gone, (long)g_sk_direct, w, (unsigned long long)g_cm_hook_frame);
 }
 static void ck_watch(void) {
     if (g_frame % 60) return;
@@ -17390,7 +17518,7 @@ static int rb_kill_copies(uint32_t s, int stun) {
     int n = 0;
     for (int i = 0; i < MAX_REMOTE_PROJ; i++) {
         if (!g_rproj[i].born || !g_rproj[i].bounce || g_rproj[i].molotov || g_rproj[i].slot != s || (!!stun) != (!!g_rproj[i].stun) || g_rproj[i].keep) continue;
-        if (ob_proc(g_rproj[i].handle)) { uint64_t h = g_rproj[i].handle; dc_call(fnv64("kill-entity"), 1, &h); }
+        if (ob_proc(g_rproj[i].handle)) { uint64_t h = g_rproj[i].handle; sk_kill(h, "remote throwable copy"); }
         g_rproj[i].born = 0; n++;
     }
     return n;
@@ -17401,7 +17529,7 @@ static int rb_kill_molo(uint32_t s) {
     int n = 0;
     for (int i = 0; i < MAX_REMOTE_PROJ; i++) {
         if (!g_rproj[i].born || !g_rproj[i].molotov || g_rproj[i].slot != s) continue;
-        if (ob_proc(g_rproj[i].handle)) { uint64_t h = g_rproj[i].handle; dc_call(fnv64("kill-entity"), 1, &h); }
+        if (ob_proc(g_rproj[i].handle)) { uint64_t h = g_rproj[i].handle; sk_kill(h, "remote molotov copy"); }
         g_rproj[i].born = 0; n++;
     }
     return n;
@@ -17424,7 +17552,7 @@ static int stun_copy_place(int i, uint32_t s, uint64_t sid, uint64_t born_ms, co
     if (q) ((fn_vel)(exe + 0x11c8b00))(q, vel);
     if (!p || !q) return -1;
     int k = i;
-    if (k >= 0 && ob_proc(g_rproj[k].handle)) { uint64_t h = g_rproj[k].handle; dc_call(fnv64("kill-entity"), 1, &h); }
+    if (k >= 0 && ob_proc(g_rproj[k].handle)) { uint64_t h = g_rproj[k].handle; sk_kill(h, "remote throwable copy"); }
     if (k < 0) { k = 0; for (int j = 0; j < MAX_REMOTE_PROJ; j++) { if (!g_rproj[j].born) { k = j; break; } if (g_rproj[j].born < g_rproj[k].born) k = j; } }
     memset(&g_rproj[k], 0, sizeof g_rproj[k]);
     g_rproj[k].handle = *(uint64_t *)(p + 0xc0);
@@ -17545,7 +17673,7 @@ static void bomb_track_recv(uint32_t s, const uint8_t *buf, uint64_t len) {
     void *q = p ? ((fn_cast)(exe + 0x11c7070))(p) : NULL;
     if (q) ((fn_vel)(exe + 0x11c8b00))(q, v4);
     if (!p || !q) return;
-    { uint64_t h = g_rproj[k].handle; dc_call(fnv64("kill-entity"), 1, &h); }
+    { uint64_t h = g_rproj[k].handle; sk_kill(h, "remote bomb copy"); }
     last_ms[s] = now;
     g_rproj[k].handle = *(uint64_t *)(p + 0xc0);
     memcpy(g_rproj[k].last, start, 12);
@@ -17823,7 +17951,7 @@ static void feature_remote_impacts(void) {
             if (!g_rproj[i].ev_done && nowl >= g_rproj[i].sync_dl) {
                 float at3[3]; memcpy(at3, g_rproj[i].sync_at, 12);
                 xlog("launcher: burst cloud copy did not burst in %d ms - forced flash + sound at %.2f %.2f %.2f", LAUNCHER_CLOUD_MS, at3[0], at3[1], at3[2]);
-                uint64_t h = g_rproj[i].handle; dc_call(fnv64("kill-entity"), 1, &h);
+                uint64_t h = g_rproj[i].handle; sk_kill(h, "launcher cloud copy");
                 g_rproj[i].born = 0; g_rproj[i].keep = 0; rb_visual(g_rproj[i].sid, at3);
             }
             if (g_rproj[i].ev_done && g_frame - g_rproj[i].born > 600) { g_rproj[i].born = 0; g_rproj[i].keep = 0; }   // (burst; the engine keeps the canister)
@@ -32082,7 +32210,7 @@ static int shiv_prop_on(uint64_t chr) { return g_shiv_prop.obj && g_shiv_prop.ch
 static void shiv_prop_end(const char *why) {
     if (!g_shiv_prop.obj) return;
     uint64_t o = g_shiv_prop.obj;
-    if (live_proc(o)) dc_call(fnv64("kill-entity"), 1, &o);       // already gone with its owner: nothing to kill
+    if (live_proc(o)) sk_kill(o, "shiv prop");       // already gone with its owner: nothing to kill
     xlog("shiv prop: removed (%s)", why);
     g_shiv_prop.obj = 0; g_shiv_prop.until = 0;
 }
@@ -32218,7 +32346,7 @@ static struct { uint64_t obj; int tried, win; } g_arrow_prop;
 static void arrow_prop_end(const char *why) {
     if (g_arrow_prop.obj) {
         uint64_t o = g_arrow_prop.obj;
-        dc_call(fnv64("kill-entity"), 1, &o);
+        sk_kill(o, "arrow prop");
         xlog("bowexec: arrow prop removed (%s)", why);
     }
     g_arrow_prop.obj = 0; g_arrow_prop.tried = 0; g_arrow_prop.win = -1;
@@ -38554,7 +38682,7 @@ static void drops_swap(const uint32_t *old_w, const uint32_t *new_w) {
         uint64_t nw = g_drops[i].item == from[0] ? to[0] : g_drops[i].item == from[1] ? to[1] : 0;
         if (!nw || !g_drops[i].h) continue;
         uint64_t kh = g_drops[i].h;
-        dc_call(fnv64("kill-entity"), 1, &kh);
+        sk_kill(kh, "weapon drop");
         uint64_t ret[4] = {0};
         g_spawn_pickup_orig(ret, nw, pickup_bf(g_drops[i].xf), g_drops[i].count, g_drops[i].a[0], g_drops[i].a[1], g_drops[i].a[2], g_drops[i].a[3], g_drops[i].a[4]);
         xlog("ammo drops: %s x%llu -> %s (handle %llx -> %llx)", b13_name(g_drops[i].item), (unsigned long long)g_drops[i].count, b13_name(nw),
@@ -40840,7 +40968,7 @@ static void knife_prop_end(uint32_t slot, const char *why) {
     if (slot >= T2R_MAX_PEERS || !g_knife_prop[slot].obj) return;
     knife_prop_gun_show(slot);
     uint64_t o = g_knife_prop[slot].obj;
-    if (live_proc(o)) dc_call(fnv64("kill-entity"), 1, &o);       // already gone with its owner: nothing to kill
+    if (live_proc(o)) sk_kill(o, "knife prop");       // already gone with its owner: nothing to kill
     xlog("knife prop: slot %u removed (%s)", slot, why);
     g_knife_prop[slot].obj = 0; g_knife_prop[slot].until = 0;
 }
@@ -49478,7 +49606,35 @@ static void stack_quiet_tick(void) {
 // still queued -> wait; our pop ran (g_ui_gen + 1) and the top has not changed yet -> wait 2 s, then pop again). Never popped: the pages
 // under the controls page (OPTIONS, the MP options, the pause menu), in case the stack read lags one frame behind a pop.
 static int mf_procs(void);
-#define IMCTL_MENU_PROCS 8400       // the remap page costs +1297: from here a push could cross the engine's 10000
+#define IMCTL_MENU_PROCS 8400       // the old flat gate (t2r-no-ctlprocs.txt): the remap page costs +1297, from here a push could cross the engine's 10000
+// The gate now asks what the NEXT page of the controls chain would cost, with the measured costs
+// (controls page > remap +1297 > view controls +265) against the engine's 10000 (the limit is an immediate in the boot code at exe+2ad134, fixed
+// before our first tick, so it cannot be raised from here). The page already on top has been paid; only the next push can cross the limit.
+// t2r-no-ctlprocs.txt next to the exe = the flat 8400 gate again.
+static int g_no_ctlprocs;
+// winmm (proclimit, src/loader/proc-limit.cpp) raises the engine limit to 16000 before boot. The gate reads the live limit:
+// with the raised limit the controls pages stay open in the lobby AND in a match while the next page fits with a margin; with a stock winmm
+// (limit 10000) everything behaves as before (menu: next-page gate, match: close at once).
+#define IMCTL_LIMIT_STOCK 10000
+#define IMCTL_RAISED 12000          // a limit at least this high = the winmm raise is in
+#define IMCTL_MATCH_MARGIN 2000     // in a match respawns / spawns add processes while the page is up (their cost is unmeasured)
+static int imctl_limit(void) {      // the engine's own limit (exe+0x366F1B0, written by ProcessMgr init at boot)
+    static int lim;
+    if (!lim) {
+        uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+        unsigned v = IsBadReadPtr(exe + 0x366F1B0, 4) ? 0u : *(volatile unsigned *)(exe + 0x366F1B0);
+        lim = v >= IMCTL_LIMIT_STOCK && v <= 65536 ? (int)v : IMCTL_LIMIT_STOCK;
+    }
+    return lim;
+}
+#define IMCTL_COST_REMAP 1297
+#define IMCTL_COST_VIEW 265
+#define IMCTL_MARGIN 250            // menu side: no spawns, only the page chain; the in-match side closes at once
+static int imctl_next_cost(uint64_t top) {
+    if (top == 0xd2b75493553a71c2ULL) return IMCTL_COST_VIEW;                                  // remap page up: the view page is next
+    if (top == 0x57b51d3c0dac87eaULL || top == 0x4703fa9d2a0ee472ULL) return 0;               // view controls: the end of the chain
+    return IMCTL_COST_REMAP;                                                                   // controls page (or a dialog above it): the remap page is next
+}
 static void imctl_tick(void) {
     static uint64_t S_CTL, popped_top, pop_f; static unsigned pop_gen; static int n_closed;
     static const uint64_t CTL_TOP[] = {0x4ba302b35e997109ULL /* page-options-controls */, 0xd2b75493553a71c2ULL /* pc/menu/page-button-remap-pc */,
@@ -49496,9 +49652,26 @@ static void imctl_tick(void) {
     // 'We have more than 10000 Processes' on the last push; the build had no menu-side guard, the in-match one is above). A long session leaves the menu
     // world with a high process count (R-H2M9: 167k frames, 73 puppet grants; the count was not logged in 201), and the controls pages cost +961 /
     // +1297 (A/B). Above IMCTL_MENU_PROCS the controls pages close at once with a line; below it they work as before.
-    int procs = in_match ? 0 : mf_procs();
-    int high = !in_match && procs >= IMCTL_MENU_PROCS;
-    int on = (in_match || high) && top && !keep && (ctl_top || page_on_stack(S_CTL));
+    int procs = mf_procs(), lim = imctl_limit(), raised = !g_no_ctlprocs && lim >= IMCTL_RAISED;
+    int high = in_match ? (!raised || procs < 0 || procs + imctl_next_cost(top) + IMCTL_MATCH_MARGIN > lim)
+                        : (g_no_ctlprocs ? procs >= IMCTL_MENU_PROCS : (procs >= 0 && procs + imctl_next_cost(top) + IMCTL_MARGIN > lim));
+    {   // measured costs for the A/B: every top change around the controls chain, with the count before and the engine's own limit / high water
+        static uint64_t last_top; static int last_procs = -1, nlog; static int once;
+        uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+        if (!once && !IsBadReadPtr(exe + 0x366F1B0, 4) && !IsBadReadPtr(exe + 0x833B750, 4)) {
+            once = 1; xlog("process limit: engine limit %u, high water %u, processes %d", *(unsigned *)(exe + 0x366F1B0), *(unsigned *)(exe + 0x833B750), mf_procs());
+        }
+        if (top != last_top) {
+            int pr = mf_procs(), was_ctl = 0, is_ctl = ctl_top || (top && page_on_stack(S_CTL));
+            for (size_t i = 0; i < sizeof CTL_TOP / sizeof CTL_TOP[0]; i++) if (last_top == CTL_TOP[i]) was_ctl = 1;
+            if ((is_ctl || was_ctl) && LOGCAP(nlog, 200))
+                xlog("controls chain: top %llx -> %llx, match state %d, processes %d (%+d), high water %u, gate %s",
+                     (unsigned long long)last_top, (unsigned long long)top, (int)ms, pr, last_procs >= 0 && pr >= 0 ? pr - last_procs : 0,
+                     IsBadReadPtr(exe + 0x833B750, 4) ? 0u : *(unsigned *)(exe + 0x833B750), high ? (in_match ? "match closes" : "closes") : (in_match ? "match open" : "open"));
+            last_top = top; last_procs = pr;
+        }
+    }
+    int on = high && top && !keep && (ctl_top || page_on_stack(S_CTL));
     if (!on) {
         if (n_closed) xlog("in-match controls: %d page(s) closed, top now %llx, processes %d", n_closed, (unsigned long long)top, mf_procs());
         n_closed = 0; popped_top = 0;
@@ -49508,8 +49681,9 @@ static void imctl_tick(void) {
     if (top == popped_top && g_ui_gen == pop_gen + 1 && g_frame - pop_f < 120) return;            // it ran, the stack has not shown the new top yet
     if (top == popped_top && g_ui_gen == pop_gen + 1) xlog("in-match controls: page %llx still on top 2 s after the pop - closing it again", (unsigned long long)top);
     if (!n_closed) {
-        xlog("in-match controls: page %llx opened %s (state %d, processes %d) - closing the controls pages (engine limit 10000)",
-             (unsigned long long)top, in_match ? "in a match" : "with the process count near the limit", (int)ms, mf_procs());
+        xlog("in-match controls: page %llx opened %s (state %d, processes %d) - closing the controls pages (engine limit %d)",
+             (unsigned long long)top, in_match ? (raised ? "in a match with the process count near the limit" : "in a match") : "with the process count near the limit",
+             (int)ms, mf_procs(), lim);
         ntf_push_over_menu(in_match ? "Controls can be changed in the main menu" : "Restart the game to change the controls", 5.0f);
     }
     popped_top = top; pop_gen = g_ui_gen; pop_f = g_frame; n_closed++;
@@ -60717,6 +60891,7 @@ static int lobby_rows_sorted(const uint8_t *lo, int idx[8], int enemy[8]) {
 }
 static void rkb_note(uint64_t w, const char *t);      // rankbadge.c
 static void lbnr_note(uint64_t w, const char *t);     // lbnr.c: the leaderboard page's name widgets (own row)
+static const char *sbt_name_swap(uint64_t w, const char *t);   // sbteam.c: winmm's rewrite of a scoreboard block name -> the faction name we put there
 static void sbt_note(uint64_t w, const char *t);      // sbteam.c: the scoreboards' rows / team names / banner lives (team totals, own row, lives)
 static void nrim_note(uint64_t w, const char *t);     // namerim.c: the text each lobby row's name widget shows (the lead dev's pink rim copies it)
 static void srch_name_write(uint64_t w, const char **tp) {
@@ -60771,11 +60946,14 @@ static void srch_name_write(uint64_t w, const char **tp) {
 }
 static volatile int g_rq_waiting;        // requeue.c: our search waits for the other players of the last match (still on their post-match screens)
 static volatile int g_rq_left, g_rq_back, g_rq_post;   // requeue.c (persistent lobby): s until the next match forms anyway, members back, members on the screens
+static volatile int g_sw_left = -1;     // requeue.c (lobby launch): s until our lobby starts without more players (daemon " sw=<s>"), -1 = no countdown
 static void settext_hook(uint64_t w, const char *t) {
-    if (w && t && !IsBadReadPtr(t, 1)) { srch_name_write(w, &t); rkb_note(w, t); lbnr_note(w, t); sbt_note(w, t); nrim_note(w, t); }
+    if (w && t && !IsBadReadPtr(t, 1)) { srch_name_write(w, &t); t = sbt_name_swap(w, t); rkb_note(w, t); lbnr_note(w, t); sbt_note(w, t); nrim_note(w, t); }
     if (w && g_lobby_ui && w == g_lobby_cnt_w && g_lobby_head[0]) t = g_lobby_head;      // (lobby panel) NEXT MATCH IN m:ss over winmm's "n / 8"
     int rq_sw = 0;
     if (g_rq_waiting && t && !IsBadReadPtr(t, 17) && !strcmp(t, "FINDING MATCH...")) { t = "WAITING FOR PLAYERS..."; rq_sw = 1; }    // (requeue text; PL row in loc_pl.h)
+    int sw_sw = 0;      // (the lobby starts at 8/8 or after the quiet time; PL row in loc_pl.h)
+    if (!rq_sw && g_sw_left >= 0 && t && !IsBadReadPtr(t, 17) && !strcmp(t, "FINDING MATCH...")) { t = "WAITING FOR MORE PLAYERS..."; sw_sw = 1; }
     if (!g_ui_own && !g_settext_in && w && (w == g_pm_w[0] || w == g_pm_w[1])) g_pm_foreign = 1;      // (pause mission lines: refilled by pause_mission_tick)
     if (!g_ui_own && w) ui_wc_forget(g_ui_tc, w);      // a write that is not ui_text's: the widget no longer shows our last string
     {   // dev trace (a gear up option name appeared for a moment, then was cleared): file t2r-gu-trace.txt next to the exe = log every
@@ -60801,6 +60979,12 @@ static void settext_hook(uint64_t w, const char *t) {
         if (l > 0) snprintf(rqb, sizeof rqb, "%s   %d/%d   %d:%02d", t, g_rq_back, g_rq_back + g_rq_post, l / 60, l % 60);
         else snprintf(rqb, sizeof rqb, "%s   %d/%d", t, g_rq_back, g_rq_back + g_rq_post);
         t = rqb;
+    }
+    if (sw_sw && t) {
+        static char swb[160];
+        int l = g_sw_left;
+        snprintf(swb, sizeof swb, "%s   %d:%02d", t, l / 60, l % 60);
+        t = swb;
     }
     if (!g_settext_in && w) {
         // ---- score banner (hud): one writer, on change only
@@ -68846,8 +69030,10 @@ static void comp_owner_check(const char *when) {
 static void cm_hook(void *pm) {
     typedef uint8_t *(*fn_me)(void);
     g_cm_hook_frame = g_frame;
+    sk_drain();                  // queued kill-entity calls of ours (sk_kill), first: the grants below take attached objects with their owner
     czs_kill_drain();            // (before the pass and before the hold-back test: a removal done here holds this pass back too)
     rgq_drain("at the compaction point", 'Q');   // our own respawn grant, queued by resp_grant_hook (same rule: this pass and the next 2 held back)
+    rgp_drain("at the compaction point", 'q', 0);   // queued puppet grants (resp_grant_hook)
     flrq_drain(0);               // puppet re-spawns of the faction look heal / art refresh (fl_respawn_puppet)
     if (g_cm_skip_until && g_frame <= g_cm_skip_until) {         // one of our removals this frame / the last two: see g_cm_skip_until
         static int off = -1;
@@ -70381,6 +70567,7 @@ static void crash_report(EXCEPTION_POINTERS *ep) {
         xlog("  hooks live: pistol-point %d armor-rig %d puppet-tables %d female-knife-now %d", g_pist_on, g_armor_rig, g_pa_ovr_ok, (int)g_fem_knife_now);
         czs_crash_report();
         rgq_crash_report();
+        sk_crash_report();
         {
             const uint8_t *in = (const uint8_t *)c->Rcx;
             if ((uint64_t)in > 0x10000 && (uint64_t)in < 0x7fffffffffffULL && !IsBadReadPtr(in + 0x170, 16)) {
@@ -72483,7 +72670,9 @@ static void own_snap_cross_tick(void) {
         // An execution landed in a different spot (A [62293] knee t 0.95 chest t -1.00 inside pipe-execute-left): a knee-only hit inside our own paired move is a
         // low prop the clip steps past; the travel clamp's low plane already stops the body there. The throw-back left our undriven attacker half 1.13 m off its clip
         // for the whole execution (the weapon met the face, not the neck). Inside the pair only a chest hit throws back. t2r-snapcross-knee-old.txt = the old throw-back.
-        if (hit && on && mine && !(t[1] > 0.02f && t[1] < 1.0f)) {
+        // A released attacker half, then 'knee-only hit inside our paired move - the travel clamp holds it; no teleport back' while the body crossed a 0.6 m
+        // step and a 0.9 m cover onto the far side: the skip is only true while the clamp still holds our body, not once our attacker half is released (ps_own_att_released).
+        if (hit && on && mine && !(t[1] > 0.02f && t[1] < 1.0f) && !ps_own_att_released()) {
             static int kold = -1; static uint64_t kchk; if (kold < 0 || GetTickCount64() - kchk > 3000) { kchk = GetTickCount64(); kold = GetFileAttributesA("t2r-snapcross-knee-old.txt") != INVALID_FILE_ATTRIBUTES; }
             if (!kold) { static int nkn; if (LOGCAP(nkn, 30)) xlog("pair snap check: knee-only hit inside our paired move - a low prop, the travel clamp holds it; no teleport back"); memcpy(prev, jt, 12); hit = 0; }
         }
@@ -73591,6 +73780,7 @@ __declspec(dllexport) void t2r_tick(void) {
     g_t60 = GetTickCount64() * 60 / 1000;
     hang_watch_tick();
     rgq_tick();
+    sk_tick();
     flrq_drain(1);
     sq_tick();
     nd_tick();
@@ -73810,6 +74000,8 @@ __declspec(dllexport) void t2r_tick(void) {
         g_melee_pose_fix = GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES;
         strcpy(s + 1, "t2r-no-fin-cam.txt");       // finisher camera on our visual finisher (re/finisher-camera.md)
         g_fin_cam = GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES;
+        strcpy(s + 1, "t2r-no-ctlprocs.txt");     // imctl_tick: the flat 8400 controls gate instead of the next-page cost gate
+        g_no_ctlprocs = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
         strcpy(s + 1, "t2r-no-hud-fade.txt");
         g_no_hud_fade = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES;
         strcpy(s + 1, "t2r-spawn-together.txt");

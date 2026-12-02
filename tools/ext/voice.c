@@ -95,6 +95,8 @@ typedef struct {
     int path;                                          // 1 direct, 2 winmm
     int rebuf;                                         // ran dry mid-spurt: silent until VC_PREBUF is buffered again (crackle fix)
     int16_t lastout;                                   // last sample handed to the engine (the fade into a gap starts there)
+    uint64_t last_cb;                                  // last engine callback for this talker's voice (stuck-voice watchdog)
+    uint32_t stuck;                                    // engine voices freed by the watchdog (they vanished with no end callback)
 } vc_talker;
 static struct {
     int inited, on, mode_open, prox, vk, pad, test_tone, lob_open, lob_port; float vad, gain; char test[MAX_PATH];
@@ -200,6 +202,8 @@ static uint64_t g_vc_vflags;                // t2r-voice.txt vflags=<hex>: the v
 static float g_vox_full = -1.0f, g_vox_exp = -1.0f, g_vox_range = -1.0f;   // voxfull= / voxexp= / voxrange=: vox line falloff override (-1 = the line's own)
 static uint8_t g_vox_mine[0x100]; static uint8_t *g_vox_mine_src; static LONG g_vox_mine_gen = -1;
 static int64_t g_vc_recfl = -1, g_vc_rec11 = -1;    // t2r-voice.txt recflags= / rec11=: the voice sound record's flags (+4) / byte +0x11 (-1 = as loaded)
+static int g_vc_nostuck;                                      // t2r-voice.txt nostuck=1: no stuck-voice watchdog (old behaviour)
+#define VC_STUCK_MS 1500                                      // a playing talker with no engine callback for this long has lost its voice
 static int g_vc_testlive;                                     // t2r-voice.txt testlive=1: the test source plays nonstop through the real gate (mic spam check, bans, cut)
 static int g_vc_recdump; static char g_vc_recdump2[512];      // t2r-voice.txt recdump=1, recdump2=<names,...>
 static int g_vc_agc_on = 1; static volatile float g_vc_agc_g = 1.0f; static double g_vc_agc_sum; static int g_vc_agc_n;
@@ -230,6 +234,7 @@ static void vc_load_cfg(void) {
             else if (!strcmp(ln, "rec11") && v) g_vc_rec11 = (int64_t)strtoll(v, NULL, 0);
             else if (!strcmp(ln, "recdump") && v) g_vc_recdump = atoi(v) != 0;
             else if (!strcmp(ln, "testlive") && v) g_vc_testlive = atoi(v) != 0;
+            else if (!strcmp(ln, "nostuck") && v) g_vc_nostuck = atoi(v) != 0;
             else if (!strcmp(ln, "recdump2") && v) snprintf(g_vc_recdump2, sizeof g_vc_recdump2, "%s", v);
             else if (!strcmp(ln, "vflags") && v) g_vc_vflags = strtoull(v, NULL, 0);
             else if (!strcmp(ln, "voxfull") && v) { float x = (float)atof(v); if (x >= 0.1f && x <= 200.0f) g_vox_full = x; }
@@ -608,6 +613,7 @@ static int vc_cb(uint64_t h, uint64_t user, vc_desc *d, uint32_t id0, uint32_t i
         if (p >= 0 && p < T2R_MAX_PEERS) { t = &g_vc.t[p]; t->handle = h; t->playing = 1; InterlockedExchange(&g_vc.pend, -1); }
     }
     if (!t) { if (mode == 1) { g_vc.cb_stray++; r = 2; } vc_unlock(); return r; }
+    t->last_cb = GetTickCount64();
     if (mode == 1 && d) {
         if (buf > 2) r = 2;
         else {
@@ -1536,6 +1542,13 @@ static void vc_tick(void) {
     for (int s = 0; s < T2R_MAX_PEERS && g_vc.pend < 0; s++) {
         vc_talker *t = &g_vc.t[s];
         if (g_vpt.on && s == VPT_SLOT) continue;
+        // The engine can drop a talker's voice without the end callback (mode 3), e.g. when the body the talker sound sat on is
+        // removed. playing then stayed 1 for good: no new start came, every later spurt was dropped and the talker showed as speaking
+        // with no sound. A playing talker with no callback for VC_STUCK_MS is freed so its next spurt starts a voice.
+        if (t->playing && !g_vc_nostuck && now - (t->last_cb > t->start_ms ? t->last_cb : t->start_ms) > VC_STUCK_MS) {
+            uint64_t h; vc_lock(); h = t->handle; t->playing = 0; t->handle = 0; t->stuck++; vc_unlock();
+            xlog("voice: slot %d engine voice %llx gave no callback for %u ms - freed, the next spurt starts a new one (%u so far)", s, (unsigned long long)h, VC_STUCK_MS, t->stuck);
+        }
         if (t->playing || now < t->retry_ms) continue;
         if (g_vcd_dead[s]) { vc_lock(); t->r = t->w; vc_unlock(); continue; }     // dead talker: nothing starts
         uint32_t b = vc_buffered(t);
@@ -1545,7 +1558,7 @@ static void vc_tick(void) {
     if (now >= g_vc.next_stat) {
         if (g_vc.next_stat && (g_vc.tx_pkts || g_vc.rx_pkts)) {
             char b[600]; int o = 0;
-            for (int s = 0; s < T2R_MAX_PEERS; s++) { vc_talker *t = &g_vc.t[s]; if (t->frames) o += snprintf(b + o, SNLEFT(b, o), " [slot %d %s: %u frames, lost %u, late %u, dropped %u, spurts %u, starts %u, fails %u, underruns %u]", s, t->path == 1 ? "direct" : "winmm", t->frames, t->lost, t->late, t->dropped, t->spurts, t->starts, t->pend_fail, t->under); }
+            for (int s = 0; s < T2R_MAX_PEERS; s++) { vc_talker *t = &g_vc.t[s]; if (t->frames) o += snprintf(b + o, SNLEFT(b, o), " [slot %d %s: %u frames, lost %u, late %u, dropped %u, spurts %u, starts %u, fails %u, underruns %u, stuck %u]", s, t->path == 1 ? "direct" : "winmm", t->frames, t->lost, t->late, t->dropped, t->spurts, t->starts, t->pend_fail, t->under, t->stuck); }
             xlog("voice: 30 s: sent %u packets (%u direct, %u winmm, %u not sent: server relay; %.1f KB/s upload payload over 30 s), got %u (flood-dropped %u, dead talkers %u total), callbacks %u (stray %u), spawns %u in the start call / %u outside%s", g_vc.tx_pkts, g_vc.tx_direct, g_vc.tx_winmm, g_vc.tx_skip, g_vc.tx_bytes / 30.0 / 1024.0, g_vc.rx_pkts, g_vc.rx_flood, g_vcd_drop, g_vc.cb_n, g_vc.cb_stray, g_vc.spawn_seen, g_vc.spawn_late, b);
             if (g_vc_agc_n) { xlog("voice: 30 s mic: speech RMS %.0f before the automatic gain (%d frames), gain now %.2f (target %.0f)", g_vc_agc_sum / g_vc_agc_n, g_vc_agc_n, (double)g_vc_agc_g, (double)VC_AGC_TARGET); g_vc_agc_sum = 0; g_vc_agc_n = 0; }
         }
