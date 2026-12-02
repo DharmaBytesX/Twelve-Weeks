@@ -508,14 +508,55 @@ static constexpr uintptr_t kPathfindRequestHandle = 0x74F8;
 static constexpr uint32_t kRvaPathfindManager = 0x93BD110;
 static constexpr uint32_t kRvaPathfindManagerRemoveRequest = 0x1CE2320;
 
+static constexpr uintptr_t kPfmElements = 0x10;
+static constexpr uintptr_t kPfmBitmap = 0x20;
+static constexpr uintptr_t kPfmCapacity = 0x28;
+static constexpr uintptr_t kPfmBitmapWords = 0x38;
+static constexpr uintptr_t kPfmStride = 0x48;
+static constexpr uintptr_t kPfrFlags = 0x31;
+static constexpr uintptr_t kPfrGeneration = 0x38;
+
+enum class PathfindHandleState { None, Live, Stale, Garbage };
+
+static PathfindHandleState CheckPathfindHandle(uint32_t handle)
+{
+    const int16_t index = static_cast<int16_t>(handle & 0xFFFF);
+    if (index == -1) return PathfindHandleState::None;
+    if (index < 0) return PathfindHandleState::Garbage;
+    const uintptr_t mgr = g_base + kRvaPathfindManager;
+    const uint32_t capacity = *reinterpret_cast<const uint32_t*>(mgr + kPfmCapacity);
+    const uint32_t words = *reinterpret_cast<const uint32_t*>(mgr + kPfmBitmapWords);
+    const uint64_t* bitmap = *reinterpret_cast<const uint64_t* const*>(mgr + kPfmBitmap);
+    const uintptr_t elements = *reinterpret_cast<const uintptr_t*>(mgr + kPfmElements);
+    const uint64_t stride = *reinterpret_cast<const uint64_t*>(mgr + kPfmStride);
+    const uint32_t i = static_cast<uint32_t>(index);
+    if (i >= capacity || (i >> 6) >= words || !bitmap || !elements || !stride) return PathfindHandleState::Garbage;
+    if (!((bitmap[i >> 6] >> (i & 63)) & 1)) return PathfindHandleState::Stale;
+    const uintptr_t req = elements + static_cast<uintptr_t>(i) * stride;
+    if (*reinterpret_cast<const uint8_t*>(req + kPfrFlags) & 0x2) return PathfindHandleState::Stale;
+    if (*reinterpret_cast<const uint16_t*>(req + kPfrGeneration) != static_cast<uint16_t>(handle >> 16)) return PathfindHandleState::Stale;
+    return PathfindHandleState::Live;
+}
+
 static void InvalidatePathfindHandle(uintptr_t npc)
 {
     if (!npc) { TO1_LOG("[NAV] pathfind-handle init skipped: no process yet\n"); return; }
     uint32_t& handle = *reinterpret_cast<uint32_t*>(npc + kPathfindRequestHandle);
-    TO1_LOG("[NAV] pathfind handle %08X -> FFFFFFFF\n", handle);
-    if (static_cast<uint16_t>(handle) != 0xFFFF) {
+    switch (CheckPathfindHandle(handle)) {
+    case PathfindHandleState::None:
+        break;
+    case PathfindHandleState::Live: {
+        TO1_LOG("[NAV] pathfind handle %08X -> FFFFFFFF\n", handle);
         static auto removeRequest = GameFn<void(__fastcall*)(uintptr_t, const uint32_t*)>(kRvaPathfindManagerRemoveRequest);
         removeRequest(g_base + kRvaPathfindManager, &handle);
+        break;
+    }
+    case PathfindHandleState::Stale:
+        TO1_LOG("[NAV] pathfind handle %08X no longer live - not removed, cleared\n", handle);
+        break;
+    case PathfindHandleState::Garbage:
+        TO1_LOG("[NAV] pathfind handle %08X out of the manager's range - left alone (no remove, no write)\n", handle);
+        return;
     }
     handle = 0xFFFFFFFF;
 }
