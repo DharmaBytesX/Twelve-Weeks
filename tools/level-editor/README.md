@@ -31,5 +31,5 @@ scripts and is not stored in git.
 
 ## Self-tests
 
-Set `T2R_EDITOR_QUIET=1` and one of `T2R_EDITOR_SELFTEST=ui|design|dcc|dccui|sdk` (see `App.cs`), plus
+Set `T2R_EDITOR_QUIET=1` and one of `T2R_EDITOR_SELFTEST=ui|design|dcc|dccui|sdk|project` (see `App.cs`), plus
 `T2R_EDITOR_OPENMAP=<map pak>` where the test needs a map. Results go to `logs/`.

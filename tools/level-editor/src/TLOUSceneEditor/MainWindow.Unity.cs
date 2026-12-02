@@ -761,6 +761,7 @@ public partial class MainWindow
 			_inspectorUnity.XfCollLoaded = LxCollisionLoadedFor;
 			_inspectorUnity.XfPivot = LxPivotOf;
 			_inspectorUnity.PickArtGroup += PickArtGroupForSelection;
+			SetUpProject();
 			_project?.Populate();
 			if (_project != null)
 			{
@@ -768,7 +769,7 @@ public partial class MainWindow
 				_project.ApplyRequested += ApplyArtGroupToSelection;
 				_project.AssetSelected += ShowAssetInInspector;
 			}
-			AssetPreview.MeshLoader = art => ViewportHost.LoadArtMeshes(art, _settings.GameDirectoryMain);
+			AssetPreview.MeshLoader = LoadPreviewMeshes;
 			if (_assetInspector != null)
 			{
 				_assetInspector.PlaceRequested += id => PlaceAsset(id, null);
@@ -926,7 +927,7 @@ public partial class MainWindow
 			if (e.Data.GetData(ProjectPanel.DragFormat) is string id)
 			{
 				Point p = e.GetPosition(SceneView);
-				PlaceAsset(id, ((int)p.X, (int)p.Y));
+				Dispatcher.BeginInvoke(() => PlaceAsset(id, ((int)p.X, (int)p.Y)));   // after the drag ended: opening a scene can ask to save
 				e.Handled = true;
 			}
 		};
@@ -1483,6 +1484,9 @@ public partial class MainWindow
 				OnMapAction("levelspec-remove", _viewport.SelectedMapItem);
 			}
 			break;
+		case "prefab-group":
+			CreateGroupPrefab(null, null);
+			break;
 		case "prefab-save":
 			if (_viewport?.SelectedMapItem != null)
 			{
@@ -1496,6 +1500,18 @@ public partial class MainWindow
 	private void PlaceAsset(string id, (int X, int Y)? surfacePixel)
 	{
 		if (_viewport == null)
+		{
+			return;
+		}
+		if (id.Contains('\n'))
+		{
+			foreach (string one in id.Split('\n'))
+			{
+				PlaceAsset(one, surfacePixel);
+			}
+			return;
+		}
+		if (PlaceProjectAsset(id, surfacePixel))
 		{
 			return;
 		}
@@ -2132,6 +2148,7 @@ public partial class MainWindow
 			SaveSpEdits();
 			SaveUserEdges();
 			SaveStageSidecar();
+			SaveMaterialUse();
 			_savedTop = _document.Undo.Top;
 			_dirtyFlag = false;
 			if (keyChanged)

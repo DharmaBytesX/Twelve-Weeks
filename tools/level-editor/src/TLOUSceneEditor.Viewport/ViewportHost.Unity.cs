@@ -501,6 +501,13 @@ public sealed partial class ViewportHost
 
 	private static List<MeshData> LoadArtGroupMeshData(string artGroup, string gameMain)
 	{
+		if (LevelPrefabs.IsArt(artGroup))
+		{
+			lock (ArtGroupIoLock)
+			{
+				return LevelPrefabs.LoadMeshes(LevelPrefabs.NameOf(artGroup));
+			}
+		}
 		List<MeshData> result = new List<MeshData>();
 		lock (ArtGroupIoLock)
 		{
@@ -2104,6 +2111,7 @@ public sealed partial class ViewportHost
 		{
 			return;
 		}
+		NoteArtBox(art, lo, hi);
 		Vector3 e = hi - lo;
 		Quaternion q = Quaternion.Identity;
 		if (MapKit.RestOverride.TryGetValue(art, out Quaternion ov))

@@ -16,13 +16,23 @@ using U = TLOUSceneEditor.Unity.UnityLook;
 
 namespace TLOUSceneEditor.Unity;
 
-public enum AssetKind { Empty, Prop, NavBlocker, Script, Prefab, Model }
+public enum AssetKind { Empty, Prop, NavBlocker, Script, Prefab, Model, Folder, LevelPrefab, GroupPrefab, Material, Scene, Texture, Mesh, Text, File }
 
 public sealed class AssetEntry : INotifyPropertyChanged
 {
-	/// <summary>"preset:simple" / "art:&lt;art group&gt;".</summary>
+	/// <summary>"preset:simple" / "art:&lt;art group&gt;" / "file:&lt;project path&gt;" / "dir:&lt;project folder&gt;" / "key:&lt;built-in folder&gt;" / "scene:&lt;map key&gt;".</summary>
 	public string Id = "";
 	public string Name { get; set; } = "";
+	/// <summary>Project path of a user file / folder, else null.</summary>
+	public string? File;
+	/// <summary>File time, so a changed file gets a new preview.</summary>
+	public long Stamp;
+	/// <summary>What AssetPreview draws for a user file (an art group, or "group:&lt;path&gt;|&lt;time&gt;").</summary>
+	public string? FileArt;
+	/// <summary>Colour of a material asset.</summary>
+	public Color? Swatch;
+	/// <summary>A level prefab whose level is not cut out yet.</summary>
+	public bool Pending;
 	public string Detail { get; set; } = "";
 	public string Glyph { get; set; } = "";
 	public Brush GlyphBrush { get; set; } = HierarchyPanel.SpawnerBrush;
@@ -45,7 +55,7 @@ public sealed class AssetEntry : INotifyPropertyChanged
 	public bool ThumbAsked;
 
 	/// <summary>The art group a preview is drawn from (null = presets without art).</summary>
-	public string? PreviewArt => Id.StartsWith("art:", StringComparison.Ordinal) ? Id.Substring(4) : Id == "preset:simple" ? "barrel-wood-hvk" : null;
+	public string? PreviewArt => File != null ? FileArt : Id.StartsWith("art:", StringComparison.Ordinal) ? Id.Substring(4) : Id == "preset:simple" ? "barrel-wood-hvk" : null;
 
 	private bool _sel;
 	public bool IsSelected
@@ -77,17 +87,21 @@ public sealed class AssetRow
 /// place it under the cursor, double-click / Enter places it at the view centre. No previews from GPU readback: icons by kind (prefab cube = art group
 /// with collision, model cube = art group only).
 /// </summary>
-public sealed class ProjectPanel : DockPanel
+public sealed partial class ProjectPanel : DockPanel
 {
 	public const string DragFormat = "T2RAsset";
 
 	private const string FavCollision = "fav:collision";
 	private const string FavArt = "fav:art";
 	private const string FavPresets = "fav:presets";
-	private const string DirAssets = "Assets";
-	private const string DirPresets = "Assets/Presets";
-	private const string DirCollision = "Assets/Collision Props";
-	private const string DirArt = "Assets/Art Groups";
+	private const string DirAssets = "Project";
+	private const string DirPresets = "Project/Presets";
+	private const string DirScenes = "Project/Scenes";
+	private const string DirCollision = "Project/Collision Props";
+	private const string DirArt = "Project/Art Groups";
+
+	/// <summary>Names at the top of the tree that the user cannot take.</summary>
+	private static readonly string[] BuiltIn = { "Scenes", "Presets", "Collision Props", "Art Groups" };
 
 	private readonly TreeView _tree = new TreeView();
 	private readonly ListBox _grid = new ListBox();
@@ -106,13 +120,11 @@ public sealed class ProjectPanel : DockPanel
 	private List<AssetEntry> _list = new List<AssetEntry>();
 
 	/// <summary>Search window (p:): every asset once (presets, collision props, art groups).</summary>
-	public IEnumerable<AssetEntry> AllAssets => _presets.Concat(_collision).Concat(_allArt).GroupBy(a => a.Id).Select(g => g.First());
-	private string _folder = DirPresets;
+	public IEnumerable<AssetEntry> AllAssets => _files.Concat(_presets).Concat(_collision).Concat(_allArt).GroupBy(a => a.Id).Select(g => g.First());
+	private string _folder = DirAssets;
 	private string _typeFilter = "all";
 	private int _cols = 1;
 	private AssetEntry? _selected;
-	private Point _press;
-	private AssetEntry? _pressEntry;
 
 	/// <summary>Place an asset at the view centre (double-click / Enter).</summary>
 	public event Action<string>? PlaceRequested;
@@ -163,14 +175,14 @@ public sealed class ProjectPanel : DockPanel
 	private Border BuildToolbar()
 	{
 		DockPanel d = new DockPanel { LastChildFill = false, Height = 24 };
-		Button plus = U.Btn(U.SceneButton, U.Glyph("", 11), "", "Create: place a preset at the view centre", () => { }, dropDown: true);
+		Button plus = U.Btn(U.SceneButton, U.Glyph("", 11), "", "Create: folder, prefab, material, scene, note, or a preset in the scene", () => { }, dropDown: true);
 		plus.Margin = new Thickness(4, 0, 0, 0);
-		plus.Click += (_, _) => U.DropMenu(plus,
-			("Empty (position marker)", () => PlaceRequested?.Invoke("preset:empty"), false),
-			("Simple Object (prop)", () => PlaceRequested?.Invoke("preset:simple"), false),
-			("-", null, false),
-			("Nav Blocker", () => PlaceRequested?.Invoke("preset:navblocker"), false),
-			("SS Process", () => PlaceRequested?.Invoke("preset:ssprocess"), false));
+		plus.Click += (_, _) =>
+		{
+			ContextMenu m = new ContextMenu { PlacementTarget = plus, Placement = PlacementMode.Bottom };
+			FillCreateMenu(m, CurrentFolderRel ?? "");
+			m.IsOpen = true;
+		};
 		DockPanel.SetDock(plus, Dock.Left);
 		d.Children.Add(plus);
 
@@ -182,6 +194,11 @@ public sealed class ProjectPanel : DockPanel
 		filter.Click += (_, _) => U.DropMenu(filter,
 			("All types", () => SetTypeFilter("all"), _typeFilter == "all"),
 			("Presets", () => SetTypeFilter("preset"), _typeFilter == "preset"),
+			("Saved prefabs", () => SetTypeFilter("saved"), _typeFilter == "saved"),
+			("Materials", () => SetTypeFilter("material"), _typeFilter == "material"),
+			("Scenes", () => SetTypeFilter("scene"), _typeFilter == "scene"),
+			("Textures", () => SetTypeFilter("texture"), _typeFilter == "texture"),
+			("Meshes", () => SetTypeFilter("mesh"), _typeFilter == "mesh"),
 			("Prefab (art group with collision)", () => SetTypeFilter("prefab"), _typeFilter == "prefab"),
 			("Model (art group only)", () => SetTypeFilter("model"), _typeFilter == "model"));
 		DockPanel.SetDock(filter, Dock.Right);
@@ -321,16 +338,18 @@ public sealed class ProjectPanel : DockPanel
 		Node(fav, FavPresets, SearchIcon(), "All Presets", 1);
 		Node(fav, FavCollision, SearchIcon(), "All Collision Props", 1);
 		Node(fav, FavArt, SearchIcon(), "All Art Groups", 1);
-		TreeViewItem assets = Node(_tree, DirAssets, FolderIcon(), "Assets", 0, bold: true);
+		TreeViewItem assets = Node(_tree, DirAssets, FolderIcon(), "Project", 0, bold: true);
 		assets.Margin = new Thickness(0, 6, 0, 0);
+		Node(assets, DirScenes, FolderIcon(), "Scenes", 1);
 		Node(assets, DirPresets, FolderIcon(), "Presets", 1);
 		_collisionNode = Node(assets, DirCollision, FolderIcon(), "Collision Props", 1);
 		_collisionNode.IsExpanded = false;
 		Node(assets, DirArt, FolderIcon(), "Art Groups", 1);
-		_nodes[DirPresets].IsSelected = true;
+		_nodes[DirAssets].IsSelected = true;
+		SetUpTreeInput();
 		_tree.SelectedItemChanged += (_, _) =>
 		{
-			if (_tree.SelectedItem is TreeViewItem t && t.DataContext is string key && key != "fav")
+			if (!_rebuilding && _tree.SelectedItem is TreeViewItem t && t.DataContext is string key && key != "fav")
 			{
 				_folder = key;
 				if (_search.Text.Length > 0)
@@ -444,6 +463,22 @@ public sealed class ProjectPanel : DockPanel
 				return CubeIcon(size, U.Rgb(0xC8, 0xC8, 0xC8), U.Rgb(0xC8, 0xC8, 0xC8), U.Rgb(0xC8, 0xC8, 0xC8), outline: true);
 			case AssetKind.Prop:
 				return CubeIcon(size, U.Rgb(0xE0, 0xE0, 0xE0), U.Rgb(0xB4, 0xB4, 0xB4), U.Rgb(0x8E, 0x8E, 0x8E));
+			case AssetKind.Folder:
+				return U.Glyph("\uE8B7", size * 0.82, U.Rgb(0xC2, 0xC2, 0xC2));
+			case AssetKind.LevelPrefab:
+			case AssetKind.GroupPrefab:
+				return CubeIcon(size, U.Rgb(0x8C, 0xC4, 0xF5), U.Rgb(0x4A, 0x9B, 0xE8), U.Rgb(0x2F, 0x78, 0xC4));
+			case AssetKind.Material:
+				return MaterialBall(U.Rgb(0xB0, 0xB0, 0xB0), size);
+			case AssetKind.Scene:
+				return U.Glyph("\uE81E", size * 0.82, U.Rgb(0xD8, 0xD8, 0xD8));
+			case AssetKind.Texture:
+				return U.Glyph("\uEB9F", size * 0.82, U.Rgb(0xB8, 0xD0, 0xE8));
+			case AssetKind.Mesh:
+				return CubeIcon(size, U.Rgb(0xC9, 0xD3, 0xDD), U.Rgb(0x93, 0xA3, 0xB3), U.Rgb(0x6F, 0x80, 0x92));
+			case AssetKind.Text:
+			case AssetKind.File:
+				return U.Glyph("\uE8A5", size * 0.82, U.Rgb(0xC8, 0xC8, 0xC8));
 			case AssetKind.NavBlocker:
 				return U.Glyph("", size * 0.82, U.Rgb(0xE8, 0xA0, 0x40));
 			default:
@@ -479,108 +514,7 @@ public sealed class ProjectPanel : DockPanel
 		_grid.ItemTemplate = new DataTemplate(typeof(AssetRow)) { VisualTree = new FrameworkElementFactory(typeof(AssetRowView)) };
 		AssetRowView.Owner = this;
 		_grid.SizeChanged += (_, _) => Relayout(false);
-		_grid.PreviewMouseLeftButtonDown += (_, e) =>
-		{
-			_grid.Focus();
-			_press = e.GetPosition(_grid);
-			_pressEntry = EntryAt(e.OriginalSource as DependencyObject);
-			if (_pressEntry != null)
-			{
-				Select(_pressEntry);
-				AssetSelected?.Invoke(_pressEntry);
-				if (e.ClickCount == 2)
-				{
-					PlaceRequested?.Invoke(_pressEntry.Id);
-				}
-				e.Handled = true;
-			}
-			else
-			{
-				Select(null);
-			}
-		};
-		_grid.PreviewMouseMove += (_, e) =>
-		{
-			if (_pressEntry == null || e.LeftButton != MouseButtonState.Pressed)
-			{
-				return;
-			}
-			Point p = e.GetPosition(_grid);
-			if (Math.Abs(p.X - _press.X) < 5 && Math.Abs(p.Y - _press.Y) < 5)
-			{
-				return;
-			}
-			AssetEntry a = _pressEntry;
-			_pressEntry = null;
-			DragDrop.DoDragDrop(_grid, new DataObject(DragFormat, a.Id), DragDropEffects.Copy);
-		};
-		_grid.PreviewMouseRightButtonUp += (_, e) =>
-		{
-			AssetEntry? a = EntryAt(e.OriginalSource as DependencyObject);
-			if (a == null)
-			{
-				return;
-			}
-			Select(a);
-			ContextMenu m = new ContextMenu();
-			void Item(string h, Action act, bool on = true)
-			{
-				MenuItem mi = new MenuItem { Header = h, IsEnabled = on };
-				mi.Click += (_, _) => act();
-				m.Items.Add(mi);
-			}
-			Item("Place at View Centre", () => PlaceRequested?.Invoke(a.Id));
-			Item("Apply to Selected Objects", ApplySelected, a.Id.StartsWith("art:", StringComparison.Ordinal));
-			m.Items.Add(new Separator());
-			Item("Copy Name", () => { try { Clipboard.SetText(a.Name); } catch { } });
-			if (_search.Text.Length > 0 && a.Folder.StartsWith(DirAssets, StringComparison.Ordinal))
-			{
-				Item("Show in Folder", () => { string f = a.Folder; _search.Text = ""; OpenFolder(f); Select(a); });
-			}
-			m.IsOpen = true;
-			e.Handled = true;
-		};
-		_grid.PreviewKeyDown += (_, e) =>
-		{
-			// Unity Project window keys: Backspace = parent folder, Ctrl+F = search field
-			if (e.Key == Key.Back && Keyboard.Modifiers == ModifierKeys.None)
-			{
-				int cut = _folder.LastIndexOf('/');
-				if (cut > 0 && !_folder.StartsWith("fav:", StringComparison.Ordinal))
-				{
-					OpenFolder(_folder.Substring(0, cut));
-				}
-				e.Handled = true;
-				return;
-			}
-			if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
-			{
-				_search.Focus();
-				_search.SelectAll();
-				e.Handled = true;
-				return;
-			}
-			if (_list.Count == 0)
-			{
-				return;
-			}
-			int i = _selected != null ? _list.IndexOf(_selected) : -1;
-			int step = e.Key switch { Key.Left => -1, Key.Right => 1, Key.Up => -_cols, Key.Down => _cols, _ => 0 };
-			if (step != 0)
-			{
-				Select(_list[Math.Clamp(i < 0 ? 0 : i + step, 0, _list.Count - 1)]);
-				if (_selected != null)
-				{
-					AssetSelected?.Invoke(_selected);
-				}
-				e.Handled = true;
-			}
-			else if (e.Key == Key.Return && _selected != null)
-			{
-				PlaceRequested?.Invoke(_selected.Id);
-				e.Handled = true;
-			}
-		};
+		SetUpGridInput();
 		_grid.PreviewMouseWheel += (_, e) =>
 		{
 			if (Keyboard.Modifiers == ModifierKeys.Control)
@@ -606,13 +540,15 @@ public sealed class ProjectPanel : DockPanel
 
 	private void Select(AssetEntry? a)
 	{
-		if (_selected != null)
+		foreach (AssetEntry o in _multi)
 		{
-			_selected.IsSelected = false;
+			o.IsSelected = false;
 		}
+		_multi.Clear();
 		_selected = a;
 		if (a != null)
 		{
+			_multi.Add(a);
 			a.IsSelected = true;
 			int i = _list.IndexOf(a);
 			if (i >= 0 && _cols > 0 && i / _cols < _rows.Count)
@@ -620,8 +556,16 @@ public sealed class ProjectPanel : DockPanel
 				_grid.ScrollIntoView(_rows[i / _cols]);
 			}
 		}
-		_statusIcon.Content = a != null ? IconFor(a, 14) : null;
-		_status.Text = a == null ? $"{_list.Count} item{(_list.Count == 1 ? "" : "s")}" : $"{a.Folder}/{a.Name}" + (a.Detail.Length > 0 ? "    " + a.Detail : "");
+		UpdateStatus();
+	}
+
+	private void UpdateStatus()
+	{
+		AssetEntry? a = _selected;
+		_statusIcon.Content = a != null && _multi.Count == 1 ? IconFor(a, 14) : null;
+		_status.Text = a == null ? $"{_list.Count} item{(_list.Count == 1 ? "" : "s")}"
+			: _multi.Count > 1 ? $"{_multi.Count} selected"
+			: $"{a.Folder}/{a.Name}" + (a.Detail.Length > 0 ? "    " + a.Detail : "");
 	}
 
 	/// <summary>Builds one tile (grid mode) or one line (list mode) for an entry.</summary>
@@ -629,7 +573,15 @@ public sealed class ProjectPanel : DockPanel
 	{
 		Border nameBg = new Border { CornerRadius = new CornerRadius(3), Padding = new Thickness(3, 0, 3, 1), SnapsToDevicePixels = true };
 		TextBlock name = new TextBlock { Text = a.Name, FontSize = 11.5, Foreground = U.B(U.Text), TextTrimming = TextTrimming.CharacterEllipsis };
-		nameBg.Child = name;
+		bool renaming = _renameId == a.Id;
+		if (renaming)
+		{
+			nameBg.Child = RenameBox(a);
+		}
+		else
+		{
+			nameBg.Child = name;
+		}
 		FrameworkElement root;
 		Border iconBg;
 		if (ListMode)
@@ -653,6 +605,10 @@ public sealed class ProjectPanel : DockPanel
 			name.TextAlignment = TextAlignment.Center;
 			name.TextWrapping = TextWrapping.Wrap;
 			name.MaxHeight = 30;
+			if (renaming)
+			{
+				nameBg.MinWidth = TileWidth - 6;
+			}
 			nameBg.HorizontalAlignment = HorizontalAlignment.Center;
 			nameBg.Margin = new Thickness(0, 3, 0, 0);
 			StackPanel tile = new StackPanel { Width = TileWidth, Margin = new Thickness(0, 2, 6, 8), Background = Brushes.Transparent };
@@ -667,6 +623,7 @@ public sealed class ProjectPanel : DockPanel
 			nameBg.Background = a.IsSelected ? U.B(U.Selection) : Brushes.Transparent;
 			name.Foreground = U.B(a.IsSelected ? Colors.White : U.Text);
 			iconBg.Background = a.IsSelected && !ListMode ? U.B(Color.FromArgb(0x60, 0x2C, 0x5D, 0x87)) : Brushes.Transparent;
+			iconBg.Opacity = a.Pending ? 0.45 : 1;
 		}
 		Paint();
 		double iconSize = ListMode ? 15 : TileIcon * 0.86;
@@ -696,11 +653,24 @@ public sealed class ProjectPanel : DockPanel
 		{
 			return new Image { Source = a.Thumb, Width = size, Height = size, Stretch = Stretch.Uniform, SnapsToDevicePixels = true };
 		}
+		if (a.Kind == AssetKind.Material && a.Swatch is Color sw)
+		{
+			return MaterialBall(sw, size);
+		}
 		return KindIcon(a.Kind, size);
 	}
 
 	private static void AskThumb(AssetEntry a)
 	{
+		if (a.File != null && a.Kind is AssetKind.Texture or AssetKind.Material)
+		{
+			AskFileThumb(a);
+			return;
+		}
+		if (a.Pending)
+		{
+			return;
+		}
 		string? art = a.PreviewArt;
 		if (art == null || a.Thumb != null || a.ThumbAsked)
 		{
@@ -787,6 +757,7 @@ public sealed class ProjectPanel : DockPanel
 	/// <summary>Builds the lists in the background (the art group list has thousands of entries).</summary>
 	public void Populate()
 	{
+		ReloadProject();
 		_presets = new List<AssetEntry>
 		{
 			new AssetEntry { Id = "preset:empty", Name = "Empty (position marker)", Detail = "no art, ProcessType None", Kind = AssetKind.Empty, Folder = DirPresets },
@@ -845,32 +816,33 @@ public sealed class ProjectPanel : DockPanel
 	{
 		IEnumerable<AssetEntry> src = _folder switch
 		{
-			DirAssets => Enumerable.Empty<AssetEntry>(),
+			DirAssets => FolderContent(""),
+			DirScenes => _scenes,
 			DirPresets or FavPresets => _presets,
 			DirCollision or FavCollision => _collision,
 			DirArt or FavArt => _allArt,
 			_ when _folder.StartsWith(DirCollision + "/", StringComparison.Ordinal) => _collision.Where(c => c.Folder == _folder),
-			_ => _presets
+			_ => FolderContent(UserRel(_folder) ?? "")
 		};
 		string q = _search.Text.Trim();
 		if (q.Length > 0)
 		{
 			// Unity searches the whole project
-			src = _presets.Concat(_collision).Concat(_allArt.Where(a => a.Kind == AssetKind.Model)).Where(a => a.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
+			src = _dirs.Concat(_files).Concat(_scenes).Concat(_presets).Concat(_collision).Concat(_allArt.Where(a => a.Kind == AssetKind.Model)).Where(a => a.Name.Contains(q, StringComparison.OrdinalIgnoreCase));
 		}
 		src = _typeFilter switch
 		{
 			"preset" => src.Where(a => a.Id.StartsWith("preset:", StringComparison.Ordinal)),
+			"saved" => src.Where(a => a.Kind is AssetKind.LevelPrefab or AssetKind.GroupPrefab),
+			"material" => src.Where(a => a.Kind == AssetKind.Material),
+			"scene" => src.Where(a => a.Kind == AssetKind.Scene),
+			"texture" => src.Where(a => a.Kind == AssetKind.Texture),
+			"mesh" => src.Where(a => a.Kind == AssetKind.Mesh),
 			"prefab" => src.Where(a => a.Kind == AssetKind.Prefab),
 			"model" => src.Where(a => a.Kind == AssetKind.Model),
 			_ => src
 		};
 		List<AssetEntry> list = src.ToList();
-		if (_folder == DirAssets && q.Length == 0)
-		{
-			// the Assets root shows its folders as big folder entries in Unity; here the three top folders are reached from the tree, so show the presets
-			list = _presets.ToList();
-		}
 		_list = list;
 		AssetPreview.CancelPending();
 		foreach (AssetEntry e in list.Where(e => e.Thumb == null))
@@ -879,7 +851,15 @@ public sealed class ProjectPanel : DockPanel
 		}
 		UpdateCrumbs();
 		Relayout(true);
-		Select(_selected != null && list.Contains(_selected) ? _selected : null);
+		List<AssetEntry> keep = _multi.Where(list.Contains).ToList();
+		if (keep.Count != _multi.Count || _selected == null)
+		{
+			Select(keep.Count > 0 ? keep[0] : null);
+		}
+		else
+		{
+			UpdateStatus();
+		}
 	}
 }
 

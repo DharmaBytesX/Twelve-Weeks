@@ -194,7 +194,7 @@ public sealed partial class ViewportHost
 		}
 		foreach (var (spawner, entry) in _markers)
 		{
-			entry.Instance.SetDefaultMaterialBaseColor(MarkerColor(spawner));
+			PaintMarker(spawner, entry.Instance, MarkerColor(spawner));
 			bool off = _filterSpawners != null && !_filterSpawners.Contains(spawner);
 			if (off && !_filterUnpickable.Contains(spawner) && !_hiddenSpawners.Contains(spawner) && !_lockedSpawners.Contains(spawner))
 			{

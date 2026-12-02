@@ -60,6 +60,10 @@ def ops_for(key):
         for k, lb in enumerate(team):
             h = math.radians(lb.get("yaw_deg", 0.0)) / 2
             random.append({"name": f"to1-lockbox-t{t}-{k + 1}", "art": "rl-cache-crate-military", "pos": lb["pos"], "quat": [0.0, math.sin(h), 0.0, math.cos(h)]})
+    m = next((x for x in json.load(open(EI.SPEC, encoding="utf-8"))["maps"] if x["key"] == key), {})
+    for i, p in enumerate(m.get("level_prefabs") or []):          # placed level prefabs (prefab_level.py), read back by editor_import.diff_level_prefabs
+        h = math.radians(p.get("yaw", 0.0)) / 2
+        random.append({"name": f"prefab-{p['name']}-{i + 1}", "art": EI.PREFAB_ART + p["name"], "pos": p["pos"], "quat": [0.0, math.sin(h), 0.0, math.cos(h)]})
     kits = [{"name": f"to1-healthkit-{i + 1}", "pos": k["pos"], "quat": [0.0, 0.0, 0.0, 1.0]}
             for i, k in enumerate(load(f"{dk}-medkits.json").get("kits", []))]
     return {"add_random": random, "add_medkits": kits}, len(sats), len(random) - len(sats), len(kits)

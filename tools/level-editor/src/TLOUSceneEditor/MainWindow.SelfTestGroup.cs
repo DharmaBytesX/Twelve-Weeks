@@ -111,6 +111,10 @@ public partial class MainWindow
 			};
 			ot.Start();
 		}
+		if (MaybeRunProjectTest())   // T2R_EDITOR_SELFTEST=project (MainWindow.ProjectTest.cs)
+		{
+			return;
+		}
 		if (MaybeRunDesignTest())   // T2R_EDITOR_SELFTEST=design (MainWindow.DesignTest.cs), after the OPENMAP hook so the map loads
 		{
 			return;

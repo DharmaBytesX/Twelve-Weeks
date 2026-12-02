@@ -83,10 +83,22 @@ public partial class MainWindow
 			ThemedMessageBox.Show(this, $"{script} not found (Settings: ToolsRepo).", "Save as Prefab");
 			return;
 		}
-		string? typed = fixedName ?? PromptText("Save as Prefab", "Prefab name (lower case letters, digits, '-'):", PrefabSlug(BakedMove.AssetName(it)));
-		if (string.IsNullOrWhiteSpace(typed))
+		string folder = ProjectStore.DefaultPrefabFolder;
+		string? typed = fixedName;
+		if (typed == null)
 		{
-			return;
+			if (!ProjectStore.Ready)
+			{
+				ThemedMessageBox.Show(this, "The Project folder is not available (see the Console).", "Save as Prefab");
+				return;
+			}
+			(string Folder, string Name)? target = AskPrefabTarget($"Level object: {BakedMove.AssetName(it)}", PrefabSlug(BakedMove.AssetName(it)), folder, ".prefab");
+			if (target == null)
+			{
+				return;
+			}
+			folder = target.Value.Folder;
+			typed = target.Value.Name;
 		}
 		string name = PrefabSlug(typed);
 		if (name.Length == 0)
@@ -96,7 +108,7 @@ public partial class MainWindow
 		}
 		string dir = Path.Combine(tools, "tools", "maps", "data", "level-prefabs");
 		string file = Path.Combine(dir, name + ".json");
-		if (fixedName == null && File.Exists(file) && !ThemedMessageBox.Confirm(this, $"A prefab named '{name}' exists. Replace it?", "Save as Prefab", "Replace", "Cancel"))
+		if (fixedName == null && File.Exists(file) && !ThemedMessageBox.Confirm(this, $"A level prefab named '{name}' exists already. Replace it? Copies of it that are placed in maps change too.", "Save as Prefab", "Replace", "Cancel"))
 		{
 			return;
 		}
@@ -123,22 +135,48 @@ public partial class MainWindow
 			ThemedMessageBox.Show(this, "The prefab spec could not be written:\n" + ex.Message, "Save as Prefab");
 			return;
 		}
+		if (fixedName == null)
+		{
+			try
+			{
+				string rel = ProjectStore.Join(folder, typed + ".prefab");
+				ProjectStore.WriteJson(rel, LevelPrefabs.Asset(name, BakedMove.AssetName(it), _sceneKey ?? ""));
+				ProjectStore.MarkSynced(name);
+				_project?.Reveal(rel);
+			}
+			catch (Exception ex)
+			{
+				Log.Warn($"Prefab '{name}': no Project asset written: {ex.Message}");
+			}
+		}
 		Log.Info($"Prefab '{name}': {BakedMove.AssetName(it)} ({LevelStem(it)} record 0x{it.RecordOffset:x}) -> {file}. Extracting the prefab level (about 2 minutes)...");
-		NoticeKit($"Prefab '{name}' saved. Extracting its level in the background (about 2 minutes); the log says when it is ready.");
+		NoticeKit($"Prefab saved in Project/{folder}. It is being cut out of the level (about 2 minutes), then you can place it.");
+		ExtractLevelPrefab(name, onDone);
+	}
+
+	/// <summary>Cuts the prefab's level out in the background; the Project asset and placed copies refresh when it is done.</summary>
+	private void ExtractLevelPrefab(string name, Action<int, string[]>? onDone)
+	{
+		SetSceneStatus($"Cutting out prefab '{name}'...");
 		Task.Run(() => RunEditorScript("prefab_level.py", "extract", name)).ContinueWith(t =>
 		{
 			var (code, output) = t.Result;
 			string[] lines = output.Split('\n').Select(l => l.TrimEnd('\r')).Where(l => l.Length > 0 && !l.StartsWith("  item ", StringComparison.Ordinal) && !l.StartsWith("  render ", StringComparison.Ordinal) && !l.StartsWith("  collision item ", StringComparison.Ordinal)).ToArray();
 			Dispatcher.BeginInvoke(() =>
 			{
+				SetSceneStatus("");
 				onDone?.Invoke(code, lines);
+				AssetPreview.Forget(LevelPrefabs.ArtPrefix + name);
+				_viewport?.ReloadArt(LevelPrefabs.ArtPrefix + name);
+				_project?.QueueReload();
 				if (code == 0)
 				{
 					Log.Info($"Prefab '{name}' ready: " + string.Join(" | ", lines.Where(l => l.StartsWith("prefab ", StringComparison.Ordinal) || l.Contains("collision:") || l.Contains("climb / cover"))));
-					Log.Info($"Place it in a map: sp_maps.json map entry \"level_prefabs\": [{{\"name\": \"{name}\", \"pos\": [x, y, z], \"yaw\": 0}}] (pos = where the pivot goes).");
+					NoticeKit($"Prefab '{name}' is ready: drag it from the Project into the scene.");
 				}
 				else
 				{
+					NoticeKit($"Prefab '{name}' could not be cut out; the Console says why.");
 					Log.Warn($"Prefab '{name}': extract failed (exit {code}): " + string.Join(" | ", lines.TakeLast(6)));
 				}
 			});

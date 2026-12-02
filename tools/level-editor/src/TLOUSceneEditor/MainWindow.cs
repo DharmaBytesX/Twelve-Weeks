@@ -539,6 +539,10 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector
 		{
 			return;
 		}
+		if (_project is { IsKeyboardFocusWithin: true } && TLOUSceneEditor.Unity.ProjectPanel.OwnsKey(e.Key, Keyboard.Modifiers))
+		{
+			return;   // Delete / F2 / Ctrl+D ... belong to the Project window while it has the keyboard, never to the scene
+		}
 		if (DesignKeyDown(e))   // design tools: Geometry / Collision mode keys first (MainWindow.DesignTools.cs)
 		{
 			e.Handled = true;

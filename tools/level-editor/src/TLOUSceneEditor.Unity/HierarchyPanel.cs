@@ -1733,6 +1733,10 @@ public sealed class HierarchyPanel : DockPanel
 				AddItem(m, "Save as Prefab...", "", () => CommandRequested?.Invoke("prefab-save"), it.RecordOffset >= 0);
 				m.Items.Add(new Separator());
 			}
+			if (row.Kind == HierKind.Spawner)
+			{
+				AddItem(m, "Create Prefab...", "", () => CommandRequested?.Invoke("prefab-group"));
+			}
 			AddItem(m, row.Hidden ? "Show" : "Hide", "", () => ToggleHidden(row));
 			AddItem(m, row.Locked ? "Unlock (pickable)" : "Lock (not pickable)", "", () => ToggleLocked(row));
 			if (row.Kind == HierKind.LevelRoot)

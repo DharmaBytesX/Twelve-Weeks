@@ -347,6 +347,7 @@ public partial class MainWindow
 		_collSource = "";
 		_savePath = path;
 		_sceneKey = MarkerKey(path) ?? Path.GetFileNameWithoutExtension(path);
+		LoadMaterialUse();
 		_unityHierarchy?.SetSceneKey(Path.GetFileName(path), Path.GetFileNameWithoutExtension(path));
 		LoadMapSidecars(path);
 		_freshOpen = true;

@@ -32,7 +32,7 @@ public static class Pak68Generator
 		List<string> list2 = new List<string>();
 		foreach (Spawner spawner in spawnerList)
 		{
-			if (string.IsNullOrEmpty(spawner.ArtGroup))
+			if (string.IsNullOrEmpty(spawner.ArtGroup) || LevelPrefabs.IsArt(spawner.ArtGroup))
 			{
 				continue;
 			}

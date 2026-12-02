@@ -108,6 +108,8 @@ def run(key, pak):
     plan["spots"] = EI.diff_item_spots(df, cl, key, json.load(open(is_path)) if os.path.exists(is_path) else None)
     st_path = os.path.join(EI.DATA, f"{key}-satchels.json")
     plan["satchels"] = EI.diff_spots(df, cl, key, json.load(open(st_path)) if os.path.exists(st_path) else None, sat=True)
+    for s in cl["levelpf"]:
+        df.note(f"level prefab {s['art'][len(EI.PREFAB_ART):]} at {EI.fmt(s)} is NOT built: a stock map has no sp_maps.json entry (the marker is left out of the level pak)")
     known = {s["name"] for s in co["unknown"]}
     for s in cl["unknown"]:
         if s["name"] not in known:
@@ -129,6 +131,7 @@ def pak_ops(key, plan):
     ops = {"remove": [], "place": [], "add_clone": [], "rename": []}
     ops["remove"] += [s["name"] for s in cl["lockbox"]]          # editor-only markers: the safes live in data/<key>-lockboxes.json + ext
     ops["remove"] += [s["name"] for s in cl["random"]] + [s["name"] for s in cl["spot_m"].values()] + [x[3]["name"] for x in cl["spot_i"]]
+    ops["remove"] += [s["name"] for s in cl["levelpf"]]          # placed level prefabs: no sp_maps.json entry to build them from, and no such actor in the game
     if st["kits"] == "data":
         ops["remove"] += [s["name"] for s in cl["kits"]]
     # supply boxes: item positions follow the box (same transform make_map_pak.ps1 applies)

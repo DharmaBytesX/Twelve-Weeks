@@ -35,6 +35,11 @@ public sealed class AssetInspector : DockPanel
 	private bool _orbit;
 	private int _loadId;
 
+	/// <summary>More controls for an asset (the material editor, a texture's image), null = none.</summary>
+	public Func<AssetEntry, UIElement?>? ExtraFor;
+
+	public event Action<AssetEntry>? OpenRequested;
+	public event Action<AssetEntry>? AssignRequested;
 	public event Action<string>? PlaceRequested;
 	public event Action<string>? ApplyRequested;
 
@@ -66,7 +71,25 @@ public sealed class AssetInspector : DockPanel
 
 		StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8, 8, 8, 4) };
 		_place = new Button { Style = U.SceneButton, Content = U.Content(U.Glyph("", 12), "Place at View Centre"), Padding = new Thickness(8, 2, 8, 2) };
-		_place.Click += (_, _) => { if (_entry != null) PlaceRequested?.Invoke(_entry.Id); };
+		_place.Click += (_, _) =>
+		{
+			if (_entry == null)
+			{
+				return;
+			}
+			if (Opens(_entry))
+			{
+				OpenRequested?.Invoke(_entry);
+			}
+			else if (_entry.Kind == AssetKind.Material)
+			{
+				AssignRequested?.Invoke(_entry);
+			}
+			else
+			{
+				PlaceRequested?.Invoke(_entry.Id);
+			}
+		};
 		_apply = new Button { Style = U.SceneButton, Content = U.Content(U.Glyph("", 12), "Apply to Selection"), Padding = new Thickness(8, 2, 8, 2), Margin = new Thickness(6, 0, 0, 0), ToolTip = "Set the selected objects' Art Group to this art group" };
 		_apply.Click += (_, _) => { if (_entry != null && _entry.Id.StartsWith("art:", StringComparison.Ordinal)) ApplyRequested?.Invoke(_entry.Id.Substring(4)); };
 		buttons.Children.Add(_place);
@@ -156,6 +179,8 @@ public sealed class AssetInspector : DockPanel
 		Children.Add(new Border());   // fill between the info and the preview
 	}
 
+	private static bool Opens(AssetEntry a) => a.Kind is AssetKind.Scene or AssetKind.Texture or AssetKind.Mesh or AssetKind.Text or AssetKind.File;
+
 	private void Row(string label, string value)
 	{
 		DockPanel r = new DockPanel { Margin = new Thickness(0, 1, 0, 1) };
@@ -174,6 +199,15 @@ public sealed class AssetInspector : DockPanel
 		bool art = a.Id.StartsWith("art:", StringComparison.Ordinal);
 		_kind.Text = a.Kind switch
 		{
+			AssetKind.LevelPrefab => "Prefab (baked level object)",
+			AssetKind.GroupPrefab => "Prefab",
+			AssetKind.Material => "Material",
+			AssetKind.Scene => "Scene",
+			AssetKind.Texture => "Texture",
+			AssetKind.Mesh => "Mesh file",
+			AssetKind.Text => "Text",
+			AssetKind.File => "File",
+			AssetKind.Folder => "Folder",
 			AssetKind.Prefab => "Art group with collision (prefab)",
 			AssetKind.Model => "Art group (model)",
 			AssetKind.Empty => "Preset: empty position marker",
@@ -182,6 +216,9 @@ public sealed class AssetInspector : DockPanel
 			_ => "Preset: script process"
 		};
 		_apply.Visibility = art ? Visibility.Visible : Visibility.Collapsed;
+		_place.Content = U.Content(U.Glyph("\uE8B7", 12), Opens(a) ? "Open" : a.Kind == AssetKind.Material ? "Assign to Selection" : "Place at View Centre");
+		_place.Visibility = a.Kind == AssetKind.Material ? Visibility.Collapsed : Visibility.Visible;
+		_place.IsEnabled = !a.Pending;
 		_info.Children.Clear();
 		Row("Path", a.Folder + "/" + a.Name);
 		if (a.Category.Length > 0)
@@ -204,7 +241,14 @@ public sealed class AssetInspector : DockPanel
 				Row("Info", p);
 			}
 		}
-		Row("Use", "Drag into the Scene view, or double-click in the Project to place it.");
+		Row("Use", a.Pending ? "It is still being cut out of its level (or that failed: right-click it, Cut Out Again)."
+			: a.Kind == AssetKind.Material ? "Drag it onto an object in the Scene view."
+			: Opens(a) ? "Double-click in the Project to open it."
+			: "Drag into the Scene view, or double-click in the Project to place it.");
+		if (ExtraFor?.Invoke(a) is UIElement extra)
+		{
+			_info.Children.Add(extra);
+		}
 		LoadPreview(a);
 	}
 
@@ -213,7 +257,7 @@ public sealed class AssetInspector : DockPanel
 		int id = ++_loadId;
 		_model.Content = null;
 		_previewStats.Text = "";
-		string? art = a.Id.StartsWith("art:", StringComparison.Ordinal) ? a.Id.Substring(4) : a.Id == "preset:simple" ? "barrel-wood-hvk" : null;
+		string? art = a.PreviewArt;
 		if (art == null || AssetPreview.MeshLoader == null)
 		{
 			_previewNote.Text = "No preview for this asset.";

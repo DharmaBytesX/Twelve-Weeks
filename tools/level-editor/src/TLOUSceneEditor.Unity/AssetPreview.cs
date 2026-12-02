@@ -83,6 +83,22 @@ public static class AssetPreview
 		return null;
 	}
 
+	/// <summary>The art changed: its thumbnail is drawn again.</summary>
+	public static void Forget(string art)
+	{
+		lock (Gate)
+		{
+			Mem.Remove(art);
+		}
+		try
+		{
+			File.Delete(CachePath(art));
+		}
+		catch
+		{
+		}
+	}
+
 	/// <summary>Forget queued requests (the folder changed: the old tiles are gone).</summary>
 	public static void CancelPending()
 	{

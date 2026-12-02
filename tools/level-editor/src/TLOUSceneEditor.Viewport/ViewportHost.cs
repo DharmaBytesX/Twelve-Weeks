@@ -1249,6 +1249,10 @@ public sealed partial class ViewportHost : IDisposable
 
 	private void SetMapItemColor(MapItem item, ColorVect color)
 	{
+		if (color.Equals(MapDefaultColor) && ProjectFlatColor(item) is ColorVect flat)
+		{
+			color = flat;   // a Project material in the unlit mode
+		}
 		foreach (ModelInstance inst in item.Instances)
 		{
 			try
@@ -2586,7 +2590,7 @@ public sealed partial class ViewportHost : IDisposable
 		ModelInstance modelInstance = objectBuilder.CreateModelInstance(item, null, null, null, null, name);
 		Log.Phase("add: material setup");
 		modelInstance.SetDefaultMaterialShadingStyle(DefaultMaterialShadingStyle.Plain3D);
-		modelInstance.SetDefaultMaterialBaseColor(FilterColor(spawner, ProcessTypeColors.For(spawner.ProcessType)));
+		PaintMarker(spawner, modelInstance, FilterColor(spawner, ProcessTypeColors.For(spawner.ProcessType)));
 		Log.Phase("add: scene.Add");
 		_scene.Add(modelInstance);
 		MarkerEntry markerEntry = new MarkerEntry(modelInstance, item2, item3);
@@ -2626,6 +2630,7 @@ public sealed partial class ViewportHost : IDisposable
 			_gizmo.RemoveSelectable(value2.Instance);
 			_scene.Remove(value2.Instance);
 			value2.Instance.Dispose();
+			_customMarkers.Remove(spawner);
 		}
 		if (_stagePosed.Remove(spawner, out Mesh posed))
 		{
@@ -2656,7 +2661,7 @@ public sealed partial class ViewportHost : IDisposable
 				value2 = new MarkerEntry(instance, item2, item3);
 				_markers[spawner] = value2;
 			}
-			value2.Instance.SetDefaultMaterialBaseColor(MarkerColor(spawner));
+			PaintMarker(spawner, value2.Instance, MarkerColor(spawner));
 			if (!_syncingFromGizmo)
 			{
 				ApplyMarkerTransform(spawner, value2);
@@ -3094,7 +3099,7 @@ public sealed partial class ViewportHost : IDisposable
 				_highlighted.Remove(item);
 				if (_markers.TryGetValue(item, out var value))
 				{
-					value.Instance.SetDefaultMaterialBaseColor(FilterColor(item, ProcessTypeColors.For(item.ProcessType)));
+					PaintMarker(item, value.Instance, FilterColor(item, ProcessTypeColors.For(item.ProcessType)));
 				}
 			}
 		}
@@ -3102,7 +3107,7 @@ public sealed partial class ViewportHost : IDisposable
 		{
 			if (_highlighted.Add(item2) && _markers.TryGetValue(item2, out var value2))
 			{
-				value2.Instance.SetDefaultMaterialBaseColor(ProcessTypeColors.Highlighted(item2.ProcessType));
+				PaintMarker(item2, value2.Instance, ProcessTypeColors.Highlighted(item2.ProcessType));
 			}
 		}
 	}
@@ -3129,7 +3134,7 @@ public sealed partial class ViewportHost : IDisposable
 	{
 		foreach (var (spawner2, markerEntry2) in _markers)
 		{
-			markerEntry2.Instance.SetDefaultMaterialBaseColor(MarkerColor(spawner2));
+			PaintMarker(spawner2, markerEntry2.Instance, MarkerColor(spawner2));
 		}
 	}
 

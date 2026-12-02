@@ -14,6 +14,7 @@ Names / art groups the editor must keep (everything else is a prop or reported a
                                         to1-supplybox-N-itempos-M are derived from the box and ignored.
   art group `medkit` (ItemPickup)       health kits, any name (recommended to1-healthkit-N) -> data/<key>-medkits.json, flagged hand_placed
   any other spawner with an art group   prop (name to1-prop-N or anything: invis-collision, window boards, crates, cars ...) -> sp_maps.json props
+  art group `t2r-pf-<name>`             placed level prefab (prefab_level.py), any name -> sp_maps.json level_prefabs [{name, pos, yaw}] (no tilt, no scale)
   random-<family>-N-<what> (any art)    RANDOM ITEM SPOT: spawners named `random-` (random-util-1-molotov, random-util-2-pipebomb, random-ammo-1-...) of
                                         the same family that sit within 0.5 m of each other (or are parented into each other) are ONE spot;
                                         its candidates = their art groups (molotov, pipe-bomb, knife-shiv, stun-bomb, medkit, + item ids), the
@@ -57,6 +58,7 @@ RX_SPOT_M = re.compile(r"^(?:random|loot)-spot-(\d+)(?:-shared)?$")   # item spa
 RX_LOOT = re.compile(r"^loot-spot-(\d+)(-shared)?$")
 RX_SPOT_I = re.compile(r"^random-spot-(\d+)-i-(.+?)(?:-w(\d+))?$")   # its item markers: random-spot-3-i-machete[-w2] (world pose = spot * offset)
 RX_CAR = re.compile(r"^t2r-car-(\d+)-(.+)$")                 # vehicle cover preset instance (sp_maps.json "prefabs", tools/maps/vehicle_presets.py)
+PREFAB_ART = "t2r-pf-"                                        # art group of a placed level prefab (the editor's Project window)
 RX_LOCKBOX = re.compile(r"^to1-lockbox-t([01])-(\d+)$")           # interrogation safe candidates (data/<key>-lockboxes.json)
 RX_RANDOM = re.compile(r"^random-(.+?)(?:-\d.*)?$")      # random-util-1-molotov -> family `util`
 SPOT_JOIN = 0.5            # m: random- spawners of one family this close (or parented into each other) are ONE item spot
@@ -78,7 +80,7 @@ def read_pak(path):
 
 
 def classify(sp):
-    c = {"player": None, "camera": None, "intro": {0: {}, 1: {}}, "resp": {}, "box": {}, "items": [], "props": [], "kits": [], "random": [], "spot_m": {}, "spot_i": [], "cars": [], "lockbox": [], "unknown": []}
+    c = {"player": None, "camera": None, "intro": {0: {}, 1: {}}, "resp": {}, "box": {}, "items": [], "props": [], "kits": [], "random": [], "spot_m": {}, "spot_i": [], "cars": [], "levelpf": [], "lockbox": [], "unknown": []}
     for s in sp:
         n, art = s["name"], (s.get("art") or "")
         m = None
@@ -97,6 +99,8 @@ def classify(sp):
             c["items"].append(s)
         elif RX_LOCKBOX.match(n):
             c["lockbox"].append(s)
+        elif art.lower().startswith(PREFAB_ART):
+            c["levelpf"].append(s)
         elif RX_CAR.match(n):
             c["cars"].append(s)
         elif RX_SPOT_M.match(n):
@@ -623,6 +627,54 @@ def diff_prefabs(df, cl, old):
     return new if df.lines.get("prefabs") else None
 
 
+def yaw_of(q):
+    """(yaw degrees 0..360, tilt degrees) of a quaternion: the yaw that is left when the tilt is taken out"""
+    x, y, z, w = q
+    n = math.hypot(y, w)
+    if n < 1e-9:
+        return 0.0, 180.0
+    return round(math.degrees(2 * math.atan2(y, w)) % 360.0, 2), math.degrees(2 * math.asin(min(1.0, math.hypot(x, z))))
+
+
+def diff_level_prefabs(df, cl, old):
+    """placed level prefabs (art t2r-pf-<name>) -> [{name, pos, yaw}] or None (unchanged)"""
+    new = []
+    for s in cl["levelpf"]:
+        yaw, tilt = yaw_of(s["quat"])
+        e = {"name": s["art"][len(PREFAB_ART):], "pos": r3(s["pos"]), "yaw": yaw}
+        if tilt > 0.5:
+            df.note(f"level prefab {e['name']} at {fmt(e)} is tilted {tilt:.1f} deg: only the turn around the vertical axis is built")
+        if any(abs(v - 1.0) > 0.001 for v in (s.get("scale") or (1, 1, 1))):
+            df.note(f"level prefab {e['name']} at {fmt(e)} is scaled: scale is not built")
+        new.append(e)
+    used = set()
+    out = []
+    order = [None] * len(new)                        # an unchanged copy keeps its place in the list: its level name carries the index
+    for j, e in enumerate(new):
+        c = sorted((math.dist(o["pos"], e["pos"]), i) for i, o in enumerate(old) if i not in used and o["name"] == e["name"])
+        if c:
+            used.add(c[0][1])
+            order[j] = c[0][1]
+    for j in sorted(range(len(new)), key=lambda k: (order[k] is None, order[k] if order[k] is not None else k)):
+        e = new[j]
+        if order[j] is None:
+            df.add("level_prefabs", f"+ added level prefab {e['name']} at {fmt(e)} (yaw {e['yaw']:g})")
+            out.append(e)
+            continue
+        o = old[order[j]]
+        d = math.dist(o["pos"], e["pos"])
+        a = abs((e["yaw"] - o.get("yaw", 0.0) + 180.0) % 360.0 - 180.0)
+        if d > POS_TOL or a > ANG_TOL:
+            df.add("level_prefabs", f"~ level prefab {e['name']} {fmt(o)}: " + ", ".join(b for b in (f"moved {d:.2f} m" if d > POS_TOL else "", f"turned {a:.1f} deg" if a > ANG_TOL else "") if b))
+            out.append(dict(o, pos=e["pos"], yaw=e["yaw"]))
+        else:
+            out.append(o)
+    for i, o in enumerate(old):
+        if i not in used:
+            df.add("level_prefabs", f"- removed level prefab {o['name']} at {fmt(o)}")
+    return out if df.lines.get("level_prefabs") else None
+
+
 def diff_lockboxes(df, cl, key, lb_json):
     """interrogation safes (to1-lockbox-t<team>-N markers) -> new teams [[{name, pos, yaw_deg, ...}], [...]] or None (unchanged / none in the pak)"""
     if not cl["lockbox"]:                     # pak saved by an editor build without safe markers (that wiped 3 maps' safes): keep the data, never read it as "all removed"
@@ -739,6 +791,7 @@ def run(key, pak_path, spec_path=None, data_dir=None):
         df.note(f"no data/{key}-spawns.json: spawn spots of the pak are not imported")
     plan["props"] = diff_props(df, cl, m.get("props", []))
     plan["prefabs"] = diff_prefabs(df, cl, m.get("prefabs", []))
+    plan["level_prefabs"] = diff_level_prefabs(df, cl, m.get("level_prefabs", []))
     lb_path = os.path.join(data_dir, f"{key}-lockboxes.json")
     plan["lockboxes"] = diff_lockboxes(df, cl, key, json.load(open(lb_path)) if os.path.exists(lb_path) else None)
     plan["kits"] = diff_kits(df, cl, dk, mk, mk_path)
@@ -792,6 +845,18 @@ def apply(key, df, plan, spawns, spec_path=None, data_dir=None):
             json.dump(d, f, indent=1)
             f.write("\n")
         print(f"wrote {os.path.basename(spec_path)} prefabs ({len(plan['prefabs'])})")
+    if plan.get("level_prefabs") is not None:
+        d = json.load(open(spec_path, encoding="utf-8"))
+        for m in d["maps"]:
+            if m["key"] == key:
+                if plan["level_prefabs"]:
+                    m["level_prefabs"] = plan["level_prefabs"]
+                else:
+                    m.pop("level_prefabs", None)
+        with open(spec_path, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(d, f, indent=1)
+            f.write("\n")
+        print(f"wrote {os.path.basename(spec_path)} level_prefabs ({len(plan['level_prefabs'])})")
     if plan["kits"] is not None:
         import medkits as MK
         dk = DATA_KEY.get(key, key)
