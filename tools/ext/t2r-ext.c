@@ -2058,8 +2058,10 @@ static float bow_speed_factor(void) {
     static float f;
     if (f <= 0) {
         f = 0.6f;
+#ifndef T2R_RELEASE
         FILE *x = exe_side_open("t2r-bow-speed.txt", "r"); float v;
         if (x) { if (fscanf(x, "%f", &v) == 1 && v >= 0.2f && v <= 3.0f) f = v; fclose(x); }
+#endif
     }
     return f;
 }
@@ -42036,10 +42038,14 @@ static void install_level_find_guard(void) {
     EMIT(0x48, 0xc1, 0xea, 0x2f); JCC(0x85);                       // shr rdx, 47 ; jnz fail
     EMIT(0xe9, 0, 0, 0, 0); *(int32_t *)(c + n - 4) = (int32_t)(back - (c + n));   // jmp back
     if (entry_ok) {                                                // the per-entry check at c + 0x200
-        int nb = 0, bat[12];     // (8 JBADs since the alignment checks - bat[6] overflowed the stack and crashed the boot)
+        int nb = 0, bat[16];     // (8 JBADs since the alignment checks - bat[6] overflowed the stack and crashed the boot)
         n = 0x200;
 #define JBAD(op) do { EMIT(0x0f, op, 0, 0, 0, 0); bat[nb++] = n - 4; } while (0)
 #define REL_TO(t) (*(int32_t *)(c + n - 4) = (int32_t)((uint8_t *)(t) - (c + n)))
+        // the walker reloads the array on every entry: check it per entry (range, user space, 8-aligned)
+        EMIT(0x48, 0x3d, 0x00, 0x00, 0x01, 0x00); JBAD(0x82);      // cmp rax, 0x10000 ; jb bad  (the array)
+        EMIT(0x49, 0x89, 0xc3, 0x49, 0xc1, 0xeb, 0x2f); JBAD(0x85); // mov r11, rax ; shr r11, 47 ; jnz bad
+        EMIT(0xa8, 0x07); JBAD(0x85);                              // test al, 7 ; jnz bad
         EMIT(0x48, 0x8b, 0x2c, 0xf8);                              // mov rbp, [rax+rdi*8]  (the entity)
         EMIT(0x48, 0x81, 0xfd, 0x00, 0x00, 0x01, 0x00); JBAD(0x82); // cmp rbp, 0x10000 ; jb bad
         EMIT(0x49, 0x89, 0xeb, 0x49, 0xc1, 0xeb, 0x2f); JBAD(0x85); // mov r11, rbp ; shr r11, 47 ; jnz bad
@@ -60452,7 +60458,7 @@ static const ACC_OPT ACC_OPTS[] = {
     AP("screen-magnifier", 0x4190, 0, 1),
     AG("camera-distance", 0x382d7b4, 0x3f800000, 1), AG("camera-midx", 0x382d7b8, 0x3f800000, 1),
     AG("camera-assist", 0x8f1d370, 0, 1), AP("camera-unlock-toggle", 0x4940, 0, 1),
-    AG("auto-aim", 0x35c0c68, 0, 1), AP("lock-on", 0x3fd8, 0, 1), AG("auto-aim-strength", 0x35c0c70, 0x3f800000, 1),
+    AG("auto-aim", 0x35c0c68, 0, 1), AG("auto-aim-throwables", 0x35c0c6c, 0, 1), AP("lock-on", 0x3fd8, 0, 1), AG("auto-aim-strength", 0x35c0c70, 0x3f800000, 1),
     AG("throwables-auto-aim-strength", 0x35c0c74, 0x3f800000, 1), AG("aim-assist-scale", 0x40da9c8, 0x3f800000, 1), AP("bow-rangefinder-setting", 0x459c, 0, 1),
     AG("weapon-sway", 0x4104a48, 0, 1), AG("quick-draw-bow", 0x4104a5c, 0, 1),
     AP("slow-motion", 0x48fc, 0, 1), AP("slow-motion-on", 0x4900, 0, 1), AG("accessibility-combat-tuning-enabled", 0x4104a00, 0, 1),
@@ -60625,7 +60631,7 @@ static int g_acc_lock_n;
 static unsigned g_acc_rows_locked;
 static const char *(*g_acc_txt_orig)(void *, uint64_t, uint8_t *);
 // extra Menu2 row sids that belong to a locked option (a row of its own, not a saved option of ACC_OPTS)
-static const char *const ACC_LOCK_ROWS[] = {"screen-magnifier-toggle", "auto-aim-throwables", "no-return-listen-mode-indicator",   // (camera-fov-confirm is out: FOV is the player's, held at -5 .. +5)
+static const char *const ACC_LOCK_ROWS[] = {"screen-magnifier-toggle", "no-return-listen-mode-indicator",   // (camera-fov-confirm is out: FOV is the player's, held at -5 .. +5)
                                             "no-return-enemy-markers"};
 static int acc_row_locked(void *item) {
     if (g_fair_off || !item) return 0;
@@ -74699,6 +74705,7 @@ __declspec(dllexport) void t2r_tick(void) {
         g_steam_only = 1;
         g_test_killkey = 0; g_test_weapon = 0; g_melee_lock_test = 0; g_melee_log_test = 0;
         g_debug_coins = 0; g_melee_always = 0; g_inf_ingredients = 0; g_dmg_probe = 0;
+        g_fair_off = 0; g_keep_auto_throw = 0; g_no_tag_los = 0;      // accessibility lock, quick-throw lock-on, enemy tags behind walls: never switched by a file
 #endif
         // Linux (t2r-linux.py) has no Steam helper - its installer drops t2r-linux.txt and the server lets Linux tokens queue
         // without one (server relay), so the client does not grey FIND MATCH / refuse the press for a missing helper
