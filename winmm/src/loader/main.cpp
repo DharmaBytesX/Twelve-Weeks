@@ -11,6 +11,7 @@
 #include <cstdio>
 
 namespace proclimit { void Apply(); }
+namespace geoslots { void Apply(); }
 #if T2R_LEVEL_HEAP
 namespace levelheap { void Apply(); }
 #endif
@@ -56,6 +57,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
 #if T2R_LEVEL_HEAP
 		levelheap::Apply();         // before anything of the engine runs (memory map rows; checks the exe itself)
 #endif
+		geoslots::Apply();          // engine geometry table 5000 -> 8072 slots before the engine makes it (src/loader/geo-slots.cpp)
 		proclimit::Apply();         // engine process limit 10000 -> 16000 before the boot code reads it (src/loader/proc-limit.cpp)
 		winmm_proxy::ResolveReal();
 		Initialize(hModule);
