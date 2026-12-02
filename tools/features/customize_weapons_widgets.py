@@ -36,9 +36,12 @@ def _guns():
 
 GUNS = _guns()
 NCARD = 5                                      # = gun_models.h GM_NMODEL
-CELL, CELL_GAP, BAR_X0 = 190, 22, 250          # gun bar: = customize_weapons.c CZW_BAR_*
+CELL, CELL_GAP, BAR_X0 = 190, 22, 310          # gun bar: = customize_weapons.c CZW_BAR_*
+NSLOT = 5                                      # the bar shows this many of the guns; < and > say that there are more that way
 BAR_PW, BAR_PH = 170, 84
-Q_X, E_X = 174, BAR_X0 + len(GUNS) * (CELL + CELL_GAP) + 50
+BAR_X1 = BAR_X0 + NSLOT * (CELL + CELL_GAP) - CELL_GAP
+L_X, R_X = BAR_X0 - 40, BAR_X1 + 40
+Q_X, E_X = 174, R_X + 96
 NAME_X, NAME_CY = CW.ITEM_X, CW.ITEM_CY
 RULE_X1 = 1310
 FADE = "streaming/t2r/clan/menu-shade.png"
@@ -48,6 +51,11 @@ FADES = {"bgLeft0": (-2300, -2500, 4100, 7000, 255), "bgLeft1": (-2300, -2500, 4
          # were hard to read over the lit table. The shade's own edges fade over 1/4 of its width and 1/8 of its height
          "bgSwitch": (900, -1250, 5400, 1800, 255), "bgPrompts": (1150, 1620, 5200, 2400, 255)}
 BENCH_CX = 2500                                # the drag hint: under the gun
+
+
+def window(gun):
+    """the first gun the bar shows: the chosen one in the middle, except near the ends (= customize_weapons.c czw_off)"""
+    return max(0, min(gun - NSLOT // 2, len(GUNS) - NSLOT))
 
 
 def build_page(main):
@@ -70,9 +78,12 @@ def build_page(main):
     g = b.group("guns", a, b.tl(0, 0, 3840, 2160))["guid"]
     b.image("gnQ", g, b.ctr(Q_X, CW.BAR_CY, CW.GLYPH, CW.GLYPH), "menu:prev", CW.WHITE)
     b.rect("gnQHit", g, b.ctr(Q_X, CW.BAR_CY, 100, 100), CW.WHITE, CW.HIT_A)
-    for i, (_w, _n, ic, _m) in enumerate(GUNS):
+    for i in range(NSLOT):
         x = BAR_X0 + i * (CELL + CELL_GAP) + CELL / 2
-        b.image(f"gn{i}", g, b.ctr(x, CW.BAR_CY, BAR_PW, BAR_PH), ic, CW.WHITE, CW.TAB_A_OFF, scaleMode="StretchAspect")
+        b.image(f"gn{i}", g, b.ctr(x, CW.BAR_CY, BAR_PW, BAR_PH), GUNS[i][2], CW.WHITE, CW.TAB_A_OFF, scaleMode="StretchAspect")
+    for n, x, s in (("gnL", L_X, "<"), ("gnR", R_X, ">")):
+        b.text(n, g, b.ctr(x, CW.BAR_CY - 10, 80, 90), s, 56, CW.WHITE, align=1)
+        b.rect(n + "Hit", g, b.ctr(x, CW.BAR_CY, 76, 110), CW.WHITE, CW.HIT_A)
     b.image("gnE", g, b.ctr(E_X, CW.BAR_CY, CW.GLYPH, CW.GLYPH), "menu:next", CW.WHITE)
     b.rect("gnEHit", g, b.ctr(E_X, CW.BAR_CY, 100, 100), CW.WHITE, CW.HIT_A)
     # ------------------------------------------------------------ the gun's name + rule, the model cards
@@ -121,7 +132,11 @@ def preview(wdir, out_dir, gun=0, backdrop=None, model=0, locked=()):
                 by[f"cdLock{i}"]["visible"] = 1
                 by[f"cdPic{i}"]["color.a"] = LOCK_PIC_A
                 by[f"cdNm{i}"]["tint.start"] = by[f"cdNm{i}"]["tint.end"] = CW.DIM
-    by[f"gn{gun}"]["color.a"] = 255
+    off = window(gun)
+    for i in range(NSLOT):
+        by[f"gn{i}"]["path"] = GUNS[off + i][2]
+        by[f"gn{i}"]["color.a"] = 255 if off + i == gun else CW.TAB_A_OFF
+    by["gnL"]["visible"], by["gnR"]["visible"] = int(off > 0), int(off + NSLOT < len(GUNS))
     nr.demo_prompts(by, [("", "EQUIP", False, "menu:select"), ("Z", "ZOOM IN", True, None), ("", "BACK", True, "menu:back")])
     os.makedirs(out_dir, exist_ok=True)
     icd = os.path.join(tempfile.gettempdir(), "cz-icons")
