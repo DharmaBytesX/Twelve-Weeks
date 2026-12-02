@@ -62,7 +62,7 @@ static struct {
     float pitch, fov, k, light, by, bz, lamp, far_m, drop_h; int off, proc;
     float cd, cth, cz; double cam_s; int zoom;   // the camera's eased distance / tan of half its view / zoom, and when it last moved
     int drop_gun; uint64_t drop_wait; double drop_s; float h_sent;   // the gun that fell, when its fall may begin, when it began (0 = waits out of sight)
-} CZWS = {.pitch = 68.5f, .fov = 39.6f, .k = 1.0f, .light = 1.0f, .lamp = -0.12f, .far_m = 2.0f, .drop_h = 0.14f, .proc = 1, .shown = -1, .drop_gun = -1};
+} CZWS = {.pitch = 68.5f, .fov = 39.6f, .k = 1.0f, .light = 1.0f, .by = -25.0f, .lamp = -0.12f, .far_m = 2.0f, .drop_h = 0.14f, .proc = 1, .shown = -1, .drop_gun = -1};
 
 static int czw_oi(void) { return CZW.gun * GM_NMODEL + CZW.model; }
 static const gm_model_t *czw_m(void) { return &GM_GUN[CZW.gun].m[CZW.model]; }
@@ -339,6 +339,8 @@ static void czw_bench_lights(const float *fp, float yaw) {
     uint8_t *s = czs_pm_slots();
     if (!s) return;
     if (!CZS.lit) { if (!czs_pm_gate(1)) { CZS.lights = 0; return; } CZS.lit = 1; }
+    // the Seraphite menu scene is a night: its exposure shows the same lamps five times as bright (seen in game)
+    const float lk = CZWS.light * g_czs_light_k * (g_ms_cur == 2 ? 0.2f : 1.0f);
     const float u = CZWS.cd > 0.0f ? czw_far(CZWS.cd) : 0.0f, lx = CZWS.lamp + 0.10f * u, ly = 0.55f * u, lz = -0.06f * u;
     for (int i = 0; i < 3; i++) {
         uint8_t *q = s + i * 0x70;
@@ -347,13 +349,13 @@ static void czw_bench_lights(const float *fp, float yaw) {
         czw_world(fp, yaw, L[i].x + lx, L[i].y + ly, L[i].z + lz, pos); pos[3] = 1.0f;
         czw_world(fp, yaw, L[i].x + lx + L[i].dx, L[i].y + ly + L[i].dy, L[i].z + lz + L[i].dz, tgt); tgt[3] = 1.0f;
         col[0] = L[i].r; col[1] = L[i].g; col[2] = L[i].b;
-        *(float *)(q + 0x40) = L[i].i * CZWS.light * g_czs_light_k * (1.0f + 1.1f * u);          // (the higher lamp is as bright on the table)
+        *(float *)(q + 0x40) = L[i].i * lk * (1.0f + 1.1f * u);          // (the higher lamp is as bright on the table)
         *(float *)(q + 0x44) = 1.0f;
         *(float *)(q + 0x48) = L[i].cone;
         *(float *)(q + 0x4c) = L[i].cone * 0.7f;
         *(uint32_t *)(q + 0x54) = i == 1;
         *(float *)(q + 0x64) = 0.1f;
-        *(uint32_t *)(q + 0x00) = L[i].i * CZWS.light > 0.0f;
+        *(uint32_t *)(q + 0x00) = L[i].i * lk > 0.0f;
     }
 }
 
