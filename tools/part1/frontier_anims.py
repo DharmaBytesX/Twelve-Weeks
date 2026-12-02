@@ -672,6 +672,91 @@ def level_clip(clip, lv):
     return bytes(b)
 
 
+def bake_rech_null(add):
+    """The lever's arms layer (add-rech) is the NPC lever --add, an offset baked for the AIM pose, and every rechamber variant played it - on the hip /
+    run / relaxed / supine poses the same offset bent the arms down into the body (shoot, stop aiming, start running).  Those variants get this one
+    instead: a motion-free additive (one root-side joint at identity) of the same keys, fps and events (lever sounds, weapon-rechamber, abort-out) - the
+    gun layer still levers, the arms keep their pose.  Deterministic."""
+    # (on the lever clip's own rig: the add-rech carrier is an NPC-body clip, p1_carrier refuses a mixed rig; row 1 = a root-side joint)
+    g = _groups(add)
+    rows = np.full((RECH_KEYS, g[0][0], 12), np.nan)
+    r = 1
+    rows[:, r, 4:8] = (0.0, 0.0, 0.0, 1.0)
+    rows[:, r, 8:11] = 0.0
+    return p1_anims.encode(rows, RECH_FPS, g, struct.unpack_from("<I", add, 4)[0], [r], additive=True)
+
+
+HIP_VARIANTS = {"stand": "stand-", "relaxed": "stand-relaxed-"}   # hip clip key -> the bolt variant whose pose it starts from
+
+
+def bake_rech_hip():
+    """The Frontier had no regular (non-aim) lever: the hip / run variants played the motion-free null twin (the lever
+    moved, the arms did not).  -> {'hip-<key>-rech': clip bytes}: an ABSOLUTE partial arms layer per hip pose (the hunting rifle's
+    rifle-remington-bolt-<variant>rechamber-arms pose at its frame 0, as the bolt layer it replaces), the NPC lever's arm motion retargeted on it
+    (world deltas, left hand on the forend by IK) and the right palm put on the Marlin's lever loop as the lever swings (frontier_reload.lever_hand_ik),
+    on bake_rech's time map (RECH_KEYS keys at RECH_FPS: the same events / gate as add-rech), eased in from / out to the hip pose over EASE_IN / EASE_FR
+    keys.  The support hand's fingers stay on the forend (as bake).  Writes DATA/wedge-hip-<key>-rech.clip (committed: the build needs no emulator)."""
+    import frontier_reload as fr
+    ell = p1_anims.Rig(p1_anims.ELLIE_SKEL)
+    npc = p1_anims.Rig(NPC_SKEL)
+    nfr, _add, _fps = npc_frames(npc)
+    t = T_SPLIT + np.arange(RECH_KEYS) / RECH_FPS
+    seq = sample_rows_cubic(nfr, wedge_native_t(t))
+    gunrows, _ = p1_anims.decode(open(os.path.join(DATA, "wedge-gun-rech.clip"), "rb").read())
+    setup = fr.lever_target_setup()
+    nE = len(ell.names)
+    w = np.ones(RECH_KEYS)
+    w[:EASE_IN + 1] = _smoother(np.arange(EASE_IN + 1) / EASE_IN)
+    w[RECH_KEYS - 1 - EASE_FR:] = np.minimum(w[RECH_KEYS - 1 - EASE_FR:], _smoother(np.arange(EASE_FR + 1) / EASE_FR)[::-1])
+    out = {}
+    for key, v in HIP_VARIANTS.items():
+        ref, _ = p1_anims.decode(clip_of(PLAYER_PAK, f"rifle-remington-bolt-{v}rechamber-arms"))
+        written = [i for i in range(nE) if not np.isnan(ref[0, i, 4])]
+        PA = fill(ref[0][:nE], ell.bind)
+        # with the NPC's arm / gun motion retargeted, the hip lever lifted the rifle to the face, pitched near vertical (the NPC
+        # tilts the gun in its hands over the aim pose). Now the gun, the left arm and the torso hold the hunting rifle's hip pose for the whole cycle and
+        # only the right arm moves: its palm on the Marlin's lever loop as the lever swings (lever_hand_ik). T2R_FRONTIER_HIP_RETARGET=1 = the old bake.
+        # Holding frame 0 kept the rifle at the shoulder for the whole hip rack (frame 0 is the post-shot pose; the hunting
+        # rifle's own rack lowers the gun to the hip over its cycle, wrists ~0.3 m lower by the end). Now the body / gun / left arm follow the bolt
+        # rack's whole path, its time stretched onto RECH_KEYS, so the Frontier ends on the same settled hip pose. T2R_FRONTIER_HIP_HOLD=1 = hold frame 0.
+        nF = ref.shape[0]
+        REF = np.empty((RECH_KEYS, nE, 12))
+        for k in range(RECH_KEYS):
+            x = k * (nF - 1) / (RECH_KEYS - 1)
+            i = min(int(np.floor(x)), nF - 1)
+            j = min(i + 1, nF - 1)
+            a, b = fill(ref[i][:nE], ell.bind), fill(ref[j][:nE], ell.bind)
+            REF[k] = [_blend_row(a[e], b[e], x - i) for e in range(nE)]
+        if os.environ.get("T2R_FRONTIER_HIP_HOLD") == "1":
+            REF[:] = PA
+        if os.environ.get("T2R_FRONTIER_HIP_RETARGET") == "1":
+            lev = retarget_arms(ell, npc, seq, nfr[0], PA, PA, np.zeros(RECH_KEYS), written)
+        else:
+            lev = np.full((RECH_KEYS, nE, 12), np.nan)
+            lev[:, written] = REF[:, written]
+        fr.lever_hand_ik(ell, ell, setup, lev, PA, gunrows, passes=2)
+        for e in written:
+            nme = ell.names[e]
+            if nme.startswith("l_") and (nme == "l_palm" or any(f in nme for f in ("thumb", "index", "middle", "ring", "pinky"))):
+                lev[:, e, 4:11] = REF[:, e, 4:11]
+        for k in range(RECH_KEYS):
+            if w[k] >= 1.0:
+                continue
+            for e in written:
+                lev[k, e] = _blend_row(REF[k, e], lev[k, e], float(w[k]))
+                lev[k, e, 0:3] = 1.0
+                lev[k, e, 3] = lev[k, e, 11] = 0.0
+        for e in written:
+            for k in range(1, RECH_KEYS):
+                if np.dot(lev[k, e, 4:8], lev[k - 1, e, 4:8]) < 0:
+                    lev[k, e, 4:8] *= -1
+        clip = p1_anims.encode(lev, RECH_FPS, p1_anims.ELLIE_GROUPS, p1_anims.ELLIE_SIG, written)
+        out[f"hip-{key}-rech"] = clip
+        open(os.path.join(DATA, f"wedge-hip-{key}-rech.clip"), "wb").write(clip)
+        print(f"  hip lever arms {key} (from {v}rechamber-arms): {len(written)} rows, {RECH_KEYS} keys @{RECH_FPS:.2f}, {len(clip)} bytes")
+    return out
+
+
 def split_wedge():
     """Frontier upgrades must apply: the lever is on the RECHAMBER layers, the engine's RechamberWeapon state plays them at def +0x2c
     (the ext's per-level lever rate: FR_CYC) and ends on weapon-rechamber at the shot-ready frame.  The fire clips stay the hunting rifle's own
@@ -680,10 +765,12 @@ def split_wedge():
     Returns {'add-rech','gun-rech': clip bytes}, [] (no fire events), events of add-rech (frames of the rechamber part)."""
     clips = {k: open(os.path.join(DATA, f"wedge-{k}-rech.clip"), "rb").read() for k in ("add", "gun")}
     ev = [(s_, f, [tuple(x) for x in pr]) for s_, f, pr in json.load(open(os.path.join(DATA, "wedge-events-rech.json")))]
-    out = {"add-rech": clips["add"], "gun-rech": clips["gun"]}
+    # "null-rech" = the motion-free arms twin of the hip / run / relaxed / supine variants
+    base = {"add": clips["add"], "gun": clips["gun"], "null": bake_rech_null(clips["add"])}
+    out = {f"{k}-rech": c for k, c in base.items()}
     for lv in (1, 2):                       # the level clips: the same keys / events, played faster (fps) - the ext answers our own body's lookups with them
-        for k in ("add", "gun"):
-            out[f"{k}-rech{lv}"] = level_clip(clips[k], lv)
+        for k, c in base.items():
+            out[f"{k}-rech{lv}"] = level_clip(c, lv)
     return out, [], ev
 
 
@@ -715,10 +802,11 @@ def write_ext_header(wn):
     """tools/ext/frontier_lever_built.h (generated, not committed): the carrier clip sids per level, [arms / gun][level 0..2]"""
     nl = chr(10)
     fnv = p1_carrier.fnv
-    rows = "".join("    {" + ", ".join(f"0x{fnv(wn['wedge|' + k + '-rech' + ('' if lv == 0 else str(lv))]):016x}ULL" for lv in range(3)) + "}," + nl for k in ("add", "gun"))
-    names = "".join(f"// {k} level {lv}: {wn['wedge|' + k + '-rech' + ('' if lv == 0 else str(lv))]}" + nl for k in ("add", "gun") for lv in range(3))
+    keys = ("add", "gun", "null") + tuple(f"hip-{k}" for k in HIP_VARIANTS if f"wedge|hip-{k}-rech" in wn)   # rows: aim arms, gun, null, hip arms
+    rows = "".join("    {" + ", ".join(f"0x{fnv(wn['wedge|' + k + '-rech' + ('' if lv == 0 else str(lv))]):016x}ULL" for lv in range(3)) + "}," + nl for k in keys)
+    names = "".join(f"// {k} level {lv}: {wn['wedge|' + k + '-rech' + ('' if lv == 0 else str(lv))]}" + nl for k in keys for lv in range(3))
     text = ("// generated by tools/part1/frontier_anims.py (build_dll.stage_frontier) - do not edit, do not commit" + nl + names +
-            "#define T2R_FRL_N 1" + nl + "static const uint64_t FRL_CAR[2][3] = {" + nl + rows + "};" + nl)
+            "#define T2R_FRL_N 1" + nl + f"static const uint64_t FRL_CAR[{len(keys)}][3] = {{" + nl + rows + "};" + nl)
     old = open(EXT_HEADER, encoding="utf-8").read() if os.path.exists(EXT_HEADER) else None
     if old != text:
         open(EXT_HEADER, "w", encoding="utf-8", newline=nl).write(text)
@@ -728,6 +816,8 @@ def write_ext_header(wn):
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "bake":
         bake()
+    elif len(sys.argv) > 1 and sys.argv[1] == "hip":          # the hip / run lever arms (wedge-hip-*-rech.clip)
+        bake_rech_hip()
     elif len(sys.argv) > 1 and sys.argv[1] == "wedge":
         bake_wedge()
     elif len(sys.argv) > 1 and sys.argv[1] == "reloadgun":      # only the lever's reload gun layers (rgun-*.clip)
