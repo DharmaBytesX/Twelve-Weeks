@@ -21751,6 +21751,64 @@ static int pad_state(WORD *buttons, BYTE *lt, BYTE *rt, SHORT *lx, SHORT *ly) {
     g_pad_rs[0] = st.rx; g_pad_rs[1] = st.ry;
     return 1;
 }
+// Controllers in MENUS. pad_state is XInput alone: a PlayStation controller without Steam Input is not an XInput device, so everything our pages
+// read through it (turn and zoom on CUSTOMIZE, the report box, the chat scroll) did nothing on it. pad_ui adds what the game itself reads from
+// the controller: padinject.c's Joypad::Update hook notes every Pad's buttons and sticks (padeng_note). Only while the game's own device flag
+// says controller (with mouse + keyboard the same bits are keys and mouse buttons), and not while an XInput pad is in use (one source at a time).
+// Bits: the menu / gameplay commands' own masks (0x1000 = R1, 0x200 / 0x2000 = L2 / R2, 0x10 triangle ...); L3 / R3 = 0x400 / 0x4000 from the
+// default flashlight button. t2r-pad-ui-off.txt next to the exe = XInput alone.
+static volatile int g_eng_pad;                             // ui_input_mode_tick: the game's primary device is a controller
+static struct { uint64_t f, b, pb; float s[4], ps[4]; } g_padeng;        // this frame's and the previous frame's: several joypads are updated per frame
+static void padeng_note(uint64_t b, const float *s) {
+    if (g_padeng.f != g_frame) {
+        const int near_ = g_frame - g_padeng.f <= 2;
+        g_padeng.pb = near_ ? g_padeng.b : 0;
+        for (int i = 0; i < 4; i++) { g_padeng.ps[i] = near_ ? g_padeng.s[i] : 0.0f; g_padeng.s[i] = 0.0f; }
+        g_padeng.b = 0; g_padeng.f = g_frame;
+    }
+    g_padeng.b |= b;
+    for (int i = 0; i < 4; i++) if (fabsf(s[i]) > fabsf(g_padeng.s[i]) && fabsf(s[i]) <= 1.01f) g_padeng.s[i] = s[i];
+}
+static int pad_ui(WORD *buttons, BYTE *lt, BYTE *rt, SHORT *lx, SHORT *ly) {
+    static const struct { uint64_t e; WORD x; } M[] = {{0x1, 0x0001}, {0x2, 0x0002}, {0x4, 0x0004}, {0x8, 0x0008}, {0x10, 0x8000}, {0x20, 0x1000}, {0x40, 0x4000},
+        {0x80, 0x2000}, {0x100, 0x0100}, {0x1000, 0x0200}, {0x400, 0x0040}, {0x4000, 0x0080}, {0x10000, 0x0010}, {0x40000, 0x0020}};
+    static uint64_t xi_ms; static int off = -1;
+    if (off < 0) { FILE *f = exe_side_open("t2r-pad-ui-off.txt", "r"); off = f != NULL; if (f) fclose(f); }
+    const int have = pad_state(buttons, lt, rt, lx, ly);
+    const uint64_t now = GetTickCount64();
+    if (have && (*buttons || *lt > 30 || *rt > 30 || abs(*lx) > 9000 || abs(*ly) > 9000 || abs(g_pad_rs[0]) > 9000 || abs(g_pad_rs[1]) > 9000)) xi_ms = now;
+    if (off || !g_eng_pad || !game_focused() || (xi_ms && now - xi_ms < 5000) || g_frame - g_padeng.f > 2) return have;
+    const uint64_t b = g_padeng.b | g_padeng.pb;
+    float s[4];
+    for (int i = 0; i < 4; i++) { s[i] = fabsf(g_padeng.s[i]) > fabsf(g_padeng.ps[i]) ? g_padeng.s[i] : g_padeng.ps[i]; s[i] = s[i] > 1.0f ? 1.0f : s[i] < -1.0f ? -1.0f : s[i]; }
+    WORD w = 0;
+    for (size_t i = 0; i < sizeof M / sizeof *M; i++) if (b & M[i].e) w |= M[i].x;
+    *buttons = w; *lt = b & 0x200 ? 255 : 0; *rt = b & 0x2000 ? 255 : 0;
+    *lx = (SHORT)(s[0] * 32767.0f); *ly = (SHORT)(s[1] * 32767.0f);
+    g_pad_rs[0] = (SHORT)(s[2] * 32767.0f); g_pad_rs[1] = (SHORT)(s[3] * 32767.0f);
+    { static uint64_t seen; if ((b | seen) != seen) { seen |= b; static int nl; if (LOGCAP(nl, 24)) xlog("pad: menus read the game's controller, bits %llx (sticks %.2f %.2f %.2f %.2f)", (unsigned long long)b, s[0], s[1], s[2], s[3]); } }
+    return 1;
+}
+// seconds since the caller's last call (0 after a pause: a stick held when a page opens does not jump)
+static float pad_ui_dt(double *last) {
+    LARGE_INTEGER f, c; QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
+    const double t = (double)c.QuadPart / (double)f.QuadPart, d = t - *last;
+    *last = t;
+    return d > 0.0 && d < 0.25 ? (float)d : 0.0f;
+}
+// degrees to turn a shown model by this frame: the right stick left / right, or L2 / R2
+static float pad_ui_turn(void) {
+    static double last;
+    WORD b = 0; BYTE l = 0, r = 0; SHORT lx, ly;
+    const float dt = pad_ui_dt(&last);
+    if (!pad_ui(&b, &l, &r, &lx, &ly)) return 0.0f;
+    const float x = (float)g_pad_rs[0] / 32767.0f, y = (float)g_pad_rs[1] / 32767.0f;
+    float a = fabsf(x) > fabsf(y) ? fabsf(x) : 0.0f;       // (up / down = the zoom)
+    a = a > 0.25f ? (a - 0.25f) / 0.75f : 0.0f;
+    float v = (x < 0 ? -a : a) + (r > 30 ? (float)r / 255.0f : 0.0f) - (l > 30 ? (float)l / 255.0f : 0.0f);
+    v = v > 1.0f ? 1.0f : v < -1.0f ? -1.0f : v;
+    return v * 180.0f * dt;
+}
 static int pad_stick_moving(void) { WORD b; BYTE l, r; SHORT x, y; return pad_state(&b, &l, &r, &x, &y) && (x > 12000 || x < -12000 || y > 12000 || y < -12000); }
 static int pad_fire_down(void) { WORD b; BYTE l, r; SHORT x, y; return pad_state(&b, &l, &r, &x, &y) && r > 160; }
 static int interact_down(void) {
@@ -59430,7 +59488,7 @@ static void feature_names(void) {
     {   // pad (controller parity): d-pad up / down or Y switch the field (the menu-up / menu-down commands are also W / S: those are letters here)
         WORD pb = 0; BYTE l, r; SHORT x, y;
         int up = 0, dn = 0, yy = 0;
-        if (pad_state(&pb, &l, &r, &x, &y)) { up = (pb & 0x0001) != 0; dn = (pb & 0x0002) != 0; yy = (pb & 0x8000) != 0; }
+        if (pad_ui(&pb, &l, &r, &x, &y)) { up = (pb & 0x0001) != 0; dn = (pb & 0x0002) != 0; yy = (pb & 0x8000) != 0; }
         if ((up && !pad_up) || (dn && !pad_dn) || (yy && !pad_y)) { field ^= 1; ui_sfx("sfx-cycle"); }
         pad_up = up; pad_dn = dn; pad_y = yy;
     }
@@ -60122,6 +60180,7 @@ static void ui_input_mode_tick(void) {
         // the XInput read below never saw it. A flip to "not mouse + keyboard" = pad mode, a flip back = keyboard; between flips the reads here decide.
         static int mnk_last = -1;
         uint64_t none = 0; int mnk = (uint8_t)dc_call(fnv64("is-mnk-primary-input-device?"), 0, &none) != 0;
+        g_eng_pad = !mnk;
         if (mnk != mnk_last) { if (mnk_last >= 0) { if (mnk) g_pad_mode = 0; else { g_pad_mode = 1; g_mouse_mode = 0; } }
             static int nl; if (LOGCAP(nl, 20)) xlog("input mode: engine primary device %s", mnk ? "mouse + keyboard" : "pad"); mnk_last = mnk; }
     }

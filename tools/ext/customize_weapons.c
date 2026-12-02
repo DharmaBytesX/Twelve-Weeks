@@ -89,7 +89,7 @@ static void czw_switch_fill(void) {
 static int czw_switch_key(void) {
     WORD pb = 0; BYTE l, r; SHORT x, y;
     int now = game_focused() && (GetAsyncKeyState(VK_TAB) & 0x8000) && !(GetAsyncKeyState(VK_MENU) & 0x8000);      // (Alt+Tab is not a press)
-    if (pad_state(&pb, &l, &r, &x, &y) && (pb & 0x0020)) now = 1;                                                       // View / touchpad
+    if (pad_ui(&pb, &l, &r, &x, &y) && (pb & 0x0020)) now = 1;                                                       // View / touchpad
     int e = now && !CZWS.h_tab;
     CZWS.h_tab = now;
     return e && czw_enabled();
@@ -268,7 +268,7 @@ static void czw_bench_tick(const float *fp, float yaw, uint64_t now) {
         else if (CZWS.drag == 1) { CZWS.yaw += (cx - CZWS.drag_x) * 0.25f; CZWS.drag_x = cx; }
         else if (!CZWS.drag) CZWS.drag = 2;                           // pressed elsewhere: not a drag until it is let go
     } else CZWS.drag = 0;
-    { WORD pb = 0; BYTE l = 0, r = 0; SHORT lx, ly; if (pad_state(&pb, &l, &r, &lx, &ly)) CZWS.yaw += ((float)r - (float)l) / 255.0f * 3.0f; }
+    CZWS.yaw += pad_ui_turn();                    // (the right stick, L2 / R2)
     if (CZWS.yaw > 360.0f) CZWS.yaw -= 360.0f; else if (CZWS.yaw < -360.0f) CZWS.yaw += 360.0f;
     // the fall begins when the picture is there (a new object a moment later: it is drawn late)
     if (CZWS.drop_gun != gi) { CZWS.drop_gun = gi; CZWS.drop_s = 0; CZWS.drop_wait = now + (fresh ? 250 : 50); }
@@ -422,7 +422,7 @@ static void czw_fill(void) {
     }
     ui_text("anim-group.title", loc_tr("CUSTOMIZE"));
     ui_text("anim-group.titleSub", loc_tr("WEAPONS"));
-    ui_text("anim-group.drag", loc_tr("DRAG TO TURN"));
+    ui_text("anim-group.drag", loc_tr(g_pad_mode ? "RIGHT STICK  TURN" : "DRAG TO TURN"));
     ui_text("anim-group.gnName", loc_tr(GM_GUN[CZW.gun].name));
     for (int i = 0; i < GM_NMODEL; i++) {
         const gm_model_t *m = i < CZW.n ? &GM_GUN[CZW.gun].m[CZW.list[i]] : NULL;
@@ -482,7 +482,7 @@ static void czw_tick(void) {
     static int own_pv, own_nx;
     int tab_l = tab_edge_kc(kq, &CZW.h_q, "menu-prev-tab", &CZW.h_pv, &own_pv), tab_r = tab_edge_kc(ke, &CZW.h_e, "menu-next-tab", &CZW.h_nx, &own_nx);
     int z_now = game_focused() && (GetAsyncKeyState('Z') & 0x8000) != 0;
-    { WORD pb = 0; BYTE l, r; SHORT x, y; if (pad_state(&pb, &l, &r, &x, &y) && (pb & 0x0080) && !(pb & 0x0040)) z_now = 1; }      // R3 (with L3: the dev freecam)
+    { WORD pb = 0; BYTE l, r; SHORT x, y; if (pad_ui(&pb, &l, &r, &x, &y) && (pb & 0x0080) && !(pb & 0x0040)) z_now = 1; }      // R3 (with L3: the dev freecam)
     int zm = z_now && !CZW.h_z;
     CZW.h_z = z_now;
     int sw = czw_switch_key();

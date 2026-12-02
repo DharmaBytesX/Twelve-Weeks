@@ -1430,15 +1430,14 @@ static void czs_tick(int page_up, int edit_fac) {
             czs_lights(sc, cam, yaw, fp, bp); return;
         }
     }
-    // rotate the front model: drag with the left button held on it (czHitF), or L2 / R2
+    // rotate the front model: drag with the left button held on it (czHitF), the right stick, or L2 / R2
     float cx, cy; int lb = game_focused() && (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, have = ui_cursor_canvas(&cx, &cy);
     if (g_czs_fc) lb = 0;
     if (lb && have) {
         if (!CZS.drag && CZ.hv_f) { CZS.drag = 1; CZS.drag_x = cx; }
         else if (CZS.drag) { CZS.user_yaw += (cx - CZS.drag_x) * 0.25f; CZS.drag_x = cx; }
     } else CZS.drag = 0;
-    { WORD pb_ = 0; BYTE l = 0, r = 0; SHORT lx, ly;
-      if (!g_czs_fc && pad_state(&pb_, &l, &r, &lx, &ly)) CZS.user_yaw += ((float)r - (float)l) / 255.0f * 3.0f; }
+    { const float t = pad_ui_turn(); if (!g_czs_fc) CZS.user_yaw += t; }
     if (CZS.user_yaw > 360.0f) CZS.user_yaw -= 360.0f; else if (CZS.user_yaw < -360.0f) CZS.user_yaw += 360.0f;
     czs_place(&CZS.m[CZS.front], fp, ry[0] + (CZS.user_yaw + CZS.z_my) * 3.14159265f / 180.0f);
     czs_place(&CZS.m[!CZS.front], bp, ry[1]);

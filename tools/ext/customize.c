@@ -836,7 +836,7 @@ static void cz_fill(void) {
     ui_text("anim-group.pChKt", g_pad_mode ? "Y" : "C");
     czw_switch_fill();
     ui_text("anim-group.pChTx", loc_tr("CHALLENGES"));
-    ui_text("anim-group.pHint", msg ? CZ.msg : "");                // a refusal / note (the requirement card steps aside for it)
+    ui_text("anim-group.pHint", msg ? CZ.msg : g_pad_mode ? loc_tr("RIGHT STICK  TURN") : "");                // a refusal / note (the requirement card steps aside for it)
     // - a page built before the widget existed has none
     if (ui_w("anim-group.facBox")) {             // the note on its dark, framed box, as wide as the text (customize_widgets FAC_*)
         const char *nt = cur >= 0 && cur != fac ? loc_tr("NOT YOUR CURRENT FACTION - WORN ONCE YOU SWITCH SIDES") : "";
@@ -1145,12 +1145,12 @@ static void feature_customize(void) {
     CZ.h_c = c_now;
     // ZOOM: Z on the keyboard, R3 on the pad (not with L3: that pair is the dev freecam), a click on the prompt
     int z_now = game_focused() && (GetAsyncKeyState('Z') & 0x8000) != 0, r3_now = 0;
-    { WORD pb = 0; BYTE l, r; SHORT lx, ly; r3_now = pad_state(&pb, &l, &r, &lx, &ly) && (pb & 0x0080) && !(pb & 0x0040); }
+    { WORD pb = 0; BYTE l, r; SHORT lx, ly; r3_now = pad_ui(&pb, &l, &r, &lx, &ly) && (pb & 0x0080) && !(pb & 0x0040); }
     int zoom = (z_now && !CZ.h_z) || (r3_now && !CZ.h_r3);
     CZ.h_z = z_now; CZ.h_r3 = r3_now;
     // UNLOCKED ONLY: U on the keyboard, L3 on the pad (alone: L3 + R3 is the dev freecam, as ZOOM's R3), a click on the toggle
     int uk_now = game_focused() && (GetAsyncKeyState('U') & 0x8000) != 0, l3_now = 0;
-    { WORD pb = 0; BYTE l, r; SHORT lx, ly; l3_now = pad_state(&pb, &l, &r, &lx, &ly) && (pb & 0x0040) && !(pb & 0x0080); }
+    { WORD pb = 0; BYTE l, r; SHORT lx, ly; l3_now = pad_ui(&pb, &l, &r, &lx, &ly) && (pb & 0x0040) && !(pb & 0x0080); }
     int uonly = (uk_now && !CZ.h_uk) || (l3_now && !CZ.h_l3);
     CZ.h_uk = uk_now; CZ.h_l3 = l3_now;
     const int wsw = czw_switch_key();
@@ -1192,8 +1192,8 @@ static void feature_customize(void) {
     if (g_cz_zoom) {
         float dz = 0.0f;
         if (wn && CZ.hv_card < 0) { dz += 0.12f * (float)wn; wn = 0; }
-        { WORD pb = 0; BYTE l, r; SHORT lx, ly;
-          if (pad_state(&pb, &l, &r, &lx, &ly)) { float y = (float)g_pad_rs[1] / 32767.0f; if (fabsf(y) > 0.25f) dz += y * 0.035f; } }
+        { static double last; const float dt = pad_ui_dt(&last); WORD pb = 0; BYTE l, r; SHORT lx, ly;
+          if (pad_ui(&pb, &l, &r, &lx, &ly)) { float y = (float)g_pad_rs[1] / 32767.0f, x = (float)g_pad_rs[0] / 32767.0f; if (fabsf(y) > 0.25f && fabsf(y) > fabsf(x)) dz += y * 2.1f * dt; } }      // (sideways = turn)
         if (dz != 0.0f) {
             g_cz_zoom_u += dz;
             if (g_cz_zoom_u < CZ_ZOOM_MIN) g_cz_zoom_u = CZ_ZOOM_MIN;

@@ -11,7 +11,7 @@
 //   - keyboard: the catcher is on the whole time (g_kt_on), so no key reaches the game or the ESC menu under the box. Not typing: arrows / WASD move,
 //     Space / Enter pick, Esc / Backspace go back (close). Typing in the field (Enter / a click / A on it): every key is text; Enter or Tab ends typing,
 //     Esc ends typing too. The chat (Enter to type, P = FRIENDS) stands down while the box is up (chat.c g_rp_up).
-//   - pad (raw XInput, pad_state): d-pad / left stick move, A pick, B back. The menu commands are disabled for the game every frame the box is up and
+//   - pad (XInput or the game's own controller read, pad_ui): d-pad / left stick move, A pick, B back. The menu commands are disabled for the game every frame the box is up and
 //     for 400 ms after (joypad-disable-commands, as the chat locks the weapon cross), so the ESC menu under it never moves or selects.
 //   - mouse: the click gate keeps every click from the menu under the box (rp_gate); hover moves the focus, a click acts.
 // Send: own worker thread, two short requests to the daemon (the launcher's report path, daemon.py ac_report_op / anticheat.add_report):
@@ -284,7 +284,7 @@ static void rp_pad_block(void) {
 }
 static WORD rp_pad_edges(WORD *held_out) {                // raw XInput: the buttons that went down this frame; the left stick counts as the d-pad
     WORD bt = 0; BYTE lt, rt; SHORT lx, ly;
-    if (!pad_state(&bt, &lt, &rt, &lx, &ly)) bt = 0;
+    if (!pad_ui(&bt, &lt, &rt, &lx, &ly)) bt = 0;
     if (ly > 16000) bt |= 0x0001; if (ly < -16000) bt |= 0x0002; if (lx < -16000) bt |= 0x0004; if (lx > 16000) bt |= 0x0008;
     WORD e = (WORD)(bt & ~g_rp.pb);
     uint64_t now = GetTickCount64();
@@ -306,7 +306,7 @@ static void rp_tick(void) {
     rp_rows_tick(esc && !g_ch_ed.on && !g_lq.open);
     if (esc && !g_rp.open && !g_ch_ed.on && !g_lq.open && game_focused()) {       // a pad's Y on the ESC menu
         static WORD py; WORD bt = 0; BYTE lt, rt; SHORT lx, ly;
-        if (!pad_state(&bt, &lt, &rt, &lx, &ly)) bt = 0;
+        if (!pad_ui(&bt, &lt, &rt, &lx, &ly)) bt = 0;
         if ((bt & 0x8000) && !(py & 0x8000)) { rp_cands(); if (g_rp.ncand) rp_open(g_rp.cand[0]); }
         py = bt;
     }

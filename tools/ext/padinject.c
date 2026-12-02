@@ -113,6 +113,7 @@ static padact_t g_padact;                       //: every Joypad::Update call is
 static uint64_t padinj_upd_hook(void *jp, uint8_t *pad, uint64_t r8, uint64_t r9) {
     if (jp && pad) {                            // (before injection: an injected press is not the player's input; the dev bots are counted in afk.c)
         uint64_t now = GetTickCount64();
+        padeng_note(*(const uint64_t *)(pad + 0x528), (const float *)pad);
         if (padact_note(&g_padact, jp, pad, *(const uint64_t *)(pad + 0x528), (const float *)pad, now)) {
             g_pad_act_ms = now;
             if (!g_padi.act_log) { g_padi.act_jp = jp; g_padi.act_pad = pad; g_padi.act_log = 1; }     // (written by padinj_tick, not from the input hook)

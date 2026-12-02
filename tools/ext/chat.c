@@ -547,7 +547,7 @@ static void ch_open(int where) {
     g_ch_where = where;
     g_ch_scroll = 0;
     (void)wheel_notches();                           // (notches from before the box opened: dropped)
-    { WORD b = 0; BYTE l, r; SHORT x, y; g_ch_padb = pad_state(&b, &l, &r, &x, &y) ? b : 0; }   // (a d-pad held when it opens does not scroll)
+    { WORD b = 0; BYTE l, r; SHORT x, y; g_ch_padb = pad_ui(&b, &l, &r, &x, &y) ? b : 0; }   // (a d-pad held when it opens does not scroll)
     if (where == 1) g_wheel_eat = GetTickCount64() + 300;   // the match box: the wheel scrolls the chat, not the guns
     CHS.dot[CHS.tab] = 0; CHS.gen++;
     xlog("chat: typing (%s, tab %s)", where == 1 ? "HUD" : where == 2 ? "ESC menu" : "MP menu", CH_TAB[CHS.tab]);
@@ -580,7 +580,7 @@ static int ch_edit_tick(void) {                      // 1 = the editor consumed 
     { int n = wheel_notches(); if (n) ch_scroll_by(n); }
     {
         WORD b = 0; BYTE l, rt; SHORT x, y;
-        if (!pad_state(&b, &l, &rt, &x, &y)) b = 0;
+        if (!pad_ui(&b, &l, &rt, &x, &y)) b = 0;
         WORD dn = (WORD)(b & ~g_ch_padb);
         g_ch_padb = b;
         if (dn & 0x0001) ch_scroll_by(1);            // XINPUT_GAMEPAD_DPAD_UP
