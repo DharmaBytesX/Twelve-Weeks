@@ -79,7 +79,7 @@ def build_page(main):
         x, y = CW.card_xy(i)
         c = b.group(f"cd{i}", a, b.tl(x, y, CW.CARD_W, CW.CARD_H), visible=1 if i == 0 else 0)["guid"]
         b.rect(f"cdCard{i}", c, b.fill(), 0xFF2A2826, 255)
-        b.image(f"cdPic{i}", c, b.tl(0, 0, CW.CARD_W, 200), GUNS[0][3][0][1], CW.WHITE, 255, scaleMode="StretchAspect")
+        b.image(f"cdPic{i}", c, b.tl(0, 0, CW.CARD_W, CW.CARD_H), GUNS[0][3][0][1], CW.WHITE, 255, scaleMode="StretchAspect")
         b.text(f"cdNm{i}", c, b.tl(22, 196, CW.CARD_W - 74, 70), "STANDARD", 24, 0xFFE6E6E6, tracking=1, multiline=1, valign=2)
         b.rect(f"cdTop{i}", c, b.tl(0, -1, CW.CARD_W, 2), 0xFFDADADA, 255, visible=1 if i == 0 else 0)
         b.rect(f"cdBot{i}", c, b.tl(0, CW.CARD_H - 1, CW.CARD_W, 2), 0xFFDADADA, 255, visible=1 if i == 0 else 0)

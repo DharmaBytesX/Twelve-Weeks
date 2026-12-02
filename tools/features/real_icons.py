@@ -1,5 +1,5 @@
 """The REAL icon images for the offline UI previews (no silhouettes / placeholders): the stock game textures the widget paks reference
-(read-only from re/models/gui2-textures-common.pak: RGBA8 icons, and the white R8 weapon icons = alpha only, rows padded to 64 px) and the
+(read-only from re/models/gui2-textures-common.pak: RGBA8 icons, and the white R8 weapon icons = alpha only; rows padded to 256 bytes) and the
 mod's own icons (streaming/t2r/icons/<name>.png as the build stages them; found in icons-for-manual/ours or re/icons/out of this or the main checkout).
 
   get("hud/weapons/guns/rifle-vepr/vepr.png")            -> RGBA PIL image or None
@@ -44,7 +44,8 @@ def stock(name):
         return None
     p, t = ent
     w, h = t["w"], t["h"]
-    pw = (w + 63) // 64 * 64
+    bpp = 4 if t["fmt"] == 28 else 1
+    pw = (w * bpp + 255) // 256 * 256 // bpp                  # rows padded to 256 bytes
     if t["fmt"] == 28:
         a = np.frombuffer(p.d[t["data"]:t["data"] + pw * h * 4], np.uint8).reshape(h, pw, 4)[:, :w].copy()
         return Image.fromarray(a, "RGBA")
