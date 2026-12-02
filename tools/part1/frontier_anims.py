@@ -716,21 +716,34 @@ def bake_rech_hip():
         # with the NPC's arm / gun motion retargeted, the hip lever lifted the rifle to the face, pitched near vertical (the NPC
         # tilts the gun in its hands over the aim pose). Now the gun, the left arm and the torso hold the hunting rifle's hip pose for the whole cycle and
         # only the right arm moves: its palm on the Marlin's lever loop as the lever swings (lever_hand_ik). T2R_FRONTIER_HIP_RETARGET=1 = the old bake.
+        # Holding frame 0 kept the rifle at the shoulder for the whole hip rack (frame 0 is the post-shot pose; the hunting
+        # rifle's own rack lowers the gun to the hip over its cycle, wrists ~0.3 m lower by the end). Now the body / gun / left arm follow the bolt
+        # rack's whole path, its time stretched onto RECH_KEYS, so the Frontier ends on the same settled hip pose. T2R_FRONTIER_HIP_HOLD=1 = hold frame 0.
+        nF = ref.shape[0]
+        REF = np.empty((RECH_KEYS, nE, 12))
+        for k in range(RECH_KEYS):
+            x = k * (nF - 1) / (RECH_KEYS - 1)
+            i = min(int(np.floor(x)), nF - 1)
+            j = min(i + 1, nF - 1)
+            a, b = fill(ref[i][:nE], ell.bind), fill(ref[j][:nE], ell.bind)
+            REF[k] = [_blend_row(a[e], b[e], x - i) for e in range(nE)]
+        if os.environ.get("T2R_FRONTIER_HIP_HOLD") == "1":
+            REF[:] = PA
         if os.environ.get("T2R_FRONTIER_HIP_RETARGET") == "1":
             lev = retarget_arms(ell, npc, seq, nfr[0], PA, PA, np.zeros(RECH_KEYS), written)
         else:
             lev = np.full((RECH_KEYS, nE, 12), np.nan)
-            lev[:, written] = PA[written]
+            lev[:, written] = REF[:, written]
         fr.lever_hand_ik(ell, ell, setup, lev, PA, gunrows, passes=2)
         for e in written:
             nme = ell.names[e]
             if nme.startswith("l_") and (nme == "l_palm" or any(f in nme for f in ("thumb", "index", "middle", "ring", "pinky"))):
-                lev[:, e, 4:11] = PA[e, 4:11]
+                lev[:, e, 4:11] = REF[:, e, 4:11]
         for k in range(RECH_KEYS):
             if w[k] >= 1.0:
                 continue
             for e in written:
-                lev[k, e] = _blend_row(PA[e], lev[k, e], float(w[k]))
+                lev[k, e] = _blend_row(REF[k, e], lev[k, e], float(w[k]))
                 lev[k, e, 0:3] = 1.0
                 lev[k, e, 3] = lev[k, e, 11] = 0.0
         for e in written:
