@@ -495,7 +495,14 @@ SERA_DIR = os.environ.get("T2R_CZ_SERA_DIR", "../t2r-wt/cz-sera1")
 SERA_COATS = {
     "m": (("WAXED RAINCOAT", dict(kit="scar-t2r-waxcoat-m", cloth="scar-t2r-wxcoatm-jkcloth", hoods=("scar-t2r-waxhood-d", "scar-t2r-waxhd-u"))),
           ("NOMAD PONCHO", dict(kit="scar-t2r-nomadpo-m", cloth="scar-t2r-nomadpm-jkcloth", hoods=("scar-t2r-nomhood-d", "scar-t2r-nomhd-u"),
-                                net="scar-t2r-masknet-m01"))),
+                                net="scar-t2r-masknet-m01")),
+          ("GREEN ROBE", dict(kit="scar-t2r-rgnrobe-m", cloth="scar-t2r-rgnrobe-jkcloth", hoods=("scar-t2r-rgnhood-d", "scar-t2r-rgnhd-u"))),
+          ("GREY ROBE", dict(kit="scar-t2r-rgyrobe-m", cloth="scar-t2r-rgyrobe-jkcloth", hoods=("scar-t2r-rgyhood-d", "scar-t2r-rgyhd-u"))),
+          ("BROWN ROBE", dict(kit="scar-t2r-rbrrobe-m", cloth="scar-t2r-rbrrobe-jkcloth", hoods=("scar-t2r-rbrhood-d", "scar-t2r-rbrhd-u"))),
+          ("OLIVE BELTED COAT", dict(kit="scar-t2r-colcoat-m", cloth="scar-t2r-colcoat-jkcloth", hoods=("scar-t2r-colhood-d", "scar-t2r-colhd-u"))),
+          ("DARK BELTED COAT", dict(kit="scar-t2r-cdkcoat-m", cloth="scar-t2r-cdkcoat-jkcloth", hoods=("scar-t2r-cdkhood-d", "scar-t2r-cdkhd-u"))),
+          ("PLUM BELTED COAT", dict(kit="scar-t2r-cplcoat-m", cloth="scar-t2r-cplcoat-jkcloth", hoods=("scar-t2r-cplhood-d", "scar-t2r-cplhd-u"))),
+          ("CORD BELTED COAT", dict(kit="scar-t2r-ccdcoat-m", cloth="scar-t2r-ccdcoat-jkcloth", hoods=("scar-t2r-ccdhood-d", "scar-t2r-ccdhd-u")))),
     "f": ()}
 SERA_BAGS = {"m": (("BUCK HEAD PACK", "scar-t2r-bp-deerm1"), ("WORN BUCK HEAD PACK", "scar-t2r-bp-deerm2")),
              "f": (("BUCK HEAD PACK", "scar-t2r-bp-deerfem1"), ("WORN BUCK HEAD PACK", "scar-t2r-bp-deerfem2"))}
@@ -506,6 +513,11 @@ SERA_BURLAP_PLAIN = {"m": "FACE 01", "f": "FACE 11"}
 SERA_BURLAP_FACES = os.path.join(os.path.dirname(SERA_LIST), "sera_burlap_faces.json")
 
 
+# HOODED RAINCOAT (a rebuilt game coat): its own hood as HOOD DOWN / HOOD UP parts; its torso without the hood and its coat body without the painted backpack shadow, under their own names (they take
+# the place of the PORTED_PAKS file in the stage, build_dll.stage_sera after stage_scar_ports)
+SERA_F_HOOD = ("scar-t2r-bfhooddn-01-torso", "scar-t2r-hd-u", "scar-t2r-brutefem-01-torso", "scar-t2r-brutefem-01-jacket-nocloth")
+
+
 def _sera():
     """{pak: [bytes, sha1]} of the paks that are there"""
     if os.environ.get("T2R_CZ_SERA", "1") == "0" or not os.path.exists(SERA_LIST):
@@ -514,7 +526,7 @@ def _sera():
     out = {a: v for a, v in json.load(open(SERA_LIST)).items()
            if os.path.exists(os.path.join(SERA_DIR, a + ".pak")) and os.path.getsize(os.path.join(SERA_DIR, a + ".pak")) == v[0]}
     only = os.environ.get("T2R_CZ_SERA_SEX", "")               # "m" / "f": one sex only (a test build with few free level lines)
-    return {a: v for a, v in out.items() if not only or only == ("f" if a.endswith("-f") or "-f-" in a or "fem" in a else "m")}
+    return {a: v for a, v in out.items() if not only or only == ("f" if a.endswith("-f") or "-f-" in a or "fem" in a or a in SERA_F_HOOD else "m")}
 
 
 SERA = _sera()
@@ -536,14 +548,21 @@ def sera_paks(sex):
     """the paks of SERA the rows of this sex wear"""
     out = {a for _lb, c in sera_coats(sex) for a in sera_coat_paks(c)} | {a for _lb, a in SERA_BAGS[sex]} | {SERA_GAS[1][sex]}
     out |= {SERA_BURLAP[1][sex] % g for g in SERA_FACES.get(sex, {}).values()}
+    if sex == "f" and SERA_HR:
+        out |= set(SERA_F_HOOD)
     return out & set(SERA)
 
 
+SERA_HR = PORTS_ON and all(a in SERA for a in SERA_F_HOOD)
 # a top with a hood of its own -> (hood down part, hood up part)
 OWN_HOODS = {sex: {lb: c["hoods"] for lb, c in sera_coats(sex)} for sex in SEXES}
 # the Seraphite tops (final labels) whose hood is the stock coat hood
 STOCK_HOOD_TOPS = {"m": ("TAN RAINCOAT", "WEATHERED RAINCOAT", "LINEN SHIRT", "ROLLED-SLEEVE SHIRT", "RAINCOAT, HOLSTER STRAP", "RAINCOAT, MACHETE SLING"),
                    "f": ("LEATHER RAINCOAT", "WORN LEATHER RAINCOAT", "RAINCOAT, KNIFE STRAP")}
+if SERA_HR:
+    OWN_HOODS["f"]["HOODED RAINCOAT"] = SERA_F_HOOD[:2]
+    for _hp, _hn in zip(SERA_F_HOOD, ("hooddown", "hoodup")):
+        MOD_PARTS[_hp] = (_hp, "scar-female-" + _hn)
 SERA_PAKS = sorted(SERA)
 for _sx in SEXES:
     _s = "male" if _sx == "m" else "female"
@@ -1442,7 +1461,9 @@ if KELLIE:
 
 # rows added after release: a feat of their own (feat, level), off the ladder (a row on it moves the feats of every row behind it)
 U_ADDED = {"WAXED RAINCOAT": ("downs-bow", 5), "NOMAD PONCHO": ("weeks", 8), "BUCK HEAD PACK": ("downs-hunting-rifle", 4),
-           "WORN BUCK HEAD PACK": ("exec-bow", 5), "NOMAD GAS MASK": ("molotov-downs", 5), "BURLAP MASK": ("shiv-kills", 4)}
+           "WORN BUCK HEAD PACK": ("exec-bow", 5), "NOMAD GAS MASK": ("molotov-downs", 5), "BURLAP MASK": ("shiv-kills", 4),
+           "GREEN ROBE": ("special-executions", 5), "GREY ROBE": ("shiv-kills", 3), "BROWN ROBE": ("survivors", 4), "OLIVE BELTED COAT": ("streak", 4),
+           "DARK BELTED COAT": ("long-range-downs", 5), "PLUM BELTED COAT": ("last-one-standing", 4), "CORD BELTED COAT": ("exec-hunting-rifle", 4)}
 
 
 # A row taken out of a list after release moves the ladder: every later row of that list (and the lists after it, which go on

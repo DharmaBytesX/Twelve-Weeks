@@ -1529,6 +1529,13 @@ static const loc_ent_t LOC_PL[] = {
     {"LEATHER RUCKSACK", "SKÓRZANY PLECAK"},
     {"WAXED RAINCOAT", "WOSKOWANY PŁASZCZ"},
     {"NOMAD PONCHO", "PONCHO NOMADY"},
+    {"GREEN ROBE", "ZIELONA SZATA"},
+    {"GREY ROBE", "SZARA SZATA"},
+    {"BROWN ROBE", "BRĄZOWA SZATA"},
+    {"OLIVE BELTED COAT", "OLIWKOWY PŁASZCZ Z PASEM"},
+    {"DARK BELTED COAT", "CIEMNY PŁASZCZ Z PASEM"},
+    {"PLUM BELTED COAT", "ŚLIWKOWY PŁASZCZ Z PASEM"},
+    {"CORD BELTED COAT", "SZTRUKSOWY PŁASZCZ Z PASEM"},
     {"BUCK HEAD PACK", "PLECAK Z GŁOWĄ JELENIA"},
     {"WORN BUCK HEAD PACK", "ZNISZCZONY PLECAK Z GŁOWĄ JELENIA"},
     {"NOMAD GAS MASK", "MASKA GAZOWA NOMADY"},
@@ -2154,7 +2161,7 @@ static const loc_ent_t LOC_PL[] = {
     {"Your dodge is ready again 15% sooner.", "Twój unik jest gotowy o 15% szybciej."},
     {"Your dodge is ready again 20% sooner.", "Twój unik jest gotowy o 20% szybciej."},
 };
-#define LOC_PL_N 2146
+#define LOC_PL_N 2153
 static const loc_probe_t LOC_PL_PROBES[] = {
     {0x0023d491ee35c696ULL, "CONTINUE", "KONTYNUUJ"},
     {0x002b6346c1218c0cULL, "Cast Shadows", "Cienie"},
