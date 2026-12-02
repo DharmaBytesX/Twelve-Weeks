@@ -2041,6 +2041,7 @@ FEMALE_LEVEL_ADDS = ["actor " + a for a in FEMALE_LOOK_ACTORS] + \
 # T2R_GASMASKS=0 = off (the CUSTOMIZE rows then show as not in multiplayer yet).
 GASMASKS_ON = os.environ.get("T2R_GASMASKS", "1") != "0"
 GASMASK_ACTORS = {s: ["t2r-gm-%s-%s" % (s, k) for k in ("dina", "ellie", "abby", "lev")] + ["t2r-gm-%s-bong-a" % s] for s in "mf"}
+GASMASK_ACTORS["m"].append("t2r-gm-m-bong-b")          # (the bong on a bare skull: customize_items.BONG_BALD)
 if GASMASKS_ON:
     MP_LEVEL_ADDS += ["actor " + a for a in GASMASK_ACTORS["m"] if "actor " + a not in MP_LEVEL_ADDS]
     FEMALE_LEVEL_ADDS += ["actor " + a for a in GASMASK_ACTORS["f"]]
@@ -2068,7 +2069,7 @@ if GASMASKS_ON:
     for _c in _czi.MASK_UNDER:
         for _s in "mf":
             _l = FEMALE_LEVEL_ADDS if _s == "f" else MP_LEVEL_ADDS
-            for _full in [_czi.GASMASK_TEMPLATE[_s]] + GASMASK_ACTORS[_s]:
+            for _full in [_czi.GASMASK_TEMPLATE[_s]] + [_x for _x in GASMASK_ACTORS[_s] if _x != _czi.BONG_BALD]:
                 _a = _czi.mask_under_part(_full, _s, _c)
                 if "actor " + _a not in _l:
                     _l.append("actor " + _a)

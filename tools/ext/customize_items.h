@@ -207,17 +207,19 @@ static const char *const cz_s57[] = {"t2r-fh-m-h4e-head-14", "t2r-fh-m-h4e-14-ha
 static const char *const cz_s58[] = {"t2r-fh-m-h5e-head-15", "scar-t2r-hfm-02-wm15xxxxxxxxx", NULL};
 static const char *const cz_s59[] = {"militia-male-head-16", "t2r-hh--male-head-16", "scar-t2r-hfm-02-wm16", NULL};
 static const char *const cz_s60[] = {"t2r-fh-m-h6e-head-17", "t2r-fh-m-h6e-17-hair-bare---a", "t2r-fh-m-h6e-17-hh-wlfcap---x", "t2r-fh-m-h6e-17-hh-patrol---x", "t2r-fh-m-h6e-17-hh-field----x", "t2r-fh-m-h6e-17-bahhx", "t2r-fh-m-x1e-17-hh-patch----x", "t2r-fh-m-x1e-17-hh-cowboy---x", "t2r-fh-m-x1e-17-hh-ranch----x", "t2r-fh-m-x1e-17-hh-beanie---x", "t2r-fh-m-x1e-17-fohhx", "t2r-fh-m-x1e-17-wohx", "t2r-fh-m-x2e-17-hh-slouch---x", "scar-t2r-hfm-02-wm17xxx", NULL};
+static const char *const cz_bonga[] = {"t2r-gm-m-bong-a", NULL};
+static const char *const cz_bongb[] = {"t2r-gm-m-bong-b", NULL};
 static const cz_item_t cz_l_wlf_m_face[] = {
-    {"FACE 02", 1, cz_s51, NULL, NULL, 12, 0, 20, "czc-militia-male-02-kit-only-head-grp", 0},
-    {"FACE 03", 1, cz_s52, NULL, NULL, 4, 0, 20, "czc-militia-male-03-kit-only-head-grp", 0},
-    {"FACE 04", 1, cz_s53, NULL, NULL, 50, 0, 3, "czc-militia-male-04-kit-only-head-grp", 0},
-    {"FACE 05", 1, cz_s54, NULL, NULL, 35, 0, 20, "czc-militia-male-05-kit-only-head-grp", 0},
-    {"FACE 06", 1, cz_s55, NULL, NULL, 52, 0, 5, "czc-militia-male-06-kit-only-head-grp", 0},
-    {"FACE 12", 1, cz_s56, NULL, NULL, 36, 0, 40, "czc-militia-male-12-kit-only-head-grp", 0},
-    {"FACE 14", 1, cz_s57, NULL, NULL, 0, 0, 0, "czc-militia-male-14-kit-only-head-grp", 0},
-    {"FACE 15", 1, cz_s58, NULL, NULL, 1, 0, 6, "czc-militia-male-15-kit-only-head-grp", 0},
-    {"FACE 16", 1, cz_s59, NULL, NULL, 37, 0, 50, "czc-militia-male-16-kit-only-head-grp", 0},
-    {"FACE 17", 1, cz_s60, NULL, NULL, 55, 0, 6, "czc-militia-male-17-kit-only-head-grp", 0}};
+    {"FACE 02", 1, cz_s51, NULL, cz_bongb, 12, 0, 20, "czc-militia-male-02-kit-only-head-grp", 0},
+    {"FACE 03", 1, cz_s52, NULL, cz_bongb, 4, 0, 20, "czc-militia-male-03-kit-only-head-grp", 0},
+    {"FACE 04", 1, cz_s53, NULL, cz_bongb, 50, 0, 3, "czc-militia-male-04-kit-only-head-grp", 0},
+    {"FACE 05", 1, cz_s54, NULL, cz_bongb, 35, 0, 20, "czc-militia-male-05-kit-only-head-grp", 0},
+    {"FACE 06", 1, cz_s55, NULL, cz_bongb, 52, 0, 5, "czc-militia-male-06-kit-only-head-grp", 0},
+    {"FACE 12", 1, cz_s56, NULL, cz_bongb, 36, 0, 40, "czc-militia-male-12-kit-only-head-grp", 0},
+    {"FACE 14", 1, cz_s57, NULL, cz_bongb, 0, 0, 0, "czc-militia-male-14-kit-only-head-grp", 0},
+    {"FACE 15", 1, cz_s58, NULL, cz_bonga, 1, 0, 6, "czc-militia-male-15-kit-only-head-grp", 0},
+    {"FACE 16", 1, cz_s59, NULL, cz_bongb, 37, 0, 50, "czc-militia-male-16-kit-only-head-grp", 0},
+    {"FACE 17", 1, cz_s60, NULL, cz_bongb, 55, 0, 6, "czc-militia-male-17-kit-only-head-grp", 0}};
 static const cz_item_t cz_l_wlf_m_melee[] = {
     {"FISTS", 1, NULL, NULL, NULL, 0, 0, 0, "czc-melee-fists", 0},
     {"KNIFE", 1, NULL, NULL, NULL, 21, 0, 25, "czc-melee-knife", 0}};
@@ -232,7 +234,7 @@ static const char *const cz_s68[] = {"t2r-gm-m-abby", NULL};
 static const char *const cz_s69[] = {"scar-t2r-hfm-01-wm02x", "scar-t2r-hfm-01-wm03xxxxxxxxx", "scar-t2r-hfm-01-wm04xxxxxxxxx", "scar-t2r-hfm-01-wm05", "scar-t2r-hfm-01-wm06xxx", "scar-t2r-hfm-02-wm12x", "scar-t2r-hfm-02-wm14xxxxxxxxx", "scar-t2r-hfm-02-wm15xxxxxxxxx", "scar-t2r-hfm-02-wm16", "scar-t2r-hfm-02-wm17xxx", NULL};
 static const char *const cz_s70[] = {"t2r-gm-m-lev", NULL};
 static const char *const cz_s71[] = {"scar-t2r-hfm-01-wm02x", "scar-t2r-hfm-01-wm03xxxxxxxxx", "scar-t2r-hfm-01-wm04xxxxxxxxx", "scar-t2r-hfm-01-wm05", "scar-t2r-hfm-01-wm06xxx", "scar-t2r-hfm-02-wm12x", "scar-t2r-hfm-02-wm14xxxxxxxxx", "scar-t2r-hfm-02-wm15xxxxxxxxx", "scar-t2r-hfm-02-wm16", "scar-t2r-hfm-02-wm17xxx", NULL};
-static const char *const cz_s72[] = {"t2r-gm-m-bong-a", NULL};
+static const char *const cz_s72[] = {"t2r-gm-m-bong-a", "t2r-gm-m-bong-b", NULL};
 static const char *const cz_s73[] = {"scar-t2r-hfm-01-wm02x", "scar-t2r-hfm-01-wm03xxxxxxxxx", "scar-t2r-hfm-01-wm04xxxxxxxxx", "scar-t2r-hfm-01-wm05", "scar-t2r-hfm-01-wm06xxx", "scar-t2r-hfm-02-wm12x", "scar-t2r-hfm-02-wm14xxxxxxxxx", "scar-t2r-hfm-02-wm15xxxxxxxxx", "scar-t2r-hfm-02-wm16", "scar-t2r-hfm-02-wm17xxx", NULL};
 static const cz_item_t cz_l_wlf_m_mask[] = {
     {"NONE", 1, NULL, NULL, cz_s61, 0, 0, 0, NULL, 0},
@@ -454,19 +456,19 @@ static const char *const cz_s188[] = {"scar-male-head-11", "scar-t2r-hfm-05-sm11
 static const char *const cz_s189[] = {"scar-male-head-12", "scar-t2r-hfm-05-sm12xxxxxxxxx", NULL};
 static const char *const cz_s190[] = {"scar-male-head-13", "scar-t2r-hfm-05-sm13xxxxxxxxx", NULL};
 static const cz_item_t cz_l_scar_m_face[] = {
-    {"FACE 01", 1, cz_s178, NULL, NULL, 50, 0, 3, "czc-scar-male-head-01", 0},
-    {"FACE 02", 2, cz_s179, NULL, NULL, 5, 0, 15, "czc-scar-male-head-02", 0},
-    {"FACE 03", 1, cz_s180, NULL, NULL, 35, 0, 15, "czc-scar-male-head-03", 0},
-    {"FACE 04", 1, cz_s181, NULL, NULL, 52, 0, 3, "czc-scar-male-head-04", 0},
-    {"FACE 05", 1, cz_s182, NULL, NULL, 36, 0, 20, "czc-scar-male-head-05", 0},
-    {"FACE 06", 1, cz_s183, NULL, NULL, 37, 0, 20, "czc-scar-male-head-06", 0},
-    {"FACE 07", 1, cz_s184, NULL, NULL, 55, 0, 5, "czc-scar-male-head-07", 0},
-    {"FACE 08", 1, cz_s185, NULL, NULL, 22, 0, 5, "czc-scar-male-head-08", 0},
-    {"FACE 09", 1, cz_s186, NULL, NULL, 46, 0, 6, "czc-scar-male-head-09", 0},
-    {"FACE 10", 1, cz_s187, NULL, NULL, 9, 0, 1, "czc-scar-male-head-10", 0},
-    {"FACE 11", 1, cz_s188, NULL, NULL, 2, 0, 2, "czc-scar-male-head-11", 0},
-    {"FACE 12", 1, cz_s189, NULL, NULL, 19, 0, 15, "czc-scar-male-head-12", 0},
-    {"FACE 13", 1, cz_s190, NULL, NULL, 0, 0, 0, "czc-scar-male-head-13", 0}};
+    {"FACE 01", 1, cz_s178, NULL, cz_bonga, 50, 0, 3, "czc-scar-male-head-01", 0},
+    {"FACE 02", 2, cz_s179, NULL, cz_bonga, 5, 0, 15, "czc-scar-male-head-02", 0},
+    {"FACE 03", 1, cz_s180, NULL, cz_bonga, 35, 0, 15, "czc-scar-male-head-03", 0},
+    {"FACE 04", 1, cz_s181, NULL, cz_bonga, 52, 0, 3, "czc-scar-male-head-04", 0},
+    {"FACE 05", 1, cz_s182, NULL, cz_bonga, 36, 0, 20, "czc-scar-male-head-05", 0},
+    {"FACE 06", 1, cz_s183, NULL, cz_bonga, 37, 0, 20, "czc-scar-male-head-06", 0},
+    {"FACE 07", 1, cz_s184, NULL, cz_bonga, 55, 0, 5, "czc-scar-male-head-07", 0},
+    {"FACE 08", 1, cz_s185, NULL, cz_bonga, 22, 0, 5, "czc-scar-male-head-08", 0},
+    {"FACE 09", 1, cz_s186, NULL, cz_bonga, 46, 0, 6, "czc-scar-male-head-09", 0},
+    {"FACE 10", 1, cz_s187, NULL, cz_bonga, 9, 0, 1, "czc-scar-male-head-10", 0},
+    {"FACE 11", 1, cz_s188, NULL, cz_bonga, 2, 0, 2, "czc-scar-male-head-11", 0},
+    {"FACE 12", 1, cz_s189, NULL, cz_bonga, 19, 0, 15, "czc-scar-male-head-12", 0},
+    {"FACE 13", 1, cz_s190, NULL, cz_bonga, 0, 0, 0, "czc-scar-male-head-13", 0}};
 static const cz_item_t cz_l_scar_m_melee[] = {
     {"FISTS", 1, NULL, NULL, NULL, 0, 0, 0, "czc-melee-fists", 0},
     {"KNIFE", 1, NULL, NULL, NULL, 21, 0, 25, "czc-melee-knife", 0}};
@@ -481,7 +483,7 @@ static const char *const cz_s198[] = {"t2r-gm-m-abby", NULL};
 static const char *const cz_s199[] = {"scar-t2r-hfm-03-sm01x", "scar-t2r-hfm-03-sm02xxxxxxxxx", "scar-t2r-hfm-03-sm03xxxxxxxxx", "scar-t2r-hfm-03-sm04", "scar-t2r-hfm-03-sm05xxx", "scar-t2r-hfm-04-sm06x", "scar-t2r-hfm-04-sm07xxxxxxxxx", "scar-t2r-hfm-04-sm08xxxxxxxxx", "scar-t2r-hfm-04-sm09", "scar-t2r-hfm-04-sm10xxx", "scar-t2r-hfm-05-sm11x", "scar-t2r-hfm-05-sm12xxxxxxxxx", "scar-t2r-hfm-05-sm13xxxxxxxxx", NULL};
 static const char *const cz_s200[] = {"t2r-gm-m-lev", NULL};
 static const char *const cz_s201[] = {"scar-t2r-hfm-03-sm01x", "scar-t2r-hfm-03-sm02xxxxxxxxx", "scar-t2r-hfm-03-sm03xxxxxxxxx", "scar-t2r-hfm-03-sm04", "scar-t2r-hfm-03-sm05xxx", "scar-t2r-hfm-04-sm06x", "scar-t2r-hfm-04-sm07xxxxxxxxx", "scar-t2r-hfm-04-sm08xxxxxxxxx", "scar-t2r-hfm-04-sm09", "scar-t2r-hfm-04-sm10xxx", "scar-t2r-hfm-05-sm11x", "scar-t2r-hfm-05-sm12xxxxxxxxx", "scar-t2r-hfm-05-sm13xxxxxxxxx", NULL};
-static const char *const cz_s202[] = {"t2r-gm-m-bong-a", NULL};
+static const char *const cz_s202[] = {"t2r-gm-m-bong-a", "t2r-gm-m-bong-b", NULL};
 static const char *const cz_s203[] = {"scar-t2r-hfm-03-sm01x", "scar-t2r-hfm-03-sm02xxxxxxxxx", "scar-t2r-hfm-03-sm03xxxxxxxxx", "scar-t2r-hfm-03-sm04", "scar-t2r-hfm-03-sm05xxx", "scar-t2r-hfm-04-sm06x", "scar-t2r-hfm-04-sm07xxxxxxxxx", "scar-t2r-hfm-04-sm08xxxxxxxxx", "scar-t2r-hfm-04-sm09", "scar-t2r-hfm-04-sm10xxx", "scar-t2r-hfm-05-sm11x", "scar-t2r-hfm-05-sm12xxxxxxxxx", "scar-t2r-hfm-05-sm13xxxxxxxxx", NULL};
 static const cz_item_t cz_l_scar_m_mask[] = {
     {"NONE", 1, NULL, NULL, cz_s191, 0, 0, 0, NULL, 0},

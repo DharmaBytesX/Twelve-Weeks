@@ -193,6 +193,9 @@ def _masks(sex, fac):
     # the story gas masks (varied gas masks: Dina, Ellie, Abby, Lev, Eugene's): mod-built parts (MOD_PARTS)
     for key, label in GASMASKS:
         gas.append(gm(label, gasmask_actor(key, sex), "story gas mask (tools/models/wlf_gasmasks.py)", 3))
+        if key == "bong" and sex == "m":
+            gas[-1]["parts"].append(BONG_BALD)
+            gas[-1]["paks"].append(BONG_BALD)
     if HALFMASK:            # one cloth per face (the FACE rows wear it, table() below): no parts of its own
         hp = sorted({a for k, (a, _p) in HALFMASK["parts"].items() if a.startswith("scar-t2r-hf" + sex)})
         it = item(HALFMASK_LABEL, [], paks=hp, tier=_tier(hp), note="mod part, one per face (halfmask_cloth.py)")
@@ -292,6 +295,12 @@ HALF_MASKS = {"m": (("HALF MASK I", "scar-t2r-mask01-torso", "scar-t2r-mask01-ki
               "f": (("HALF MASK", "scar-t2r-mask03-torso", "scar-t2r-mask03-kit", ""),)}
 
 
+# The bong's straps lay on the hair of one head, 3 cm off a bald one. The male mask has two shapes: -a on hair, -b on a bare skull.
+# The row wears both and each FACE row hides the one it does not use.
+BONG_BALD = "t2r-gm-m-bong-b"
+BONG_BALD_FACES = {"wlf": ("FACE 15",), "scar": None}       # None = every face (all Seraphite men have bare skulls)
+
+
 def gasmask_actor(key, sex):
     return "t2r-gm-%s-%s" % (sex, "bong-a" if key == "bong" else key)
 
@@ -326,6 +335,8 @@ def mask_under_part(part, sex, cls):
 for _s in SEXES:
     for _k, _l in GASMASKS:
         MOD_PARTS[gasmask_actor(_k, _s)] = (gasmask_actor(_k, _s), GASMASK_TEMPLATE[_s])
+    if _s == "m":
+        MOD_PARTS[BONG_BALD] = (BONG_BALD, GASMASK_TEMPLATE[_s])
     for _c in MASK_UNDER:
         for _full in [GASMASK_TEMPLATE[_s]] + [gasmask_actor(_k, _s) for _k, _l in GASMASKS]:
             MOD_PARTS[mask_under_part(_full, _s, _c)] = (mask_under_part(_full, _s, _c), GASMASK_TEMPLATE[_s])
@@ -371,7 +382,7 @@ if HALFMASK:
 if os.environ.get("T2R_MP_SNOW", "1") != "0":
     MP_PAKS_NOW |= {_kit for _s in SEXES for _lb, _part, _kit, _nt in HALF_MASKS[_s]}
 if os.environ.get("T2R_GASMASKS", "1") != "0":
-    MP_PAKS_NOW |= {gasmask_actor(_k, _s) for _s in SEXES for _k, _l in GASMASKS}
+    MP_PAKS_NOW |= {gasmask_actor(_k, _s) for _s in SEXES for _k, _l in GASMASKS} | {BONG_BALD}
 
 
 # Seraphite torso rows on the models rebuilt for the base bodies (the clothing models fixed so they make sense and have no
@@ -973,7 +984,13 @@ def table():
                     small = any("-hat-" in p or (p.startswith("t2r-hw-") and p[9:11] in ("c1", "c2")) for p in it["parts"])
                     cls = None if not crown else MASK_UNDER[0] if len(MASK_UNDER) == 1 else "s" if small else "b"
                     hd = [u for g in gas for c, u in g["under"].items() if c != cls] + ([g["parts"][0] for g in gas] if crown else [])
+                    if crown and sex == "m":
+                        hd.append(BONG_BALD)
                     it["hide"] = list(it.get("hide", ())) + [x for x in hd if x not in it.get("hide", ())]
+            if sex == "m":                             # the bong's straps: each face draws one of the two shapes (BONG_BALD)
+                bald = BONG_BALD_FACES[fac]
+                for it in T["face"]:
+                    it["hide"] = list(it.get("hide", ())) + [gasmask_actor("bong", "m") if bald is None or it["label"] in bald else BONG_BALD]
             T["melee"] = [item("FISTS"), item("KNIFE")]
             T["sex"] = [item("MALE"), item("FEMALE")]
             out[(fac, sex)] = T

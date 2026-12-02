@@ -2232,7 +2232,7 @@ def stage_gasmasks(paths, order):
     def make():
         rep.update(wlf_gasmasks.build_all(out97))
         return rep
-    _bc.cached("gasmasks", [_bc.Code("wlf_gasmasks"), _bc.Code("rename_pak"), _bc.Code("mesh_replace"), _env_scoped("wlf_gasmasks")] +
+    _bc.cached("gasmasks", [_bc.Code("wlf_gasmasks"), _bc.Code("rename_pak"), _bc.Code("mesh_replace"), _env_scoped("wlf_gasmasks"), _bc.File(wlf_gasmasks.FIT_FILE)] +
                ([_bc.File(wlf_gasmasks.UNDER_FILE), _bc.Code("scar_ports_pack")] if under["m"] else []), make, files=outs)
     import armour_paks
     for a in actors:
