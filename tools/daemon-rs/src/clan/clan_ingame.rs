@@ -64,7 +64,7 @@ fn s_none(v: Option<&Value>) -> String {
 fn t(s: &str, n: usize) -> String {
     let r = T_RE.replace_all(s, " ");
     let r = py::strip(&r);
-    if n > 0 {
+    if n > 0 && !(n >= 30 && cs::full_text()) {
         py::cut(r, n).to_string()
     } else {
         r.to_string()
@@ -375,6 +375,9 @@ fn person_rows(pubv: &Value, feed: &[Value], lang: &str, camp: &Value, cur_day: 
 /// A journal card body for the wire: up to 1500 chars cut at a sentence boundary; blank lines become spaces.
 fn body(text: &str) -> String {
     let mut tt = t(text, 0);
+    if cs::full_text() {
+        return tt;
+    }
     tt = first_sentences(&tt, 1500);
     while tt.len() > 1700 {
         let n = tt.chars().count();

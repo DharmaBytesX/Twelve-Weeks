@@ -526,7 +526,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "t2r-clanloc",
 ]
+
+[[package]]
+name = "t2r-clanloc"
+version = "0.1.0"
 
 [[package]]
 name = "tokio"

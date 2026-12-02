@@ -1,0 +1,27 @@
+// the languages of the journal (code as in LANG_WIRE, tools/daemon-rs/src/d/sess.rs) and their tables
+#[rustfmt::skip]
+const LANGS: [(&str, &str); 23] = [
+    ("es", include_str!("../data/es.txt")),
+    ("fr", include_str!("../data/fr.txt")),
+    ("it", include_str!("../data/it.txt")),
+    ("de", include_str!("../data/de.txt")),
+    ("da", include_str!("../data/da.txt")),
+    ("pt", include_str!("../data/pt.txt")),
+    ("nl", include_str!("../data/nl.txt")),
+    ("ja", include_str!("../data/ja.txt")),
+    ("ko", include_str!("../data/ko.txt")),
+    ("fi", include_str!("../data/fi.txt")),
+    ("no", include_str!("../data/no.txt")),
+    ("sv", include_str!("../data/sv.txt")),
+    ("zh-Hant", include_str!("../data/zh-Hant.txt")),
+    ("zh-Hans", include_str!("../data/zh-Hans.txt")),
+    ("th", include_str!("../data/th.txt")),
+    ("ru", include_str!("../data/ru.txt")),
+    ("es-419", include_str!("../data/es-419.txt")),
+    ("pt-BR", include_str!("../data/pt-BR.txt")),
+    ("el", include_str!("../data/el.txt")),
+    ("cs", include_str!("../data/cs.txt")),
+    ("tr", include_str!("../data/tr.txt")),
+    ("hr", include_str!("../data/hr.txt")),
+    ("hu", include_str!("../data/hu.txt")),
+];

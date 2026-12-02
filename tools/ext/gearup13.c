@@ -210,7 +210,14 @@ static void gu_enter_slot(int s) {                // slot s is the focus: its op
 // Name fit (names stuck out when they were too long): the name widgets (gearup13_widgets.tlm) pivot at
 // their left middle, so w_scale shrinks a too-long name toward its left edge, centred in the row. Width estimate per character at
 // point size pt: capitals / digits 0.80 pt (detail_title: 32.2 units at 40), lower case 0.62 pt, space 0.40 pt; floor 0.6.
-static float gu_cw(const unsigned char *q) { return *q == ' ' ? 0.40f : (*q >= 'a' && *q <= 'z') || *q >= 0x80 ? 0.62f : 0.80f; }
+static float gu_cw(const unsigned char *q) {
+    if (*q >= 0xE3 && *q <= 0xED) return 1.05f;                                              // Chinese, Japanese, Korean: full-width letters
+    if (*q == 0xE0 && (q[1] == 0xB8 || q[1] == 0xB9)) {                                       // Thai: the vowel and tone marks above / below a letter take no width
+        unsigned k = ((q[1] & 63u) << 6) | (q[2] & 63u);                                      // (the code point's low 12 bits)
+        if (k == 0xE31 || (k >= 0xE34 && k <= 0xE3A) || (k >= 0xE47 && k <= 0xE4E)) return 0.0f;
+    }
+    return *q == ' ' ? 0.40f : (*q >= 'a' && *q <= 'z') || *q >= 0x80 ? 0.62f : 0.80f;
+}
 static float gu_est(const char *t, float pt) {          // estimated width of t (translated, colour tags ignored) at point size pt
     const char *tr = loc_tr(t ? t : "");
     float est = 0.0f;

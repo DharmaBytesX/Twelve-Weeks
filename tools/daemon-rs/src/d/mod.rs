@@ -16,6 +16,7 @@ pub mod ext_k2;
 pub use ext_k2::*;
 pub mod clan;
 pub use clan::*;
+pub mod clan_loc;
 pub mod clan_ops;
 pub use clan_ops::*;
 pub mod ext_k3;

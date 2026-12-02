@@ -27,6 +27,7 @@ socket2 = { version = "0.5", features = ["all"] }
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 t2r-clanstory = { path = "../clanstory-rs" }
+t2r-clanloc = { path = "../clanloc-rs" }
 parking_lot = "0.12"
 mimalloc = { version = "0.1", default-features = false, optional = true }
 getrandom = "0.2"

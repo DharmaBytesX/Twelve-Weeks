@@ -477,6 +477,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "t2r-clanloc"
+version = "0.1.0"
+
+[[package]]
 name = "t2r-clanstory"
 version = "0.1.0"
 dependencies = [
@@ -498,6 +502,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "socket2",
+ "t2r-clanloc",
  "t2r-clanstory",
 ]
 

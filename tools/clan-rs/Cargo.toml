@@ -9,6 +9,7 @@ name = "t2r_clan"
 path = "src/lib.rs"
 
 [dependencies]
+t2r-clanloc = { path = "../clanloc-rs" }
 rusqlite = { version = "0.32", features = ["bundled"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 serde = { version = "1", features = ["derive"] }

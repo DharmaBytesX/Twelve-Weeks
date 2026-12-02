@@ -96,7 +96,52 @@ SURFACE_GROUP = {"srv": "Server message shown to one player in the game (a toast
                  "launcher": "The game's launcher window (desktop app: play, update, clan, loadout, settings, news)",
                  "lgame": "Names and descriptions of weapons, skills, missions and menu buttons, shown in the launcher's loadout screen",
                  "ticker": "A line about one survivor of the player's clan ({A} is that person's name), shown one after another in a news ticker. Grim, dry, sometimes funny"}
+SURFACE_GROUP["clan"] = "Clan journal: one sentence or headline; sentences next to each other often belong to one story"
+SURFACE_GROUP["clanp"] = "Clan journal: a phrase that is put into a sentence at a {slot}, or a short label"
 LAUNCHER_SURF = ("launcher", "lgame", "ticker")
+CLAN_DATA = os.path.join(ROOT, "tools", "clanloc-rs", "data")
+CLAN_CHECK = re.compile(r"\{([^{}]*)\}")
+CLAN_PRON = re.compile(r"^([A-D])_(he|him|his|hes|himself|has|was|is|title)$", re.I)
+
+
+def clan_rows():
+    """[(kind U / P, English)] of the clan journal (tools/loc/clan_units.py), in the order of en.txt"""
+    return [tuple(x.split("\t", 1)) for x in open(os.path.join(CLAN_DATA, "en.txt"), encoding="utf-8").read().splitlines()]
+
+
+def clan_slots(en):
+    """(the slots a translation must keep, the person letters it may switch on)"""
+    must, people = set(), set()
+    for k in CLAN_CHECK.findall(en):
+        m = CLAN_PRON.match(k) or re.match(r"^([A-D])\?", k)
+        if m:
+            people.add(m.group(1))
+            continue
+        must.add(k)
+        if re.match(r"^[A-D]$", k):
+            people.add(k)
+    return must, people
+
+
+def check_clan(en, tr):
+    must, people = clan_slots(en)
+    got = set()
+    for k in CLAN_CHECK.findall(tr):
+        m = re.match(r"^([A-D])\?[^|]*\|[^|]*$", k)
+        if m:
+            if m.group(1) not in people:
+                return "{%s?..|..}: no such person here" % m.group(1)
+            continue
+        if k not in must:
+            return "{%s} is not a slot of the English" % k
+        got.add(k)
+    if must - got:
+        return "missing " + " ".join("{%s}" % k for k in sorted(must - got))
+    if re.search(r"[{}|]", CLAN_CHECK.sub("", tr)) or "\n" in tr or "\t" in tr:
+        return "malformed braces"
+    if not tr.strip():
+        return "empty"
+    return ""
 _ROMAN = re.compile(r" (I|II|III)$")
 
 
@@ -117,6 +162,9 @@ def surface_catalog():
         return [(SURFACE_GROUP["srv"], en) for en, _ in _srv_english().values()]
     if SURFACE == "ticker":
         return [(SURFACE_GROUP["ticker"], k) for k in ticker_lines()]
+    if SURFACE == "clan":
+        rows = sorted(clan_rows(), key=lambda x: x[0])           # phrases first: the sentences are worded around them
+        return list(dict.fromkeys((SURFACE_GROUP["clan" if k == "U" else "clanp"], t) for k, t in rows))
     if SURFACE == "lgame":          # the game strings of the launcher (the Polish table has them all); "SKILL II" rows are made by gen-i18n.py
         pl = json.load(open(os.path.join(LAUNCHER_I18N, "game-pl.json"), encoding="utf-8"))
         return [(SURFACE_GROUP["lgame"], k) for k in pl if "%" not in k and not (_ROMAN.search(k) and _ROMAN.sub("", k) in pl)]
@@ -134,7 +182,7 @@ def human_keys(code):
     """keys the language defines in its hand-made files (everything but OUT_FILE)"""
     if SURFACE == "srv":
         return set()                # tools/loc/srv/<code>.txt is the output (a hand-edited line there is kept by write)
-    if SURFACE == "ticker":
+    if SURFACE in ("ticker", "clan"):
         return set()
     if SURFACE in LAUNCHER_SURF:    # what the launcher's table has already (es.json by hand; game-<code>.json from the in-game table)
         p = os.path.join(LAUNCHER_I18N, ("game-" if SURFACE == "lgame" else "") + code + ".json")
@@ -187,7 +235,7 @@ def save_cache(code, c):
 
 def pending(code, limit=None):
     """[(group, key)] still to translate for a language"""
-    if (SURFACE in LAUNCHER_SURF and code in LAUNCHER_HAND) or (SURFACE == "srv" and code == "pl"):
+    if (SURFACE in LAUNCHER_SURF and code in LAUNCHER_HAND) or (SURFACE in ("srv", "clan") and code == "pl"):
         return []
     cache, hk, nd = load_cache(code), human_keys(code), nd_keys()
     out = []
@@ -255,6 +303,34 @@ def system_prompt(lang):
             "\"{A} est {A?tombé|tombée} malade.\" Use it only where the language needs it; gender-neutral wording is better. Languages without gender: never.",
             "- Keep the joke, the tone and the final full stop.",
         ]
+    elif SURFACE == "clan":
+        t = [x for x in t if "UI wording" not in x and "Address the player" not in x and "verb without a subject" not in x]
+        t += [
+            "- This is the journal of a camp of survivors after the end of the world: short stories about the clan's people, written by the people of the camp. "
+            "Tone: plain, dry, literary, sometimes dark, sometimes funny. Translate like a good novel translator: natural %s prose, not word for word. "
+            "'You' is the player, addressed informally (singular). 'We' is the camp. Past tense stays past, present stays present." % lang.name,
+            "- {slots} are filled in at run time. Keep every slot exactly as written, each one at least once. What they hold: {A} {B} {C} {D} {AW} {name} a person's "
+            "name; {names} {list} a list of names; {A_role} a job like scout; {map} {kmap} {ymap} {prev_map} the bare name of a raid place (Hospital, Downtown); "
+            "{place} {place2} {kplace} {dest} {camp} {spot} a place; {E} {enemies} {enemy} {enemy_n} {leader} {grp} a group of people; {ill} {ill_a} an illness; "
+            "{cure} {goal} {item} {items} {item_pl} {item_short} {loot_list} {thing} {kitem} {kitem_a} {kfind} {keep} {proj} {poss} {dpos} {wpn} things; "
+            "{site} {inj} a body part / an injury; {cause} what hurt somebody; {sup} {need} {short} {lost} {gain} {n} {k} {kills} {deaths} {x} {r} {hs} {dw} {kd} {day} numbers; "
+            "{nd_in} {nd_after} {nd_ago} {ago} {kd_ago} {when} a time like '3 days ago'; {dn_p} {ex_t} 'twice', '3 times'; {hs_p} {ex_p} {rv_p} '3 headshots'; "
+            "{smell} {sound} {air} what one smells or hears; {prog} how far the work is.",
+            "- A name or phrase in a slot always stands in its basic form (nominative, as in a dictionary, with or without an article as that phrase has it) and cannot "
+            "be inflected or contracted. Word the sentence so that this is correct: make it the subject, put it after a colon, a dash or in brackets, or after a word "
+            "that does not change it. Never a case ending, possessive ending or particle glued to a slot unless it is right for every value.",
+            "- {A_he} {A_him} {A_his} {A_himself} {A_has} {A_title} ... in the English are only English pronouns of person A: never write them. Use your own pronouns and "
+            "endings, and where they depend on the person's gender write {A?masculine|feminine} (whole words or endings): \"{A?Il|Elle} est {A?parti|partie}.\" "
+            "The letters B, C, D the same way. Languages without grammatical gender: never. Gender-neutral wording is better where it is natural.",
+            "- A phrase (group 'a phrase'): translate it alone, in its basic form: a thing or place as a noun in the nominative (singular or plural as in the English), with the "
+            "article your language would use after a colon; a phrase that starts with a preposition or verb ('behind the counter', 'drove a city bus', 'in two days') keeps that "
+            "kind. {n} + thing: the wording after a number that fits most numbers. UPPER CASE labels stay UPPER CASE, proper place names keep their capital.",
+            "- {E}, {enemies} and {grp} are plural. 'a rusted {item}' and the like: the gender of the thing is unknown, so word the condition without agreement "
+            "('{item}, rust all over'). The player's gender is unknown too: word sentences with 'you' without agreement. Never double forms such as (e), /in, o/a.",
+            "- A headline (no full stop) stays a headline. Keep quotation marks as your language writes them. Keep the final full stop, question or exclamation mark.",
+            "- The journal's 'Scars' / 'the Scars' are the Seraphites as the WLF call them, 'Wolves' are the WLF, 'raid' is an attack on a place, 'the Prophet', 'Elders': use "
+            "the game's own words from the term list.",
+        ]
     elif SURFACE == "ext":
         t += [
             "- {1} {2} ... are values filled in at run time (numbers or names). Keep each one exactly once (unless the English uses it "
@@ -280,7 +356,7 @@ def system_prompt(lang):
         "- Keep rich-text tags (<font ...>, </font>, |icon|), the text \\n (a line break) and leading / trailing spaces exactly as in the English.",
         "- Keep as they are: Twelve Weeks, THE LAST OF US, player and clan names, key names (E, Esc, F1, LMB), weapon model names "
         "(SPECTER, ENFORCER, EL DIABLO, MPX5, VEPR, GALIL), WLF, file names, numbers.",
-        "- The translation should not be much longer than the English (UI space is limited): prefer the shorter natural wording.",
+        "- The translation should not be much longer than the English%s: prefer the shorter natural wording." % ("" if SURFACE == "clan" else " (UI space is limited)"),
         "- Each string comes with its screen (group). Translate the meaning for that screen.",
         "- Answer with one item per input id, the translation only.",
         "",
@@ -308,6 +384,8 @@ def requests_for(lang, rows, chunk=CHUNK):
     """[(custom_id, params, [(id, group, key)])] in chunks of CHUNK"""
     sysp = system_prompt(lang)
     out = []
+    if SURFACE == "clan":
+        chunk = min(chunk, 30)                  # long sentences: an answer with its thinking has to fit in MAX_TOKENS
     for i in range(0, len(rows), chunk):
         part = rows[i:i + chunk]
         items = [("s%d" % (j + 1), g, k) for j, (g, k) in enumerate(part)]
@@ -319,7 +397,7 @@ def requests_for(lang, rows, chunk=CHUNK):
             "messages": [{"role": "user", "content": "Translate these strings into %s:\n%s" % (lang.name, user)}],
             "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
         }
-        cid = "%s%s-%d-%s" % ("" if SURFACE == "ext" else {"lgame": "g"}.get(SURFACE, SURFACE[0]) + "-", lang.cid, i // chunk, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
+        cid = "%s%s-%d-%s" % ("" if SURFACE == "ext" else {"lgame": "g", "clan": "j"}.get(SURFACE, SURFACE[0]) + "-", lang.cid, i // chunk, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
         out.append((cid, params, items))
     return out
 
@@ -340,6 +418,8 @@ def check(lang, key, tr):
         if re.search(r"[{}|]", bare.replace("{A}", "")) or "\n" in tr:
             return "malformed braces: only {A} and {A?masculine|feminine}"
         return ""
+    if SURFACE == "clan":
+        return check_clan(key, tr)
     if SURFACE != "ext":
         return loc_check.check_named(lang, key, from_model(key, tr))
     return loc_check.check_pair(lang, key, from_model(key, tr))
@@ -649,6 +729,14 @@ def write_launcher(l, cache):
     print("translate: release/launcher/src/i18n/%s: %d strings (%d new)" % (os.path.basename(p), len(out), n))
 
 
+def write_clan(l, cache):
+    """tools/clanloc-rs/data/<code>.txt: the translations in the order of en.txt (an empty line = none yet)"""
+    rows = clan_rows()
+    out = [(cache.get(khash(t)) or {}).get("tr", "") for _k, t in rows]
+    open(os.path.join(CLAN_DATA, l.code + ".txt"), "w", encoding="utf-8", newline="\n").write("".join(x + "\n" for x in out))
+    print("translate: tools/clanloc-rs/data/%s.txt: %d of %d" % (l.code, sum(1 for x in out if x), len(out)))
+
+
 def cmd_write(a):
     for l in a.langs:
         cache = load_cache(l.code)
@@ -656,6 +744,9 @@ def cmd_write(a):
             continue
         if SURFACE == "srv":
             write_srv(l, cache)
+            continue
+        if SURFACE == "clan":
+            write_clan(l, cache)
             continue
         if SURFACE in LAUNCHER_SURF:
             write_launcher(l, cache)
@@ -720,9 +811,9 @@ def main():
     ap.add_argument("--wait", action="store_true", help="collect: wait until the batches end")
     ap.add_argument("--cap", type=float, default=20.0, help="submit: never let the total spent pass this many dollars (default 20)")
     ap.add_argument("--show", action="store_true", help="plan: print the first request of each language")
-    ap.add_argument("--surface", default="ext", choices=("ext", "srv", "launcher", "lgame", "ticker"),
+    ap.add_argument("--surface", default="ext", choices=("ext", "srv", "launcher", "lgame", "ticker", "clan"),
                     help="ext = the in-game text (default), srv = the server's texts, launcher = the launcher's strings, lgame = the game names "
-                         "in the launcher that the in-game table lacks (after gen-i18n.py), ticker = its camp ticker lines")
+                         "in the launcher that the in-game table lacks (after gen-i18n.py), ticker = its camp ticker lines, clan = the server's clan journal (after clan_units.py)")
     a = ap.parse_args()
     global SURFACE
     SURFACE = a.surface

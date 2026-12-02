@@ -1,5 +1,5 @@
 use crate::rules::{self, ALIVE, EVENT_LEN, EV_ATTACK, WEEKS, WIN_DAY};
-use crate::story::{menu_lines, norm_lang, slot_of};
+use crate::story::{norm_lang, slot_of};
 use crate::text::{py_int, truthy};
 use rusqlite::types::Value as Sql;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -221,8 +221,8 @@ pub fn clanfeed(c: &Connection, player: &str, limit: &str, since: &str, lang: &s
         return json!({"ok": true, "hasClan": false});
     }
     let faction = num(f).unwrap_or(0);
-    let menu: Vec<Value> = menu_lines(c, &tid, 6, lang, now).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect();
-    json!({"ok": true, "hasClan": true, "lang": norm_lang(lang), "faction": faction, "factionName": rules::faction_name(faction),
+    let menu: Vec<Value> = crate::menu_lines(c, &tid, 6, lang, now).into_iter().map(|(id, text)| json!({"id": id, "text": text})).collect();
+    json!({"ok": true, "hasClan": true, "lang": crate::loc_lang(lang).unwrap_or_else(|| norm_lang(lang)), "faction": faction, "factionName": rules::faction_name(faction),
            "status": rules::status_name(status), "daysDone": num(d).unwrap_or(0), "menu": menu, "slot": slot_of(now)})
 }
 

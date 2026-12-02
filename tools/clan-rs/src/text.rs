@@ -694,7 +694,22 @@ pub fn short_text(text: &str, limit: usize) -> String {
     format!("{}…", base.trim_end_matches([' ', ',', ';']))
 }
 
+thread_local! {
+    static FULL_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the length limits of the texts off: a language that is translated after the fact (t2r-clanloc) needs whole sentences and cuts them itself.
+pub(crate) fn with_full_text<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    let old = FULL_TEXT.with(|x| x.replace(on));
+    let r = f();
+    FULL_TEXT.with(|x| x.set(old));
+    r
+}
+
 pub fn widget_text(text: &str) -> String {
+    if FULL_TEXT.with(|x| x.get()) {
+        return text.replace('\n', " ").replace('|', "/");
+    }
     let mut t = short_text(&text.replace('\n', " ").replace('|', "/"), WIDGET_MAX);
     while t.len() > 150 {
         let n = clen(&t);

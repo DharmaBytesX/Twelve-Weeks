@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 #define C13_NP 40
 #define C13_NJ 24
@@ -16,27 +17,28 @@
 #define C13_NX 12                      // players of a raid's MATCH STATS list (section 5)
 #define C13_ND 86                      // the journal's day entries of a clan run (section 6: day 0 = the founding .. day 84), oldest first
 #define C13_NG 48                      // paragraphs of the days of ONE week (section 6 carries the text of the week that was asked for)
-typedef struct { char name[28], role[28], st, stw[20], expr[14], pid[24], bond[28], bondty[20], tag[160], lately[176], icon[14]; } cl13_p_t;
-typedef struct { long id; char cap[64], title[96], body[1720], tone[8], arc[16]; int step, day, week; char pid[24], who[28]; int fresh, more; } cl13_j_t;
+// (text fields: room for the languages whose letters take 2 or 3 bytes; English and Polish stay under the lengths tools/clan_ingame.py cuts at)
+typedef struct { char name[28], role[72], st, stw[64], expr[14], pid[24], bond[28], bondty[64], tag[480], lately[480], icon[14]; } cl13_p_t;
+typedef struct { long id; char cap[160], title[288], body[5200], tone[8], arc[16]; int step, day, week; char pid[24], who[28]; int fresh, more; } cl13_j_t;
 typedef struct { long card; int day, fresh; char text[104]; } cl13_l_t;       // a one-liner under the story with id `card` (the journal holds stories, the one-liners are small timeline rows between them)
-typedef struct { char label[20]; int stock, days, need; } cl13_s_t;
-typedef struct { int day; char map[32]; int win, sup, need, fresh; int got[5], needc[5]; } cl13_m_t;
-typedef struct { int day, fresh; char qty[12], name[64], icon[20]; } cl13_t_t;
-typedef struct { char name[28], role[28], state[12], stw[24], pid[24], line[160]; } cl13_u_t;
-typedef struct { int day, dow, week; long id; char title[80], tone[8], map[36]; int win, sup, need, h, u, s, dn, fresh; } cl13_d_t;      // a day entry of the journal (ONE entry per clan day; h = -1: counts unknown, an entry from before the day entries)
-typedef struct { int day; char cap[48], text[760]; } cl13_g_t;       // a paragraph of a day entry: its caption (THE RAID / SUPPLIES / THE CAMP / the event's name / NOTES) and text
+typedef struct { char label[64]; int stock, days, need; } cl13_s_t;
+typedef struct { int day; char map[96]; int win, sup, need, fresh; int got[5], needc[5]; } cl13_m_t;
+typedef struct { int day, fresh; char qty[12], name[192], icon[20]; } cl13_t_t;
+typedef struct { char name[28], role[72], state[12], stw[64], pid[24], line[480]; } cl13_u_t;
+typedef struct { int day, dow, week; long id; char title[240], tone[8], map[96]; int win, sup, need, h, u, s, dn, fresh; } cl13_d_t;      // a day entry of the journal (ONE entry per clan day; h = -1: counts unknown, an entry from before the day entries)
+typedef struct { int day; char cap[120], text[2300]; } cl13_g_t;       // a paragraph of a day entry: its caption (THE RAID / SUPPLIES / THE CAMP / the event's name / NOTES) and text
 typedef struct { char name[28]; int team, me, kills, downs, deaths, revives, execs, heads, parts, left, head, rk, wk; } cl13_x_t;      // a player of the raid's match (-1 = not reported; kills = enemies downed, downs = times downed; head = the face's pool model id, 0 = none / an older daemon)
 typedef struct {
     int have[8];                       // sections that arrived (1 roster, 2 journal (old rows), 3 raids, 4 status, 5 match stats, 6 the journal's week pages)
     int nd, ng, jweek, jtop;           // section 6: entries, paragraphs, the week the paragraphs are of, the newest week with an entry
     cl13_d_t d[C13_ND]; cl13_g_t g[C13_NG];
-    int xday, xwin, xn; char xmap[32]; cl13_x_t x[C13_NX];       // section 5: the raid on day xday, its map / verdict, its players
-    int ok, week, dow, morale, alive, worst, done, won, lost, maxsz; char fk, label[28];
+    int xday, xwin, xn; char xmap[96]; cl13_x_t x[C13_NX];       // section 5: the raid on day xday, its map / verdict, its players
+    int ok, week, dow, morale, alive, worst, done, won, lost, maxsz; char fk, label[72];
     int np, nj, nl, ns, nm, nt, nu;
     cl13_p_t p[C13_NP]; cl13_j_t j[C13_NJ]; cl13_l_t l[C13_NL]; cl13_s_t s[C13_NS]; cl13_m_t m[C13_NM]; cl13_t_t t[C13_NT]; cl13_u_t u[C13_NU];
 } cl13_t;
 
-static void cl13_cp(char *d, size_t n, const char *s) { if (!n) return; size_t l = strlen(s); if (l >= n) l = n - 1; memcpy(d, s, l); d[l] = 0; }
+static void cl13_cp(char *d, size_t n, const char *s) { if (!n) return; size_t l = strlen(s); if (l >= n) { l = n - 1; while (l && ((uint8_t)s[l] & 0xC0) == 0x80) l--; } memcpy(d, s, l); d[l] = 0; }      // (never half a letter)
 // split a line in place at TABs: f[i] = the fields (empty ones too); returns the count
 static int cl13_fields(char *line, char **f, int max) {
     int n = 0;
@@ -177,45 +179,82 @@ static int cl13_day_paras(const cl13_t *d, int day, int *idx, int max) {
 
 // ---- clip text into a box: greedy word wrap with est(text, pt) = estimated width; at most maxlines lines, the cut ends in "..."
 typedef float (*cl13_est_fn)(const char *, float);
+// A language written without spaces (Chinese, Japanese, Thai): a line may break after almost any letter. Bytes of the next unbreakable piece at p: a word up to a space,
+// or one such letter with the marks that belong to it (closing punctuation never starts a line; Thai vowel and tone marks stay on their letter). Korean keeps its words.
+static int cl13_u3(const uint8_t *p) { return p[0] >= 0xE0 && p[0] < 0xF0 && p[1] && p[2] ? ((p[0] & 15) << 12) | ((p[1] & 63) << 6) | (p[2] & 63) : 0; }
+static int cl13_free(int c) { return (c >= 0x0E01 && c <= 0x0E5B) || (c >= 0x2E80 && c <= 0x9FFF && c != 0x3000) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0xFF00 && c <= 0xFFEF); }
+static int cl13_stick(int c) {      // never the first letter of a line
+    return (c == 0x0E31) || (c >= 0x0E34 && c <= 0x0E3A) || (c >= 0x0E45 && c <= 0x0E4E) || c == 0x0E30 || c == 0x0E32 || c == 0x0E33 || c == 0x3001 || c == 0x3002 || c == 0xFF0C || c == 0xFF0E ||
+           c == 0xFF01 || c == 0xFF1F || c == 0xFF1A || c == 0xFF1B || c == 0xFF09 || c == 0x300D || c == 0x300F || c == 0x3011 || c == 0x30FC || c == 0x3063 || c == 0x30C3 ||
+           c == 0x3083 || c == 0x3085 || c == 0x3087 || c == 0x2026 || c == 0x201D;
+}
+static int cl13_lead(int c) { return (c >= 0x0E40 && c <= 0x0E44) || c == 0xFF08 || c == 0x300C || c == 0x300E || c == 0x3010 || c == 0x201C; }      // never the last letter of a line
+static size_t cl13_piece(const char *s) {
+    const uint8_t *p = (const uint8_t *)s;
+    size_t n = 0;
+    int c = cl13_u3(p);
+    if (cl13_free(c)) {
+        int lead;
+        do { lead = cl13_lead(cl13_u3(p + n)); n += 3; } while (lead && p[n] && p[n] != ' ' && p[n] != '\n' && cl13_u3(p + n));
+        while (cl13_stick(cl13_u3(p + n))) n += 3;
+        return n;
+    }
+    while (p[n] && p[n] != ' ' && p[n] != '\n' && (!n || !cl13_free(cl13_u3(p + n)))) n++;
+    while (n && cl13_stick(cl13_u3(p + n))) n += 3;
+    return n;
+}
+// the length of line (ll bytes) without its last piece
+static size_t cl13_back(const char *line, size_t ll) {
+    size_t k = ll;
+    while (k) {
+        k--;
+        while (k && ((uint8_t)line[k] & 0xC0) == 0x80) k--;
+        if (line[k] == ' ') return k;
+        int c = cl13_u3((const uint8_t *)line + k);
+        if (k && cl13_free(c) && !cl13_stick(c)) return k;
+    }
+    return 0;
+}
 static void cl13_clip(char *dst, size_t n, const char *src, float boxw, float pt, int maxlines, cl13_est_fn est) {
     if (!n) return;
     dst[0] = 0;
     if (!src || !*src) return;
-    char line[256], word[128];
+    char line[900], word[256];
     size_t o = 0, ll = 0;
     int lines = 1, cut = 0;
-    float sp = est(" ", pt);
+    float sp0 = est(" ", pt);
     float lw = 0.0f;
     line[0] = 0;
     const char *p = src;
     while (*p && !cut) {
-        while (*p == ' ') p++;
-        size_t wl = 0;
-        while (*p && *p != ' ' && wl < sizeof word - 1) word[wl++] = *p++;
+        int gap = p == src;
+        while (*p == ' ' || *p == '\n') { p++; gap = 1; }
+        size_t wl = cl13_piece(p);
+        if (wl > sizeof word - 1) { wl = sizeof word - 1; while (wl && ((uint8_t)p[wl] & 0xC0) == 0x80) wl--; }
+        memcpy(word, p, wl); p += wl;
         word[wl] = 0;
         if (!wl) break;
-        float ww = est(word, pt);
+        float ww = est(word, pt), sp = gap ? sp0 : 0.0f;
         if (ll && lw + sp + ww > boxw) {                       // a new line
             if (lines >= maxlines) { cut = 1; break; }
             lines++;
-            if (o + 1 < n) dst[o++] = ' ';
+            if (o + 1 < n && gap) dst[o++] = ' ';
             ll = 0; lw = 0.0f; line[0] = 0;
         }
         if (o + wl + 5 >= n) { cut = 1; break; }
-        if (ll) { dst[o++] = ' '; lw += sp; line[ll++] = ' '; }
+        if (ll && gap) { dst[o++] = ' '; lw += sp; if (ll < sizeof line - 1) line[ll++] = ' '; }
         memcpy(dst + o, word, wl); o += wl;
         if (ll + wl < sizeof line - 1) { memcpy(line + ll, word, wl); ll += wl; line[ll] = 0; }
         lw += ww;
     }
     dst[o] = 0;
     if (cut || *p) {                                           // text was left over: end the last line with "..." (a word dropped until the dots fit)
-        char tmp[300];
+        char tmp[940];
         for (;;) {
             snprintf(tmp, sizeof tmp, "%s...", line);
             if (est(tmp, pt) <= boxw || !ll) break;
-            char *sp_ = strrchr(line, ' ');
-            if (!sp_) { ll = 0; line[0] = 0; break; }
-            size_t keep = (size_t)(sp_ - line);
+            size_t keep = cl13_back(line, ll);
+            if (!keep) { ll = 0; line[0] = 0; break; }
             dst[o - (ll - keep)] = 0; o -= ll - keep;
             line[keep] = 0; ll = keep;
         }
@@ -231,20 +270,21 @@ static int cl13_wrap(char *dst, size_t n, const char *src, float boxw, float pt,
     if (!n) return 0;
     dst[0] = 0;
     if (!src || !*src || maxlines < 1) return 0;
-    char line[320], word[128];
+    char line[900], word[256];
     size_t o = 0, ll = 0;
     int lines = 1, cut = 0;
-    float sp = est(" ", pt), lw = 0.0f;
+    float sp0 = est(" ", pt), lw = 0.0f;
     line[0] = 0;
     const char *p = src;
     while (*p && !cut) {
-        int brk = 0;
-        while (*p == ' ' || *p == '\n') { if (*p == '\n') brk++; p++; }
+        int brk = 0, gap = 0;
+        while (*p == ' ' || *p == '\n') { if (*p == '\n') brk++; p++; gap = 1; }
         if (!*p) break;
-        size_t wl = 0;
-        while (*p && *p != ' ' && *p != '\n' && wl < sizeof word - 1) word[wl++] = *p++;
+        size_t wl = cl13_piece(p);
+        if (wl > sizeof word - 1) { wl = sizeof word - 1; while (wl && ((uint8_t)p[wl] & 0xC0) == 0x80) wl--; }
+        memcpy(word, p, wl); p += wl;
         word[wl] = 0;
-        float ww = est(word, pt);
+        float ww = est(word, pt), sp = gap ? sp0 : 0.0f;
         int nl = !o ? 0 : brk > 1 ? 2 : brk == 1 ? 1 : (ll && lw + sp + ww > boxw) ? 1 : 0;
         if (nl) {
             if (lines + nl > maxlines || o + (size_t)nl + 5 >= n) { cut = 1; break; }
@@ -252,20 +292,19 @@ static int cl13_wrap(char *dst, size_t n, const char *src, float boxw, float pt,
             lines += nl; ll = 0; lw = 0.0f; line[0] = 0;
         }
         if (o + wl + 6 >= n) { cut = 1; break; }
-        if (ll) { dst[o++] = ' '; lw += sp; if (ll < sizeof line - 1) line[ll++] = ' '; }
+        if (ll && gap) { dst[o++] = ' '; lw += sp; if (ll < sizeof line - 1) line[ll++] = ' '; }
         memcpy(dst + o, word, wl); o += wl;
         if (ll + wl < sizeof line - 1) { memcpy(line + ll, word, wl); ll += wl; line[ll] = 0; }
         lw += ww;
     }
     dst[o] = 0;
     if (cut) {                                                 // text was left over: the last line ends in "..." (words dropped until the dots fit)
-        char tmp[340];
+        char tmp[940];
         for (;;) {
             snprintf(tmp, sizeof tmp, "%s...", line);
             if (est(tmp, pt) <= boxw || !ll) break;
-            char *sp_ = strrchr(line, ' ');
-            if (!sp_) { o -= ll; dst[o] = 0; ll = 0; line[0] = 0; break; }
-            size_t keep = (size_t)(sp_ - line);
+            size_t keep = cl13_back(line, ll);
+            if (!keep) { o -= ll; dst[o] = 0; ll = 0; line[0] = 0; break; }
             o -= ll - keep; dst[o] = 0;
             line[keep] = 0; ll = keep;
         }

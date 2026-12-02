@@ -2,7 +2,7 @@
 //! leaderboard table) and 10865-10904 (admin clan reset / restore). Part 1 (state, the day, match start / end) is clan.rs.
 use super::*;
 use crate::clan::clan as cl;
-use crate::clan::{clan_story, clan_story_pl};
+use crate::clan::clan_story;
 use crate::clock;
 use crate::py;
 use crate::{names, rankbadge, roles};
@@ -75,23 +75,25 @@ pub const FEED_LINES: usize = 6; // lines per op 0xB4 reply (t2r-ext FEED_MAX)
 
 // py: daemon.py:2416 feed_latest
 /// Clan feed lines for the main menu widget (op 0xB4): [(id, text), ...] <= limit, each one line. [] without a clan.
-pub fn feed_latest(token: &str, limit: usize, lang: &str) -> Vec<(String, String)> {
+pub fn feed_latest(token: &str, limit: usize, code: &str) -> Vec<(String, String)> {
+    let (lang, loc) = (if code == "pl" { "pl" } else { "en" }, clan_loc::has(code));
+    let out = |rows: Vec<(Value, String)>| rows.into_iter().map(|(id, t)| (cl::pystr(&id), if loc { clan_loc::widget(code, &t) } else { t })).collect();
     let ro = db::db_read_snapshot(|c| {
         cl::ensure(c)?;
         let tid = clan_key_r(c, token)?;
-        Ok(clan_story::live_for_widget_ro(c, &tid, limit, lang, None))
+        Ok(clan_story::with_full_text(loc, || clan_story::live_for_widget_ro(c, &tid, limit, lang, None)))
     });
     if let Some(Some(rows)) = ro {
         FEED_SEEN.lock().entry(token.to_string()).or_default();
-        return rows.into_iter().map(|(id, t)| (cl::pystr(&id), t)).collect();
+        return out(rows);
     }
     let r = db::with_write(|c| {
         let tid = clan_key_r(c, token)?;
         FEED_SEEN.lock().entry(token.to_string()).or_default();
-        Ok(clan_story::live_for_widget(c, &tid, limit, lang, None))
+        Ok(clan_story::with_full_text(loc, || clan_story::live_for_widget(c, &tid, limit, lang, None)))
     });
     match r {
-        Ok(rows) => rows.into_iter().map(|(id, t)| (cl::pystr(&id), t)).collect(),
+        Ok(rows) => out(rows),
         Err(e) => {
             dlog!("CLAN feed failed", e);
             Vec::new()
@@ -127,7 +129,8 @@ fn utf8_ignore(b: &[u8]) -> String {
 }
 
 // py: daemon.py:2433 feed_op
-/// Op 0xB4 [64B token][u8 language] -> reply 0xB5 "n=<k>\n<id>|<text>\n..." (<= 6 lines, text <= 150 bytes of UTF-8, no '|' / newline inside).
+/// Op 0xB4 [64B token][u8 language] -> reply 0xB5 "n=<k>\n<id>|<text>\n..." (<= 6 lines, text <= 150 bytes of UTF-8, no '|' / newline inside;
+/// the languages after Polish: <= 470 bytes, their clients have the room).
 pub fn feed_op(pl: &[u8]) -> Option<Vec<u8>> {
     if pl.len() < 64 {
         return None;
@@ -136,7 +139,8 @@ pub fn feed_op(pl: &[u8]) -> Option<Vec<u8>> {
     if !is_token(&token) {
         return None;
     }
-    let lang = if pl.len() > 64 { clan_story_pl::norm_lang_b(&pl[64..65]) } else { "en" };
+    let lang = if pl.len() > 64 { norm_lang_in(LangIn::Int(pl[64] as i64)) } else { "en" };
+    let room = if clan_loc::has(lang) { clan_loc::FEED_BYTES } else { 150 };
     if pl.len() > 64 {
         note_lang(&token, pl[64]);
     }
@@ -159,7 +163,7 @@ pub fn feed_op(pl: &[u8]) -> Option<Vec<u8>> {
     for (mid, text) in feed_latest(&token, FEED_LINES, lang).into_iter().take(FEED_LINES) {
         let t = text.replace('\n', " ").replace('|', "/");
         let tb = t.as_bytes();
-        let t = utf8_ignore(&tb[..tb.len().min(150)]);
+        let t = utf8_ignore(&tb[..tb.len().min(room)]);
         let id: String = mid.replace('|', "").replace('\n', "").chars().take(23).collect();
         lines.push(format!("{}|{}", id, t));
     }
@@ -263,7 +267,8 @@ pub fn clan13_op(pl: &[u8]) -> Option<Vec<u8>> {
     if !is_token(&token) {
         return None;
     }
-    let lang = clan_story_pl::norm_lang_b(&pl[64..65]);
+    let code = norm_lang_in(LangIn::Int(pl[64] as i64));
+    let (lang, loc) = (if code == "pl" { "pl" } else { "en" }, clan_loc::has(code));
     note_lang(&token, pl[64]);
     let section = pl[65] as i64;
     let seen_id = if pl.len() >= 70 { crate::util::le(pl, 66, 4) as i64 } else { 0 };
@@ -272,7 +277,8 @@ pub fn clan13_op(pl: &[u8]) -> Option<Vec<u8>> {
     let who = token.to_lowercase();
     let ro = db::db_read_snapshot(|c| {
         let tid = clan_key_r(c, &token)?;
-        Ok(clan_story::roster_settled(c, &tid).then(|| clan_ingame::build(c, &tid, lang, section, seen_id, seen_day, Some(&who))))
+        let build = || clan_ingame::build(c, &tid, lang, section, seen_id, seen_day, Some(&who));
+        Ok(clan_story::roster_settled(c, &tid).then(|| clan_story::with_full_text(loc, build)))
     })
     .flatten();
     let r = match ro {
@@ -280,10 +286,11 @@ pub fn clan13_op(pl: &[u8]) -> Option<Vec<u8>> {
         None => db::with_write(|c| {
             let tid = clan_key_r(c, &token)?;
             clan_story::ensure_roster(c, &tid, true); // a clan with no story yet gets its roster from the counts (additive, no feed row)
-            Ok(clan_ingame::build(c, &tid, lang, section, seen_id, seen_day, Some(&who)))
+            Ok(clan_story::with_full_text(loc, || clan_ingame::build(c, &tid, lang, section, seen_id, seen_day, Some(&who))))
         }),
     };
     let text = match r {
+        Ok(Ok(t)) if loc => clan_loc::page(code, &t),
         Ok(Ok(t)) => t,
         Ok(Err(e)) | Err(db::DbErr::Sql(rusqlite::Error::InvalidParameterName(e))) => {
             dlog!("CLAN13 failed", e);

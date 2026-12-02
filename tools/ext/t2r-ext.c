@@ -50079,7 +50079,7 @@ static void pm_parse(const char *t) {
 // Dev override: t2r-feed-test.txt next to the exe, one message per line (a line "#scale 1.2" tunes the text width estimate):
 // when it exists and has lines they REPLACE the server's.
 #define FEED_MAX 6
-#define FEED_LEN 160
+#define FEED_LEN 480       // (a line of 118 letters in a language whose letters take 3 bytes)
 typedef struct { int n; char id[FEED_MAX][24]; char tx[FEED_MAX][FEED_LEN]; } feed_t;
 static feed_t g_feed;                          // last list from the server
 static volatile LONG g_feed_ver;

@@ -135,6 +135,7 @@ static void cl13_case_pl(char *s, int up) {
 }
 // a headline as a sentence: the first letter stays, the rest lower case (ASCII and Polish)
 static void cl13_lower_tail(char *t) {
+    for (const char *r = t; *r; r++) if (*r >= 'a' && *r <= 'z') return;                    // (a translated headline comes in sentence case already)
     uint8_t *q = (uint8_t *)t;
     if (*q) { q++; while ((*q & 0xC0) == 0x80) q++; }                                       // (the first character may be a 2-byte Polish capital)
     for (char *r = (char *)q; *r; r++) if (*r >= 'A' && *r <= 'Z') *r = (char)(*r + 32);
@@ -142,12 +143,12 @@ static void cl13_lower_tail(char *t) {
 }
 static void cl13_fit(const char *path, const char *t, float box, float pt) { gu_fit(path, t, box * 0.92f, pt); }
 static void cl13_clipped(const char *path, const char *src, float boxw, float pt, int lines) {
-    char b[700];
+    char b[2000];
     cl13_clip(b, sizeof b, src ? src : "", boxw * 0.88f, pt, lines, cl13_est);
     ui_text(path, b);
 }
 static void cl13_clipped_long(const char *path, const char *src, float boxw, float pt, int lines) {     // the journal's detail pane: a whole day entry (~1500 chars) wrapped in up to `lines` lines
-    static char b[2200];
+    static char b[6400];
     cl13_clip(b, sizeof b, src ? src : "", boxw * 0.88f, pt, lines, cl13_est);
     ui_text(path, b);
 }
@@ -469,7 +470,7 @@ static int cl13_hv_is(int tab, int r, int c) { return C13.tab == tab && C13.hv_r
 static void cl13_chip(const char *base, const char *t, float x, float right, float pt) { nr_chip(base, t, x, right, pt); }      // nr_style.chip
 #define C13_NREC 4
 static void cl13_fill_ov(const cl13_t *V) {
-    char b[200], p[200], t[120];
+    char b[300], p[200], t[320];
     c13grid_t *G = &g_c13g; cl13_grid(T_OV, G);
     int f = cl13_gwin(T_OV, G), n = G->ncol[0];
     nr_section("anim-group.ov.ovSt", 148.0f, 2380.0f, 452.0f, "STATUS UPDATES", V->nu ? "SINCE YOU LAST LOOKED" : "NOTHING NEW SINCE YOU LAST LOOKED", 36.0f);
@@ -557,7 +558,7 @@ static void cl13_fill_ov(const cl13_t *V) {
 static void cl13_fill_sv_detail(const cl13_t *V, int f) {
     if (f < 0 || f >= V->np) return;
     const cl13_p_t *m = &V->p[f];
-    char b[300], t[96];
+    char b[300], t[160];
     snprintf(b, sizeof b, m->st != 'h' ? "%s  |  %s" : "%s", m->role, m->stw);
     nr_section("anim-group.sv.svDt.svDs", 2580.0f, 3700.0f, 452.0f, b, "", 36.0f);
     cl13_pic("anim-group.sv.svDt.svDt", m->pid);
@@ -581,7 +582,7 @@ static int cl13_plural(char *o, size_t n, const char *role) {         // a role 
     return snprintf(o, n, "%s", role);
 }
 static void cl13_fill_sv(const cl13_t *V) {
-    char b[200], p[200], t[96], g[96];
+    char b[300], p[200], t[320], g[96];
     c13grid_t *G = &g_c13g; cl13_grid(T_SV, G);
     int f = cl13_gwin(T_SV, G);
     snprintf(b, sizeof b, "%d", V->np); ui_text("anim-group.sv.svCount", b);
@@ -623,7 +624,7 @@ static const char *const C13_CAT_ICON[5] = {"food", "water", "medicine", "ammo",
 static void cl13_fill_rd_detail(const cl13_t *V, int f) {
     if (f < 0 || f >= V->nm) return;
     const cl13_m_t *m = &V->m[f];
-    char b[200], p[200], t[96];
+    char b[300], p[200], t[320];
     cl13_upper(t, sizeof t, m->map);
     snprintf(b, sizeof b, "%s  |  %s", t, loc_tr("SUPPLIES BROUGHT HOME"));
     nr_section("anim-group.rds.rdDt.rdDs", 2180.0f, 3700.0f, 452.0f, b, "", 36.0f);
@@ -667,7 +668,7 @@ static void cl13_fill_rd_detail(const cl13_t *V, int f) {
     nr_section("anim-group.rds.rdDt.rdLs", 2180.0f, 3700.0f, 1360.0f, ln ? "BROUGHT HOME" : "", "", 36.0f);
 }
 static void cl13_fill_rd(const cl13_t *V) {
-    char b[200], p[200], t[96], g[96];
+    char b[300], p[200], t[320], g[96];
     c13grid_t *G = &g_c13g; cl13_grid(T_RD, G);
     int f = cl13_gwin(T_RD, G);
     ui_text("anim-group.rds.rdHint", V->nm ? "SELECT A RAID TO SEE WHAT IT BROUGHT HOME" : "NO RAIDS YET - PLAY A MATCH TO SEND A PARTY OUT");
@@ -718,7 +719,17 @@ static void cl13_ms_rows(void) {
     }
     if (n != C13.ms_n) { C13.ms_n = n; if (C13.fr[T_MS] >= n) C13.fr[T_MS] = n ? n - 1 : 0; xlog("clan13: missions: %d rows (weapon-execution offers %d / %d / %d)", n, m.p[0], m.p[1], m.p[2]); }
 }
-static void cl13_ms_upper(char *d, size_t n, const char *src) { size_t i = 0; for (; src[i] && i + 1 < n; i++) d[i] = src[i] >= 'a' && src[i] <= 'z' ? (char)(src[i] - 32) : src[i]; d[i] = 0; cl13_case_pl(d, 1); }
+static void cl13_ms_upper(char *d, size_t n, const char *src) {          // every alphabet of the game's languages (loc.c)
+    size_t o = 0;
+    for (const uint8_t *q = (const uint8_t *)src; *q;) {
+        int l; unsigned c = loc_u8(q, &l);
+        char u[4]; size_t k = 1;
+        if (c) k = loc_put_u8(u, loc_upper_cp(c)); else u[0] = (char)*q;
+        if (o + k >= n) break;
+        memcpy(d + o, u, k); o += k; q += l;
+    }
+    if (n) d[o] = 0;
+}
 // . With a mission running the tab is its status page: the three tiers as the rows (goal,
 // DONE / how many to go), the detail pane with the live count (the server's + this match's own g_mis_cnt, like the HUD widget), the day of three,
 // what the tiers pay the running event and how many times it was done before.
@@ -767,7 +778,7 @@ static const char *cl13_ms_icon(int id) {
 #define C13_MS_TX 452.0f
 static void cl13_ladder(int pick, int id, int cnt, int reached, const char *un, int atk, int sur, int es, int size, int rep) {      // the 3 tiers (running: the left column; the pick list: the focused mission's tiers at the right)
     meta_t m = meta_get();
-    char b[200], p[200], t[96];
+    char b[300], p[200], t[320];
     uint64_t lg = ui_w("anim-group.ms.msLad");
     if (lg) w_pivot(lg, pick ? 1872.0f : 0.0f, pick ? 380.0f : 0.0f);
     for (int k = 0; k < 3; k++) {
@@ -912,7 +923,7 @@ static size_t cl13_app(char *b, size_t cap, size_t o, const char *fmt, ...) {   
 static void cl13_fill_jr_day(const cl13_t *V, const cl13_d_t *e) {
     static const char *const PC[C13_JP] = {"anim-group.jrn.jtPane.jtCap0", "anim-group.jrn.jtPane.jtCap1", "anim-group.jrn.jtPane.jtCap2", "anim-group.jrn.jtPane.jtCap3", "anim-group.jrn.jtPane.jtCap4"};
     static const char *const PB[C13_JP] = {"anim-group.jrn.jtPane.jtBo0", "anim-group.jrn.jtPane.jtBo1", "anim-group.jrn.jtPane.jtBo2", "anim-group.jrn.jtPane.jtBo3", "anim-group.jrn.jtPane.jtBo4"};
-    char b[600], t[96], v[96];
+    char b[900], t[160], v[160];
     if (!e) return;
     int wk = cl13_jw(V);
     if (e->day > 0) snprintf(b, sizeof b, "%s %d  |  %s %d", loc_tr("WEEK"), wk, loc_tr("DAY"), e->dow); else snprintf(b, sizeof b, "%s 1  |  %s", loc_tr("WEEK"), loc_tr("THE START"));
@@ -939,7 +950,7 @@ static void cl13_fill_jr_day(const cl13_t *V, const cl13_d_t *e) {
     g_ui_text_raw = 1; ui_text("anim-group.jrn.jtPane.jtF1", b); g_ui_text_raw = 0;     // (pre-translated pieces: the line itself is no table entry)
     int pi[C13_NG], np = V->jweek == wk ? cl13_day_paras(V, e->day, pi, C13_NG) : 0, wait = V->jweek != wk;      // (the text of another week is on its way: LOADING)
     float y = C13_JT_Y0;
-    static char src[4200], out[2400];
+    static char src[12000], out[6400];
     for (int k = 0; k < C13_JP; k++) {
         int room = (int)((C13_JT_Y1 - y - C13_JT_CAP_H) / C13_JT_LINE);
         int on = (k < np || (wait && k == 0)) && room >= 1;

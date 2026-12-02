@@ -1,0 +1,108 @@
+154	{A_He} have {inj}, but the {goal} made it back.
+187	It was quick, {A_he} say, and says it again, as if saying it enough would make it true.
+201	{A_He} have now said so four times today, and nobody believes it.
+205	{A} keeps forgetting {inj} until {A_he} trie to lift something.
+286	{A} steps back, wipes {A_his} hands and says nothing, which is the highest praise {A_he} know.
+349	Forty a mouthful, {A_he} say, and the mouthful lasts.
+362	{B} suggests putting a little aside for the lean days; {A} says that is exactly why {A_he} like {B}.
+408	{A} catches {A_himself} thinking about next month, and is so surprised {A_he} tell {B}.
+523	{A} spent the winter {orig}, {A_he} say, before finding the clan.
+524	{B} nods like {B_he} have heard worse.
+530	Whatever {A} lived through {orig}, {A_he} carry it quietly.
+532	{A} {job} once, and it shows: {A_he} are already fixing things nobody asked {A_him} to fix.
+543	{A} says very little about where {A_he} were before.
+546	By evening {A_he} have an opinion about the soup.
+555	{A_He} eat the first meal with {A_his} back to the wall and the second with {A_his} back to {B}.
+563	The first thing {A_he} do here is look at the stove, sigh, and ask for a screwdriver.
+574	Tonight {A_he} sleep in a bed, and {B} hears {A_him} laugh once in the dark.
+579	Everything after that {A_he} tell in the order {A_he} can stand to tell it.
+580	{A} has walked so long alone that {A_he} keep answering questions nobody asked.
+614	It is the only official thing about the clan, and {A_he} wear it like a medal.
+620	Nobody thanks {A_him}, which is how {A} knows {A_he} are one of us now.
+634	{A_He} do them badly, and nobody dares to say so.
+644	Then {A_he} sit on it.
+647	{A_He} leave it where it is.
+657	When it is done, {A_he} sit in it for a minute before climbing out.
+685	{A_He} come back after dark, and the lamp on the shore waits for {A_him}.
+690	It does not fit, {A_he} say, and does not take it off.
+696	{A_He} eat it standing up, quickly.
+703	{B} changes {A}'s bandages and does not say what {B_he} see.
+771	The first thing {A_he} do is wash {A_his} own cup, slowly, as if relearning how.
+779	{B} holds up a spoon like a mirror to prove it, and {A} laughs until {A_he} cough.
+842	{A} lets the extra watch stand down, though {A_he} keep listening.
+851	{A} lets the children play outside again, inside the line {A_he} have scratched in the dirt.
+991	{A} stands on the shore at dawn, as {A_he} do every morning, and sings the first hymn to the water.
+1002	{B} reorganises the storeroom according to a system only {B_he} understand.
+1071	{A} keeps a list of everything {A_he} have ever found, and where.
+1077	{B} says {B_he} have heard it.
+1078	{A} says {B_he} have not listened.
+1099	{A_He} write it down.
+1111	{A} fixes the same pump for the fourth time this month, and speaks to it with a patience {A_he} show to no person.
+1116	{A}, the {A_role}, climbs the old water tower and comes down with nothing to report, which, {A_he} say, is a sign of good work.
+1117	{A} marks the safe paths on the map in green, the unsafe ones in red, and the ones {A_he} are unsure of in a color {B} says does not exist.
+1269	It shows in how {A_he} work.
+1271	People say {A} {job}, and that {A_he} were good at it.
+1274	{A_He} do not miss it, {A_he} say, a little too quickly.
+1310	{A} says very little, and the clan listens when {A_he} do.
+1317	It brings luck, {A_he} say.
+2340	One of the party says {A}'s pills are the reason {A_he} are not writing a different entry tonight.
+2572	{A_He} know what that means.
+2603	{A_He} were back on light work by noon.
+2611	{A_He} look ten years older and says {A_he} feel fine.
+2623	{A_He} were sat down and told to stay there.
+2663	{A_He} were sick too long on too little.
+2683	There was not enough, and {A_he} were the one it ran out on.
+2697	By the time {A_he} were missed it was over.
+2721	{A_He} were not going to get better, and we did not make {A_him} wait.
+2743	{A_He} were not {A_himself} at the end, and the end was made quick.
+2749	{A_He} were not allowed to.
+2760	{A_He} were found where the fighting was worst.
+2790	{A_He} were given a bunk, a blanket and the rules, in that order.
+2792	By supper {A_he} were not a stranger.
+2803	{A_He} can cook, {A_he} say.
+2925	{A_He} were the last one off the wall.
+3116	{A} stood in it with {A_his} face up until {A_he} were soaked.
+3200	{A_He} do it every night now.
+3397	{A} bound the {site} with {cloth} and tied the knot twice, the way {A_he} tie everything now.
+3561	{B} said {B_he} would have done the same, and the way {B_he} said it made it clear {B_he} were not sure.
+3807	{A} is not as well as {A_he} say
+3811	{A} came back from {kmap} on day {kd} with {A_his} {site} bound in {cloth}; {A_he} insist it is nothing and puts no weight on it.
+3812	{A}'s {site} is still bound; the wrapping has gone grey, and {A_he} do the one-handed jobs and swears at the two-handed ones.
+3815	{A}'s {site} is still bound, the wrapping has gone grey, and {A_he} do the one-handed jobs and swears at the two-handed ones.
+3823	The {site} has closed over into a scar from {kmap}, and {A} traces it when {A_he} think no one is looking.
+3995	{A} has never said so, but {A_he} are afraid of {fear}; {A_he} {fear_what}.
+3998	{A} used to be afraid of {fear}, and now {A_he} are more careful about it: {A_he} {fear_what}.
+4000	{A} was a {past}, and it shows in the way {A_he} set the table, or the way {A_he} watch the door.
+4001	Before all this {A} was a {past}; {A_he} mention it only when it is dark.
+4019	{A} gave away the last of {A_his} bread to a child who did not ask for it, and said {A_he} were not hungry.
+4292	Nobody remembers how old {B_he} are, so we said thirty.
+4474	We'll see if {A_he} stick.
+4476	Tonight {A_he} have a bed, a bowl and a sort-of family.
+4507	{B} says {A_he} were lucky.
+4512	{A} finished the medicine {B} found, and now {A_he}'s walking around telling everyone how brave {A_he} were.
+4526	{A_He} say it's good to be needed.
+4554	We feared for {A}, but {A_he} have returned to us.
+4860	{A} asked me today if {A_he} were dying.
+4868	{A_He} are delirious now, calling names none of us know.
+4924	Jesus, {A_he} were so close.
+5058	May there be bread for {A_him} where {A_he} walk now.
+5094	A {inf} got {A} while {A_he} were checking the pantry of some old house.
+5123	{A_He} knew exactly what {A_he} were doing.
+5175	I thought {A_he} were on watch.
+5247	{A} swore {A_he} were fine, right until the fever.
+5484	{A_He} know it.
+6014	Now {A_he} cough up grey dust.
+6155	{A_He} want it back in spring.
+6597	I'd like {D_him} to know {D_he} were right.
+6822	{B_He} say it's fine.
+8117	put a hand on the wall before every corridor
+8118	will not cross the creek unless somebody is holding the rope
+8120	flinch at every struck match
+8122	walk around the kennel yard rather than through it
+8124	never walks through it without a stick
+8126	prop every door open with a boot
+8128	freez whenever a tap drips twice in the same rhythm
+8130	sleep next to the stove where the others pass
+8132	take the long way around any stair with a gap
+8134	hum when the room goes silent
+3836	{D} has been gone {dgo}

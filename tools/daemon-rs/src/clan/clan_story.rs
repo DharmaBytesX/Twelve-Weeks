@@ -2752,9 +2752,28 @@ pub fn read_people(c: &Connection, tid: &str, limit: usize, lang: &str) -> Value
     Value::Object(out)
 }
 
+thread_local! {
+    static FULL_TEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Run `f` with the length limits of the texts off: a language that is translated after the fact (t2r-clanloc) needs whole sentences and cuts them itself.
+pub fn with_full_text<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    let old = FULL_TEXT.with(|x| x.replace(on));
+    let r = f();
+    FULL_TEXT.with(|x| x.set(old));
+    r
+}
+
+pub fn full_text() -> bool {
+    FULL_TEXT.with(|x| x.get())
+}
+
 // py: clan_story.py:1271 widget_text
 /// One in-game line: <= WIDGET_MAX chars, <= 150 bytes, no '|' and no newline (the wire format of op 0xB4).
 pub fn widget_text(text: &str) -> String {
+    if full_text() {
+        return text.replace('\n', " ").replace('|', "/");
+    }
     let mut t = short_text(&text.replace('\n', " ").replace('|', "/"), WIDGET_MAX);
     while t.len() > 150 {
         let n = clen(&t);
