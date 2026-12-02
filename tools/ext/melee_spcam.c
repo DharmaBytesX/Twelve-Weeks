@@ -1028,9 +1028,9 @@ static void s43q_drain(void) { for (int i = 0; i < 3; i++) if (g_s43e.job[i]) { 
 static volatile int g_ps46 = 1;
 static uint64_t g_spm_ph;          // (tentative: defined with the framing below)
 static struct {
-    int st; uint64_t job[2][S45S_NR]; float da[2], nb[2], R0, dy, a0; int ok[2], bl[2];      // main: st 1 = path rays out
-    volatile int pick, why; volatile float pda, pT, pnb; volatile uint64_t ms;               // main -> render: the answer for the plan of g_s43e.ms (pick -1: why)
-    volatile LONG n, nc; volatile int cwhy; volatile float cdeg, cT, cR0, cR1, cnb;          // render -> main: eases / cuts at an engage, the last one's numbers
+    int st; uint64_t job[2][S45S_NR]; float da[2], nb[2], R0, dy, a0; int ok[2], bl[2]; float sw[2];      // main: st 1 = path rays out (cut ease: sw = the swing out round the partner, 0 = the plain arc)
+    volatile int pick, why; volatile float pda, pT, pnb, psw; volatile uint64_t ms;          // main -> render: the answer for the plan of g_s43e.ms (pick -1: why)
+    volatile LONG n, nc; volatile int cwhy; volatile float cdeg, cT, cR0, cR1, cnb, csw;     // render -> main: eases / cuts at an engage, the last one's numbers
     LONG tps; float tpd; uint64_t tpg;                                                       // main: stale ps37 samples not taken as a teleport
 } g_s46 = {.pick = -1, .why = -1, .cwhy = -1};
 static volatile double g_s46_until;               // render: gsh_now() until the engage ease runs (ccg / cam2 pass it through - s45s_swing)
@@ -1044,11 +1044,34 @@ static void s46_arc(int v, const float *cp, float px, float pz, float a0, float 
         float u = (float)i / (float)(2 * S45S_NR), a = a0 + da * u, r = R0 + (R1 - R0) * u, qx = px + __builtin_sinf(a) * r, qz = pz + __builtin_cosf(a) * r;
         float d = __builtin_sqrtf((qx - ox) * (qx - ox) + (qz - oz) * (qz - oz)); if (d < nb) nb = d;
     }
-    g_s46.da[v] = da; g_s46.nb[v] = nb; g_s46.ok[v] = nb >= S45S_BODY; g_s46.bl[v] = -1;
+    g_s46.da[v] = da; g_s46.nb[v] = nb; g_s46.ok[v] = nb >= S45S_BODY; g_s46.bl[v] = -1; g_s46.sw[v] = 0.0f;
     for (int i = 0; i < S45S_NR; i++) g_s46.job[v][i] = 0;
+    // cut ease: a way round that passes too near the partner swings OUT round it - the radius grows by sw * sin(pi u) so every leg keeps S45S_BODY off
+    // the partner's root; never further than S46_RMAX from our pivot (else not this way). The path rays below test the swung-out arc.
+    if (!g_s46.ok[v] && g_cutease) {
+        float pox = ox - px, poz = oz - pz, po = __builtin_sqrtf(pox * pox + poz * poz), ap = __builtin_atan2f(pox, poz), sw = 0.0f; int bad = !(po >= S45S_BODY);
+        for (int i = 1; i <= 2 * S45S_NR && !bad; i++) {
+            float u = (float)i / (float)(2 * S45S_NR), a = a0 + da * u, r = R0 + (R1 - R0) * u, dl = __builtin_remainderf(a - ap, 6.2831853f);
+            float sd = po * __builtin_fabsf(__builtin_sinf(dl)), cd = po * __builtin_cosf(dl);
+            if (sd >= S45S_BODY || cd <= 0.0f) continue;             // (no radius on this azimuth comes that near)
+            float rq = cd + __builtin_sqrtf(S45S_BODY * S45S_BODY - sd * sd), sn = __builtin_sinf(3.14159265f * u);
+            if (r >= rq) continue;
+            if (sn < 1e-3f) { bad = 1; break; }
+            float s = (rq - r) / sn; if (s > sw) sw = s;
+        }
+        for (int i = 1; i <= 2 * S45S_NR && !bad; i++) { float u = (float)i / (float)(2 * S45S_NR); if (R0 + (R1 - R0) * u + sw * __builtin_sinf(3.14159265f * u) > S46_RMAX) bad = 1; }
+        if (!bad && sw > 0.0f) {
+            float nb2 = 99.0f;
+            for (int i = 1; i <= 2 * S45S_NR; i++) {
+                float u = (float)i / (float)(2 * S45S_NR), a = a0 + da * u, r = R0 + (R1 - R0) * u + sw * __builtin_sinf(3.14159265f * u), qx = px + __builtin_sinf(a) * r, qz = pz + __builtin_cosf(a) * r;
+                float d = __builtin_sqrtf((qx - ox) * (qx - ox) + (qz - oz) * (qz - oz)); if (d < nb2) nb2 = d;
+            }
+            if (nb2 >= S45S_BODY - 0.01f) { g_s46.sw[v] = sw; g_s46.nb[v] = nb2; g_s46.ok[v] = 1; }
+        }
+    }
     if (!g_s46.ok[v]) return;
     for (int i = 1; i <= S45S_NR; i++) {
-        float u = (float)i / (float)S45S_NR, a = a0 + da * u, r = R0 + (R1 - R0) * u;
+        float u = (float)i / (float)S45S_NR, a = a0 + da * u, r = R0 + (R1 - R0) * u + g_s46.sw[v] * __builtin_sinf(3.14159265f * u);
         float Q1[3] = {px + __builtin_sinf(a) * r, cp[1] + dup * u, pz + __builtin_cosf(a) * r};
         g_s46.job[v][i - 1] = world_ray_kick_m(Q0, Q1, g_spm_ph, 0x1b07);
         memcpy(Q0, Q1, sizeof Q0);
@@ -1069,7 +1092,7 @@ static int s46_kick(uint64_t ms) {
     g_s46.a0 = a0;
     s46_arc(0, cp, px, pz, a0, da0, R0, R1, dup, ox, oz);
     if (__builtin_fabsf(da1) <= S45M_MAXARC) s46_arc(1, cp, px, pz, a0, da1, R0, R1, dup, ox, oz);
-    else { g_s46.da[1] = da1; g_s46.nb[1] = 0.0f; g_s46.ok[1] = 0; g_s46.bl[1] = -1; }
+    else { g_s46.da[1] = da1; g_s46.nb[1] = 0.0f; g_s46.ok[1] = 0; g_s46.bl[1] = -1; g_s46.sw[1] = 0.0f; }
     if (!g_s46.ok[0] && !g_s46.ok[1]) { g_s46.why = 4; return 0; }
     g_s46.st = 1; return 1;
 }
@@ -1080,8 +1103,8 @@ static void s46_read(void) {      // main thread, one tick after s46_kick: the w
         if (*j) { g_ray_err = 0; float t = ray_t(*j); *j = 0; if (g_s46.bl[v] < 0 && (g_ray_err || (t >= 0.0f && t < 0.97f))) g_s46.bl[v] = i; }
     }
     g_ray_err = 0; g_s46.st = 0;
-    for (int v = 0; v < 2 && pick < 0; v++) if (g_s46.ok[v] && g_s46.bl[v] < 0) pick = v;
-    if (pick >= 0) { float da = g_s46.da[pick], x = __builtin_fabsf(da) / 3.14159265f; g_s46.pda = da; g_s46.pT = S46_T0 + (S46_T1 - S46_T0) * (x > 1.0f ? 1.0f : x); g_s46.pnb = g_s46.nb[pick]; g_s46.why = 0; }
+    for (int p = 0; p < 2 && pick < 0; p++) for (int v = 0; v < 2 && pick < 0; v++) if (g_s46.ok[v] && g_s46.bl[v] < 0 && (p ? g_s46.sw[v] > 0.0f : g_s46.sw[v] == 0.0f)) pick = v;      // (a plain arc first, then a swung-out one)
+    if (pick >= 0) { float da = g_s46.da[pick], x = __builtin_fabsf(da) / 3.14159265f; g_s46.pda = da; g_s46.pT = S46_T0 + (S46_T1 - S46_T0) * (x > 1.0f ? 1.0f : x); g_s46.pnb = g_s46.nb[pick]; g_s46.psw = g_s46.sw[pick]; g_s46.why = 0; }
     else g_s46.why = 3;
     MemoryBarrier(); g_s46.pick = pick;
 }
@@ -1097,6 +1120,11 @@ static volatile int g_ps46v = 1;
 static volatile LONG g_s46v_n; static volatile float g_s46v_deg;      // render -> main: ways in that turned with their arc, the last one's arc
 static void ps46_cfg(uint64_t now) {      // main thread (spm_tick): the opt-out + the proof lines of the render thread's eases / cuts
     static uint64_t at; static int first = 1, nl; static LONG ln, lc;
+    {   static uint64_t atc; static int fc = 1;      // cut ease (t2r-ext.c, the note at g_cutease): the camera cuts are eases
+        if (fc || now - atc >= 2000) { atc = now; int v = GetFileAttributesA("t2r-cam-cuts-old.txt") == INVALID_FILE_ATTRIBUTES;
+            if (v != g_cutease || fc) xlog("cam: cut ease t2r-cam-cuts-old.txt %s", v ? "absent - execution camera entries (attacker wide swing, victim first frame), duel engage / rig / pin shot fallbacks are EASES, not cuts: ON" : "present - the OLD ONE cuts");
+            g_cutease = v; fc = 0; }
+    }
     {   static uint64_t at2; static int f2 = 1, nl2; static LONG lr, lf, lv;      // ps46 R1 (t2r-ext.c, the note at g_ps46r) / V1 (the note at g_ps46v)
         if (f2 || now - at2 >= 2000) { at2 = now;
             int v = GetFileAttributesA("t2r-ps46-cam-attrel-old.txt") == INVALID_FILE_ATTRIBUTES;
@@ -1116,8 +1144,8 @@ static void ps46_cfg(uint64_t now) {      // main thread (spm_tick): the opt-out
         }
         g_ps46 = v; first = 0; }
     LONG n = g_s46.n, c = g_s46.nc;
-    if (n != ln) { ln = n; if (LOGCAP(nl, 200)) xlog("spmelee cam: ps46 engage - EASED onto the rig's spot, no cut: %.0f deg round our pivot over %.0f ms (smoothstep), radius %.2f -> %.2f m, path clear (%d legs, the partner's root %.2f m off at the closest; ccg / cam2 pass it through; eases %ld / cuts %ld so far; frame %llu)",
-                                                     (double)g_s46.cdeg, (double)(g_s46.cT * 1000.0f), (double)g_s46.cR0, (double)g_s46.cR1, S45S_NR, (double)g_s46.cnb, (long)n, (long)c, (unsigned long long)g_frame); }
+    if (n != ln) { ln = n; if (LOGCAP(nl, 200)) xlog("spmelee cam: ps46 engage - EASED onto the rig's spot, no cut: %.0f deg round our pivot over %.0f ms (smoothstep), radius %.2f -> %.2f m, swung out %.2f m round the partner, path clear (%d legs, the partner's root %.2f m off at the closest; ccg / cam2 pass it through; eases %ld / cuts %ld so far; frame %llu)",
+                                                     (double)g_s46.cdeg, (double)(g_s46.cT * 1000.0f), (double)g_s46.cR0, (double)g_s46.cR1, (double)g_s46.csw, S45S_NR, (double)g_s46.cnb, (long)n, (long)c, (unsigned long long)g_frame); }
     if (c != lc) { lc = c; int w = g_s46.cwhy; if (LOGCAP(nl, 200)) xlog("spmelee cam: ps46 engage - ONE CUT kept (fallback): %s (the short way %.0f deg: %s, the other way %.0f deg: %s; shown lens %.2f m from our pivot, %+.2f m off the lens height; eases %ld / cuts %ld so far; frame %llu)",
                                                      w >= 0 && w <= 8 ? S46_WHY[w] : "?", (double)(__builtin_fabsf(g_s46.da[0]) * 57.29578f), g_s46.ok[0] ? (g_s46.bl[0] >= 0 ? "geometry on its path" : "clear") : "passes near the partner / not tested",
                                                      (double)(__builtin_fabsf(g_s46.da[1]) * 57.29578f), __builtin_fabsf(g_s46.da[1]) > S45M_MAXARC ? "longer than 200 deg" : g_s46.ok[1] ? (g_s46.bl[1] >= 0 ? "geometry on its path" : "clear") : "passes near the partner / not tested",
@@ -1143,7 +1171,8 @@ static void s43q_track(uint64_t now) {
             if (v != g_ps43x || first2) xlog("xcam victim: ps43 t2r-ps43-cam-vicexec-old.txt %s", v ? "absent - an execution on our screen as the victim: camera choice in ~3 ticks (thinned rays), its first shown frame is ONE cut, a straight-down shot keeps the authored heading + roll: ON" : "present - the OLD (ps42) behaviour");
             g_ps43x = v; first2 = 0; }
         g_s43x_vic = g_ps43x && g_xcam_on && g_xcam_role == 2 && s40_exec_cam();
-        LONG c2 = g_s43x_cuts; if (c2 != lc2) { lc2 = c2; if (LOGCAP(nl2, 120)) xlog("xcam victim: ps43 - execution camera %s taken on ONE cut on its first shown frame (the victim's screen: no 450 ms blend-in from the downed camera; cut #%ld, frame %llu)", g_xcam_name, (long)c2, (unsigned long long)g_frame); }
+        LONG c2 = g_s43x_cuts; if (c2 != lc2) { lc2 = c2; if (LOGCAP(nl2, 120)) { if (g_cutease) xlog("xcam victim: cut ease - execution camera %s EASED in from the downed camera (%.0f deg round our head over %.0f ms, smootherstep; no cut; #%ld, frame %llu)", g_xcam_name, (double)g_s41e_deg, (double)g_s41e_ms, (long)c2, (unsigned long long)g_frame);
+                                                                         else xlog("xcam victim: ps43 - execution camera %s taken on ONE cut on its first shown frame (the victim's screen: no 450 ms blend-in from the downed camera; cut #%ld, frame %llu)", g_xcam_name, (long)c2, (unsigned long long)g_frame); } }
         LONG t2 = g_s43x_td; if (t2 != lt2 && now - tt2 > 2000) { tt2 = now; if (LOGCAP(nl3, 120)) xlog("xcam victim: ps43 - %s looks straight down: the hold's heading is the authored heading + roll (slewed at <= %.0f deg/s, roll taken out) on %ld tick(s) so far (+%ld; frame %llu)", g_xcam_name, (double)(S43X_TD_RATE * 57.29578f), (long)t2, (long)(t2 - lt2), (unsigned long long)g_frame); lt2 = t2; }
     }
     LONG c = g_s43e.cuts;
@@ -1541,6 +1570,7 @@ static int s44m_arc_kick(int best, uint64_t now) {
     float big = (__builtin_fabsf(da) - 0.25f) / 0.5f; big = big < 0.0f ? 0.0f : big > 1.0f ? 1.0f : big;
     g_s44m.arc = __builtin_fabsf(da);
     float pb[16], ab[16]; const float *me = player_locator(pb); uint64_t h = g_s34.vf_slot >= 0 ? puppet_handle((uint32_t)g_s34.vf_slot) : 0; const float *ot = h ? puppet_locator(h, ab) : NULL;
+    if (!ot && !g_s34.vf && g_pc5.slot >= 0) { h = puppet_handle((uint32_t)g_pc5.slot); ot = h ? puppet_locator(h, ab) : NULL; }      // cut ease: the pin shot's way in keeps off the pinner too
     float Q0[3] = {cp[0], cp[1], cp[2]}, nb = 99.0f;
     for (int i = 1; i <= S44M_NR; i++) {
         float u = (float)i / (float)S44M_NR, rl = R0 + (R1 - R0) * u, r = rl + __builtin_sinf(3.14159265f * u) * big * (rl < PC5_ORBIT_MIN ? PC5_ORBIT_MIN - rl : 0.0f), a = a0 + da * u;
@@ -1603,6 +1633,11 @@ static void s34_decide(const float *sc, uint64_t now) {
         int blk = got && t >= 0.0f && t < 0.95f;
         if (blk) g_s34.tin = 0.0f;
         g_pc5.v34w = 0; g_s34.dec_ms = now;
+        if (blk && g_cutease && g_ps44m && s44m_arc_kick(g_pc5.side, now)) {      // cut ease: the straight path is blocked - the way in along the arc round the pair (tested, read next tick)
+            g_s34.tin = S34_PIN_IN; g_pc5.v34w = 4;      // (s44m_arc_read sets the way in's time, or 0 = the cut)
+            if (LOGCAP(g_s34.nlog, 200)) xlog("pincam5: cut ease - the pin shot's straight path is BLOCKED: its way in along the arc round the pair is tested instead of the ONE cut (frame %llu)", (unsigned long long)g_frame);
+            return;
+        }
         if (LOGCAP(g_s34.nlog, 200)) xlog("pincam5: ps39 - the pin shot comes in %s: %.0f deg round the pair from the shown camera, the straight path to it is %s (frame %llu)",
                                           blk ? "on ONE CUT" : "eased", (double)(g_s39.arc * 57.29578f), blk ? "BLOCKED (a body / geometry)" : "clear", (unsigned long long)g_frame);
         return;
@@ -1630,7 +1665,7 @@ static void s34_decide(const float *sc, uint64_t now) {
                 if (rcam_get(cp, cf)) {
                     float mx = g_pc5.sax + g_pc5.fx * 0.5f * g_pc5.sd, mz = g_pc5.saz + g_pc5.fz * 0.5f * g_pc5.sd;
                     g_s39.arc = __builtin_remainderf(__builtin_atan2f(C[0] - mx, C[2] - mz) - __builtin_atan2f(cp[0] - mx, cp[2] - mz), 6.2831853f);
-                    if (!(__builtin_fabsf(g_s39.arc) <= S39_CUT_ARC)) g_s34.tin = 0.0f;
+                    if (!(__builtin_fabsf(g_s39.arc) <= S39_CUT_ARC)) { if (g_cutease && g_ps44m && s44m_arc_kick(best, now)) g_pc5.v34w = 4; else g_s34.tin = 0.0f; }      // cut ease: the arc move, else the cut
                     else { g_s39.pjob = world_ray_kick_m(cp, C, g_pc5.ign, 0x1b07); if (g_s39.pjob) g_pc5.v34w = 3; }
                 }
             }
@@ -3272,7 +3307,8 @@ static void spm_tick(void) {
             if (v != g_ps41x || fl) xlog("xcam: ps41 t2r-ps41-cam-xcut-old.txt %s", v ? "absent - execution cameras: ONE cut instead of a blend-in swing > 100 deg, roll clamped to +-10 deg, the shiv victim's shot side chosen at the start: ON" : "present - the ps40 behaviour");
             g_ps41x = v; fl = 0; }
         g_s41x_exec = s40_exec_cam();
-        LONG c = g_s41x_cuts; if (c != lc) { lc = c; xlog("xcam: ps41 - execution camera %s taken on ONE cut: its 450 ms blend-in would have swung %.0f deg round our head (> 100; cut #%ld, frame %llu)", g_xcam_name, (double)g_s41x_deg, (long)c, (unsigned long long)g_frame); }
+        LONG c = g_s41x_cuts; if (c != lc) { lc = c; if (g_cutease) xlog("xcam: cut ease - execution camera %s EASED in: %.0f deg round our head over %.0f ms (smootherstep; was the ps41 ONE cut over 100 deg; #%ld, frame %llu)", g_xcam_name, (double)g_s41x_deg, (double)g_s41e_ms, (long)c, (unsigned long long)g_frame);
+                                                      else xlog("xcam: ps41 - execution camera %s taken on ONE cut: its 450 ms blend-in would have swung %.0f deg round our head (> 100; cut #%ld, frame %llu)", g_xcam_name, (double)g_s41x_deg, (long)c, (unsigned long long)g_frame); }
         LONG r = g_s41r.n; static uint64_t rt; if (r != lr && now - rt > 1000) { lr = r; rt = now; xlog("xcam: ps41 - execution camera %s roll clamped to +-10 deg on %ld frame(s) so far (authored / shaken roll up to %.0f deg; frame %llu)", g_xcam_name, (long)r, (double)g_s41r.mx, (unsigned long long)g_frame); }
     }
     { static int exw; int ex = s40_exec_cam(); static int nle;      // ps40 E5 (melee_camcont.c ccg_filter / cam2_filter)
@@ -4027,7 +4063,7 @@ static void spm_pitch(const float *pos, float *q) {
 // distance), and the look-at's absolute heading is carried with W's own step. Body yaw and the engine camera's azimuth do not enter at full weight.
 static float spm25_rig(float *pos, int reset) {
     static double t; static int ok, sok, lok; static float W, WV, A, side = 1.0f, ldx, ldz = 1.0f;
-    static double sw_t0; static float sw_W0, sw_da, sw_tg0, sw_T = S45S_T0;      // ps45 S1: the running side swing (sw_t0 0 = none)
+    static double sw_t0; static float sw_W0, sw_da, sw_tg0, sw_T = S45S_T0, sw_sw;      // ps45 S1: the running side swing (sw_t0 0 = none); cut ease: the ps46 swing out round the partner (m)
     if (reset || !pos || !sok) { sw_t0 = 0.0; g_s45s_until = 0.0; g_s46_until = 0.0; }
     if (reset || !pos) { ok = 0; sok = 0; lok = 0; A = 0.0f; g_s25.dok = 0; g_s25.w = 0.0f; g_s43qh.t = 0.0; g_s43qh.R = 0.0f; g_s43qh.k = 0.0f; return 0.0f; }
     static LONG gen37; static double cut_t, flip_t, wfull, init41;
@@ -4061,7 +4097,7 @@ static float spm25_rig(float *pos, int reset) {
                 float da = e; int dsg = g_s45s_dsg;
                 if (dsg > 0 && da < 0.0f) da += 6.2831853f; else if (dsg < 0 && da > 0.0f) da -= 6.2831853f;
                 sw_T = g_s45s_T; sw_T = sw_T < 0.2f ? 0.2f : sw_T > 0.6f ? 0.6f : sw_T;
-                sw_t0 = now; sw_W0 = W; sw_da = da; sw_tg0 = tg40; wfull = now + (double)sw_T + 0.15; g_s45s_until = now + (double)sw_T + 0.02; InterlockedIncrement(&g_s45s_n);
+                sw_t0 = now; sw_W0 = W; sw_da = da; sw_tg0 = tg40; wfull = now + (double)sw_T + 0.15; g_s45s_until = now + (double)sw_T + 0.02; InterlockedIncrement(&g_s45s_n); sw_sw = 0.0f;
             }
             // ps39 C7 (rec38a: A 8189 'ps25 rig - line frame: engine base -0.22 m beside / -1.50 m behind' (the partner 0.9 m away: BETWEEN us and the lens,
             // clip A 1.87-2.13 its coat over the frame); A 14027 'engine base +0.37 / -1.21 ... shown +0.42 / -1.19' after 14005 'YAW SNAP ... -165 deg' at a swing
@@ -4095,7 +4131,9 @@ static float spm25_rig(float *pos, int reset) {
                       float Ws = az_e + w * __builtin_remainderf(W - az_e, 6.2831853f), pd = g_s46.pda;      // (the lens where it is shown now: A stays continuous at w = 1)
                       da46 = __builtin_remainderf(g_s43e.az - Ws, 6.2831853f);
                       if (pd > 0.0f && da46 < 0.0f) da46 += 6.2831853f; else if (pd < 0.0f && da46 > 0.0f) da46 -= 6.2831853f;
-                      if (!(da46 == da46) || __builtin_fabsf(da46 - pd) > S46_DRIFT) cw46 = 8; else { ez46 = 1; W = Ws; }
+                      // cut ease: a lens that moved ALONG the tested plain arc (the rest of the way is part of it) eases too
+                      int sub = g_cutease && g_s46.psw == 0.0f && da46 == da46 && da46 * pd > 0.0f && __builtin_fabsf(da46) <= __builtin_fabsf(pd);
+                      if (!(da46 == da46) || (__builtin_fabsf(da46 - pd) > S46_DRIFT && !sub)) cw46 = 8; else { ez46 = 1; W = Ws; }
                   }
               }
               if (ez46) {
@@ -4105,6 +4143,7 @@ static float spm25_rig(float *pos, int reset) {
                 g_s43qh.R0 = g_s43e.R; g_s43qh.up = g_s43e.up; g_s43e.c_fb = g_s43e.fb; g_s43qh.tin = sw_T; g_s43qh.t = now;
                 g_s43qh.wh = g_s43e.fb >= 3 ? now + (double)sw_T + S43Q_WHOLD : 0.0;
                 g_s46.cdeg = __builtin_fabsf(da46) * 57.29578f; g_s46.cT = sw_T; g_s46.cR0 = rl; g_s46.cR1 = g_s43e.R; g_s46.cnb = g_s46.pnb;
+                sw_sw = g_s46.psw; g_s46.csw = sw_sw;
                 e = 0.0f; WV = 0.0f; cut_t = now; w = 1.0f; g_s43_ecut = GetTickCount64(); InterlockedIncrement(&g_s46.n);
               } else {
                 if (g_ps46 && cw46 >= 0) { g_s46.cwhy = cw46; InterlockedIncrement(&g_s46.nc); }
@@ -4176,6 +4215,10 @@ static float spm25_rig(float *pos, int reset) {
     float sn = __builtin_sinf(A), cs = __builtin_cosf(A), nx = rx * cs + rz * sn, nz = -rx * sn + rz * cs;
     if (o41) { float s41 = g_s41.R / rl; nx *= s41; nz *= s41; rl = g_s41.R; }
     else if (q1o) { float s43 = g_s43qh.R / rl; nx *= s43; nz *= s43; rl = g_s43qh.R; }
+    if (sw_sw > 0.0f && sw_t0 > 0.0 && now < g_s46_until && rl > 0.2f) {      // cut ease: the ps46 swing out round the partner (the plan's sin(pi u) on the arc's smoothstep)
+        float x = (float)(now - sw_t0) / sw_T; x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; float u = x * x * (3.0f - 2.0f * x), k = 1.0f + sw_sw * __builtin_sinf(3.14159265f * u) / rl;
+        nx *= k; nz *= k;
+    } else if (sw_t0 <= 0.0) sw_sw = 0.0f;
     pos[0] = px + nx; pos[2] = pz + nz;
     if (q1h) { float dy43 = g_spm.py + g_s25.up + g_s43qh.up - pos[1]; if (dy43 == dy43 && dy43 > -3.0f && dy43 < 3.0f) pos[1] += dy43 * g_s43qh.k; }
     g_s25.sh_r = nx * -ldz + nz * ldx; g_s25.sh_b = -(nx * ldx + nz * ldz); g_s25.dx = nx / rl; g_s25.dz = nz / rl; g_s25.dok = 1;

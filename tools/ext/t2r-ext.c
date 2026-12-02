@@ -3288,6 +3288,12 @@ static int shivkit_first_blade_ms(const char *move);   // shivkit.c
 static int cd_shint_down(const char *why);            // ctxdown.c: our blade takedown's victim half cut past its first blade blow -> down now (1), else 0
 static int gx_running_att(void);                     // our execution machinery runs as the attacker (a kill frame ahead)
 static int psync_exec_att_own(void);                 // paired.c: OUR body is the EXECUTIONER half of a running execution (fully hittable)
+static int ps_fin_lock(void);                        // paired.c: a melee finisher runs (either half) - it plays to its end, nothing cuts it
+static int ps_fin_lock_att(void);                    // paired.c: ... and we play its attacker half
+// Finisher lock (paired.c ps_fin_lock): a hit that would down or kill us while we play the attacker half of a melee finisher is held here and
+// comes back through recv_hit_hook when our half ends (finlk_tick, feature_downed).
+#define FINLK_MAX_MS 8000                                // a held hit lands after this long even if the move still runs (no finisher is that long)
+static struct { int on, replay; uint64_t me, att, w, ammo, ms; float dmg; uint8_t flag; uint32_t slot; } g_finlk;
 static int psync_exec_att_slot(uint32_t slot);       // paired.c: that peer is the EXECUTIONER of a running gun / melee execution (hittable)
 static int gx_busy_slot(uint32_t sl);       // our gun / melee E execution of that slot runs (attacker)
 static int gx_running(void);
@@ -14999,6 +15005,21 @@ static uint64_t recv_hit_hook(uint64_t me, uint64_t att, uint64_t w, uint64_t am
     // downed finishes us (feature_downed)
     // players need protection for the first second of going downed, so a burst of fire does not insta-kill them:
     // every hit in the first 60 frames of the down is dropped (explosions / molotov included; the E execution is not a hit)
+    // Finisher lock (paired.c ps_fin_lock): a hit that would down or kill us while we play the attacker half of a melee finisher does not cut the
+    // move. The engine takes us to 1 hp, the move plays to its end on every screen, and the hit comes back through here when our half ends
+    // (finlk_tick): the down / kill rules below decide it then. A later would-down hit inside the move replaces the held one (the last hit downs us).
+    if (!g_finlk.replay && !g_downed && !g_down_dying && dmg > 0.0f && dmg < 100000.0f && ps_fin_lock_att()) {
+        float hp = local_hp();
+        if (dmg >= 200.0f || hp <= 1.0f || dmg >= hp - 1.0f) {
+            uint64_t r0 = hp > 1.0f ? g_recv_hit_tramp(me, att, w, ammo, hp - 1.0f, flag) : 0;
+            if (!g_finlk.on) g_finlk.ms = GetTickCount64();
+            g_finlk.on = 1; g_finlk.me = me; g_finlk.att = att; g_finlk.w = w; g_finlk.ammo = ammo; g_finlk.dmg = dmg; g_finlk.flag = flag; g_finlk.slot = g_last_hit_slot;
+            { uint64_t z = 0; dc_call(fnv64("set-player-cannot-die"), 0, &z); }
+            xlog("finisher lock: hit %.1f (weapon %llx, slot %u, hp %.1f) would down / kill us mid finisher (kind %d, victim slot %d) - held at 1 hp, it lands when our half ends",
+                 dmg, (unsigned long long)w, g_last_hit_slot, hp, g_ps_kind(), g_ps_vic_slot());
+            return r0;
+        }
+    }
     if (g_downed && dmg > 0 && dmg < 100000.0f && g_down_ms && GetTickCount64() - g_down_ms < 1000) {   // not the execution kill (1e6)
         static int nd;
         if (LOGCAP(nd, 30)) xlog("downed: hit %.1f in the first second of the down - ignored (down protection)", dmg);
@@ -15212,6 +15233,9 @@ static uint64_t recv_hit_hook(uint64_t me, uint64_t att, uint64_t w, uint64_t am
     // (a teammate could not be saved from a stealth kill by punching the attacker; 2013: hitting the attacker frees the victim): a hit from a THIRD
     // player (not the pair's victim, not a teammate) on the attacker half of a running takedown / finisher / execution / interrogation breaks the move: both halves blend
     // out (psync abort -> the other clients), the victim is freed (an execution / interrogation victim stays downed, a standing victim stands). t2r-no-pair-hit-break.txt = off.
+    if (psync_exec_att_own() && ps_fin_lock() && dmg > 0.0f && dmg < 100000.0f && g_last_hit_slot < T2R_MAX_PEERS && !is_teammate(g_last_hit_slot) && (int)g_last_hit_slot != g_ps_vic_slot()) {
+        static int nflh; if (LOGCAP(nflh, 40)) xlog("finisher lock: hit %.1f from slot %u on the attacker (us) of a running finisher (kind %d, victim slot %d) - the finisher goes on (no break)", dmg, g_last_hit_slot, g_ps_kind(), g_ps_vic_slot());
+    } else
     if (psync_exec_att_own() && dmg > 0.0f && dmg < 100000.0f && g_last_hit_slot < T2R_MAX_PEERS && !is_teammate(g_last_hit_slot) && (int)g_last_hit_slot != g_ps_vic_slot() && !g_downed && !g_down_dying) {
         xlog("pair: hit %.1f (weapon %llx) from slot %u on the ATTACKER (us) of a running move (kind %d, victim slot %d) - the move is broken, the victim is freed", dmg, (unsigned long long)w, g_last_hit_slot, g_ps_kind(), g_ps_vic_slot());
         if (gx_running_att()) gx_abort("the attacker was hit by a third player", 1);
@@ -16646,7 +16670,7 @@ static void stun_local(uint32_t from) {
     // paired move (interrogation, execution, takedown) is not held back any more - the stun breaks the move at once like a down does (gx_abort for the execution machinery /
     // interrogation, psync_abort for the rest: both halves blend out, the victim is freed / stays downed) and the stun plays. The victim half keeps the deferral below.
     // t2r-no-stun-break-move.txt next to the exe = old (deferred to the end of the move).
-    if (psync_role() == 1 && !rv_move_mine() && !rv_victim_move()) {
+    if (psync_role() == 1 && !rv_move_mine() && !rv_victim_move() && !ps_fin_lock()) {      // (paired.c finisher lock: a running melee finisher is not broken - the stun waits for its end below)
         static int off = -1; if (off < 0) { FILE *f = exe_side_open("t2r-no-stun-break-move.txt", "r"); off = f != NULL; if (f) fclose(f); }
         if (!off) {
             xlog("stun: by slot %u breaks our own paired move (kind %d, %s) - we are the attacker; the stun plays now", from, g_ps_kind(), gx_running_att() ? "execution / interrogation machinery" : "psync pair");
@@ -18874,6 +18898,10 @@ static uint64_t recv_hook_body(uint64_t slot, uint64_t type, uint8_t *buf, uint6
         if (cr == 1 || cr == 2) {
             int partner = cr == 1 ? cv : ca;
             if ((uint8_t)slot == partner) g_ctx_partner_hit_frame = (uint32_t)g_frame;
+            else if (!ctx_shield_old() && (uint8_t)slot < T2R_MAX_PEERS && ps_fin_lock()) {      // finisher lock: no break - the attacker takes the hit (held at 1 hp when it would down it: recv_hit_hook), the victim half keeps its shield
+                if (cr == 2) { static int nflv; if (LOGCAP(nflv, 40)) xlog("finisher lock: damage message from slot %u on our victim half dropped - the finisher plays to its end (pair slots %d / %d)", (unsigned)(uint8_t)slot, ca, cv); return 0; }
+                static int nfla; if (LOGCAP(nfla, 40)) xlog("finisher lock: damage message from third player slot %u during our attacker half - the hit lands, the finisher goes on (pair slots %d / %d)", (unsigned)(uint8_t)slot, ca, cv);
+            }
             else if (!ctx_shield_old() && (uint8_t)slot < T2R_MAX_PEERS) {      // a third player's hit lands on either half and breaks the pair (both screens: psync ABORT)
                 xlog("pair: damage message from third player slot %u during our %s half (pair slots %d / %d) - the pair is broken, the hit lands", (unsigned)(uint8_t)slot, cr == 1 ? "attacker" : "victim", ca, cv);
                 g_ctx_third_hit_ms = GetTickCount64();
@@ -25378,6 +25406,28 @@ static void revive_face(uint32_t slot, uint64_t rev_h, int first) {
     if (LOGCAP(nlog, 12)) xlog("revive: reviver turned %.0f of %.0f deg to face slot %u (pivot in place)", step * 57.29578f, err * 57.29578f, slot);
 }
 static int g_drops_n;      // ground ammo drops (see drops_note)
+// Finisher lock: the hit held while we played a finisher's attacker half lands once that half is over (or after FINLK_MAX_MS). It goes through
+// recv_hit_hook again as an already-shown hit (g_mv3_applying: no second reaction / fx, no dodge or duel layers), so the normal down / kill
+// rules decide it - a blade kill, a sniper headshot or a flame tick still kill, anything else downs us.
+static void finlk_tick(void) {
+    if (!g_finlk.on) return;
+    if (match_substate() != 6) { memset(&g_finlk, 0, sizeof g_finlk); return; }
+    uint64_t n = GetTickCount64();
+    if (ps_fin_lock_att() && n - g_finlk.ms < FINLK_MAX_MS) { uint64_t z = 0; dc_call(fnv64("set-player-cannot-die"), 0, &z); return; }
+    if (!g_down_at) { uint64_t a[2] = {SID_PLAYER, 0}; dc_call(fnv64("character-set-invincibility-cannot-die-threshold"), 2, a); }
+    if (g_downed || g_down_dying || local_hp() <= 0.0f) {
+        xlog("finisher lock: the held hit %.1f (slot %u) dropped - we are already down / dead", (double)g_finlk.dmg, g_finlk.slot);
+        memset(&g_finlk, 0, sizeof g_finlk); return;
+    }
+    xlog("finisher lock: %s %llu ms after the hit - the held hit %.1f (weapon %llx, slot %u) lands now (hp %.1f)", ps_fin_lock_att() ? "TIMEOUT: the move still runs" : "our half is over",
+         (unsigned long long)(n - g_finlk.ms), (double)g_finlk.dmg, (unsigned long long)g_finlk.w, g_finlk.slot, (double)local_hp());
+    g_last_hit_slot = g_finlk.slot;
+    int mv3 = g_mv3_applying;
+    g_finlk.replay = 1; g_mv3_applying = 1;
+    recv_hit_hook(g_finlk.me, g_finlk.att, g_finlk.w, g_finlk.ammo, g_finlk.dmg, g_finlk.flag);
+    g_mv3_applying = mv3;
+    memset(&g_finlk, 0, sizeof g_finlk);
+}
 static void feature_downed(void) {
     typedef uint8_t *(*fn_peer)(uint32_t);
     typedef uint8_t *(*fn_me)(void);
@@ -25604,6 +25654,7 @@ static void feature_downed(void) {
             else dc_call(fnv64("kill-player"), 0, &none0);
         }
     }
+    finlk_tick();                                                          // finisher lock: a hit held through our finisher half lands now
     if (g_down_at && g_t60 < g_down_at) { uint64_t none0 = 0; dc_call(fnv64("set-player-cannot-die"), 0, &none0); }
     if (g_down_at && g_t60 >= g_down_at) {
         g_down_at = 0;
@@ -63301,6 +63352,15 @@ static void xo_stat(const float *op, const float *piv, int ph) {
 // ps41 G1 (melee_spcam.c spm_tick logs / sets these). t2r-ps41-cam-xcut-old.txt = off.
 static volatile int g_ps41x = 1, g_s41x_exec, g_s41_ssp_first; static volatile LONG g_s41x_cuts; static volatile float g_s41x_deg;
 #define S41_XCUT_COS -0.1736f     // cos 100 deg [TUNING ps41]: an execution camera whose blend-in would swing further round our head is taken on ONE cut
+// Cut ease: the two execution-camera entry cuts (the ps41 attacker cut above, the ps43 Q2 victim first-frame cut below) are an EASE instead. The blend-in
+// already orbits round our head (xcam_orbit) and looks at the pivot through the middle of a wide swing; the cut was there because a > 100 deg swing in
+// 450 ms reads as a row of cuts. Now the swing gets its own time: S41E_TV for the victim's screen up to 100 deg, S41E_T0 .. S41E_T1 from 100 to 180 deg
+// (the ps45 post-execution orbit's S45P_MIN / S45P_MAX), smootherstep, on its own clock (frames clamped to 50 ms: a hitch does not jump it), from the
+// last shown camera (the frozen base). Hand-back / way out untouched. g_cutease (melee_spcam.c ps46_cfg reads t2r-cam-cuts-old.txt) = 0: the cuts.
+#define S41E_TV 0.45f             /* s: the victim's screen up to 100 deg (the ordinary blend-in time) */
+#define S41E_T0 0.60f             /* s at 100 deg (= S45P_MIN) */
+#define S41E_T1 0.80f             /* s at 180 deg (= S45P_MAX) */
+static volatile int g_cutease = 1; static volatile LONG g_s41e_n; static volatile float g_s41e_deg, g_s41e_ms;      // render -> main: eases taken, the last one's swing / time
 static volatile int g_ps42x; static float g_xcam_bin_f;      // (tentative: defined below)
 // ps43 Q2 (an execution on the VICTIM's screen; the rule: ONE clean cut at the start to a shot that shows the victim, then
 // it holds / moves smoothly). melee_spcam.c s43q_track reads the opt-out, sets g_s43x_vic and logs. t2r-ps43-cam-vicexec-old.txt = the ps42 behaviour.
@@ -63376,7 +63436,7 @@ static void *xcam_filter(uint8_t *dst, const float *loc) {
     {   // ps41 G1 (rec40a A 19851 'cam-swing - the blend-in of shiv-ground-execution-right orbited 176 deg round our head' in 450 ms, world lens 1.3-1.5 m /
         // 46-56 deg per 0.11 s with the view pitched up at a balcony, clip A 182.8-183.2; B 12762-12776 fist execution 1.0 m / 28 deg per 0.11 s): a swing
         // of more than 100 deg in 450 ms reads as a row of cuts. Decided once, on the first shown frame of the execution camera: ONE cut instead.
-        static int c41_gen[2] = {-1, -1}, c41[2];
+        static int c41_gen[2] = {-1, -1}, c41[2]; static float e41T[2], e41el[2]; static double e41t[2];      // c41 1 = the cut, 2 = the ease (cut ease above)
         if (c41_gen[k] != g_xfz_gen && w > 0.0f) {
             c41_gen[k] = g_xfz_gen; c41[k] = 0;
             if (g_ps41x && g_s41x_exec && !g_xcam_out && g_xcam_piv_ok && w < 0.5f) {
@@ -63385,8 +63445,25 @@ static void *xcam_filter(uint8_t *dst, const float *loc) {
                 if (c == c && c < S41_XCUT_COS) { c41[k] = 1; if (k == 0) { g_s41x_deg = __builtin_acosf(c < -1.0f ? -1.0f : c) * 57.29578f; InterlockedIncrement(&g_s41x_cuts); } }
             }
             if (!c41[k] && g_ps43x && g_s43x_vic && !g_xcam_out) { c41[k] = 1; if (k == 0) InterlockedIncrement(&g_s43x_cuts); }      // ps43 Q2 (2): the victim's screen - always the cut
+            if (c41[k] && g_cutease) {      // cut ease: the swing round our head on its own time instead
+                float dg = 0.0f;
+                if (g_xcam_piv_ok) {
+                    float ax = bp[0] - g_xcam_piv[0], az = bp[2] - g_xcam_piv[2], bx = g_xcam_pos[0] - g_xcam_piv[0], bz = g_xcam_pos[2] - g_xcam_piv[2];
+                    float la = __builtin_sqrtf(ax * ax + az * az), lb = __builtin_sqrtf(bx * bx + bz * bz), c = la > 0.2f && lb > 0.2f ? (ax * bx + az * bz) / (la * lb) : 1.0f;
+                    if (c == c) dg = __builtin_acosf(c < -1.0f ? -1.0f : c > 1.0f ? 1.0f : c) * 57.29578f;
+                }
+                float x = (dg - 100.0f) / 80.0f; x = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
+                e41T[k] = dg > 100.0f ? S41E_T0 + (S41E_T1 - S41E_T0) * x : S41E_TV; e41el[k] = 0.0f; e41t[k] = gsh_now(); c41[k] = 2;
+                if (k == 0) { g_s41e_deg = dg; g_s41e_ms = e41T[k] * 1000.0f; InterlockedIncrement(&g_s41e_n); }
+            }
         }
-        if (c41[k] && !g_xcam_out) w = 1.0f;
+        if (c41[k] == 1 && !g_xcam_out) w = 1.0f;
+        else if (c41[k] == 2 && !g_xcam_out && !g_ehb_on) {
+            double n41 = gsh_now(); float d41 = (float)(n41 - e41t[k]); e41t[k] = n41; d41 = d41 < 0.0f ? 0.0f : d41 > 0.05f ? 0.05f : d41;
+            e41el[k] += d41; float u = e41T[k] > 0.01f ? e41el[k] / e41T[k] : 1.0f; u = u < 0.0f ? 0.0f : u > 1.0f ? 1.0f : u;
+            w = u * u * u * (u * (u * 6.0f - 15.0f) + 10.0f);      // smootherstep (replaces the 450 ms blend-in / the cut)
+            xfz = fz_ok[k] && g_xfz_on && w < 0.999f; bp = xfz ? fz[k] : gp; bq = xfz ? fz[k] + 4 : gq;      // the frozen base for the whole ease
+        }
     }
     float Zc[3] = {g_xcam_look[0] * sg, g_xcam_look[1] * sg, g_xcam_look[2] * sg};
     float Yc[3] = {-Zc[1] * Zc[0], 1.0f - Zc[1] * Zc[1], -Zc[1] * Zc[2]};

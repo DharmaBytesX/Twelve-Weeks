@@ -625,6 +625,16 @@ static void mhr_end(const char *why, int release) {
 static int g_mhr_punch_thud;   // tentative: defined again below
 static int mdu_owns_react(uint32_t slot);
 static const char *mdu_plain_sp_clip(uint32_t slot, const char **mv);   // melee_duel.c: engaged in a duel with that slot - its -hit pair is the reaction
+// hit reactions skipped (logs: "victim slot N does not react" on the attacker after a third player's blow started the victim's reaction ~100 ms earlier;
+// "no SP reaction: a dodge owns the body" for a blow ruled a HIT inside the dodge): (1) a blow from ANOTHER attacker replaces a running reaction once it is
+// MHR_MULTI_MIN_MS old (the same attacker keeps the old rule: its pace lock holds its next swing to the cut anyway); (2) under melee v2 a blow that lands
+// inside a combat dodge releases the dodge clip (the TOO LATE release: no teleport) and the reaction plays, like a blow mid swing.
+// t2r-hr-multi-old.txt / t2r-hr-dodge-old.txt = the old rules.
+#define MHR_MULTI_MIN_MS 80
+static uint32_t g_mhr_vslot = 99; static uint64_t g_mhr_vms;     // the running reaction's attacker slot / start (victim side)
+static int mhr_multi_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-hr-multi-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+static int mhr_dodge_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-hr-dodge-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
+static void mdg_combat_release(const char *why, uint64_t now);   // melee_dodge.c
 static int mhr_victim_start(uint32_t slot, uint64_t w, float dmg, uint64_t *ms) {
     if (mhr_off()) return 0;
     uint64_t now = GetTickCount64();
@@ -636,7 +646,8 @@ static int mhr_victim_start(uint32_t slot, uint64_t w, float dmg, uint64_t *ms) 
     int plain = mdu_plain_str(slot) >= 0;
     // ps25: a running reaction is REPLACED by the next plain duel blow (as before) and, past its exit point, by any blow (SP: 67 of 100 reactions were replaced by the
     // next hit). It is ended only once the new clip is certain (below, before its geometry is set): a blow that gets no reaction leaves the running one untouched
-    int repl = g_mhr.on && (plain || g_mhx.ctl_back);
+    int other = g_mhr.on && !plain && !g_mhx.ctl_back && !mhr_multi_old() && slot != g_mhr_vslot && g_mhr_vms && now - g_mhr_vms >= MHR_MULTI_MIN_MS;
+    int repl = g_mhr.on && (plain || g_mhx.ctl_back || other);
     if (g_mhr.on && !repl) skip = "a reaction is already running";
     else if (!plain && !mv2_on() && g_mhr.last_start_ms && now - g_mhr.last_start_ms < MHR_GRAZE_MS) skip = "grazing window (1.0 s since the last reaction)";
     else if (mdu_owns_react(slot)) { skip = "in a duel with the attacker: its SP -hit pair is the reaction";
@@ -644,7 +655,7 @@ static int mhr_victim_start(uint32_t slot, uint64_t w, float dmg, uint64_t *ms) 
     else if (mdg_busy()) skip = "busy (downed / stun / execution / paired move / revive / backpack / intro)";
     else if (cr != ~0ULL && (cr & 0xff)) skip = "crouched (the additive set stays)";
     else if (g_ms_atk && !mv2_on()) skip = "we are mid melee swing (the swing is extended instead)";
-    else if (g_mdg.cmb_on || g_md_fb.on) skip = "a dodge owns the body";
+    else if ((g_mdg.cmb_on || g_md_fb.on) && !(g_mdg.cmb_on && mv2_on() && !mhr_dodge_old())) skip = "a dodge owns the body";
     else if (!vl || !al || !__builtin_isfinite(vl[0]) || !__builtin_isfinite(al[0])) skip = "no locators";
     else {   // the full-body clip + pin would replace a ladder climb / mantle / jump / fall mid-move - skip when our root moved > 0.12 m vertically in the last 250 ms
         float lo = vl[1], hi = vl[1];
@@ -653,6 +664,11 @@ static int mhr_victim_start(uint32_t slot, uint64_t w, float dmg, uint64_t *ms) 
     }
     static int nl;
     if (skip) { if (LOGCAP(nl, 60)) xlog("hitreact: blow from slot %u (weapon %llx, dmg %.0f) - no SP reaction: %s", slot, (unsigned long long)w, (double)dmg, skip); return 0; }
+    if (g_mdg.cmb_on) {      // (2) above: the blow landed inside our dodge - the dodge clip lets go, the reaction takes the body
+        xlog("hitreact: blow from slot %u landed inside our dodge (%llu ms into it) - the dodge clip is released, the reaction plays", slot, (unsigned long long)(now - g_mdg.cmb_ms));
+        mdg_combat_release("TOO LATE: a blow landed inside the dodge (the hit reaction takes the body)", now);
+    }
+    if (other) { static int no; if (LOGCAP(no, 60)) xlog("hitreact: blow from slot %u while our reaction to slot %u runs (%llu ms old) - it replaces it", slot, g_mhr_vslot, (unsigned long long)(now - g_mhr_vms)); }
     if (g_ms_atk && mv2_on()) {      // melee v2 (SP): the blow interrupts our swing - cancel it, the reaction owns the body
         uint64_t me0 = SID_PLAYER, r = dc_call(0x394888944e949d5fULL /* cancel-melee-action */, 1, &me0);
         static int nc; if (LOGCAP(nc, 40)) xlog("melee v2: hit mid swing by slot %u - our swing cancelled (-> %llx), reaction plays", slot, (unsigned long long)r);
@@ -739,7 +755,7 @@ static int mhr_victim_start(uint32_t slot, uint64_t w, float dmg, uint64_t *ms) 
     fx /= fl; fz /= fl;
     float yaw0 = __builtin_atan2f(fx, fz);
     if (turn) { fx = __builtin_sinf(turn_t); fz = __builtin_cosf(turn_t); }      // ps29 (b): the recoil frame = the facing after the turn (toward the attacker)
-    if (repl) mhr_end(plain ? "the next plain duel blow restarts it" : "the next blow replaces it (past its exit point, ps25)", 0);
+    if (repl) mhr_end(plain ? "the next plain duel blow restarts it" : other ? "a blow from another attacker replaces it" : "the next blow replaces it (past its exit point, ps25)", 0);
     g_mhr.fwd[0] = fx; g_mhr.fwd[1] = fz; g_mhr.left[0] = fz; g_mhr.left[1] = -fx;
     float ox, oz; mhr_rm_at(rm, (float)cut / 1000.0f, &ox, &oz);
     float wx = oz * fx + ox * g_mhr.left[0], wz = oz * fz + ox * g_mhr.left[1], wd = __builtin_sqrtf(wx * wx + wz * wz);
@@ -771,6 +787,7 @@ static int mhr_victim_start(uint32_t slot, uint64_t w, float dmg, uint64_t *ms) 
     g_mel_floor_once = -1.0f;
     if (r == ~0ULL) { if (LOGCAP(nl, 60)) xlog("hitreact: %s - animate_ failed, the old flinch + lock stay", nm); if (repl) mhr_stop(SID_PLAYER, g_mhr.sid, MHR_BLEND_OUT); g_mhr.jw[0] = g_mhr.jw[1] = g_mhr.jg = g_mhr.jg2 = 0; return 0; }
     g_mhx.full = full; g_mhx.ctl_back = 0; g_mhx.exit_ms = exit_ms; mhr_wp_own_begin();
+    g_mhr_vslot = slot; g_mhr_vms = now;
     g_mhx.turn = turn; g_mhx.turn_f = 0; g_mhx.yaw_t = turn_t; g_mhx.yaw_c = g_mhx.yaw_0 = yaw0;
     g_mhb44.on = back44; g_mhb44.slot = slot; g_mhb44.ang = ang44; g_mhb44.f = 0;
     if (back44) { static int nb4; if (LOGCAP(nb4, 80)) xlog("hitreact: ps44 back reaction %s for a blow from slot %u at %+.0f deg off our facing (> %.0f) - facing kept while it plays, the turn to the attacker comes at the control return (%llu ms, <= %.1f deg a frame)",

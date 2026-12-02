@@ -1326,7 +1326,15 @@ static int cd_cur_style(void) {
     uint64_t none = 0, hasw = dc_call(SID_HAS_MELEE_WEAPON, 0, &none);
     if (hasw == ~0ULL) return -2;
     if (hasw & 0xff) {
-        if (was_up_g) return -2;                                  // an upgraded melee keeps its one-shot (upg13_start / cd_upg_start), never a contextual takedown
+        // An upgraded melee keeps its own one-shot (upg13_start / cd_upg_start) only while one is armed (g_upgrade_armed > 0, the
+        // t2r-upg-oneshot.txt rule). By default the upgrade arms none (it is 1 hit less to down), and this gate then refused every
+        // finisher with an upgraded weapon: each lethal blow was a plain down hit and the victim just dropped. Without an armed
+        // one-shot the upgraded weapon takes the same finishers as the plain one. t2r-upg-no-finisher-old.txt: the old gate.
+        if (was_up_g) {
+            static int upold = -1; static uint64_t upchk;
+            if (upold < 0 || g_frame - upchk > 120) { upchk = g_frame ? g_frame : 1; upold = GetFileAttributesA("t2r-upg-no-finisher-old.txt") != INVALID_FILE_ATTRIBUTES; }
+            if (upold || g_upgrade_armed > 0) return -2;
+        }
         static int off = -1; static uint64_t chk;
         if (off < 0 || g_frame - chk > 120) { chk = g_frame ? g_frame : 1; off = GetFileAttributesA("t2r-cd-no-weapon-takedowns.txt") != INVALID_FILE_ATTRIBUTES; }
         if (off) return -2;
@@ -2924,12 +2932,20 @@ static int msq_aborted(int role, uint32_t from);
 static int dc_aborted(int role, uint32_t from);
 static void dc_tick(void);
 static uint64_t g_cd_vic_abort_t60;      // frame of the last ABORT that reached us as the victim of a contextual pair (a pending down it armed may be superseded)
+static uint32_t g_cd_vic_abort_from = 99;   // finisher hop: the slot that ABORT came from (only that attacker's next START supersedes the pending down)
+// finisher hop: in a brawl the pending down of a cut finisher was cancelled by ANY player's START in the next 1.5 s, so each new attacker's pair stood the
+// victim up and started its own finisher - the victim passed from attacker to attacker and was never downed. Only the attacker whose pair was cut may
+// supersede its pending down now; another player's START meets the pending-down refusal (that attacker plays the plain down). t2r-fin-hop-old.txt = old rule.
+static int cd_fin_hop_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-fin-hop-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
 static void cd_victim_cancel(const char *why);
 static int cd_victim_begin(uint32_t slot, float end_s, uint64_t skipf) {
     typedef uint8_t *(*fn_peer)(uint32_t);
     // (A 92166): the pin's held pair u003e5204 was accepted (g_down_at armed), the attacker cut it 4 ms later ("pin finisher") and sent the takedown
     // u003e5205 at once - refused by this very guard (g_down_at of the cut pair), the takedown never played. A START right after an ABORT replaces its pending down.
-    if (g_down_at && !g_downed && g_cd.vic_on && g_cd_vic_abort_t60 && g_t60 - g_cd_vic_abort_t60 < 90) cd_victim_cancel("superseded: the attacker cut the pair and sent its next START");
+    if (g_down_at && !g_downed && g_cd.vic_on && g_cd_vic_abort_t60 && g_t60 - g_cd_vic_abort_t60 < 90) {
+        if (slot == g_cd_vic_abort_from || cd_fin_hop_old()) cd_victim_cancel("superseded: the attacker cut the pair and sent its next START");
+        else { static int nhop; if (LOGCAP(nhop, 60)) xlog("finisher hop: START on us by slot %u refused - the pending down of slot %u's cut pair stays (we go down)", slot, g_cd_vic_abort_from); }
+    }
     { int dpr = cd_pair_of_move(g_ps.move); if (dpr >= 0 && CD_PAIRS[dpr].kind == 6) return msq_victim_begin(slot, end_s, skipf, dpr); }   // the melee sequence pair: its own rules
     { int dpr = cd_pair_of_move(g_ps.move); if (dpr >= 0 && CD_PAIRS[dpr].kind == 8) return pul_victim_begin(slot, end_s, skipf, dpr); }   // the prone pull-out (melee_pullout.c)
     { int dpr = cd_pair_of_move(g_ps.move); if (dpr >= 0 && CD_PAIRS[dpr].kind == 7) return mdu_victim_begin(slot, end_s, skipf, dpr); }    // the melee duel pair (melee_duel.c)
@@ -2976,7 +2992,7 @@ static void cd_victim_cancel(const char *why) {
 }
 // the other half went away (ABORT): the attacker whose victim refused plays the plain down; the victim keeps its pending down
 static void cd_aborted(int role, uint32_t from) {
-    if (role == 2) g_cd_vic_abort_t60 = g_t60;
+    if (role == 2) { g_cd_vic_abort_t60 = g_t60; g_cd_vic_abort_from = from; }
     if (mdu_aborted(role, from)) return;                // a melee duel pair (melee_duel.c): the blow already landed, no plain down hit
     if (msq_aborted(role, from)) return;               // a melee sequence pair: the blow already landed, no plain down hit
     if (dc_aborted(role, from)) return;                // a dodge counter: its own end (no plain down hit)
@@ -3996,6 +4012,10 @@ static void cd_hands_tick(void) {
     }
 }
 static int cd_open_finisher(uint64_t move) { int p = cd_pair_of_move(move); return p >= 0 && !strncmp(CD_PAIRS[p].name, "mf-", 3); }
+// paired.c ps_fin_lock: the rows that play to their end once started - kind 0 (the open-ground "mf-" finishers, the upgraded one-shot rows)
+// and kind 1 / 2 (the wall / low-cover takedowns, also the duel's and the pin's finishers at a surface). Not the duel / pin / parry -hit
+// pairs (kind 7), the dodge counters (3-5) or the pull-out pairs (8).
+static int cd_fin_lock_row(uint64_t move) { int p = cd_pair_of_move(move); return p >= 0 && (CD_PAIRS[p].kind == 0 || CD_PAIRS[p].kind == 1 || CD_PAIRS[p].kind == 2); }
 // an open-ground duel pair (md- hit, mf- finisher, mp- clash, dc- dodge counter): no surface, each screen places it on its own bodies (paired.c psync_local_anchor)
 // dcounter.c pairs (dc-*): the dodger starts them DC p0 into the clips (0.2-0.3 s) - the countered side must start at the same phase
 static int cd_counter_move(uint64_t move) { int p = cd_pair_of_move(move); return p >= 0 && !strncmp(CD_PAIRS[p].name, "dc-", 3); }
