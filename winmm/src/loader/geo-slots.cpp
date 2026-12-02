@@ -13,7 +13,7 @@
 // count is a one-byte immediate, 126 words are the round number below its limit of 127: 126 * 64 + 8 = 8072 slots. The bucket
 // count (5008) stays, the chains get a little longer. The object grows by 0x1e180 bytes.
 //
-// geo-slots-sites.inc holds the sites of tlou-ii.exe and tlou-ii-l.exe, written by tools/winmm_abi/geo_slots_sites.py.
+// geo-slots-sites.inc holds the sites of the four game exes (Steam and Epic, tlou-ii.exe and tlou-ii-l.exe), written by tools/winmm_abi/geo_slots_sites.py.
 // All or nothing: every site must hold the stock value before the first write, and a failed write puts everything back.
 // t2r-geo-slots-old.txt next to the exe = the stock table.
 
@@ -76,9 +76,15 @@ namespace geoslots {
 		s.status = 6;
 		const exebuild::Kind build = exebuild::Current();
 		if (build == exebuild::Kind::Unknown) return;
-		const bool l = build == exebuild::Kind::NoAvx2;
-		const Site* sites = l ? kSitesL : kSitesSteam;
-		const size_t count = l ? sizeof kSitesL / sizeof kSitesL[0] : sizeof kSitesSteam / sizeof kSitesSteam[0];
+		const Site* sites = nullptr;
+		size_t count = 0;
+		switch (build) {
+		case exebuild::Kind::Steam: sites = kSitesSteam; count = sizeof kSitesSteam / sizeof kSitesSteam[0]; break;
+		case exebuild::Kind::NoAvx2: sites = kSitesL; count = sizeof kSitesL / sizeof kSitesL[0]; break;
+		case exebuild::Kind::Epic: sites = kSitesEpic; count = sizeof kSitesEpic / sizeof kSitesEpic[0]; break;
+		case exebuild::Kind::EpicNoAvx2: sites = kSitesEpicL; count = sizeof kSitesEpicL / sizeof kSitesEpicL[0]; break;
+		default: return;
+		}
 		s.status = 5;
 		if (OptOut()) return;
 		s.status = 2;

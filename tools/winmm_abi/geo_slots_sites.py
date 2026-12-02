@@ -1,8 +1,8 @@
 """geo_slots_sites.py - the patch sites of winmm/src/loader/geo-slots.cpp (geometry table 5000 -> 8072 slots).
 
-    python tools/winmm_abi/geo_slots_sites.py <tlou-ii.exe> <tlou-ii-l.exe> [--check]
+    python tools/winmm_abi/geo_slots_sites.py <Steam tlou-ii.exe> <Steam tlou-ii-l.exe> <Epic tlou-ii.exe> <Epic tlou-ii-l.exe> [--check]
 
-Reads the two game exes (1.6.10721; needs capstone + numpy), finds every constant of the geometry table in the functions that use
+Reads the four game exes (1.6.10721; needs capstone + numpy), finds every constant of the geometry table in the functions that use
 it and writes winmm/src/loader/geo-slots-sites.inc. --check only compares with the file on disk. It stops when an exe has another
 number of references to the table, other users of the shared bitmap helper, or another number of sites than the known build.
 """
@@ -31,8 +31,11 @@ for d in (0x30FD8, 0x30FE0, 0x31038, 0x31040, 0x31048, 0x31050, 0x31058, 0x31060
     FIELDS[d] = d + SHIFT
 TABLE_OWN = r"\b0x(30d60|30fd0|30fd8|31038|31060|31068|3106c)\b"
 COUNTS = {WORDS * 64: NEW_WORDS * 64, CAP: NEW_CAP, (WORDS + 1) * 8: (NEW_WORDS + 1) * 8, WORDS * 8: NEW_WORDS * 8}
-# name -> (PE stamp, ResourceTable::Initialize fragment, bitmap helper, references to the table pointer, sites)
-BUILDS = {"Steam": (0x687DF976, 0x1350ED0, 0x12E9A70, 34, 173), "L": (0x687DFAA4, 0x1365060, 0x32BA10, 34, 166)}
+# name -> (PE stamp, SizeOfImage, ResourceTable::Initialize fragment, bitmap helper, references to the table pointer, sites)
+BUILDS = {"Steam": (0x687DF976, 0x9A68000, 0x1350ED0, 0x12E9A70, 34, 173),
+          "L": (0x687DFAA4, 0x9AA0000, 0x1365060, 0x32BA10, 34, 166),
+          "Epic": (0x687DF976, 0x9A6A000, 0x1353570, 0x12EC110, 34, 173),
+          "EpicL": (0x687DFAA4, 0x9AA1000, 0x1367700, 0x32C650, 34, 166)}
 
 
 def le(v):
@@ -89,9 +92,9 @@ def has(i, v):
 
 
 def sites(x, name):
-    stamp, init, helper, want_refs, want_sites = BUILDS[name]
-    if x.stamp != stamp:
-        sys.exit("%s: PE stamp %08x, expected %08x" % (name, x.stamp, stamp))
+    stamp, size, init, helper, want_refs, want_sites = BUILDS[name]
+    if (x.stamp, len(x.m)) != (stamp, size):
+        sys.exit("%s: PE stamp %08x size %x, expected %08x %x" % (name, x.stamp, len(x.m), stamp, size))
     ranges = set()
     for d in FIELDS:
         k = x.lo - 1
@@ -147,11 +150,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("steam")
     ap.add_argument("l")
+    ap.add_argument("epic")
+    ap.add_argument("epicl")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
-    both = {"Steam": sites(Exe(a.steam), "Steam"), "L": sites(Exe(a.l), "L")}
+    both = {n: sites(Exe(p), n) for n, p in (("Steam", a.steam), ("L", a.l), ("Epic", a.epic), ("EpicL", a.epicl))}
     kinds = sorted({s[1:] for l in both.values() for s in l})
-    t = ["// written by tools/winmm_abi/geo_slots_sites.py from the two game exes. Do not edit by hand.",
+    t = ["// written by tools/winmm_abi/geo_slots_sites.py from the four game exes. Do not edit by hand.",
          "constexpr uint32_t kSlotsStock = %d, kSlots = %d;" % (CAP, NEW_CAP),
          "constexpr Kind kKinds[] = {   // stock constant, new constant, bytes"]
     t += ["\t{ 0x%X, 0x%X, %d }," % k for k in kinds]
