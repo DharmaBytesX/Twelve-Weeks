@@ -897,13 +897,28 @@ pub static AB_JOINING_MAX_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse("
 static AB_UNEVEN_SINCE: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 pub static AB_NEXT: LazyLock<Mutex<HashMap<String, f64>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// no auto balance once the match is this far done (the most of: clock, team lives used, Interrogation intel; sudden death = done). 0 = no limit
+pub static AB_MAX_PROG: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_AB_MAX_PROG", 0.5f64));
+/// the auto balance moves the newest joiner first, then the lowest rated; never the best rated player of the team, never anybody twice
+pub static AB_FAIR_PICK: LazyLock<bool> = LazyLock::new(|| crate::env_on("T2R_AB_FAIR_PICK", true));
+/// match id -> token -> when it joined the running match (a player that was there from the start has no entry)
+pub static AB_JOINED: LazyLock<Mutex<HashMap<String, HashMap<String, f64>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// one player of the larger team: (already moved once, joined at (0 = from the start), rating, slot). Returns the slot to move.
+pub fn ab_pick(c: &[(bool, f64, f64, usize)], best: Option<usize>) -> Option<usize> {
+    c.iter()
+        .filter(|x| !x.0 && Some(x.3) != best)
+        .min_by(|a, b| b.1.total_cmp(&a.1).then(a.2.total_cmp(&b.2)).then(b.3.cmp(&a.3)))
+        .map(|x| x.3)
+}
+
 // py: daemon.py:6448 auto_balance_tick
 pub fn auto_balance_tick() {
     if !*AUTO_BALANCE {
         return;
     }
     let now = clock::now();
-    type Live = (String, Vec<String>, HashSet<String>, Option<(f64, f64, bool, f64)>, bool);
+    type Live = (String, Vec<String>, HashSet<String>, Option<(f64, f64, bool, f64)>, bool, Option<(i64, i64, f64)>);
     let live: Vec<Live> = {
         let g = MM.lock.lock();
         g.matches
@@ -916,6 +931,7 @@ pub fn auto_balance_tick() {
                     g.departed.get(mid).cloned().unwrap_or_default(),
                     g.clock.get(mid).copied(),
                     g.joining.values().any(|(m, _)| m == mid),
+                    g.lives.get(mid).copied(),
                 )
             })
             .collect()
@@ -923,9 +939,10 @@ pub fn auto_balance_tick() {
     {
         let ids: HashSet<&String> = live.iter().map(|l| &l.0).collect();
         AB_NEXT.lock().retain(|k, _| ids.contains(k));
+        AB_JOINED.lock().retain(|k, _| ids.contains(k));
     }
     let ph = "f0".repeat(30);
-    for (mid, pl, dep, ck, joining) in live {
+    for (mid, pl, dep, ck, joining, lv) in live {
         let nxt = AB_NEXT.lock().get(&mid).copied();
         match nxt {
             None => {
@@ -955,6 +972,17 @@ pub fn auto_balance_tick() {
             if let Some(hi) = HM.host_info(&mid) {
                 if hi.pending || hi.given_up || hi.alone {
                     why = Some("host migration in progress".to_string());
+                }
+            }
+        }
+        if why.is_none() && *AB_MAX_PROG > 0.0 {
+            let fresh = 3.0 * *JIP_CLOCK_TTL;
+            if !ck.is_some_and(|c| now - c.3 <= fresh) && !lv.is_some_and(|l| now - l.2 <= fresh) {
+                why = Some("no fresh clock or lives report".to_string());
+            } else {
+                let p = join_progress(ck, lv, 0, now).0.max(INT.lead_frac(&mid).unwrap_or(0.0));
+                if p >= *AB_MAX_PROG {
+                    why = Some(format!("{} % done (moves only below {} %)", py::fixed(100.0 * p, 0), py::fixed(100.0 * *AB_MAX_PROG, 0)));
                 }
             }
         }
@@ -990,7 +1018,25 @@ pub fn auto_balance_tick() {
                 dlog!(format!("TEAMS auto-balance: match {} is {} v {} - nobody can move (host / older game version / party mates)", mid, n[0], n[1]));
                 break;
             }
-            let (_, _, i, t) = cands.into_iter().min().unwrap_or((false, 0, 0, String::new()));
+            let (i, t) = if *AB_FAIR_PICK {
+                let team: Vec<(usize, String)> =
+                    pl.iter().enumerate().filter(|(i, t)| !dep.contains(*t) && !t.starts_with(&ph) && team_in(&mid, *i as i64, Some(t)) == big).map(|(i, t)| (i, t.clone())).collect();
+                let sk = player_skill(&team.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
+                let rate = |t: &String| sk.get(t).copied().unwrap_or(SKILL_NEW);
+                let best = team.iter().max_by(|a, b| rate(&a.1).total_cmp(&rate(&b.1))).map(|x| x.0);
+                let joined = AB_JOINED.lock().get(&mid).cloned().unwrap_or_default();
+                let rows: Vec<(bool, f64, f64, usize)> = cands.iter().map(|c| (c.0, joined.get(&c.3).copied().unwrap_or(0.0), rate(&c.3), c.2)).collect();
+                match ab_pick(&rows, best) {
+                    Some(i) => (i, pl[i].clone()),
+                    None => {
+                        dlog!(format!("TEAMS auto-balance: match {} is {} v {} - nobody can move fairly (best player / already moved once)", mid, n[0], n[1]));
+                        break;
+                    }
+                }
+            } else {
+                let (_, _, i, t) = cands.into_iter().min().unwrap_or((false, 0, 0, String::new()));
+                (i, t)
+            };
             match team_swap_now(&mid, i as i64, &t, 1 - big, "auto-balance") {
                 None => break,
                 Some(r) => {
