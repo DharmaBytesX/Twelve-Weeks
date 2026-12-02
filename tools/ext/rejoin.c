@@ -8,8 +8,8 @@
 //      spent, so the row's old parts are added to both; kit_carry_give then frees the parts we still had).
 //    - the same process (a lost connection): the copy in memory is used, and the clan counters stay 0: the first half's clan report went out when we
 //      left, the server adds the two halves. Our deaths of the first half are taken out of the second report (rj_deaths_base).
-//    - a new process (the game closed or crashed): no first report went out, so the clan counters come back too, and the kit (kit_carry) is filled
-//      from the block.
+//    - a new process (the game closed or crashed): the kit (kit_carry) is filled from the block. The clan counters come back too, unless the server
+//      says that the clan report of these totals is there already (the byte after the block).
 //    t2r-no-rejoin-stats.txt = off.
 // 2. RECONNECT. Asked (op 0x9A) once after the game start on the MP menu and after a running match was left without a press on LEAVE MATCH. The server
 //    answers with the held match (rc_offer) or with nothing. RECONNECT: the ticket goes back, the search page is pushed and the server puts that search
@@ -18,24 +18,25 @@
 typedef struct {
     uint8_t ver; uint32_t proc, match;                     // proc: this process, match: one entry into a match (kept over a rejoin)
     int32_t downs, deaths, parts; uint32_t exec; uint16_t exec_sp, rev;
-    int32_t clan_parts; uint16_t bottles; int32_t effort; uint8_t effort_hit, heal_ticks; uint16_t cw_downs, cw_best, cw_deaths; uint8_t cw_wn[12];
+    int32_t clan_parts; uint16_t bottles; int32_t effort; uint8_t effort_hit, heal_ticks; uint16_t cw_downs, cw_best, cw_deaths, dbase; uint8_t cw_wn[12];
     int32_t bal; float helm, vest; uint8_t kit, armor_buys, machete, bought; uint16_t util[5], ing[6];
     uint64_t keep_melee, last_melee; int16_t keep_hp, last_hp; uint8_t keep_miss, n_upg, n_mis;
 } rj_head_t;
 #pragma pack(pop)
-#define RJ_VER 1
+#define RJ_VER 2
 #define RJ_MAX 230                                          // = rejoin.rs KEEP_MAX
 _Static_assert(sizeof(rj_head_t) + 8 * 9 + 8 * 3 <= RJ_MAX, "rejoin block too long");
 _Static_assert(sizeof KEEP_UTIL / sizeof *KEEP_UTIL == 5, "rejoin block: KEEP_UTIL");
 static struct {
-    int st, off, applies;                                  // st: 0 not in a match, 1 waiting for the server's answer, 2 settled
+    int st, off, applies, unk;                             // st: 0 not in a match, 1 waiting for the server's answer, 2 settled; unk: the server never answered
+    int32_t freed;                                         // parts given back by kit_carry_give
     uint64_t t0, applied_at, snap_at, local_at;
     uint32_t proc, match;
     int local_n;
     uint8_t local[RJ_MAX], used[RJ_MAX];
 } g_rj = {.off = -1};
 static uint8_t g_rj_srv[RJ_MAX];                            // the server's block (written by jip_worker before it publishes the answer)
-static volatile LONG g_rj_srv_n;
+static volatile LONG g_rj_srv_n, g_rj_srv_told;            // told: the clan report of these totals is on the server
 static int rj_off(void) {
     if (g_rj.off < 0) { FILE *f = exe_side_open("t2r-no-rejoin-stats.txt", "r"); g_rj.off = f != NULL; if (f) fclose(f); if (g_rj.off) xlog("rejoin: kept totals off (t2r-no-rejoin-stats.txt)"); }
     return g_rj.off;
@@ -50,6 +51,8 @@ static int rj_hold_own(void) { return !rj_off() && match_substate() == 6 && g_rj
 // the kit waits for the same answer
 static int rj_wait(void) { return !rj_off() && g_rj.st == 1; }
 static int rj_row_back(void) { return g_rj.applies > 0; }
+#define RJ_SPENT (*(int32_t *)(VMA(0x180135388) + 0x2c64))  // the spent counter: balance = row parts - spent
+static void rj_free(int32_t parts) { if (parts > 0) { RJ_SPENT -= parts; g_rj.freed += parts; } }      // kit_carry_give: these are not spent
 static int rj_deaths(void) { return g_rj_deaths_base; }
 static int rj_u16(int v) { return v < 0 ? 0 : v > 65535 ? 65535 : v; }
 static int rj_build(uint8_t *out, uint32_t me) {
@@ -63,6 +66,7 @@ static int rj_build(uint8_t *out, uint32_t me) {
     h.clan_parts = g_clan_parts; h.bottles = (uint16_t)rj_u16(g_clan_bottles); h.effort = g_effort_parts; h.effort_hit = g_effort_hit != 0;
     h.heal_ticks = (uint8_t)(g_mis_heal_ticks & 0xff);
     h.cw_downs = (uint16_t)rj_u16(g_cw_downs); h.cw_best = (uint16_t)rj_u16(g_cw_best); h.cw_deaths = (uint16_t)rj_u16(g_cw_deaths);
+    h.dbase = (uint16_t)rj_u16(g_rj_deaths_base);
     for (int i = 0; i < 12; i++) h.cw_wn[i] = (uint8_t)(g_cw_wn[i] > 255 ? 255 : g_cw_wn[i]);
     if (g_keep_valid) {
         h.kit = 1; h.bal = g_carry_parts_live; h.helm = g_helm; h.vest = g_vest; h.armor_buys = (uint8_t)g_armor_buys; h.machete = g_machete_owned != 0;
@@ -86,27 +90,28 @@ static int rj_parse(const uint8_t *b, int n, rj_head_t *h) {
     if (h->downs < 0 || h->downs > 500 || h->deaths < 0 || h->deaths > 500 || h->parts < 0 || h->parts > 200000 || h->exec > 500 || h->bal > h->parts + 50000 || h->bal < 0) return 0;
     return h->helm >= 0.0f && h->helm < 1000.0f && h->vest >= 0.0f && h->vest < 1000.0f && h->clan_parts >= 0 && h->clan_parts < 200000;
 }
-// the row (again when winmm's own reset came after us)
 static void rj_row_add(const rj_head_t *h, uint32_t me) {
     int32_t *row = (int32_t *)(SB_STATS + me * 12);
     row[0] += h->downs; row[1] += h->deaths; row[2] += h->parts;
-    *(int32_t *)(VMA(0x180135388) + 0x2c64) += h->parts;   // the spent counter: the balance stays what this life has (kit_carry_give frees the rest)
+    if (RJ_SPENT < h->parts - g_rj.freed) RJ_SPENT += h->parts - g_rj.freed;       // the balance stays what this life has (kit_carry_give frees the rest)
     g_sb_exec[me * 3] += h->exec; g_sb_exec_sp[me] += h->exec_sp; g_revives[me] += h->rev;
 }
 static void rj_apply(const uint8_t *b, int n, uint32_t me, uint64_t now) {
     rj_head_t h;
     if (!rj_parse(b, n, &h)) { xlog("rejoin: the kept totals do not parse (%d bytes) - not used", n); return; }
-    int same = h.proc == g_rj.proc;
+    int same = h.proc == g_rj.proc, told = same || g_rj_srv_told;
     memcpy(g_rj.used, b, (size_t)n);
     rj_row_add(&h, me);
     g_rj.applies = 1; g_rj.applied_at = now; g_rj.match = h.match;
-    if (same) g_rj_deaths_base = h.deaths;
-    else {
+    g_rj_deaths_base = told ? h.deaths : h.dbase;
+    if (!told) {
         g_clan_parts += h.clan_parts; g_clan_bottles += h.bottles; g_effort_parts += h.effort; if (h.effort_hit) g_effort_hit = 1;
         g_mis_heal_ticks = h.heal_ticks; g_cw_downs += h.cw_downs; g_cw_deaths += h.cw_deaths; if (h.cw_best > g_cw_best) g_cw_best = h.cw_best;
         for (int i = 0; i < 12; i++) g_cw_wn[i] += h.cw_wn[i];
         const uint8_t *p = b + sizeof h + h.n_upg * 9;
         for (int i = 0; i < h.n_mis; i++, p += 3) { uint16_t c; memcpy(&c, p + 1, 2); if (p[0] && p[0] < MIS_N) g_mis_cnt[p[0]] += c; }
+    }
+    if (!same) {
         if (h.kit && g_no_kit_carry <= 0 && GetFileAttributesA("t2r-no-kit-carry.txt") == INVALID_FILE_ATTRIBUTES) {
             memset(&g_carry, 0, sizeof g_carry);
             g_carry.valid = 1; g_carry.at = now; g_carry.parts = h.bal; g_carry.helm = h.helm; g_carry.vest = h.vest;
@@ -114,7 +119,7 @@ static void rj_apply(const uint8_t *b, int n, uint32_t me, uint64_t now) {
             for (int i = 0; i < 5; i++) g_carry.util[i] = h.util[i];
             for (int i = 0; i < 6; i++) g_carry.ing[i] = h.ing[i];
             g_carry.keep_melee = h.keep_melee; g_carry.last_melee = h.last_melee; g_carry.keep_melee_hp = h.keep_hp; g_carry.last_melee_hp = h.last_hp; g_carry.keep_miss = h.keep_miss;
-            p = b + sizeof h;
+            const uint8_t *p = b + sizeof h;
             for (int i = 0; i < h.n_upg; i++, p += 9) {
                 typeof(g_upg[0]) u = {0};
                 memcpy(&u.weapon, p, 8); u.level = p[8] > 3 ? 3 : p[8];
@@ -124,7 +129,7 @@ static void rj_apply(const uint8_t *b, int n, uint32_t me, uint64_t now) {
         }
     }
     xlog("rejoin: back in the match we left (%s) - row restored: %d downs, %d deaths, %d parts, %u executions, %u revives%s", same ? "same game start" : "new game start",
-         h.downs, h.deaths, h.parts, h.exec, h.rev, same ? "" : ", clan counters and kit from the server");
+         h.downs, h.deaths, h.parts, h.exec, h.rev, same ? "" : told ? ", kit from the server (the clan counters are reported already)" : ", clan counters and kit from the server");
 }
 static void rj_tick(void) {
     uint64_t now = GetTickCount64();
@@ -132,7 +137,7 @@ static void rj_tick(void) {
     uint32_t me = *(uint32_t *)VMA(0x180138090);
     if (rj_off() || me >= (uint32_t)T2R_ENGINE_PEERS || me >= T2R_MAX_PEERS) return;
     if (!g_rj.proc) g_rj.proc = rj_rand();
-    if (g_rj.st == 0) { g_rj.st = 1; g_rj.t0 = now; g_rj.applies = 0; g_rj_deaths_base = 0; g_rj.match = rj_rand(); }
+    if (g_rj.st == 0) { g_rj.st = 1; g_rj.t0 = now; g_rj.applies = g_rj.unk = 0; g_rj.freed = 0; g_rj_deaths_base = 0; g_rj.match = rj_rand(); }
     if (g_rj.st == 1) {
         LONG late = g_jip_late_ans;
         if (!late && now - g_rj.t0 < 12000) return;
@@ -145,9 +150,12 @@ static void rj_tick(void) {
             else xlog("rejoin: back in the match we left, but no totals are kept");
         }
         g_rj.local_n = 0; g_rj.snap_at = now;
+        g_rj.unk = !late;                                  // no answer: the server keeps what it has
+        if (g_rj.unk) xlog("rejoin: no answer from the server in 12 s - nothing restored, no totals are sent");
         g_rj.st = 2;
         return;
     }
+    if (g_rj.unk && g_jip_late_ans && !g_jip_back_ans) g_rj.unk = 0;       // (late: another match after all)
     if (g_rj.applies && g_rj.applies < 3 && now - g_rj.applied_at < 6000) {
         rj_head_t h; memcpy(&h, g_rj.used, sizeof h);
         const int32_t *row = (const int32_t *)(SB_STATS + me * 12);
@@ -161,7 +169,7 @@ static int rj_req_tail(uint8_t *req, int flags) {
     if (rj_off()) return 80;
     req[80] = 0xB5; req[81] = 0;
     if (flags & 4) return 82;                              // the query only reads the reply's block
-    if (g_rj.st != 2 || g_rj.local_n <= 0) return 80;
+    if (g_rj.st != 2 || g_rj.unk || g_rj.local_n <= 0) return 80;
     req[81] = (uint8_t)g_rj.local_n;
     memcpy(req + 82, g_rj.local, (size_t)g_rj.local_n);
     return 82 + g_rj.local_n;
@@ -172,9 +180,10 @@ static void rj_reply(const uint8_t *p, int n, int at) {
     if (n >= at + 2 && p[at] == 0xA8) at += 2;
     if (n < at + 2 || p[at] != 0xB5 || !p[at + 1] || p[at + 1] > RJ_MAX || n < at + 2 + p[at + 1]) return;
     memcpy(g_rj_srv, p + at + 2, p[at + 1]);
+    InterlockedExchange(&g_rj_srv_told, n > at + 2 + p[at + 1] && p[at + 2 + p[at + 1]] == 1);
     InterlockedExchange(&g_rj_srv_n, p[at + 1]);
 }
-static void rj_srv_clear(void) { InterlockedExchange(&g_rj_srv_n, 0); }
+static void rj_srv_clear(void) { InterlockedExchange(&g_rj_srv_n, 0); InterlockedExchange(&g_rj_srv_told, 0); }
 
 #ifndef RJ_TOTALS_TEST                                      // tests/rejoin_test.c builds the part above
 // ---------------------------------------------------------------- RECONNECT: the server's side
@@ -292,48 +301,48 @@ static void rf_tick(void) {
         } else if (ok == 1 && g_rf.st == 2) {
             if (rf_match(rep, n, &m, &left, &hold)) { rc_update(&m); rc_left(left); }
             else if (rep[0] == 0 && n >= 1) { xlog("rejoin: the spot is gone"); rc_cancel(); rf_end("the spot is gone"); }
-        } else if (ok == 1 && g_rf.st == 3 && n >= 2 && rep[0] == 2) {
+        } else if (ok == 1 && g_rf.st == 3 && g_rf.sub) {          // (sub 0: the page's last poll, still on its way)
             if (g_rf.sub == 2) rf_end("the match was left");
-            else if (rep[1] == 1) { g_rf.st = 4; g_rf.want_fm = 1; g_rf.joined = g_rf.none = 0; g_rf.t0 = now; g_rf.next = now + RF_POLL_MS; xlog("rejoin: RECONNECT taken by the server"); }
+            else if (n >= 2 && rep[0] == 2 && rep[1] == 1) { g_rf.st = 4; g_rf.want_fm = 1; g_rf.joined = g_rf.none = 0; g_rf.t0 = now; g_rf.next = now + RF_POLL_MS; xlog("rejoin: RECONNECT taken by the server"); }
             else { rf_end("the server refused"); kn_note("RECONNECT", "This match can no longer be joined."); }
         } else if (ok == 1 && g_rf.st == 4 && n >= 1) {
             if (rep[0] == 3) g_rf.joined = 1;              // the server put us into the match: its start is on the way
             g_rf.none = rep[0] == 0 ? g_rf.none + 1 : 0;
-        } else if (ok == 2 && g_rf.st == 3 && ++g_rf.tries < 4) g_rf.next = now + 1000;
+        } else if (ok == 2 && g_rf.st == 3 && g_rf.sub && ++g_rf.tries < 4) g_rf.next = now + 1000;
     }
     if (g_rf.st == 1) {
         if (now - g_rf.t0 > 95000) { rf_end("no answer from the server"); return; }
+        if (sub >= 3 || top == P_FM) { rf_end("another match is on its way"); return; }       // (a late question would take us out of it)
         if (now >= g_rf.next && !g_rf_busy && !g_rf_have && rf_send(0, g_rf.flag)) g_rf.next = now + RF_POLL_MS;
         return;
     }
     if (g_rf.st == 2) {
         int a = rc_answer();
-        if (a) { g_rf.st = 3; g_rf.flag = a; g_rf.tries = 0; g_rf.next = 0; xlog("rejoin: answer %d", a); }
+        if (a) { g_rf.st = 3; g_rf.flag = a; g_rf.tries = 0; g_rf.sub = 0; g_rf.t0 = now; g_rf.next = 0; xlog("rejoin: answer %d", a); }
         else if (!rc_busy()) rf_end("the page closed without an answer");
         else if (now >= g_rf.next && !g_rf_busy && !g_rf_have && rf_send(0, 4)) g_rf.next = now + RF_POLL_MS;
     }
     if (g_rf.st == 3) {
-        if (g_rf.tries >= 4) { rf_end("no answer from the server"); if (g_rf.flag == 1) kn_note("RECONNECT", "This match can no longer be joined."); }
+        if (g_rf.tries >= 4 || now - g_rf.t0 > 15000) { rf_end("no answer from the server"); if (g_rf.flag == 1) kn_note("RECONNECT", "This match can no longer be joined."); }
         else if (g_rf.next != ~0ULL && now >= g_rf.next && !g_rf_busy && !g_rf_have && rf_send(g_rf.flag == 1 ? 1 : 2, g_rf.flag == 3)) g_rf.next = ~0ULL;
     }
     if (g_rf.st == 4) {
         if (now - g_rf.t0 > 120000) { rf_end("not back in the match within 120 s"); return; }
-        if (g_rf.want_fm && top == P_MM && ses == 2 && !rc_busy()) {
-            if (g_steam_only && !steam_connected()) return;
+        if (g_rf.want_fm && top == P_MM && ses == 2 && !rc_busy() && !g_rf.none && !(g_steam_only && !steam_connected())) {
             g_rf.want_fm = 0;
             g_pq_auto = now;
             push_page_now("to1/find-match-menu");
             xlog("rejoin: search page pushed (the server puts this search into our match)");
             return;
         }
-        if (g_rf.want_fm || sub >= 3) return;
+        if (sub >= 3) return;
         if (g_rf.none >= 2 && !g_rf.joined) {              // the match is over or the spot is gone: never left searching for a match that is not coming
             rf_end("the match can not be joined any more");
             if (top == P_FM) g_mm_back = 1;
             kn_note("RECONNECT", "This match can no longer be joined.");
             return;
         }
-        if (top != P_FM && now - g_rf.t0 > 8000 && top == P_MM && ses == 2) { rf_end("the search page was left"); return; }
+        if (!g_rf.want_fm && top != P_FM && now - g_rf.t0 > 8000 && top == P_MM && ses == 2) { rf_end("the search page was left"); return; }
         if (now >= g_rf.next && !g_rf_busy && !g_rf_have && rf_send(0, 4)) g_rf.next = now + RF_POLL_MS;
     }
 }

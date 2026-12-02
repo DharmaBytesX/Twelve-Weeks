@@ -85,23 +85,32 @@ int main(void) {
     CHECK(row()[0] == 5 && row()[1] == 3 && row()[2] == 2400 && g_sb_exec[g_me * 3] == 4 && g_revives[g_me] == 2 && !rj_hold_own(), "same process: the row is back");
     CHECK(balance() == 0 && rj_row_back(), "its parts count as spent until the kit comes");
     CHECK(g_clan_parts == 0 && g_mis_cnt[2] == 0 && g_rj_deaths_base == 3, "same process: the clan counters stay with the first report");
-    SPENT -= 1500; CHECK(balance() == 1500, "kit_carry_give: the old balance");
+    rj_free(1500); CHECK(balance() == 1500, "kit_carry_give: the old balance");
     row()[0]++; row()[2] += 100; run(600);
     // winmm resets the row late: restored once more
     fresh_match(); rj_reply(rep, rn, 10); g_jip_back_ans = 1; g_jip_late_ans = 2; g_rj.local_n = 0; run(1700);
     CHECK(row()[2] == 2400, "from the server's block");
     memset(SB_STATS, 0, 96); SPENT = 0; memset(g_sb_exec, 0, sizeof g_sb_exec); memset(g_revives, 0, sizeof g_revives); run(50);
-    CHECK(row()[2] == 2400 && row()[0] == 5 && g_rj.applies == 2, "a late reset is repaired");
+    CHECK(row()[2] == 2400 && row()[0] == 5 && g_rj.applies == 2 && balance() == 0, "a late reset is repaired");
+    rj_free(1500); memset(SB_STATS, 0, 96); SPENT = 0; run(50);
+    CHECK(row()[2] == 2400 && balance() == 1500, "a reset after the kit came back keeps the balance");
     // a new process: the game closed
     g_rj.proc ^= 0x5555; g_rj.local_n = 0;
     fresh_match(); rj_reply(rep, rn, 10); g_jip_back_ans = 1; g_jip_late_ans = 2; run(2000);
     CHECK(row()[2] == 2400 && g_clan_parts == 2300 && g_clan_bottles == 1 && g_mis_cnt[2] == 4 && g_mis_cnt[41] == 1 && g_cw_deaths == 3 && g_cw_wn[4] == 2 && g_rj_deaths_base == 0, "new process: the clan counters come back");
     CHECK(g_carry.valid && g_carry.parts == 1500 && g_carry.helm == 50.0f && g_carry.nupg == 1 && g_carry.util[1] == 2 && g_carry.ing[3] == 4 && !memcmp(g_carry.upg, &g_upg[0], sizeof g_upg[0]), "new process: the kit comes back");
+    // a new process, but the clan report of the first half is on the server
+    rep[rn] = 1;
+    g_rj.proc ^= 0x3333; g_rj.local_n = 0; g_carry.valid = 0;
+    fresh_match(); rj_reply(rep, rn + 1, 10); g_jip_back_ans = 1; g_jip_late_ans = 2; run(2000);
+    CHECK(row()[2] == 2400 && g_clan_parts == 0 && g_mis_cnt[2] == 0 && g_rj_deaths_base == 3 && g_carry.valid, "the clan report is there: row and kit only");
+    rep[rn] = 0;
     // another match
     fresh_match(); rj_reply(rep, rn, 10); g_jip_late_ans = 1; run(2000);
     CHECK(row()[2] == 0 && g_rj.st == 2, "another match starts at zero");
     // no answer
     fresh_match(); run(11000); CHECK(rj_hold_own(), "no answer: held 12 s"); run(2000); CHECK(!rj_hold_own(), "then it goes on");
+    play(); run(700); { uint8_t q[400] = {0}; CHECK(rj_req_tail(q, 1) == 80, "no answer: no totals over the kept ones"); g_jip_late_ans = 1; run(50); CHECK(rj_req_tail(q, 1) > 82, "a late no: they go out again"); }
     // broken blocks
     rj_head_t h;
     uint8_t bad[RJ_MAX]; memcpy(bad, req + 82, sizeof bad);

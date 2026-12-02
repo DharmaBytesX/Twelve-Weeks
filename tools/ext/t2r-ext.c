@@ -483,6 +483,7 @@ static uint64_t g_intro_tags_until; // match intro camera: no nametags before th
 static int rj_hold_own(void);                              // rejoin.c
 static int rj_wait(void);
 static int rj_row_back(void);
+static void rj_free(int32_t parts);
 static int rj_req_tail(uint8_t *req, int flags);
 static void rj_reply(const uint8_t *p, int n, int at);
 static void rj_srv_clear(void);
@@ -40892,7 +40893,7 @@ static int kit_carry_give(void) {
     keep_restore();
     int32_t cur = ((int32_t (*)(void))VMA(0x180018E90))();
     uint32_t me = *(uint32_t *)VMA(0x180138090);
-    if (rj_row_back()) { if (g_carry.parts > 0) *(int32_t *)(VMA(0x180135388) + 0x2c64) -= g_carry.parts; }      // rejoin.c gave the row's parts back as spent: ours are free again
+    if (rj_row_back()) rj_free(g_carry.parts);                 // rejoin.c gave the row's parts back as spent: ours are free again
     else if (g_carry.parts > cur && me < T2R_MAX_PEERS) award_raw(g_carry.parts - cur, me, "Parts Kept");
     xlog("kit carry: back in the same match - gave back %d upgrade(s), armour %.0f/%.0f, purchasable %d, machete %d, parts %d -> %d",
          g_nupg, g_helm, g_vest, g_carry.bought, g_machete_owned, cur, g_carry.parts);
@@ -44427,7 +44428,7 @@ static void spawners_refresh(void) {
             ((fn_pos)VMA(0x18000A6F0))(b, loc);
             ((fn_pos)VMA(0x18000A760))(q, loc);       // rotation (quaternion), as FUN_1800374f0 reads it
         }
-        if (!loc || loc == ~0ULL || (b[0] == 0 && b[1] == 0 && b[2] == 0) || b[0] != b[0]) { miss++; continue; }
+        if (!loc || loc == ~0ULL || (b[0] == 0 && b[1] == 0 && b[2] == 0) || b[0] != b[0]) { miss++; memset(g_spn[i], 0, 12); continue; }       // (not the last map's)
         miss = 0;
         memcpy(g_spn[i], b, 12);
         float fx = 2.0f * (q[0] * q[2] + q[3] * q[1]), fz = 1.0f - 2.0f * (q[0] * q[0] + q[1] * q[1]);   // +z rotated
