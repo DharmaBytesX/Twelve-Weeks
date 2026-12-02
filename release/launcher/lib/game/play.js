@@ -894,8 +894,10 @@ async function play(opts) {
   if (lx && !opts.userData)
     throw new Error('Internal error: no data folder for the Linux Steam helper.');
   // which exe: tlou-ii-l.exe on a CPU without AVX2 (the mod has an address set for it), else tlou-ii.exe. Linux starts the game
-  // through Steam, which picks the exe itself: the launcher installs the tlou-ii.exe pair there as before.
-  ctx.exe = lx ? { name: 'tlou-ii.exe', variant: 'steam', why: 'Linux (Steam starts the game)' } : await chooseGameExe(cfg.game_dir, cfg, { plat });
+  // through Steam, which picks the exe itself. A CPU without AVX2 (/proc/cpuinfo) can only run tlou-ii-l.exe there (tlou-ii.exe stops with an
+  // illegal instruction), so the same choice decides which files are installed.
+  ctx.exe = await chooseGameExe(cfg.game_dir, cfg, { plat });
+  if (lx) ctx.exe.why += ', Linux (Steam starts the game)';
   extra.exeVariant = ctx.exe.variant;
   log(`game exe: ${ctx.exe.name} (${ctx.exe.why})`);
   const exeName = ctx.exe.name;
