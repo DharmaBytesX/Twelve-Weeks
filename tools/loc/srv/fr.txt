@@ -1,0 +1,36 @@
+# Server texts in French - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Une nouvelle mise à jour est disponible - redémarrez le lanceur pour mettre à jour.
+update_available => Nouvelle mise à jour disponible - redémarrez après la fin de la partie.
+ver_mismatch => Version incompatible : votre jeu est en build {a} mais ce serveur tourne en {b}. Ouvrez le lanceur Twelve Weeks et appuyez sur JOUER pour mettre à jour.
+ver_mismatch_linux => Version incompatible : votre jeu est en build {a} mais ce serveur tourne en {b}. Appuyez sur METTRE À JOUR dans le lanceur Linux (ou récupérez la version actuelle et relancez t2r-linux.py), puis lancez le jeu depuis Steam.
+ver_missing => Votre jeu n'a pas signalé sa version. Lancez-le depuis le lanceur Twelve Weeks (appuyez sur JOUER).
+ver_malformed => Requête de version mal formée.
+banned => Vous êtes banni du serveur.
+steam_off => Steam n'est pas connecté : ouvrez Steam, puis lancez le jeu depuis le lanceur Twelve Weeks (appuyez sur JOUER).
+files_changed => Vos fichiers de jeu ne correspondent pas à ceux de Steam : vérifiez les fichiers du jeu dans Steam et retirez les autres mods, puis appuyez sur JOUER dans le lanceur.
+files_edited => Vos fichiers Twelve Weeks ne sont pas la version officielle ({f}). Ouvrez le lanceur, appuyez sur Vérifier / Réparer dans Paramètres > Fichiers, puis sur JOUER.
+files_unchecked => Twelve Weeks n'a pas pu vérifier vos fichiers de jeu (t2r-ext.dll ancien ou modifié). Appuyez sur JOUER dans le lanceur pour mettre à jour.
+acscan_reshade => ReShade n'est pas autorisé dans Twelve Weeks ({f}). Retirez ReShade du dossier du jeu, redémarrez le jeu et appuyez sur JOUER dans le lanceur.
+acscan_tool => Fermez {f} pour jouer à Twelve Weeks : les outils de triche ne sont pas autorisés pendant le jeu. Redémarrez ensuite le jeu.
+kicked => Vous avez été exclu de la partie.
+kicked_why => Vous avez été exclu de la partie. Raison : « {r} »
+afk_kicked => Vous avez été exclu de la partie : aucune action pendant {s} secondes (AFK).
+ping_kicked => Vous avez été exclu de la partie : votre ping vers l'hôte était de {ms} ms pendant plus de {s} secondes (limite : {lim} ms).
+loss_kicked => Vous avez été exclu de la partie : votre connexion a perdu {pct} % de ses paquets pendant plus de {s} secondes (limite : {lim} %), pour la deuxième fois récemment. Utilisez un câble, fermez les téléchargements et réessayez dans {m} min.
+loss_kicked_free => Vous avez été exclu de la partie : votre connexion a perdu {pct} % de ses paquets pendant plus de {s} secondes (limite : {lim} %). Un câble ou la fermeture des téléchargements aide. Vous pouvez relancer une recherche maintenant.
+loss_hold => Votre connexion a perdu {pct} % de ses paquets lors de votre dernière partie. Vous pourrez relancer une recherche dans {m} min.
+moved => ÉQUIPES : vous avez été placé dans l'autre équipe - retour dans la partie
+warn => Avertissement de l'équipe Twelve Weeks : {t}
+restart_in => Redémarrage du serveur dans {m} min. Terminez votre partie - votre progression est sauvegardée.
+restart_in_why => Redémarrage du serveur dans {m} min - {r}
+restart_cancel => Redémarrage prévu du serveur annulé.
+shutdown => Le serveur va s'arrêter. Les parties en cours pourraient se terminer.
+jip_ended => La partie s'est terminée pendant votre chargement - nouvelle recherche
+host_lost => L'hôte a été perdu pendant le chargement de la carte - nouvelle recherche
+dropped => Un joueur s'est déconnecté - nouvelle recherche
+load_failed => Échec du chargement - la partie a été annulée
+load_long => Le chargement a pris trop de temps - la partie a commencé sans vous
+load_long_off => Le chargement a pris trop de temps - la partie a été annulée
+load_named => {n} n'a pas pu charger la carte - la partie a été annulée

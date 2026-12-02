@@ -1,0 +1,36 @@
+# Server texts in Swedish - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => En ny uppdatering finns tillgänglig – starta om startprogrammet för att uppdatera.
+update_available => Ny uppdatering tillgänglig – starta om när matchen är klar.
+ver_mismatch => Versionen stämmer inte: ditt spel är build {a} men servern kör {b}. Öppna startprogrammet för Twelve Weeks och tryck på PLAY för att uppdatera.
+ver_mismatch_linux => Versionen stämmer inte: ditt spel är build {a} men servern kör {b}. Tryck på UPDATE i startprogrammet för Linux (eller hämta den senaste nedladdningen och kör t2r-linux.py igen) och starta sedan spelet från Steam.
+ver_missing => Ditt spel rapporterade inte sin version. Starta det från startprogrammet för Twelve Weeks (tryck på PLAY).
+ver_malformed => Ogiltig versionsbegäran.
+banned => Du är bannlyst från servern.
+steam_off => Steam är inte anslutet: öppna Steam och starta sedan spelet från startprogrammet för Twelve Weeks (tryck på PLAY).
+files_changed => Dina spelfiler stämmer inte med Steam: verifiera spelfilerna i Steam, ta bort andra moddar och tryck sedan på PLAY i startprogrammet.
+files_edited => Dina Twelve Weeks-filer är inte den officiella versionen ({f}). Öppna startprogrammet, tryck på Verify / Repair under Inställningar > Filer och tryck sedan på PLAY.
+files_unchecked => Twelve Weeks kunde inte kontrollera dina spelfiler (gammal eller ändrad t2r-ext.dll). Tryck på PLAY i startprogrammet för att uppdatera.
+acscan_reshade => ReShade är inte tillåtet i Twelve Weeks ({f}). Ta bort ReShade från spelmappen, starta om spelet och tryck på PLAY i startprogrammet.
+acscan_tool => Stäng {f} för att kunna spela Twelve Weeks: fusksverktyg är inte tillåtna när spelet körs. Starta sedan om spelet.
+kicked => Du har blivit utkastad ur matchen.
+kicked_why => Du har blivit utkastad ur matchen. Anledning: "{r}"
+afk_kicked => Du har blivit utkastad ur matchen: ingen inmatning på {s} sekunder (AFK).
+ping_kicked => Du har blivit utkastad ur matchen: din ping till värden var {ms} ms i över {s} sekunder (gräns {lim} ms).
+loss_kicked => Du har blivit utkastad ur matchen: din anslutning tappade {pct} % av paketen i över {s} sekunder (gräns {lim} %), för andra gången på kort tid. Använd en kabel, stäng nedladdningar och försök igen om {m} min.
+loss_kicked_free => Du har blivit utkastad ur matchen: din anslutning tappade {pct} % av paketen i över {s} sekunder (gräns {lim} %). En kabel eller att stänga nedladdningar hjälper. Du kan söka igen nu.
+loss_hold => Din anslutning tappade {pct} % av paketen i din senaste match. Du kan söka igen om {m} min.
+moved => TEAMS: du flyttades till det andra laget – återansluter till matchen
+warn => Varning från Twelve Weeks-teamet: {t}
+restart_in => Omstart av servern om {m} min. Avsluta din match – dina framsteg sparas.
+restart_in_why => Omstart av servern om {m} min – {r}
+restart_cancel => Planerad omstart av servern avbruten.
+shutdown => Servern stängs av. Pågående matcher kan avslutas.
+jip_ended => Matchen avslutades medan du laddade – söker igen
+host_lost => Värden försvann medan kartan laddades – söker igen
+dropped => En spelare hoppade av – söker igen
+load_failed => Inläsningen misslyckades – matchen ställdes in
+load_long => Inläsningen tog för lång tid – matchen startade utan dig
+load_long_off => Inläsningen tog för lång tid – matchen ställdes in
+load_named => {n} kunde inte ladda kartan – matchen ställdes in

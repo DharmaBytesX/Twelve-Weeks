@@ -1,0 +1,36 @@
+# Server texts in Danish - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => En ny opdatering er tilgængelig - genstart starteren for at opdatere.
+update_available => Ny opdatering tilgængelig - genstart, når kampen er færdig.
+ver_mismatch => Versionsforskel: dit spil har build {a}, men denne server kører {b}. Åbn Twelve Weeks-starteren og tryk på PLAY for at opdatere.
+ver_mismatch_linux => Versionsforskel: dit spil har build {a}, men denne server kører {b}. Tryk på UPDATE i Linux-starteren (eller hent den aktuelle download og kør t2r-linux.py igen), og start derefter spillet fra Steam.
+ver_missing => Dit spil har ikke angivet sin version. Start det fra Twelve Weeks-starteren (tryk på PLAY).
+ver_malformed => Ugyldig anmodning om version.
+banned => Du er udelukket fra serveren.
+steam_off => Steam er ikke forbundet: åbn Steam, og start derefter spillet fra Twelve Weeks-starteren (tryk på PLAY).
+files_changed => Dine spilfiler stemmer ikke overens med Steam: bekræft spilfilerne i Steam, fjern andre mods, og tryk derefter på PLAY i starteren.
+files_edited => Dine Twelve Weeks-filer er ikke den officielle version ({f}). Åbn starteren, tryk på Verify / Repair under Indstillinger > Filer, og tryk derefter på PLAY.
+files_unchecked => Twelve Weeks kunne ikke kontrollere dine spilfiler (gammel eller ændret t2r-ext.dll). Tryk på PLAY i starteren for at opdatere.
+acscan_reshade => ReShade er ikke tilladt i Twelve Weeks ({f}). Fjern ReShade fra spilmappen, genstart spillet, og tryk på PLAY i starteren.
+acscan_tool => Luk {f} for at spille Twelve Weeks: snydeværktøjer er ikke tilladt, mens spillet kører. Genstart derefter spillet.
+kicked => Du blev smidt ud af kampen.
+kicked_why => Du blev smidt ud af kampen. Årsag: "{r}"
+afk_kicked => Du blev smidt ud af kampen: ingen input i {s} sekunder (AFK).
+ping_kicked => Du blev smidt ud af kampen: din ping til værten var {ms} ms i over {s} sekunder (grænse {lim} ms).
+loss_kicked => Du blev smidt ud af kampen: din forbindelse mistede {pct}% af sine pakker i over {s} sekunder (grænse {lim}%), for anden gang på kort tid. Brug et kabel, luk downloads, og prøv igen om {m} min.
+loss_kicked_free => Du blev smidt ud af kampen: din forbindelse mistede {pct}% af sine pakker i over {s} sekunder (grænse {lim}%). Et kabel eller at lukke downloads hjælper. Du kan søge igen nu.
+loss_hold => Din forbindelse mistede {pct}% af sine pakker i din sidste kamp. Du kan søge igen om {m} min.
+moved => HOLD: du blev flyttet til det andet hold - vender tilbage til kampen
+warn => Advarsel fra Twelve Weeks-teamet: {t}
+restart_in => Serveren genstarter om {m} min. Afslut din kamp - dine fremskridt er gemt.
+restart_in_why => Serveren genstarter om {m} min - {r}
+restart_cancel => Den planlagte genstart af serveren er annulleret.
+shutdown => Serveren lukker ned. Kampe i gang kan blive afsluttet.
+jip_ended => Kampen sluttede, mens du indlæste - søger igen
+host_lost => Værten gik tabt, mens banen indlæstes - søger igen
+dropped => En spiller faldt fra - søger igen
+load_failed => Indlæsning mislykkedes - kampen blev aflyst
+load_long => Indlæsningen tog for lang tid - kampen startede uden dig
+load_long_off => Indlæsningen tog for lang tid - kampen blev aflyst
+load_named => {n} kunne ikke indlæse banen - kampen blev aflyst

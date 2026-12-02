@@ -1,0 +1,36 @@
+# Server texts in Dutch - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Er is een nieuwe update beschikbaar - start de launcher opnieuw om te updaten.
+update_available => Nieuwe update beschikbaar - start opnieuw na het afronden van het spel.
+ver_mismatch => Versieverschil: je game is build {a}, maar deze server draait {b}. Open de Twelve Weeks-launcher en druk op PLAY om te updaten.
+ver_mismatch_linux => Versieverschil: je game is build {a}, maar deze server draait {b}. Druk op UPDATE in de Linux-launcher (of download de huidige versie en voer t2r-linux.py opnieuw uit) en start daarna het spel via Steam.
+ver_missing => Je game heeft zijn versie niet doorgegeven. Start het spel via de Twelve Weeks-launcher (druk op PLAY).
+ver_malformed => Ongeldig versieverzoek.
+banned => Je bent verbannen van de server.
+steam_off => Steam is niet verbonden: open Steam en start daarna het spel via de Twelve Weeks-launcher (druk op PLAY).
+files_changed => Je gamebestanden komen niet overeen met Steam: verifieer de gamebestanden in Steam, verwijder andere mods en druk daarna op PLAY in de launcher.
+files_edited => Je Twelve Weeks-bestanden zijn niet de officiële build ({f}). Open de launcher, druk in Instellingen > Bestanden op Verifiëren / Repareren en daarna op PLAY.
+files_unchecked => Twelve Weeks kon je gamebestanden niet controleren (oude of gewijzigde t2r-ext.dll). Druk op PLAY in de launcher om bij te werken.
+acscan_reshade => ReShade is niet toegestaan in Twelve Weeks ({f}). Verwijder ReShade uit de spelmap, start het spel opnieuw en druk in de launcher op PLAY.
+acscan_tool => Sluit {f} om Twelve Weeks te spelen: cheattools zijn niet toegestaan terwijl het spel draait. Start daarna het spel opnieuw.
+kicked => Je bent uit het spel gezet.
+kicked_why => Je bent uit het spel gezet. Reden: "{r}"
+afk_kicked => Je bent uit het spel gezet: geen invoer gedurende {s} seconden (AFK).
+ping_kicked => Je bent uit het spel gezet: je ping naar de host was {ms} ms gedurende meer dan {s} seconden (limiet {lim} ms).
+loss_kicked => Je bent uit het spel gezet: je verbinding verloor {pct}% van de pakketten gedurende meer dan {s} seconden (limiet {lim}%), en dit is de tweede keer binnen korte tijd. Gebruik een kabel, sluit downloads af en probeer het over {m} min. opnieuw.
+loss_kicked_free => Je bent uit het spel gezet: je verbinding verloor {pct}% van de pakketten gedurende meer dan {s} seconden (limiet {lim}%). Een kabel of het afsluiten van downloads helpt. Je kunt nu weer zoeken.
+loss_hold => Je verbinding verloor {pct}% van de pakketten in je laatste spel. Je kunt over {m} min. weer zoeken.
+moved => TEAMS: je bent naar het andere team verplaatst - je wordt opnieuw aan het spel toegevoegd
+warn => Waarschuwing van het Twelve Weeks-team: {t}
+restart_in => Server wordt over {m} min. opnieuw gestart. Rond je spel af - je voortgang wordt opgeslagen.
+restart_in_why => Server wordt over {m} min. opnieuw gestart - {r}
+restart_cancel => Geplande herstart van de server geannuleerd.
+shutdown => De server wordt afgesloten. Lopende spellen kunnen eindigen.
+jip_ended => Het spel is beëindigd terwijl je aan het laden was - opnieuw zoeken
+host_lost => De host ging verloren tijdens het laden van de kaart - opnieuw zoeken
+dropped => Een speler is weggevallen - opnieuw zoeken
+load_failed => Laden mislukt - het spel is afgeblazen
+load_long => Laden duurde te lang - het spel is zonder jou gestart
+load_long_off => Laden duurde te lang - het spel is afgeblazen
+load_named => {n} kon de kaart niet laden - het spel is afgeblazen

@@ -4,6 +4,8 @@
   python tools/loc/translate.py submit  [--lang ..] [--limit N] --key-file PATH [--sync]
                                          send the pending keys: a Message Batch (default, half price) or, with --sync, plain requests
                                          (small dry runs: --lang fr --limit 20 --sync)
+  python tools/loc/translate.py repair  [--lang ..] --key-file PATH
+                                         send the translations that are too wide for the UI or wrongly all capitals once more (plain requests)
   python tools/loc/translate.py collect [--batch ID] --key-file PATH [--wait]        fetch finished batches into the cache
   python tools/loc/translate.py write   [--lang ..]                                  cache -> tools/loc/<code>/80-machine.txt
   python tools/loc/translate.py status                                               batches sent and not collected yet
@@ -37,12 +39,16 @@ import ndtext  # noqa: E402
 
 MODEL = "claude-haiku-5-5"
 PRICE_IN, PRICE_OUT, PRICE_CACHE_READ = 0.10, 0.50, 0.01    # $ / M tokens (Haiku 5.5, prompts under 100 k tokens); batch = half
-PROMPT_VERSION = 1           # bump when the prompt changes in a way that should re-translate everything
+PRICE_CACHE_WRITE = 0.125
+MAX_TOKENS = 32000
+EFFORT = "high"
+PROMPT_VERSION = 3           # bump when the prompt changes in a way that should re-translate everything
 CHUNK = 40                   # strings per request
 OUT_FILE = "80-machine.txt"
 SOURCE_LANGS = ("pl",)       # hand-made languages whose files define the English catalog (keys + groups)
 STATE = os.path.join(ndtext.LOCAL, "tcache")
 BATCHES = os.path.join(STATE, "batches.json")
+SPEND = os.path.join(STATE, "spend.json")       # [{"what", "usd"}] what the API calls cost so far (from their usage numbers)
 
 _SPEC = re.compile(r"%%|%(?:\.\d+|\d*)(?:l|ll|z)*[dusfxc]")
 _TAG = re.compile(r"<[^<>\n]+>|\|[^|\n]+\|")
@@ -125,7 +131,27 @@ def human_keys(code):
     return keys
 
 
+_IDS = {}
+
+
+def id_english(key):
+    """the English of a key that is a text id ("ach.<id>.title"): the achievement table's; "" = unknown (never sent: the model would invent it)"""
+    if not _IDS:
+        sys.path.insert(0, os.path.dirname(HERE))
+        import achievements
+        for x in achievements.ACH:
+            _IDS["ach.%s.title" % x["id"]] = x["title"]
+            _IDS["ach.%s.desc" % x["id"]] = x["desc"]
+    return _IDS.get(key, "")
+
+
+def is_id(key):
+    return SURFACE == "ext" and re.match(r"^[a-z0-9_]+(?:\.[a-z0-9_]+)+$", key) is not None
+
+
 def khash(key):
+    if is_id(key):
+        key = key + "\0" + id_english(key)        # another English text = another translation
     return hashlib.sha1(("%d\0%s" % (PROMPT_VERSION, key)).encode("utf-8")).hexdigest()[:16]
 
 
@@ -150,6 +176,8 @@ def pending(code, limit=None):
     for g, k in surface_catalog():
         if k in nd or k.replace("%u", "%d") in hk or khash(k) in cache or not re.search(r"[A-Za-z]{2}", k):
             continue
+        if is_id(k) and not id_english(k):
+            continue
         out.append((g, k))
         if limit and len(out) >= limit:
             break
@@ -162,6 +190,8 @@ def source_form(key):
     """English key -> the form the model sees: printf captures as {1} {2} .. (in order), %% as %  (srv / launcher keys: as they are)"""
     if SURFACE != "ext":
         return key, len(set(re.findall(r"\{(\w+)", key)))
+    if is_id(key):
+        return id_english(key), 0
     n = [0]
 
     def rep(m):
@@ -189,21 +219,33 @@ def system_prompt(lang):
         "- Write what the game would show: short, natural UI wording in %s, the same tone as the game's own %s text. Keep UPPER CASE where the "
         "English is upper case, Title Case where the language uses it for titles, sentence case otherwise." % (lang.name, lang.name),
         "- Use the game's own official %s names from the term list below for every weapon, item, skill, faction, mode, menu and action "
-        "that appears there. Do not invent another name for a listed term." % lang.name,
+        "that appears there. Do not invent another name for a listed term. The list often has a name in capitals because the game shows it as a "
+        "heading: inside a sentence write it in normal sentence case with the right grammar form (case, gender, article).",
+        "- Address the player in one form in every string: the form (formal or informal) that most of the game's own sentences below use. The same for verbs "
+        "that describe a skill or item (\"Start with a shiv\", \"Get 25% more Parts\"): one verb form everywhere.",
+        "- Keep who does what. In a skill or item description a verb without a subject is done by the player, also in the middle of a sentence "
+        "(\"Enemies drop ammo, automatically pick it up\": the player picks it up).",
+        "- Before you answer check each line for a reversed or lost meaning (less sway = a steadier aim, reduced / increased, yours / the enemy's, "
+        "and / or, only / also) and that no number or condition is missing.",
+        "- Natural, correct grammar, as a professional game translator writes it. Never a word-for-word copy of the English.",
     ]
     if SURFACE == "ext":
         t += [
             "- {1} {2} ... are values filled in at run time (numbers or names). Keep each one exactly once (unless the English uses it "
             "only as an English plural ending, see below); you may move them to fit the grammar.",
-            "- A {N} that directly follows a word (\"Point{2}\", \"round{2}\") is the English plural ending \"s\": drop it and use a plural form instead.",
+            "- A {N} that directly follows a word (\"Point{2}\", \"round{2}\") is the English plural ending \"s\": leave {N} out and use a plural form "
+            "that follows the NUMBER it belongs to, the value before that word: \"{1} Point{2}\" becomes \"{1} {1|..}\", never {2|..}.",
             "- Plural forms: where the word next to number {N} must agree with it, write {N|%s} - the %s forms of that word for the number "
             "in this order (example: \"{1} {1|%s}\"). %s" % (forms, lang.name, "|".join("form-" + f for f in lang.forms),
                                                              "This language has no plural forms: never write {N|...}." if lang.plural == 5 else ""),
+            "- A {N} next to a name, team or item (\"{1} JOIN\", \"{1} AMMO\") is a text, not a number: no plural forms for it. Never turn a number "
+            "written in the English (\"3 MATCHES\") into {N}.",
         ]
     else:
         t += [
             "- {name} placeholders ({v}, {n}, {size}, {name!} ...) are values filled in at run time. Keep every one exactly as written (same name, "
             "same marks); you may move them to fit the grammar. Never translate the name inside the braces.",
+            "- The plural template {n|..} prints only the word, never the number: keep {n} itself too (\"{n} {n|..}\").",
             "- Plural forms: where a word must agree with the number {n}, write {n|%s} - the %s forms of that word in this order (an English "
             "{n|..} template: give your language's forms). %s" % (forms, lang.name,
                                                                 "This language has no plural forms: never write {n|...}." if lang.plural == 5 else ""),
@@ -216,8 +258,11 @@ def system_prompt(lang):
         "- Each string comes with its screen (group). Translate the meaning for that screen.",
         "- Answer with one item per input id, the translation only.",
         "",
-        "Term list (English => the game's official %s):" % lang.name,
     ]
+    ex = nd_terms.style(lang.code)
+    if ex:
+        t += ["How the game itself speaks to the player (English => its official %s):" % lang.name] + ["%s => %s" % x for x in ex] + [""]
+    t.append("Term list (English => the game's official %s):" % lang.name)
     if terms:
         t += ["%s => %s" % (x["en"], x["tr"]) for x in terms]
     else:
@@ -233,22 +278,22 @@ SCHEMA = {
 }
 
 
-def requests_for(lang, rows):
+def requests_for(lang, rows, chunk=CHUNK):
     """[(custom_id, params, [(id, group, key)])] in chunks of CHUNK"""
     sysp = system_prompt(lang)
     out = []
-    for i in range(0, len(rows), CHUNK):
-        part = rows[i:i + CHUNK]
+    for i in range(0, len(rows), chunk):
+        part = rows[i:i + chunk]
         items = [("s%d" % (j + 1), g, k) for j, (g, k) in enumerate(part)]
         user = json.dumps([{"id": sid, "group": g, "en": source_form(k)[0]} for sid, g, k in items], ensure_ascii=False, indent=0)
         params = {
             "model": MODEL,
-            "max_tokens": 16000,
+            "max_tokens": MAX_TOKENS,
             "system": [{"type": "text", "text": sysp, "cache_control": {"type": "ephemeral"}}],
             "messages": [{"role": "user", "content": "Translate these strings into %s:\n%s" % (lang.name, user)}],
-            "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": SCHEMA}},
+            "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
         }
-        cid = "%s%s-%d-%s" % ("" if SURFACE == "ext" else SURFACE[0] + "-", lang.cid, i // CHUNK, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
+        cid = "%s%s-%d-%s" % ("" if SURFACE == "ext" else SURFACE[0] + "-", lang.cid, i // chunk, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
         out.append((cid, params, items))
     return out
 
@@ -258,6 +303,10 @@ def requests_for(lang, rows):
 def check(lang, key, tr):
     """'' = fine, else the reason the translation is rejected"""
     import loc_check
+    if is_id(key) and re.search(r"\bach\.\w+", tr):
+        return "the text id instead of a translation"
+    if re.search(r"(?i)\b(en|english) text\b|text missing|needs english", tr) and not re.search(r"(?i)english", key):
+        return "a note instead of a translation"
     if SURFACE != "ext":
         return loc_check.check_named(lang, key, from_model(key, tr))
     return loc_check.check_pair(lang, key, from_model(key, tr))
@@ -277,12 +326,53 @@ def client(key_file):
         raise SystemExit("translate: the anthropic package is missing (pip install anthropic)")
     key = None
     if key_file:
-        key = open(key_file, encoding="utf-8").read().strip()
-        if not key:
-            raise SystemExit("translate: the key file is empty")
+        try:
+            key = open(key_file, encoding="utf-8-sig").read().strip()
+        except (OSError, UnicodeDecodeError) as e:
+            raise SystemExit("translate: cannot read the key file (%s)" % type(e).__name__)
+        # one printable token only: the http library quotes an illegal header value in its error, which would print the key
+        if not re.fullmatch(r"[!-~]+", key):
+            raise SystemExit("translate: the key file must hold the key alone (one line, no spaces)")
     elif not os.environ.get("ANTHROPIC_API_KEY"):
         raise SystemExit("translate: give --key-file PATH (or set ANTHROPIC_API_KEY)")
     return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+
+
+def load_spend():
+    return json.load(open(SPEND, encoding="utf-8")) if os.path.exists(SPEND) else []
+
+
+def usd(u, batch):
+    """what one answer cost, from its usage block"""
+    t = ((u.input_tokens or 0) * PRICE_IN + (u.cache_read_input_tokens or 0) * PRICE_CACHE_READ
+         + (u.cache_creation_input_tokens or 0) * PRICE_CACHE_WRITE + (u.output_tokens or 0) * PRICE_OUT) / 1e6
+    return t / 2 if batch else t
+
+
+def charge(what, amount):
+    os.makedirs(STATE, exist_ok=True)
+    sp = load_spend() + [{"what": what, "usd": round(amount, 6)}]
+    json.dump(sp, open(SPEND + ".tmp", "w", encoding="utf-8"), indent=1)
+    os.replace(SPEND + ".tmp", SPEND)
+    print("translate: %s cost $%.4f, $%.4f so far" % (what, amount, sum(x["usd"] for x in sp)))
+
+
+def most(reqs, batch):
+    """the most these requests can cost: no cache hits, one token per prompt byte, every answer (with its thinking) at MAX_TOKENS"""
+    n_in = sum(len(json.dumps(p, ensure_ascii=False).encode("utf-8")) for p in reqs)
+    t = (n_in * PRICE_CACHE_WRITE + len(reqs) * MAX_TOKENS * PRICE_OUT) / 1e6
+    return t / 2 if batch else t
+
+
+def check_cap(reqs, batch, cap):
+    """stop before anything is sent when the money spent + the open batches + this run could pass the cap"""
+    spent = sum(x["usd"] for x in load_spend())
+    held = sum(b.get("most", 0) for b in load_batches() if not b["collected"])
+    m = most(reqs, batch)
+    print("translate: spent $%.4f, open batches at most $%.2f, this run at most $%.2f, cap $%.2f" % (spent, held, m, cap))
+    if spent + held + m > cap:
+        raise SystemExit("translate: not sent, it could pass the cap (--cap)")
+    return m
 
 
 def take(lang, items, msg_text, cache, rejects):
@@ -328,12 +418,14 @@ def cmd_submit(a):
     if not todo:
         print("translate: nothing pending")
         return
+    worst = check_cap([p for _, rr in todo for _, p, _ in rr], not a.sync, a.cap)
     c = client(a.key_file)
     if a.sync:
         for l, reqs in todo:
             cache, rej, n = load_cache(l.code), [], 0
             for cid, params, items in reqs:
-                msg = c.messages.create(**params)
+                msg = c.messages.create(**dict(params, max_tokens=16000))      # (more needs streaming)
+                charge("%s (sync)" % cid, usd(msg.usage, False))
                 if msg.stop_reason == "refusal":
                     rej.append(("*", "refused (%s)" % cid))
                     continue
@@ -353,11 +445,85 @@ def cmd_submit(a):
             meta[cid] = {"lang": l.code, "items": items, "surface": SURFACE}
     b = c.messages.batches.create(requests=reqs)
     bs = load_batches()
-    bs.append({"id": b.id, "created": time.strftime("%Y-%m-%d %H:%M"), "requests": meta, "collected": False})
+    bs.append({"id": b.id, "created": time.strftime("%Y-%m-%d %H:%M"), "requests": meta, "collected": False, "most": worst})
     save_batches(bs)
     print("translate: batch %s sent: %d requests, %d strings, %s" % (b.id, len(reqs), sum(len(m["items"]) for m in meta.values()),
                                                                     ", ".join(l.code for l, _ in todo)))
     print("  then: python tools/loc/translate.py collect --key-file <path> --wait")
+
+
+# common words that must not stay English (names of weapons, modes and products may)
+UI_WORDS = set("parts rifle pistol boosters booster settings files verify repair launcher party sharpshooter interrogation burst supply raid "
+               "agility reviver collector explosion downs heals revives match ping".split()) - {"ping", "match"}
+
+
+def issues(l):
+    """{key: (problem for the model, badness)} of the cached translations: capitals the English has not, far wider than the English"""
+    import loc_check
+    cache, out = load_cache(l.code), {}
+    for g, k in surface_catalog():
+        c = cache.get(khash(k))
+        if not c:
+            continue
+        en, tr = re.sub(r"\{[^{}]*\}", "", source_form(k)[0]), re.sub(r"\{[^{}]*\}", "", c["tr"])
+        bad, why = 0.0, []
+        if l.script in ("latin", "cyrillic", "greek") and any(x.islower() for x in en) and sum(x.isupper() for x in tr) > 3 and not any(x.islower() for x in tr):
+            why.append("all capitals, the English is not: use the capitalisation of the English")
+            bad += 1
+        left = [w for w in re.findall(r"[A-Za-z]{4,}", re.sub(r"<[^>]*>|[|][^|]*[|]", "", tr)) if w.lower() in UI_WORDS and w.lower() in en.lower()]
+        if left and (l.script != "latin" or "parts" in (w.lower() for w in left)) and l.code not in ("fr", "it"):
+            why.append("English words left (%s): translate them, with the game's own term where the list has one" % ", ".join(sorted(set(left))))
+            bad += 1
+        if SURFACE == "ext" and len(k) <= 60 and not is_id(k):
+            for ek, et in ((k, c["tr"]), (k.upper(), c["tr"].upper()) if g.endswith("(+upper)") else (k, c["tr"])):
+                w = loc_check.check_width(l, [(g, ek, et, ek, et)])
+                if w:
+                    bad = max(bad, w[0][2] / w[0][1])
+                    why.append("too long for its box (%d %% of the English width, at most about %d %%): use a clearly shorter wording or a usual "
+                               "abbreviation with the same meaning" % (100 * w[0][2] / w[0][1], 160))
+                    break
+        if why:
+            out[k] = ("; ".join(why), bad)
+    return out
+
+
+def cmd_repair(a):
+    c = None
+    todo = []
+    for l in a.langs:
+        iss = issues(l)
+        rows = [(g, k) for g, k in surface_catalog() if k in iss]
+        if rows:
+            todo.append((l, iss, requests_for(l, rows, 12)))     # (the model thinks long about these: small groups fit the answer limit)
+    print("translate: to repair: " + (", ".join("%s %d" % (l.code, len(i)) for l, i, _ in todo) or "nothing"))
+    if not todo:
+        return
+    for l, iss, reqs in todo:
+        cache = load_cache(l.code)
+        for cid, params, items in reqs:
+            params["messages"] = [{"role": "user", "content": "These translations into %s have a problem each. Give each a better translation that fixes "
+                                   "its problem and keeps the meaning of the English:\n%s" % (l.name, json.dumps(
+                                       [{"id": sid, "group": g, "en": source_form(k)[0], "now": cache[khash(k)]["tr"], "problem": iss[k][0]}
+                                        for sid, g, k in items], ensure_ascii=False, indent=0))}]
+    check_cap([p for _, _, rr in todo for _, p, _ in rr], False, a.cap)
+    c = client(a.key_file)
+    for l, iss, reqs in todo:
+        cache, rej, n = load_cache(l.code), [], 0
+        old = dict(cache)
+        for cid, params, items in reqs:
+            msg = c.messages.create(**dict(params, max_tokens=16000))
+            charge("repair %s" % cid, usd(msg.usage, False))
+            if msg.stop_reason != "refusal":
+                n += take(l, items, text_of(msg), cache, rej)
+        save_cache(l.code, cache)
+        now = issues(l)
+        back = [k for k in iss if k in now and now[k][1] >= iss[k][1]]          # not better: keep the old one
+        for k in back:
+            cache[khash(k)] = old[khash(k)]
+        save_cache(l.code, cache)
+        print("translate: %s: %d had a problem, %d left" % (l.code, len(iss), len(issues(l))))
+        for k, why in rej[:10]:
+            print("   - %s: %s" % (k[:60], why[:120]))
 
 
 def cmd_collect(a):
@@ -376,7 +542,7 @@ def cmd_collect(a):
             print("translate: batch %s still %s" % (b["id"], st.processing_status))
             continue
         global SURFACE
-        caches, rej, n = {}, {}, {}
+        caches, rej, n, cost = {}, {}, {}, 0.0
         for r in c.messages.batches.results(b["id"]):
             m = b["requests"].get(r.custom_id)
             if not m:
@@ -389,6 +555,7 @@ def cmd_collect(a):
             if r.result.type != "succeeded":
                 rj.append(("*", "%s %s" % (r.custom_id, r.result.type)))
                 continue
+            cost += usd(r.result.message.usage, True)
             if r.result.message.stop_reason == "refusal":
                 rj.append(("*", "refused (%s)" % r.custom_id))
                 continue
@@ -399,6 +566,7 @@ def cmd_collect(a):
             report(langs.get(code), n.get((surf, code), 0), rej.get((surf, code), []))
         b["collected"] = True
         save_batches(bs)
+        charge("batch " + b["id"], cost)
 
 
 def report(lang, n, rej):
@@ -511,13 +679,14 @@ def cmd_status(a):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=("plan", "submit", "collect", "write", "status"))
+    ap.add_argument("cmd", choices=("plan", "submit", "repair", "collect", "write", "status"))
     ap.add_argument("--lang", default="all", help="mod codes (tools/loc/langs.py), comma separated, or all (the 24 targets)")
     ap.add_argument("--limit", type=int, help="at most N keys per language (dry runs)")
     ap.add_argument("--key-file", help="file holding the Anthropic API key (never printed)")
     ap.add_argument("--sync", action="store_true", help="plain requests instead of a batch (small runs)")
     ap.add_argument("--batch", help="collect only this batch id")
     ap.add_argument("--wait", action="store_true", help="collect: wait until the batches end")
+    ap.add_argument("--cap", type=float, default=20.0, help="submit: never let the total spent pass this many dollars (default 20)")
     ap.add_argument("--show", action="store_true", help="plan: print the first request of each language")
     ap.add_argument("--surface", default="ext", choices=("ext", "srv", "launcher"),
                     help="ext = the in-game text (default), srv = the server's texts, launcher = the launcher's strings")
@@ -528,7 +697,16 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     a.langs = langs.TARGETS if a.lang == "all" else [langs.get(x.strip()) for x in a.lang.split(",") if x.strip()]
     a.langs = [l for l in a.langs if l.code not in SOURCE_LANGS or a.lang != "all"]
-    {"plan": cmd_plan, "submit": cmd_submit, "collect": cmd_collect, "write": cmd_write, "status": cmd_status}[a.cmd](a)
+    run = {"plan": cmd_plan, "submit": cmd_submit, "repair": cmd_repair, "collect": cmd_collect, "write": cmd_write, "status": cmd_status}
+    try:
+        run[a.cmd](a)
+    except Exception as e:
+        if type(e).__module__.split(".")[0] != "anthropic":
+            raise
+        # no traceback: the status and the API's own message are all there is to know
+        body = getattr(e, "body", None)
+        why = body.get("error", {}).get("message", "") if isinstance(body, dict) and isinstance(body.get("error"), dict) else ""
+        raise SystemExit("translate: API error %s %s: %s" % (type(e).__name__, getattr(e, "status_code", ""), why)) from None
 
 
 if __name__ == "__main__":

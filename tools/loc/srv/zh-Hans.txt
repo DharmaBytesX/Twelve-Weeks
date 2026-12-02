@@ -1,0 +1,36 @@
+# Server texts in Chinese (Simplified) - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => 有新版本可用，请重新启动启动器以更新。
+update_available => 有新版本可用，请在比赛结束后重新启动游戏。
+ver_mismatch => 版本不匹配：你的游戏版本为 {a}，而此服务器运行的是 {b}。请打开 Twelve Weeks 启动器，按 PLAY 进行更新。
+ver_mismatch_linux => 版本不匹配：你的游戏版本为 {a}，而此服务器运行的是 {b}。请在 Linux 启动器中按 UPDATE（或获取最新下载并重新运行 t2r-linux.py），然后从 Steam 启动游戏。
+ver_missing => 你的游戏未报告其版本。请通过 Twelve Weeks 启动器启动游戏（按 PLAY）。
+ver_malformed => 版本请求格式错误。
+banned => 你已被服务器封禁。
+steam_off => 未连接 Steam：请打开 Steam，然后通过 Twelve Weeks 启动器启动游戏（按 PLAY）。
+files_changed => 你的游戏文件与 Steam 不匹配：请在 Steam 中验证游戏文件并移除其他模组，然后在启动器中按 PLAY。
+files_edited => 你的 Twelve Weeks 文件不是官方版本（{f}）。请打开启动器，在“设置 > 文件”中按“验证/修复”，然后按 PLAY。
+files_unchecked => Twelve Weeks 无法检查你的游戏文件（t2r-ext.dll 版本过旧或已被修改）。请在启动器中按 PLAY 进行更新。
+acscan_reshade => Twelve Weeks 不允许使用 ReShade（{f}）。请从游戏文件夹中移除 ReShade，重新启动游戏，然后在启动器中按 PLAY。
+acscan_tool => 请关闭 {f} 以游玩 Twelve Weeks：游戏运行期间不允许使用作弊工具。之后请重新启动游戏。
+kicked => 你已被移出比赛。
+kicked_why => 你已被移出比赛。原因：“{r}”
+afk_kicked => 你已被移出比赛：{s} 秒内无任何输入（挂机）。
+ping_kicked => 你已被移出比赛：你与主机的延迟在超过 {s} 秒内为 {ms} 毫秒（上限 {lim} 毫秒）。
+loss_kicked => 你已被移出比赛：你的网络连接在超过 {s} 秒内丢失了 {pct}% 的数据包（上限 {lim}%），这是短时间内第二次。请使用网线、关闭下载并在 {m} 分钟后重试。
+loss_kicked_free => 你已被移出比赛：你的网络连接在超过 {s} 秒内丢失了 {pct}% 的数据包（上限 {lim}%）。使用网线或关闭下载有所帮助。你现在可以重新搜索比赛。
+loss_hold => 你上一场比赛中的网络连接丢失了 {pct}% 的数据包。你可在 {m} 分钟后重新搜索比赛。
+moved => 团队：你已被调至另一队伍，正在重新加入比赛
+warn => 来自 Twelve Weeks 团队的警告：{t}
+restart_in => 服务器将在 {m} 分钟后重启。请完成你的比赛，你的进度会被保存。
+restart_in_why => 服务器将在 {m} 分钟后重启：{r}
+restart_cancel => 已取消计划中的服务器重启。
+shutdown => 服务器正在关闭，进行中的比赛可能会结束。
+jip_ended => 你在载入时比赛已结束，正在重新搜索
+host_lost => 地图载入时主机断开连接，正在重新搜索
+dropped => 有玩家退出，正在重新搜索
+load_failed => 载入失败，比赛已取消
+load_long => 载入耗时过长，比赛已在你未加入的情况下开始
+load_long_off => 载入耗时过长，比赛已取消
+load_named => {n} 无法载入地图，比赛已取消

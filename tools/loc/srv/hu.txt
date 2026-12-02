@@ -1,0 +1,36 @@
+# Server texts in Hungarian - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Új frissítés érhető el – indítsd újra az indítót a frissítéshez.
+update_available => Új frissítés érhető el – indítsd újra a játékot a mérkőzés befejezése után.
+ver_mismatch => Verzióeltérés: a játékod build {a}, a szerver viszont build {b} verzión fut. Nyisd meg a Twelve Weeks indítót, és a frissítéshez nyomd meg a PLAY gombot.
+ver_mismatch_linux => Verzióeltérés: a játékod build {a}, a szerver viszont build {b} verzión fut. Nyomd meg az UPDATE gombot a Linux indítóban (vagy töltsd le az aktuális letöltést, és futtasd újra a t2r-linux.py fájlt), majd indítsd el a játékot a Steamből.
+ver_missing => A játékod nem jelezte a verzióját. Indítsd a Twelve Weeks indítóból (nyomd meg a PLAY gombot).
+ver_malformed => Hibásan formázott verziókérés.
+banned => Ki vagy tiltva a szerverről.
+steam_off => A Steam nincs csatlakoztatva: nyisd meg a Steamet, majd indítsd a játékot a Twelve Weeks indítóból (nyomd meg a PLAY gombot).
+files_changed => A játékfájljaid nem egyeznek a Steam fájljaival: ellenőrizd a játékfájlokat a Steamben, távolítsd el a többi módosítást, majd nyomd meg a PLAY gombot az indítóban.
+files_edited => A Twelve Weeks-fájljaid nem a hivatalos buildet tartalmazzák ({f}). Nyisd meg az indítót, a Beállítások > Fájlok menüpontban nyomd meg az Ellenőrzés / Javítás gombot, majd a PLAY gombot.
+files_unchecked => A Twelve Weeks nem tudta ellenőrizni a játékfájljaidat (régi vagy módosított t2r-ext.dll). Nyomd meg a PLAY gombot az indítóban a frissítéshez.
+acscan_reshade => A ReShade nem engedélyezett a Twelve Weeksben ({f}). Távolítsd el a ReShade-et a játék mappájából, indítsd újra a játékot, majd nyomd meg a PLAY gombot az indítóban.
+acscan_tool => Zárd be a következőt: {f}, hogy játszhass a Twelve Weekssel: csalóeszközök a játék futása alatt nem engedélyezettek. Utána indítsd újra a játékot.
+kicked => Kidobtak a mérkőzésből.
+kicked_why => Kidobtak a mérkőzésből. Indok: „{r}”
+afk_kicked => Kidobtak a mérkőzésből: {s} másodpercig nem volt bemenet (AFK).
+ping_kicked => Kidobtak a mérkőzésből: a gazdagéphez mért pinged {ms} ms volt több mint {s} másodpercen át (korlát: {lim} ms).
+loss_kicked => Kidobtak a mérkőzésből: a kapcsolatod csomagjainak {pct}%-a {s} másodpercnél tovább veszett el (korlát: {lim}%), és ez rövid időn belül a második alkalom. Használj kábeles kapcsolatot, zárd be a letöltéseket, és {m} perc múlva próbáld újra.
+loss_kicked_free => Kidobtak a mérkőzésből: a kapcsolatod csomagjainak {pct}%-a {s} másodpercnél tovább veszett el (korlát: {lim}%). Kábeles kapcsolat vagy a letöltések bezárása segít. Most már újra kereshetsz mérkőzést.
+loss_hold => Az utolsó mérkőzésed során a kapcsolatod a csomagjainak {pct}%-át elvesztette. {m} perc múlva újra kereshetsz mérkőzést.
+moved => CSAPATOK: átkerültél a másik csapatba – visszacsatlakozás a mérkőzéshez
+warn => Figyelmeztetés a Twelve Weeks csapatától: {t}
+restart_in => A szerver {m} perc múlva újraindul. Fejezd be a mérkőzésed – a haladásod mentésre kerül.
+restart_in_why => A szerver {m} perc múlva újraindul – {r}
+restart_cancel => Törölték a tervezett szerver-újraindítást.
+shutdown => A szerver leáll. A folyamatban lévő mérkőzések véget érhetnek.
+jip_ended => A mérkőzés véget ért, miközben töltöttél – újrakeresés
+host_lost => A gazdagép kapcsolata megszakadt a pálya betöltése közben – újrakeresés
+dropped => Egy játékos kilépett – újrakeresés
+load_failed => A betöltés sikertelen – a mérkőzést törölték
+load_long => A betöltés túl sokáig tartott – a mérkőzés nélküled kezdődött el
+load_long_off => A betöltés túl sokáig tartott – a mérkőzést törölték
+load_named => {n} nem tudta betölteni a pályát – a mérkőzést törölték

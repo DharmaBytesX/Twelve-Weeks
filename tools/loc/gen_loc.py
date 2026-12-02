@@ -278,6 +278,6 @@ if __name__ == "__main__":
     for c in allc:                  # a folder whose header is missing (first run in a fresh checkout)
         if c not in args and args and not os.path.exists(os.path.join(EXT, "loc_%s.h" % langs.get(c).cid)):
             main(c)
-    write_langs(sorted(set(args) | set(allc)))
+    write_langs([c for c in locdata.codes() if c in set(args) | set(allc)])       # (the order loc_check renders)
     if "--pseudo" in sys.argv:
         write_pseudo()

@@ -1,0 +1,36 @@
+# Server texts in German - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Ein neues Update ist verfügbar – starte den Launcher neu, um zu aktualisieren.
+update_available => Neues Update verfügbar – starte nach dem Match neu.
+ver_mismatch => Versionskonflikt: Dein Spiel hat Build {a}, dieser Server läuft aber mit {b}. Öffne den Twelve Weeks-Launcher und drücke PLAY, um zu aktualisieren.
+ver_mismatch_linux => Versionskonflikt: Dein Spiel hat Build {a}, dieser Server läuft aber mit {b}. Drücke im Linux-Launcher auf UPDATE (oder lade den aktuellen Download und führe t2r-linux.py erneut aus) und starte das Spiel dann über Steam.
+ver_missing => Dein Spiel hat seine Version nicht gemeldet. Starte es über den Twelve Weeks-Launcher (drücke PLAY).
+ver_malformed => Fehlerhafte Versionsanfrage.
+banned => Du wurdest vom Server gebannt.
+steam_off => Steam ist nicht verbunden: Öffne Steam und starte das Spiel dann über den Twelve Weeks-Launcher (drücke PLAY).
+files_changed => Deine Spieldateien stimmen nicht mit Steam überein: Überprüfe die Spieldateien in Steam, entferne andere Mods und drücke dann im Launcher PLAY.
+files_edited => Deine Twelve Weeks-Dateien sind nicht das offizielle Build ({f}). Öffne den Launcher, drücke in den Einstellungen unter Dateien auf Überprüfen / Reparieren und dann auf PLAY.
+files_unchecked => Twelve Weeks konnte deine Spieldateien nicht prüfen (alte oder veränderte t2r-ext.dll). Drücke im Launcher PLAY, um zu aktualisieren.
+acscan_reshade => ReShade ist in Twelve Weeks nicht erlaubt ({f}). Entferne ReShade aus dem Spielordner, starte das Spiel neu und drücke im Launcher PLAY.
+acscan_tool => Schließe {f}, um Twelve Weeks zu spielen: Cheat-Tools sind während des Spiels nicht erlaubt. Starte das Spiel danach neu.
+kicked => Du wurdest aus dem Match geworfen.
+kicked_why => Du wurdest aus dem Match geworfen. Grund: „{r}“
+afk_kicked => Du wurdest aus dem Match geworfen: keine Eingabe seit {s} Sekunden (AFK).
+ping_kicked => Du wurdest aus dem Match geworfen: Dein Ping zum Host lag über {s} Sekunden bei {ms} ms (Limit {lim} ms).
+loss_kicked => Du wurdest aus dem Match geworfen: Deine Verbindung hat über {s} Sekunden {pct} % ihrer Pakete verloren (Limit {lim} %), zum zweiten Mal in kurzer Zeit. Nutze ein Kabel, schließe Downloads und versuche es in {m} Min. erneut.
+loss_kicked_free => Du wurdest aus dem Match geworfen: Deine Verbindung hat über {s} Sekunden {pct} % ihrer Pakete verloren (Limit {lim} %). Ein Kabel oder das Schließen von Downloads hilft. Du kannst jetzt erneut suchen.
+loss_hold => Deine Verbindung hat im letzten Match {pct} % ihrer Pakete verloren. Du kannst in {m} Min. erneut suchen.
+moved => TEAMS: Du wurdest in das andere Team verschoben – du trittst dem Match erneut bei
+warn => Warnung vom Twelve Weeks-Team: {t}
+restart_in => Der Server wird in {m} Min. neu gestartet. Beende dein Match – dein Fortschritt wird gespeichert.
+restart_in_why => Der Server wird in {m} Min. neu gestartet – {r}
+restart_cancel => Geplanter Serverneustart abgebrochen.
+shutdown => Der Server wird heruntergefahren. Laufende Matches könnten enden.
+jip_ended => Das Match endete, während du geladen hast – suche erneut
+host_lost => Der Host ist beim Laden der Karte ausgefallen – suche erneut
+dropped => Ein Spieler ist ausgestiegen – suche erneut
+load_failed => Laden fehlgeschlagen – das Match wurde abgebrochen
+load_long => Laden hat zu lange gedauert – das Match wurde ohne dich gestartet
+load_long_off => Laden hat zu lange gedauert – das Match wurde abgebrochen
+load_named => {n} konnte die Karte nicht laden – das Match wurde abgebrochen

@@ -1,0 +1,36 @@
+# Server texts in Finnish - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Uusi päivitys on saatavilla - käynnistä käynnistysohjelma uudelleen päivittääksesi.
+update_available => Uusi päivitys on saatavilla - käynnistä uudelleen ottelun päätyttyä.
+ver_mismatch => Versiot eivät täsmää: pelisi versio on {a}, mutta tämä palvelin käyttää versiota {b}. Avaa Twelve Weeks -käynnistysohjelma ja päivitä painamalla PELAA.
+ver_mismatch_linux => Versiot eivät täsmää: pelisi versio on {a}, mutta tämä palvelin käyttää versiota {b}. Paina Linux-käynnistysohjelmassa PÄIVITÄ (tai lataa uusin versio ja suorita t2r-linux.py uudelleen) ja käynnistä peli sitten Steamista.
+ver_missing => Pelisi ei ilmoittanut versiotaan. Käynnistä peli Twelve Weeks -käynnistysohjelmasta (paina PELAA).
+ver_malformed => Virheellinen versiopyyntö.
+banned => Sinut on estetty palvelimelta.
+steam_off => Steam ei ole yhteydessä: avaa Steam ja käynnistä peli sitten Twelve Weeks -käynnistysohjelmasta (paina PELAA).
+files_changed => Pelitiedostosi eivät vastaa Steamia: varmista pelitiedostojen eheys Steamissa ja poista muut muokkaimet, paina sitten käynnistysohjelmassa PELAA.
+files_edited => Twelve Weeks -tiedostosi eivät ole virallista versiota ({f}). Avaa käynnistysohjelma, paina Asetukset > Tiedostot -kohdasta Tarkista / korjaa ja paina sitten PELAA.
+files_unchecked => Twelve Weeks ei voinut tarkistaa pelitiedostojasi (vanha tai muutettu t2r-ext.dll). Päivitä painamalla PELAA käynnistysohjelmassa.
+acscan_reshade => ReShade ei ole sallittu Twelve Weeksissä ({f}). Poista ReShade pelikansiosta, käynnistä peli uudelleen ja paina käynnistysohjelmassa PELAA.
+acscan_tool => Sulje {f} pelataksesi Twelve Weeksiä: huijaustyökalut eivät ole sallittuja pelin ollessa käynnissä. Käynnistä sitten peli uudelleen.
+kicked => Sinut poistettiin ottelusta.
+kicked_why => Sinut poistettiin ottelusta. Syy: "{r}"
+afk_kicked => Sinut poistettiin ottelusta: ei toimintaa {s} sekuntiin (AFK).
+ping_kicked => Sinut poistettiin ottelusta: viiveesi isäntään oli {ms} ms yli {s} sekuntia (raja {lim} ms).
+loss_kicked => Sinut poistettiin ottelusta: yhteytesi menetti {pct}% paketeistaan yli {s} sekunnin ajan (raja {lim}%), ja tämä oli toinen kerta lyhyen ajan sisällä. Käytä kaapelia, sulje lataukset ja yritä uudelleen {m} minuutin kuluttua.
+loss_kicked_free => Sinut poistettiin ottelusta: yhteytesi menetti {pct}% paketeistaan yli {s} sekunnin ajan (raja {lim}%). Kaapeli tai latausten sulkeminen auttaa. Voit etsiä uuden ottelun jo nyt.
+loss_hold => Yhteytesi menetti {pct}% paketeistaan viimeisessä ottelussasi. Voit etsiä uuden ottelun {m} minuutin kuluttua.
+moved => TIIMIT: sinut siirrettiin toiselle tiimille - liitytään otteluun uudelleen
+warn => Varoitus Twelve Weeks -tiimiltä: {t}
+restart_in => Palvelin käynnistyy uudelleen {m} minuutin kuluttua. Viimeistele ottelusi - edistymisesi tallennetaan.
+restart_in_why => Palvelin käynnistyy uudelleen {m} minuutin kuluttua - {r}
+restart_cancel => Suunniteltu palvelimen uudelleenkäynnistys peruttiin.
+shutdown => Palvelin sammutetaan. Käynnissä olevat ottelut saattavat päättyä.
+jip_ended => Ottelu päättyi latauksen aikana - etsitään uudelleen
+host_lost => Yhteys isäntään katkesi kartan latauksen aikana - etsitään uudelleen
+dropped => Pelaaja poistui - etsitään uudelleen
+load_failed => Lataus epäonnistui - ottelu peruttiin
+load_long => Lataus kesti liian kauan - ottelu alkoi ilman sinua
+load_long_off => Lataus kesti liian kauan - ottelu peruttiin
+load_named => {n} ei voinut ladata karttaa - ottelu peruttiin

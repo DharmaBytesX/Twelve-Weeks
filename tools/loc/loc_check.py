@@ -246,6 +246,7 @@ def main():
                 mf = os.path.join(HERE, code, translate.OUT_FILE)
                 machine = {locdata._un(l.split(" => ", 1)[0]).strip() for l in open(mf, encoding="utf-8")
                            if " => " in l and not l.startswith("#")} if os.path.exists(mf) else set()
+                machine |= {k.upper() for k in machine}         # (the "(+upper)" twins locdata makes of them)
                 warn = 0
                 for k, we, wt in w:
                     if a.baseline:

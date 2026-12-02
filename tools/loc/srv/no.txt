@@ -1,0 +1,36 @@
+# Server texts in Norwegian - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Det finnes en ny oppdatering - start starteren på nytt for å oppdatere.
+update_available => Ny oppdatering tilgjengelig - start på nytt etter at matchen er ferdig.
+ver_mismatch => Versjonsforskjell: spillet ditt er build {a}, men denne serveren kjører {b}. Åpne Twelve Weeks-starteren og trykk SPILL for å oppdatere.
+ver_mismatch_linux => Versjonsforskjell: spillet ditt er build {a}, men denne serveren kjører {b}. Trykk OPPDATER i Linux-starteren (eller hent den nyeste nedlastingen og kjør t2r-linux.py på nytt), start deretter spillet fra Steam.
+ver_missing => Spillet ditt rapporterte ikke versjonen. Start det fra Twelve Weeks-starteren (trykk SPILL).
+ver_malformed => Ugyldig forespørsel om versjon.
+banned => Du er utestengt fra serveren.
+steam_off => Steam er ikke tilkoblet: åpne Steam, og start deretter spillet fra Twelve Weeks-starteren (trykk SPILL).
+files_changed => Spillfilene dine samsvarer ikke med Steam: bekreft spillfilene i Steam og fjern andre modifikasjoner, trykk deretter SPILL i starteren.
+files_edited => Twelve Weeks-filene dine er ikke den offisielle versjonen ({f}). Åpne starteren, trykk Bekreft / reparer under Innstillinger > Filer, og deretter SPILL.
+files_unchecked => Twelve Weeks kunne ikke sjekke spillfilene dine (gammel eller endret t2r-ext.dll). Trykk SPILL i starteren for å oppdatere.
+acscan_reshade => ReShade er ikke tillatt i Twelve Weeks ({f}). Fjern ReShade fra spillmappen, start spillet på nytt og trykk SPILL i starteren.
+acscan_tool => Lukk {f} for å spille Twelve Weeks: juksever er ikke tillatt mens spillet kjører. Start spillet på nytt etterpå.
+kicked => Du ble kastet ut av matchen.
+kicked_why => Du ble kastet ut av matchen. Grunn: "{r}"
+afk_kicked => Du ble kastet ut av matchen: ingen inndata på {s} sekunder (AFK).
+ping_kicked => Du ble kastet ut av matchen: pingen din til verten var {ms} ms i over {s} sekunder (grense {lim} ms).
+loss_kicked => Du ble kastet ut av matchen: tilkoblingen din mistet {pct}% av pakkene i over {s} sekunder (grense {lim}%), for andre gang på kort tid. Bruk kabel, lukk nedlastinger og prøv igjen om {m} min.
+loss_kicked_free => Du ble kastet ut av matchen: tilkoblingen din mistet {pct}% av pakkene i over {s} sekunder (grense {lim}%). Kabel eller lukking av nedlastinger hjelper. Du kan søke igjen nå.
+loss_hold => Tilkoblingen din mistet {pct}% av pakkene i siste match. Du kan søke igjen om {m} min.
+moved => LAG: du ble flyttet til det andre laget - kobler deg til matchen igjen
+warn => Advarsel fra Twelve Weeks-teamet: {t}
+restart_in => Serveren starter på nytt om {m} min. Fullfør matchen - fremgangen din er lagret.
+restart_in_why => Serveren starter på nytt om {m} min - {r}
+restart_cancel => Planlagt omstart av serveren er avlyst.
+shutdown => Serveren slås av. Pågående matcher kan avsluttes.
+jip_ended => Matchen ble avsluttet mens du lastet - søker igjen
+host_lost => Verten ble borte mens kartet lastet - søker igjen
+dropped => En spiller falt fra - søker igjen
+load_failed => Lasting mislyktes - matchen ble avlyst
+load_long => Lasting tok for lang tid - matchen startet uten deg
+load_long_off => Lasting tok for lang tid - matchen ble avlyst
+load_named => {n} kunne ikke laste kartet - matchen ble avlyst

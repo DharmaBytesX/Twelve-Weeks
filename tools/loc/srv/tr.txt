@@ -1,0 +1,36 @@
+# Server texts in Turkish - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Yeni bir güncelleme var - güncellemek için başlatıcıyı yeniden başlat.
+update_available => Yeni güncelleme var - karşılaşma bittikten sonra yeniden başlat.
+ver_mismatch => Sürüm uyuşmazlığı: oyunun sürümü {a}, bu sunucu ise {b} sürümünde çalışıyor. Twelve Weeks başlatıcısını aç ve güncellemek için OYNA'ya bas.
+ver_mismatch_linux => Sürüm uyuşmazlığı: oyunun sürümü {a}, bu sunucu ise {b} sürümünde çalışıyor. Linux başlatıcısında GÜNCELLE'ye bas (ya da güncel indirmeyi alıp t2r-linux.py dosyasını yeniden çalıştır), ardından oyunu Steam'den başlat.
+ver_missing => Oyun sürümünü bildirmedi. Oyunu Twelve Weeks başlatıcısından başlat (OYNA'ya bas).
+ver_malformed => Hatalı sürüm isteği.
+banned => Sunucudan yasaklandın.
+steam_off => Steam bağlı değil: Steam'i aç, ardından oyunu Twelve Weeks başlatıcısından başlat (OYNA'ya bas).
+files_changed => Oyun dosyaların Steam ile uyuşmuyor: Steam'de oyun dosyalarını doğrula ve diğer modları kaldır, ardından başlatıcıda OYNA'ya bas.
+files_edited => Twelve Weeks dosyaların resmi sürüm ({f}) değil. Başlatıcıyı aç, Ayarlar > Dosyalar bölümünde Doğrula / Onar'a bas, ardından OYNA'ya bas.
+files_unchecked => Twelve Weeks oyun dosyalarını denetleyemedi (eski ya da değiştirilmiş t2r-ext.dll). Güncellemek için başlatıcıda OYNA'ya bas.
+acscan_reshade => Twelve Weeks'te ReShade'e izin verilmiyor ({f}). ReShade'i oyun klasöründen kaldır, oyunu yeniden başlat ve başlatıcıda OYNA'ya bas.
+acscan_tool => Twelve Weeks'i oynamak için {f} programını kapat: oyun çalışırken hile araçlarına izin verilmez. Ardından oyunu yeniden başlat.
+kicked => Karşılaşmadan atıldın.
+kicked_why => Karşılaşmadan atıldın. Sebep: "{r}"
+afk_kicked => Karşılaşmadan atıldın: {s} saniye boyunca giriş yapılmadı (AFK).
+ping_kicked => Karşılaşmadan atıldın: sunucuya gecikmen {s} saniyeden uzun süre {ms} ms oldu (sınır {lim} ms).
+loss_kicked => Karşılaşmadan atıldın: bağlantın {s} saniyeden uzun süre paketlerinin {pct}%'sini kaybetti (sınır {lim}%), kısa bir süre içinde ikinci kez. Kablo kullan, indirmeleri kapat ve {m} dakika sonra yeniden dene.
+loss_kicked_free => Karşılaşmadan atıldın: bağlantın {s} saniyeden uzun süre paketlerinin {pct}%'sini kaybetti (sınır {lim}%). Kablo kullanmak veya indirmeleri kapatmak yardımcı olur. Şimdi tekrar arayabilirsin.
+loss_hold => Son karşılaşmanda bağlantın paketlerinin {pct}%'sini kaybetti. {m} dakika sonra yeniden arayabilirsin.
+moved => TAKIMLAR: diğer takıma taşındın - karşılaşmaya yeniden katılıyorsun
+warn => Twelve Weeks ekibinden uyarı: {t}
+restart_in => Sunucu {m} dakika içinde yeniden başlatılacak. Karşılaşmanı bitir - ilerlemen kaydedildi.
+restart_in_why => Sunucu {m} dakika içinde yeniden başlatılacak - {r}
+restart_cancel => Planlanan sunucu yeniden başlatması iptal edildi.
+shutdown => Sunucu kapanıyor. Devam eden karşılaşmalar bitebilir.
+jip_ended => Yüklenirken karşılaşma bitti - yeniden aranıyor
+host_lost => Harita yüklenirken ev sahibi bağlantısı koptu - yeniden aranıyor
+dropped => Bir oyuncu ayrıldı - yeniden aranıyor
+load_failed => Yükleme başarısız oldu - karşılaşma iptal edildi
+load_long => Yükleme çok uzun sürdü - karşılaşma sen olmadan başladı
+load_long_off => Yükleme çok uzun sürdü - karşılaşma iptal edildi
+load_named => {n} haritayı yükleyemedi - karşılaşma iptal edildi

@@ -152,7 +152,7 @@ def check_langs(exe):
          ("Привет", "Привет | keep"), ("Γεια", "Γεια | keep"), ("日本", "日本 | keep"), ("plain", "plain | ok")]
     got = run(exe, [f[0] for f in F], "fold")
     assert got == [f[1] for f in F], got
-    # a language without a table: only the LOC_ND keys translate (the engine's text of the id, trimmed / upper-cased), the rest stays English
+    # the LOC_ND keys show the game's own text of the id (trimmed / upper-cased); the rest comes from the language's table, or stays English
     nd = gen_loc.load_nd_ids()
     assert nd, "tools/loc/nd-ids.txt is empty"
     sample = nd[:6] + [x for x in nd if x[2]][:3] + [x for x in nd if not x[2]][:3]
@@ -163,7 +163,12 @@ def check_langs(exe):
     for code in ("fr", "ru", "ja"):
         got = run(exe, [x[0] for x in sample] + ["Player123", "WEEK 3: DAY 5"], "lang=" + code)
         assert got[:len(sample)] == want, (code, list(zip([x[0] for x in sample], got, want)))
-        assert got[len(sample):] == ["Player123", "WEEK 3: DAY 5"], got
+        week = got[-1]
+        assert got[-2] == "Player123", got              # a name passes through
+        if code in locdata.codes():                     # its own table: translated, both numbers kept
+            assert week != "WEEK 3: DAY 5" and "3" in week and "5" in week, week
+        else:
+            assert week == "WEEK 3: DAY 5", week
     # Polish keeps its own table first (its own wording wins over the game's)
     k0 = [x for x in nd if x[0] in {r[1] for r in locdata.load("pl")}][0]
     assert run(exe, [k0[0]], "lang=pl")[0] == {r[1]: r[2] for r in locdata.load("pl")}[k0[0]]

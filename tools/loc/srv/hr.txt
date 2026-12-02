@@ -1,0 +1,36 @@
+# Server texts in Croatian - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Dostupno je novo ažuriranje - ponovno pokreni launcher za ažuriranje.
+update_available => Dostupno je novo ažuriranje - ponovno pokreni nakon završetka partije.
+ver_mismatch => Nepodudaranje verzija: tvoja igra je build {a}, a ovaj server pokreće {b}. Otvori Twelve Weeks launcher i pritisni PLAY za ažuriranje.
+ver_mismatch_linux => Nepodudaranje verzija: tvoja igra je build {a}, a ovaj server pokreće {b}. Pritisni UPDATE u Linux launcheru (ili preuzmi aktualnu verziju i pokreni t2r-linux.py), zatim pokreni igru iz Steama.
+ver_missing => Tvoja igra nije prijavila svoju verziju. Pokreni je iz Twelve Weeks launchera (pritisni PLAY).
+ver_malformed => Neispravan zahtjev za verziju.
+banned => Zabranjen si na serveru.
+steam_off => Steam nije povezan: otvori Steam, zatim pokreni igru iz Twelve Weeks launchera (pritisni PLAY).
+files_changed => Tvoje datoteke igre ne odgovaraju Steamu: provjeri integritet datoteka igre u Steamu i ukloni ostale modove, zatim pritisni PLAY u launcheru.
+files_edited => Tvoje datoteke Twelve Weeks nisu službeni build ({f}). Otvori launcher, pritisni Verify / Repair u Settings > Files, zatim PLAY.
+files_unchecked => Twelve Weeks nije mogao provjeriti tvoje datoteke igre (stara ili promijenjena t2r-ext.dll). Pritisni PLAY u launcheru za ažuriranje.
+acscan_reshade => ReShade nije dopušten u Twelve Weeks ({f}). Ukloni ReShade iz mape igre, ponovno pokreni igru i pritisni PLAY u launcheru.
+acscan_tool => Zatvori {f} za igranje Twelve Weeks: alati za varanje nisu dopušteni dok igra radi. Zatim ponovno pokreni igru.
+kicked => Izbačen si iz partije.
+kicked_why => Izbačen si iz partije. Razlog: "{r}"
+afk_kicked => Izbačen si iz partije: nema unosa {s} s (AFK).
+ping_kicked => Izbačen si iz partije: tvoj ping prema hostu iznosio je {ms} ms, dulje od {s} s (ograničenje {lim} ms).
+loss_kicked => Izbačen si iz partije: tvoja veza izgubila je {pct}% paketa dulje od {s} s (ograničenje {lim}%), drugi put u kratkom vremenu. Koristi kabel, zatvori preuzimanja i pokušaj ponovno za {m} min.
+loss_kicked_free => Izbačen si iz partije: tvoja veza izgubila je {pct}% paketa dulje od {s} s (ograničenje {lim}%). Kabel ili zatvaranje preuzimanja pomažu. Sada možeš ponovno tražiti partiju.
+loss_hold => Tvoja veza je u zadnjoj partiji izgubila {pct}% paketa. Možeš ponovno tražiti partiju za {m} min.
+moved => TIMOVI: premješten si u drugi tim - ponovno ulaziš u partiju
+warn => Upozorenje od tima Twelve Weeks: {t}
+restart_in => Server se ponovno pokreće za {m} min. Završi partiju - tvoj napredak je spremljen.
+restart_in_why => Server se ponovno pokreće za {m} min - {r}
+restart_cancel => Planirano ponovno pokretanje servera otkazano.
+shutdown => Server se gasi. Partije u tijeku možda će završiti.
+jip_ended => Partija je završila dok si se učitavao - ponovno tražim partiju
+host_lost => Host je izgubljen dok se karta učitavala - ponovno tražim partiju
+dropped => Jedan igrač je odustao - ponovno tražim partiju
+load_failed => Učitavanje nije uspjelo - partija je otkazana
+load_long => Učitavanje je trajalo predugo - partija je počela bez tebe
+load_long_off => Učitavanje je trajalo predugo - partija je otkazana
+load_named => Učitavanje karte nije uspjelo za {n} - partija je otkazana

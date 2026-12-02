@@ -1,0 +1,36 @@
+# Server texts in Spanish (Spain) - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Hay una nueva actualización disponible: reinicia el launcher para actualizar.
+update_available => Hay una nueva actualización disponible: reinicia cuando termines la partida.
+ver_mismatch => Versiones distintas: tu juego es la versión {a} y este servidor usa la {b}. Abre el launcher de Twelve Weeks y pulsa PLAY para actualizar.
+ver_mismatch_linux => Versiones distintas: tu juego es la versión {a} y este servidor usa la {b}. Pulsa UPDATE en el launcher de Linux (o descarga la versión actual y ejecuta t2r-linux.py de nuevo) y, después, inicia el juego desde Steam.
+ver_missing => Tu juego no ha indicado su versión. Inícialo desde el launcher de Twelve Weeks (pulsa PLAY).
+ver_malformed => Solicitud de versión mal formada.
+banned => Estás baneado del servidor.
+steam_off => Steam no está conectado: abre Steam y luego inicia el juego desde el launcher de Twelve Weeks (pulsa PLAY).
+files_changed => Los archivos de tu juego no coinciden con Steam: verifica los archivos del juego en Steam, elimina otros mods y pulsa PLAY en el launcher.
+files_edited => Tus archivos de Twelve Weeks no son la versión oficial ({f}). Abre el launcher, pulsa Verificar / Reparar en Ajustes > Archivos y luego PLAY.
+files_unchecked => Twelve Weeks no ha podido comprobar los archivos de tu juego (t2r-ext.dll antiguo o modificado). Pulsa PLAY en el launcher para actualizar.
+acscan_reshade => No se permite ReShade en Twelve Weeks ({f}). Elimina ReShade de la carpeta del juego, reinicia el juego y pulsa PLAY en el launcher.
+acscan_tool => Cierra {f} para jugar a Twelve Weeks: las herramientas de trampas no están permitidas mientras el juego está en marcha. Después, reinicia el juego.
+kicked => Te han expulsado de la partida.
+kicked_why => Te han expulsado de la partida. Motivo: "{r}"
+afk_kicked => Te han expulsado de la partida: no has usado ningún control durante {s} segundos (AFK).
+ping_kicked => Te han expulsado de la partida: tu ping al anfitrión fue de {ms} ms durante más de {s} segundos (límite: {lim} ms).
+loss_kicked => Te han expulsado de la partida: tu conexión perdió el {pct} % de sus paquetes durante más de {s} segundos (límite: {lim} %), por segunda vez en poco tiempo. Usa un cable, cierra las descargas e inténtalo de nuevo dentro de {m} min.
+loss_kicked_free => Te han expulsado de la partida: tu conexión perdió el {pct} % de sus paquetes durante más de {s} segundos (límite: {lim} %). Usar un cable o cerrar las descargas ayuda. Ya puedes volver a buscar partida.
+loss_hold => Tu conexión perdió el {pct} % de sus paquetes en tu última partida. Podrás buscar partida de nuevo dentro de {m} min.
+moved => EQUIPOS: te han cambiado al otro equipo; reincorporándote a la partida
+warn => Aviso del equipo de Twelve Weeks: {t}
+restart_in => El servidor se reiniciará en {m} min. Termina tu partida: tu progreso se guardará.
+restart_in_why => El servidor se reiniciará en {m} min: {r}
+restart_cancel => Se ha cancelado el reinicio programado del servidor.
+shutdown => El servidor se está apagando. Es posible que las partidas en curso terminen.
+jip_ended => La partida terminó mientras cargabas: buscando partida de nuevo
+host_lost => Se perdió el anfitrión mientras se cargaba el mapa: buscando partida de nuevo
+dropped => Un jugador se ha desconectado: buscando partida de nuevo
+load_failed => Error al cargar: la partida se ha cancelado
+load_long => La carga tardó demasiado: la partida ha empezado sin ti
+load_long_off => La carga tardó demasiado: la partida se ha cancelado
+load_named => {n} no pudo cargar el mapa: la partida se ha cancelado

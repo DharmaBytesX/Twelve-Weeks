@@ -1,0 +1,36 @@
+# Server texts in Japanese - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => 新しいアップデートがあります - アップデートするにはランチャーを再起動してください。
+update_available => 新しいアップデートがあります - マッチ終了後に再起動してください。
+ver_mismatch => バージョンが一致しません：お使いのゲームはビルド{a}ですが、このサーバーはビルド{b}で動作しています。Twelve Weeksランチャーを開き、PLAYを押してアップデートしてください。
+ver_mismatch_linux => バージョンが一致しません：お使いのゲームはビルド{a}ですが、このサーバーはビルド{b}で動作しています。Linux版ランチャーでUPDATEを押すか（または最新版をダウンロードしてt2r-linux.pyを再実行し）、その後Steamからゲームを開始してください。
+ver_missing => ゲームがバージョン情報を報告しませんでした。Twelve Weeksランチャーから開始してください（PLAYを押してください）。
+ver_malformed => バージョン確認のリクエスト形式が不正です。
+banned => このサーバーへの参加は禁止されています。
+steam_off => Steamに接続されていません：Steamを開き、Twelve Weeksランチャーからゲームを開始してください（PLAYを押してください）。
+files_changed => ゲームファイルがSteamと一致しません：Steamでゲームファイルを確認し、他のMODを削除してから、ランチャーでPLAYを押してください。
+files_edited => Twelve Weeksのファイルが公式ビルド（{f}）ではありません。ランチャーを開き、設定 > ファイルで整合性チェック／修復を押してから、PLAYを押してください。
+files_unchecked => Twelve Weeksはゲームファイル（古いまたは変更されたt2r-ext.dll）を確認できませんでした。ランチャーでPLAYを押してアップデートしてください。
+acscan_reshade => Twelve WeeksではReShadeは使用できません（{f}）。ゲームフォルダからReShadeを削除し、ゲームを再起動してから、ランチャーでPLAYを押してください。
+acscan_tool => Twelve Weeksをプレイするには{f}を終了してください：ゲーム中のチートツールは禁止されています。その後、ゲームを再起動してください。
+kicked => マッチからキックされました。
+kicked_why => マッチからキックされました。理由：「{r}」
+afk_kicked => マッチからキックされました：{s}秒間操作がなかったため（AFK）。
+ping_kicked => マッチからキックされました：ホストへのping値が{s}秒以上にわたり{ms}msでした（上限{lim}ms）。
+loss_kicked => マッチからキックされました：接続のパケットの{pct}%が{s}秒以上失われました（上限{lim}%）。短時間での2回目のため、有線接続を使用し、ダウンロードを終了して、{m}分後に再度お試しください。
+loss_kicked_free => マッチからキックされました：接続のパケットの{pct}%が{s}秒以上失われました（上限{lim}%）。有線接続やダウンロードの終了が効果的です。今すぐ再検索できます。
+loss_hold => 直前のマッチで、接続のパケットの{pct}%が失われました。{m}分後に再度検索できます。
+moved => チーム：別のチームに移動されました - マッチに再参加しています
+warn => Twelve Weeksチームからの警告：{t}
+restart_in => {m}分後にサーバーを再起動します。マッチを終了してください - 進行状況は保存されます。
+restart_in_why => {m}分後にサーバーを再起動します - {r}
+restart_cancel => 予定されていたサーバーの再起動はキャンセルされました。
+shutdown => サーバーを停止しています。進行中のマッチは終了する場合があります。
+jip_ended => 読み込み中にマッチが終了しました - 再検索しています
+host_lost => マップの読み込み中にホストが切断されました - 再検索しています
+dropped => プレイヤーが離脱しました - 再検索しています
+load_failed => 読み込みに失敗しました - マッチは中止されました
+load_long => 読み込みに時間がかかりすぎたため、あなた抜きでマッチが開始されました。
+load_long_off => 読み込みに時間がかかりすぎたため、マッチは中止されました。
+load_named => {n}がマップを読み込めなかったため、マッチは中止されました

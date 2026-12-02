@@ -1,0 +1,36 @@
+# Server texts in Korean - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => 새 업데이트가 있습니다 - 업데이트하려면 런처를 다시 시작하십시오.
+update_available => 새 업데이트가 있습니다 - 매치가 끝난 후 다시 시작하십시오.
+ver_mismatch => 버전 불일치: 게임 빌드 {a}, 이 서버 빌드 {b}. Twelve Weeks 런처를 열고 PLAY를 눌러 업데이트하십시오.
+ver_mismatch_linux => 버전 불일치: 게임 빌드 {a}, 이 서버 빌드 {b}. Linux 런처에서 UPDATE를 누르거나(또는 최신 다운로드를 받아 t2r-linux.py를 다시 실행하고), 그다음 Steam에서 게임을 시작하십시오.
+ver_missing => 게임이 버전 정보를 보내지 않았습니다. Twelve Weeks 런처에서 PLAY를 눌러 게임을 시작하십시오.
+ver_malformed => 잘못된 버전 요청입니다.
+banned => 서버에서 차단되었습니다.
+steam_off => Steam에 연결되어 있지 않습니다: Steam을 연 다음 Twelve Weeks 런처에서 PLAY를 눌러 게임을 시작하십시오.
+files_changed => 게임 파일이 Steam과 일치하지 않습니다: Steam에서 게임 파일을 검사하고 다른 모드를 제거한 다음 런처에서 PLAY를 누르십시오.
+files_edited => Twelve Weeks 파일이 공식 빌드({f})가 아닙니다. 런처를 열고 설정 > 파일에서 검사 / 복구를 누른 다음 PLAY를 누르십시오.
+files_unchecked => Twelve Weeks가 게임 파일(오래되었거나 변경된 t2r-ext.dll)을 확인할 수 없습니다. 런처에서 PLAY를 눌러 업데이트하십시오.
+acscan_reshade => Twelve Weeks에서는 ReShade를 사용할 수 없습니다({f}). 게임 폴더에서 ReShade를 제거하고 게임을 다시 시작한 다음 런처에서 PLAY를 누르십시오.
+acscan_tool => {f}: 게임이 실행 중에는 치트 도구를 사용할 수 없습니다. Twelve Weeks를 플레이하려면 이를 종료한 다음 게임을 다시 시작하십시오.
+kicked => 매치에서 강제 퇴장되었습니다.
+kicked_why => 매치에서 강제 퇴장되었습니다. 사유: "{r}"
+afk_kicked => 매치에서 강제 퇴장되었습니다: {s}초 동안 입력이 없었습니다 (AFK).
+ping_kicked => 매치에서 강제 퇴장되었습니다: 호스트와의 핑이 {s}초 넘게 {ms}ms로 유지되었습니다 (제한 {lim}ms).
+loss_kicked => 매치에서 강제 퇴장되었습니다: 연결의 패킷 {pct}%가 {s}초 넘게 손실되었습니다 (제한 {lim}%). 짧은 시간 내 두 번째입니다. 유선 연결을 사용하고 다운로드를 중지한 다음 {m}분 후에 다시 시도하십시오.
+loss_kicked_free => 매치에서 강제 퇴장되었습니다: 연결의 패킷 {pct}%가 {s}초 넘게 손실되었습니다 (제한 {lim}%). 유선 연결을 사용하거나 다운로드를 중지하면 도움이 됩니다. 지금 다시 검색할 수 있습니다.
+loss_hold => 지난 매치에서 연결의 패킷 {pct}%가 손실되었습니다. {m}분 후에 다시 검색할 수 있습니다.
+moved => 팀: 다른 팀으로 이동되었습니다 - 매치에 다시 참가하는 중
+warn => Twelve Weeks 팀의 경고: {t}
+restart_in => 서버가 {m}분 후 재시작됩니다. 매치를 마치십시오 - 진행 상황은 저장됩니다.
+restart_in_why => 서버가 {m}분 후 재시작됩니다 - {r}
+restart_cancel => 예정된 서버 재시작이 취소되었습니다.
+shutdown => 서버가 종료되고 있습니다. 진행 중인 매치가 종료될 수 있습니다.
+jip_ended => 로딩 중 매치가 끝났습니다 - 다시 검색 중
+host_lost => 맵을 불러오는 동안 호스트 연결이 끊겼습니다 - 다시 검색 중
+dropped => 플레이어 한 명이 이탈했습니다 - 다시 검색 중
+load_failed => 로딩에 실패했습니다 - 매치가 취소되었습니다
+load_long => 로딩 시간이 너무 길어 매치가 플레이어 없이 시작되었습니다
+load_long_off => 로딩 시간이 너무 길어 매치가 취소되었습니다
+load_named => {n}: 맵 불러오기 실패 - 매치가 취소되었습니다

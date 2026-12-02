@@ -40,7 +40,8 @@ int main(int argc, char **argv) {
         }
         return 0;
     }
-    g_loc_cur = !strcmp(mode, "en") ? -1 : 0;
+    g_loc_cur = -1;
+    if (strcmp(mode, "en")) for (int i = 0; i < LOC_NLANG; i++) if (!strcmp(LOC_LANGS[i].code, "pl")) g_loc_cur = i;
     const char *code = !strncmp(mode, "lang=", 5) ? mode + 5 : !strncmp(mode, "drawlang=", 9) ? mode + 9 : NULL;
     if (code) {
         g_loc_cur = -1;

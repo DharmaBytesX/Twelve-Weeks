@@ -90,12 +90,47 @@ def build(tabs, canon, picked, lang):
     return out
 
 
+# terms where the game's only text with that English means something else (a storeroom, an untranslated label): the word to use instead
+OVERRIDE = {("ru", "parts"): "Детали", ("ru", "supplies"): "Припасы", ("it", "supplies"): "Provviste", ("ja", "supplies"): "物資",
+            ("ko", "supplies"): "보급품", ("fi", "supplies"): "Tarvikkeet", ("sv", "supplies"): "Förnödenheter"}
+
+
 def load(code):
     """the term list of a language, [] when nd_terms.py has not been run on this machine"""
     p = os.path.join(OUT, "%s.json" % code)
     if not os.path.exists(p):
         return []
-    return json.load(open(p, encoding="utf-8"))["terms"]
+    return [dict(x, tr=OVERRIDE.get((code, x["en"].lower()), x["tr"])) for x in json.load(open(p, encoding="utf-8"))["terms"]]
+
+
+# (older multiplayer texts use another form of address in some languages)
+STYLE = re.compile(r"^(ROGUE_|HUD_UPGRADE_|MENU_WEAPON_|HUD_TUTORIAL|TUTORIAL|MENU_)")
+
+
+def not_fragment(en):
+    return en[:1].isupper() and en.endswith(".")
+
+
+def style(code, n=30):
+    """[(English, the game's text)]: up to n full sentences of the game that speak to the player, for the form of address and the tone"""
+    lang = langs.get(code)
+    try:
+        tabs, names = ndtext.tables(), ndtext.names()
+    except (OSError, KeyError, SystemExit):
+        return []
+    tab, out, seen = tabs.get(lang.engine, {}), [], set()
+    for sid in sorted(tabs["eng"]):
+        en = tabs["eng"][sid].decode("utf-8", "replace").strip()
+        if not (30 <= len(en) <= 130) or MARKUP.search(en.replace("%", "")) or not not_fragment(en) or en in seen:
+            continue
+        if not re.search(r"\b(you|your)\b", en, re.I) or not STYLE.search(names.get(sid, "")):
+            continue
+        tr = tab.get(sid, b"").decode("utf-8", "replace").strip()
+        if tr and tr != en and not MARKUP.search(tr.replace("%", "")):
+            seen.add(en)
+            out.append((en, tr))
+    step = max(1, len(out) // n)
+    return out[::step][:n]
 
 
 def main():

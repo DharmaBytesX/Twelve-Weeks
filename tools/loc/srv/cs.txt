@@ -1,0 +1,36 @@
+# Server texts in Czech - machine translation (claude-haiku-5-5, tools/loc/translate.py --surface srv), NOT REVIEWED unless a line ends
+# in '# reviewed'. key => text; {name} placeholders as in the English. Then: python tools/loc/gen_srv.py
+
+update_refusal => Je k dispozici nová aktualizace – k aktualizaci restartujte spouštěč.
+update_available => Je k dispozici nová aktualizace – po dokončení zápasu restartujte hru.
+ver_mismatch => Nesoulad verzí: vaše hra má sestavení {a}, ale tento server běží na {b}. Otevřete spouštěč Twelve Weeks a stisknutím tlačítka HRÁT hru aktualizujte.
+ver_mismatch_linux => Nesoulad verzí: vaše hra má sestavení {a}, ale tento server běží na {b}. Stiskněte AKTUALIZOVAT ve spouštěči pro Linux (nebo si stáhněte aktuální verzi a spusťte znovu t2r-linux.py), poté spusťte hru ze Steamu.
+ver_missing => Vaše hra nenahlásila svou verzi. Spusťte ji ze spouštěče Twelve Weeks (stiskněte HRÁT).
+ver_malformed => Chybný požadavek na verzi.
+banned => Na server máte zákaz vstupu.
+steam_off => Steam není připojen: otevřete Steam a poté spusťte hru ze spouštěče Twelve Weeks (stiskněte HRÁT).
+files_changed => Soubory vaší hry neodpovídají Steamu: ověřte soubory hry ve Steamu, odstraňte ostatní mody a poté ve spouštěči stiskněte HRÁT.
+files_edited => Vaše soubory Twelve Weeks nejsou oficiální verze ({f}). Otevřete spouštěč, v Nastavení > Soubory stiskněte Ověřit / Opravit a poté HRÁT.
+files_unchecked => Twelve Weeks nemohl zkontrolovat soubory vaší hry (zastaralý nebo změněný t2r-ext.dll). Stiskněte HRÁT ve spouštěči pro aktualizaci.
+acscan_reshade => ReShade není v Twelve Weeks povolen ({f}). Odstraňte ReShade ze složky hry, restartujte hru a ve spouštěči stiskněte HRÁT.
+acscan_tool => Pro hraní Twelve Weeks zavřete {f}: nástroje pro podvádění nejsou během hry povoleny. Poté hru restartujte.
+kicked => Byli jste vyřazeni ze zápasu.
+kicked_why => Byli jste vyřazeni ze zápasu. Důvod: „{r}“
+afk_kicked => Byli jste vyhozeni ze zápasu: žádný vstup po dobu {s} s (AFK).
+ping_kicked => Byli jste vyhozeni ze zápasu: váš ping k hostiteli byl {ms} ms po dobu delší než {s} s (limit {lim} ms).
+loss_kicked => Byli jste vyhozeni ze zápasu: vaše připojení po dobu delší než {s} s ztrácelo {pct} % paketů (limit {lim} %), a to podruhé během krátké doby. Použijte kabel, zavřete stahování a zkuste to znovu za {m} min.
+loss_kicked_free => Byli jste vyhozeni ze zápasu: vaše připojení po dobu delší než {s} s ztrácelo {pct} % paketů (limit {lim} %). Pomůže kabel nebo zavření stahování. Můžete znovu najít zápas.
+loss_hold => Vaše připojení v posledním zápase ztratilo {pct}% paketů. Vyhledávat zápas znovu můžete za {m} min.
+moved => TÝMY: byli jste přesunuti do jiného týmu – připojujete se zpět do zápasu
+warn => Upozornění od týmu Twelve Weeks: {t}
+restart_in => Server se restartuje za {m} min. Dokončete zápas – váš postup je uložen.
+restart_in_why => Server se restartuje za {m} min – {r}
+restart_cancel => Plánovaný restart serveru byl zrušen.
+shutdown => Server se vypíná. Probíhající zápasy mohou skončit.
+jip_ended => Zápas skončil během načítání – hledá se znovu
+host_lost => Hostitel byl ztracen během načítání mapy – hledá se znovu
+dropped => Jeden hráč odpadl – hledá se znovu
+load_failed => Načítání selhalo – zápas byl zrušen.
+load_long => Načítání trvalo příliš dlouho – zápas začal bez vás.
+load_long_off => Načítání trvalo příliš dlouho – zápas byl zrušen.
+load_named => {n}: mapu se nepodařilo načíst – zápas byl zrušen.
