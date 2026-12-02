@@ -106,26 +106,39 @@ I18N.setLang('en'); assert.strictEqual(I18N.T('PLAY'), 'PLAY'); assert.strictEqu
   assert.ok(I18N.T(e('EBUSY', 'C:\\a\\b.dat.part')).includes('b.dat'), 'file name lost');
   I18N.setLang('en');
 }
-// Spanish (OmegaMan, src/i18n/es.json + game-es.json, registered in src/i18n/languages.js): partial on purpose, a missing entry shows the English text.
-// Every es.json key is a current en.json key with the same placeholders, game-es.json covers game-pl.json, and the per-language tables never mix.
+// Every other language (src/i18n/languages.js): <code>.json has every en.json key with the same placeholders, game-<code>.json covers game-pl.json,
+// ticker-<code>.json covers the camp ticker (src/ticker.js), and the per-language tables never mix. es.json is OmegaMan's, with its gaps filled.
 {
-  const es = JSON.parse(fs.readFileSync(path.join(dir, 'i18n', 'es.json'), 'utf8')), ges = JSON.parse(fs.readFileSync(path.join(dir, 'i18n', 'game-es.json'), 'utf8'));
-  const LANGS = require('../src/i18n/languages');
-  assert.deepStrictEqual(LANGS.SUPPORTED_LANGS, ['en', 'pl', 'es']);
-  const stale = Object.keys(es).filter((k) => !(k in en));
-  assert.deepStrictEqual(stale, [], 'es.json keys that en.json does not have: ' + stale.join(' | '));
+  const LANGS = require('../src/i18n/languages'), C = require('../src/i18n-core');
+  const read = (f) => JSON.parse(fs.readFileSync(path.join(dir, 'i18n', f), 'utf8'));
   const uniq = (s) => vars(s).split(',').filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(',');
-  for (const [k, v] of Object.entries(es)) assert.strictEqual(uniq(v), uniq(k), 'es.json placeholders differ: ' + k);
-  assert.deepStrictEqual(Object.keys(gpl).filter((k) => !(k in ges)), [], 'game-es.json misses game-pl.json keys');
-  for (const v of Object.values(es).concat(Object.values(ges))) assert.ok(!/factions ii/i.test(v), 'Factions II in Spanish text: ' + v);
-  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
-  for (const l of LANGS.SUPPORTED_LANGS) assert.ok(html.includes('data-lang="' + l + '"'), 'no language button for ' + l);
-  const C = require('../src/i18n-core');
-  C.load(pl, 'pl'); C.load(es, 'es');
-  C.setLang('es'); assert.strictEqual(C.T('PLAY'), es.PLAY || 'PLAY'); assert.notStrictEqual(C.T('PLAY'), pl.PLAY);
+  const T = new Function(fs.readFileSync(path.join(dir, 'ticker.js'), 'utf8') + '\nreturn TICKER;')();
+  const lines = [...new Set([...T.hungry, ...T.sick, ...T.healthy, T.rare])];
+  assert.strictEqual(LANGS.SUPPORTED_LANGS.length, 25);
+  C.load(pl, 'pl');
+  for (const l of LANGS.SUPPORTED_LANGS) {
+    if (l === 'en' || l === 'pl') continue;
+    const t = read(l + '.json'), g = read('game-' + l + '.json'), tk = read('ticker-' + l + '.json');
+    assert.deepStrictEqual(Object.keys(t).filter((k) => !(k in en)), [], l + '.json keys that en.json does not have');
+    assert.deepStrictEqual(Object.keys(en).filter((k) => !(k in t)), [], l + '.json misses en.json keys');
+    for (const [k, v] of Object.entries(t)) { assert.strictEqual(uniq(v), uniq(k), l + '.json placeholders differ: ' + k); assert.ok(String(v).trim() || !k.trim(), l + '.json empty: ' + k); }
+    assert.deepStrictEqual(Object.keys(gpl).filter((k) => !(k in g)), [], 'game-' + l + '.json misses game-pl.json keys');
+    assert.deepStrictEqual(lines.filter((k) => !(k in tk)), [], 'ticker-' + l + '.json misses lines');
+    for (const [k, v] of Object.entries(tk)) {
+      const bare = v.replace(/\{A\?[^{}|]*\|[^{}|]*\}/g, '');
+      assert.ok(bare.includes('{A}') && !/[{}|]/.test(bare.replace(/\{A\}/g, '')), 'ticker-' + l + '.json: ' + k + ' / ' + v);
+    }
+    for (const v of Object.values(t).concat(Object.values(g))) assert.ok(!/factions ii/i.test(v), 'Factions II in ' + l + ': ' + v);
+    C.load(t, l);
+    C.setLang(l); assert.strictEqual(C.T('PLAY'), t.PLAY); assert.notStrictEqual(C.T('PLAY'), pl.PLAY);
+  }
   C.setLang('pl'); assert.strictEqual(C.T('PLAY'), 'GRAJ');
   C.setLang('es-ES'); assert.strictEqual(C.lang, 'es');
   C.setLang('en'); assert.strictEqual(C.T('PLAY'), 'PLAY');
-  console.log('i18n-test: Spanish', Object.keys(es).length, 'of', Object.keys(en).length, 'launcher strings,', Object.keys(ges).length, 'game strings');
+  // the language dropdown is filled from the registry, not written into the page
+  const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf8');
+  assert.ok(/<select id="in-lang"/.test(html) && !/data-lang=/.test(html), 'the language dropdown is missing');
+  assert.ok(/fillLangs\(/.test(SRCS.text('app')), 'nothing fills the language dropdown');
+  console.log('i18n-test:', LANGS.SUPPORTED_LANGS.length, 'languages complete');
 }
 console.log('i18n-test OK:', Object.keys(pl).length, 'launcher strings,', Object.keys(gpl).length, 'game strings,', statics.length, 'static texts,', new Set(lits).size, 'T() literals');

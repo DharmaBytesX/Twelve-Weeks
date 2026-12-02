@@ -11,12 +11,12 @@
 const WIRE = ['en', 'pl', 'es', 'fr', 'it', 'de', 'da', 'pt', 'nl', 'ja', 'ko', 'fi', 'no', 'sv', 'zh-Hant', 'zh-Hans', 'th', 'ru', 'es-419', 'pt-BR', 'el', 'cs', 'tr', 'hr', 'hu'];
 
 const L = (code, name, pluralRule, extra) =>
-  Object.assign({ code, name, flag: null, pluralRule, daemonByte: WIRE.indexOf(code), hasTickerPool: false, rtl: false, table: false }, extra || {});
+  Object.assign({ code, name, flag: null, pluralRule, daemonByte: WIRE.indexOf(code), hasTickerPool: false, rtl: false, table: true }, extra || {});
 
 const LANGUAGES = [
-  L('en', 'English', 'en', { flag: 'gb', hasTickerPool: true, table: true }),
-  L('pl', 'Polski', 'pl', { flag: 'pl', hasTickerPool: true, table: true }),
-  L('es', 'Español', 'en', { flag: 'es', table: true }),
+  L('en', 'English', 'en', { flag: 'gb', hasTickerPool: true }),
+  L('pl', 'Polski', 'pl', { flag: 'pl', hasTickerPool: true }),
+  L('es', 'Español', 'en', { flag: 'es' }),
   L('fr', 'Français', 'fr'),
   L('it', 'Italiano', 'en'),
   L('de', 'Deutsch', 'en'),

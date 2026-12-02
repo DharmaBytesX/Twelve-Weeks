@@ -34,7 +34,7 @@ const Feed = (() => {
     people = null,
     last = null,
     rng = Math.random,
-    lang = 'en'; // launcher language code; only Polish has its own ticker pool (TICKER_PL), every other language uses the English pool (the server renders en / pl)
+    lang = 'en'; // launcher language code; Polish has its own ticker pool (TICKER_PL), other languages translate the English pool line by line (tickers)
   const seenIds = new Set();
 
   function shown(m) {
@@ -116,6 +116,8 @@ const Feed = (() => {
       return (h % 100000) / 100000;
     };
   }
+  let tickers = {}; // code -> { English template: template in that language } (src/i18n/ticker-<code>.json)
+  const trTpl = (t) => (tickers[lang] && tickers[lang][t]) || t;
   const pool = () =>
     lang === 'pl' && typeof TICKER_PL !== 'undefined'
       ? TICKER_PL
@@ -145,8 +147,8 @@ const Feed = (() => {
       isPl = P === (typeof TICKER_PL !== 'undefined' ? TICKER_PL : null);
     const p = people[Math.floor(rng() * people.length)],
       sera = last.faction === 2,
-      gender = isPl ? P.gender[p.n] || 'n' : 'n';
-    const fill = (t) => tickerFill(t, p.n, gender);
+      gender = (typeof TICKER_PL !== 'undefined' && TICKER_PL.gender[p.n]) || 'n';
+    const fill = (t) => tickerFill(isPl ? t : trTpl(t), p.n, gender);
     let tpl = p.s === 's' ? P.sick : p.s === 'u' ? P.hungry : P.healthy;
     if (p.s === 'h')
       tpl = tpl.filter((t) => !/^\{A\} (is healthy|jest zdrow\{A\?y\|a\})\.$/.test(t)); // never a bare "X is healthy." (offline fallback only; the real lines come from the daemon / server menu)
@@ -242,6 +244,9 @@ const Feed = (() => {
     },
     refresh: poll,
     // language switch: drop the lines of the old language (the ids are the same in both languages, so the seen set goes too), refetch in the new one
+    setTicker(t) {
+      tickers = t || {};
+    },
     setLang(l) {
       const n =
         String(l || 'en')

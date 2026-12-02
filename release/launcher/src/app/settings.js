@@ -37,11 +37,9 @@ function bindSettings() {
   };
   fx('fx-grain', 'grain');
   fx('fx-motion', 'motion');
-  $$('#lang-pick .fopt').forEach((b) =>
-    b.addEventListener('click', () => {
-      if (b.dataset.lang !== I18N.lang) setLang(b.dataset.lang);
-    }),
-  );
+  $('in-lang').onchange = () => {
+    if ($('in-lang').value !== I18N.lang) setLang($('in-lang').value);
+  };
   $('in-vol').oninput = () => {
     cfg.volume = +$('in-vol').value;
     $('vol-v').textContent = cfg.volume + '%';
@@ -267,7 +265,7 @@ async function syncLoadout() {
   } catch (_) {}
 }
 
-// ---------------------------------------------------------------- language (English / Polish / Spanish: src/i18n/languages.js), live
+// ---------------------------------------------------------------- language (src/i18n/languages.js), live
 let STR = null;
 /**
  * Load translations and apply the saved language.
@@ -278,30 +276,27 @@ async function initLang() {
   STR = await f2.i18n();
   // one table per language (main/locale.js): a language never overwrites another one's entries
   for (const [code, table] of Object.entries((STR && STR.langs) || {})) I18N.load(table, code);
-  addLangButtons((STR && STR.available) || []);
+  if (typeof Feed !== 'undefined' && Feed.setTicker) Feed.setTicker((STR && STR.ticker) || {});
+  fillLangs((STR && STR.available) || []);
   setLang(cfg.resolved.lang, true);
 }
 /**
- * A picker button for every language with a table that index.html has no flag button for (src/i18n/<code>.json added later, main/locale.js).
+ * Fill the language dropdown: English first, then every language with a table (main/locale.js), each under its own name.
  * @param {string[]} codes
  * @returns {void}
  */
-function addLangButtons(codes) {
-  const pick = $('lang-pick');
+function fillLangs(codes) {
   const R = window.I18N_LANGS;
-  if (!pick || !R) return;
-  for (const code of codes) {
-    if (code === 'en' || pick.querySelector('[data-lang="' + code + '"]')) continue;
-    const b = document.createElement('button');
-    b.className = 'fopt flagbtn';
-    b.dataset.lang = code;
-    b.dataset.snd = 'click';
-    b.textContent = R.getLanguage(code).name.toUpperCase();
-    b.addEventListener('click', () => {
-      if (b.dataset.lang !== I18N.lang) setLang(b.dataset.lang);
-    });
-    pick.appendChild(b);
-  }
+  const rows = ['en', ...codes.filter((c) => c !== 'en')].map((code) => ({ code, name: R ? R.getLanguage(code).name : code }));
+  const [en, ...rest] = rows;
+  rest.sort((a, b) => a.name.localeCompare(b.name));
+  $('in-lang').replaceChildren(
+    ...[en, ...rest].map((r) => {
+      const o = new Option(r.name, r.code);
+      o.lang = r.code;
+      return o;
+    }),
+  );
 }
 /**
  * Switch the renderer language and refresh translated UI.
@@ -315,12 +310,13 @@ function setLang(l, silent) {
   cfg.lang = l;
   cfg.resolved.lang = l;
   L10N.apply();
-  $$('#lang-pick .fopt').forEach((b) => b.classList.toggle('active', b.dataset.lang === l));
+  $('in-lang').value = l;
   if (!silent) {
     save({ lang: l });
   }
   if (state) renderState();
   if (status) renderStatus();
+  if (!silent) renderSteam();
   renderButtons();
   renderServerTarget();
   updateName();

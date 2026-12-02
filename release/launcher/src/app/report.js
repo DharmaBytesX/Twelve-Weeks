@@ -64,7 +64,7 @@ const Report = (() => {
             ? x.thumb
               ? `<img src="${x.thumb}" alt="">`
               : '<div class="att-ph">IMG</div>'
-            : '<div class="att-ph">VIDEO</div>') +
+            : '<div class="att-ph">' + T('VIDEO') + '</div>') +
           `<span class="att-n">${esc(x.name)}</span><span class="att-s">${size(x.size)}</span><button class="att-x" data-rm="${esc(x.id)}" title="${esc(T('Remove'))}" aria-label="${esc(T('Remove'))}">&times;</button></div>`,
       )
       .join('');

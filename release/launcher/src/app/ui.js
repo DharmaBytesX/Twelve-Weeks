@@ -386,7 +386,8 @@ function updatePresence(force) {
   if (!force && key === lastPresence) return; // no redundant Discord updates
   if (gs.s !== 'idle') return; // the game owns presence while it runs
   lastPresence = key;
-  f2.rpcSet(PRESENCE[key] || PRESENCE.idle).catch(() => {
+  const p = PRESENCE[key] || PRESENCE.idle;
+  f2.rpcSet({ details: T(p.details), state: T(p.state) }).catch(() => {
     /* presence is cosmetic: a failure must never break navigation */
   });
 }

@@ -49,10 +49,12 @@ function createLocale({ app, config, rootDir }) {
       }
     };
     // per language: the launcher table (<code>.json) over the game-data table (game-<code>.json: weapon / skill / class names and texts)
-    const strings = { langs: {}, available: discoverLanguages(rootDir) };
+    // ticker-<code>.json: the offline camp lines (src/ticker.js), English template -> the language's
+    const strings = { langs: {}, ticker: {}, available: discoverLanguages(rootDir) };
     for (const code of strings.available) {
       if (code === 'en') continue;
       strings.langs[code] = Object.assign({}, read('game-' + code + '.json'), read(code + '.json'));
+      strings.ticker[code] = read('ticker-' + code + '.json');
       I18N.load(strings.langs[code], code);
     }
     I18N.setLang(langNow());

@@ -173,12 +173,7 @@
         <label class="tg"><input type="checkbox" id="in-skipcheck"><i></i><span>Skip the server and version check before starting (emergencies only)</span></label>
       </div>
       <div class="pane" id="s-look">
-        <div class="field"><span>LANGUAGE</span>
-          <div class="faction" id="lang-pick">
-            <button class="fopt flagbtn" data-lang="en" data-snd="click"><svg class="flag" viewBox="0 0 60 30"><clipPath id="ukc"><path d="M0 0h60v30H0z"/></clipPath><g clip-path="url(#ukc)"><path d="M0 0h60v30H0z" fill="#012169"/><path d="M0 0l60 30M60 0L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0l60 30M60 0L0 30" stroke="#C8102E" stroke-width="2.4"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/></g></svg>ENGLISH</button>
-            <button class="fopt flagbtn" data-lang="pl" data-snd="click"><svg class="flag" viewBox="0 0 60 30"><rect width="60" height="15" fill="#fff"/><rect y="15" width="60" height="15" fill="#DC143C"/></svg>POLSKI</button>
-            <button class="fopt flagbtn" data-lang="es" data-snd="click"><svg class="flag" viewBox="0 0 60 30"><rect width="60" height="30" fill="#AA151B"/><rect y="7.5" width="60" height="15" fill="#F1BF00"/></svg>ESPAÑOL</button>
-          </div></div>
+        <label class="field"><span>LANGUAGE</span><select id="in-lang" class="langsel"></select></label>
         <div class="field bg-field" id="bg-field"><div class="bg-block" id="bg-block">OVERRIDDEN BY FACTION'S CHOICE</div><span>BACKGROUNDS</span><div class="faction" id="bg-mode"><button class="fopt" data-mode="rotate" data-snd="click">ROTATE</button><button class="fopt" data-mode="pick" data-snd="click">PICK ONE</button></div><small id="bg-set"></small><div class="thumbs" id="thumbs"></div></div>
         <label class="tg"><input type="checkbox" id="fx-motion"><i></i><span>Background motion (very slow, subtle)</span></label>
         <label class="tg"><input type="checkbox" id="fx-grain"><i></i><span>Film grain</span></label>

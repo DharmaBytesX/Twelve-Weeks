@@ -34,8 +34,8 @@
     document.body.classList.toggle('pad-nav', on);
     const k = document.querySelectorAll('#botbar .keys kbd');
     if (k.length >= 2) {
-      k[0].textContent = on ? 'A' : 'ENTER';
-      k[1].textContent = on ? 'B' : 'ESC';
+      k[0].textContent = on ? 'A' : T('ENTER');
+      k[1].textContent = on ? 'B' : T('ESC');
     }
   };
   // the mouse takes over again as soon as it moves (the Deck trackpad moves the mouse too)

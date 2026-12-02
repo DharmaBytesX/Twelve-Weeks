@@ -54,11 +54,6 @@ for k in ("GEAR UP", "NOTHING", "Nothing", "No Small Firearm", "No Large Firearm
           "Spend your loadout points elsewhere.", "QUIT", "OPTIONS", "LOADING"):
     if k in loc:
         out[k] = re.sub(r"\{(\d)\}", r"{\1}", loc[k])
-ROMAN = ["", "I", "II", "III"]
-for s in G["skills"]:                                   # "JACK OF ALL TRADES II" rows
-    if s["name"] in out:
-        for k in range(1, s["levels"] + 1):
-            out["%s %s" % (s["name"], ROMAN[k])] = "%s %s" % (out[s["name"]], ROMAN[k])
 for slot in G["weapons"].values():                      # "SUPPRESSED HUNTING RIFLE": the game's own line when it has one
     for w in slot:
         if w["supIcon"]:
@@ -70,6 +65,13 @@ if os.path.exists(_prev):
     _old = json.load(open(_prev, encoding="utf-8"))
     for m in list(missing):
         if m in _old: out[m] = _old[m]; missing.remove(m)
+    for m in _old:                                      # lines only the launcher shows (translate.py --surface lgame) stay
+        out.setdefault(m, _old[m])
+ROMAN = ["", "I", "II", "III"]
+for s in G["skills"]:                                   # "JACK OF ALL TRADES II" rows
+    if s["name"] in out:
+        for k in range(1, s["levels"] + 1):
+            out["%s %s" % (s["name"], ROMAN[k])] = "%s %s" % (out[s["name"]], ROMAN[k])
 os.makedirs(os.path.join(HERE, "..", "src", "i18n"), exist_ok=True)
 json.dump(out, open(os.path.join(HERE, "..", "src", "i18n", "game-%s.json" % CODE), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 print("game-%s.json:" % CODE, len(out), "game strings;", len(missing), "missing:")

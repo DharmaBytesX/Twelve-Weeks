@@ -91,9 +91,20 @@ def nd_keys():
 SURFACE = "ext"
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LAUNCHER_I18N = os.path.join(ROOT, "release", "launcher", "src", "i18n")
-LAUNCHER_HAND = ("pl", "es")
+LAUNCHER_HAND = ("pl",)          # es.json is hand-made too, but partial: only its missing keys are sent
 SURFACE_GROUP = {"srv": "Server message shown to one player in the game (a toast or a kick box)",
-                 "launcher": "The game's launcher window (desktop app: play, update, clan, loadout, settings, news)"}
+                 "launcher": "The game's launcher window (desktop app: play, update, clan, loadout, settings, news)",
+                 "lgame": "Names and descriptions of weapons, skills, missions and menu buttons, shown in the launcher's loadout screen",
+                 "ticker": "A line about one survivor of the player's clan ({A} is that person's name), shown one after another in a news ticker. Grim, dry, sometimes funny"}
+LAUNCHER_SURF = ("launcher", "lgame", "ticker")
+_ROMAN = re.compile(r" (I|II|III)$")
+
+
+def ticker_lines():
+    """the English templates of the launcher's offline camp ticker (src/ticker.js)"""
+    t = open(os.path.join(ROOT, "release", "launcher", "src", "ticker.js"), encoding="utf-8").read()
+    d = json.loads(re.search(r"const TICKER = (\{.*?\});", t, re.S).group(1))
+    return list(dict.fromkeys(d["hungry"] + d["sick"] + d["healthy"] + [d["rare"]]))
 
 
 def _srv_english():
@@ -104,6 +115,11 @@ def _srv_english():
 def surface_catalog():
     if SURFACE == "srv":
         return [(SURFACE_GROUP["srv"], en) for en, _ in _srv_english().values()]
+    if SURFACE == "ticker":
+        return [(SURFACE_GROUP["ticker"], k) for k in ticker_lines()]
+    if SURFACE == "lgame":          # the game strings of the launcher (the Polish table has them all); "SKILL II" rows are made by gen-i18n.py
+        pl = json.load(open(os.path.join(LAUNCHER_I18N, "game-pl.json"), encoding="utf-8"))
+        return [(SURFACE_GROUP["lgame"], k) for k in pl if "%" not in k and not (_ROMAN.search(k) and _ROMAN.sub("", k) in pl)]
     if SURFACE == "launcher":
         en = json.load(open(os.path.join(LAUNCHER_I18N, "en.json"), encoding="utf-8"))
         return [(SURFACE_GROUP["launcher"], k) for k in (en if isinstance(en, list) else en.keys()) if re.search(r"[A-Za-z]{2}", k)]
@@ -118,9 +134,11 @@ def human_keys(code):
     """keys the language defines in its hand-made files (everything but OUT_FILE)"""
     if SURFACE == "srv":
         return set()                # tools/loc/srv/<code>.txt is the output (a hand-edited line there is kept by write)
-    if SURFACE == "launcher":
-        p = os.path.join(LAUNCHER_I18N, code + ".json")
-        return set(json.load(open(p, encoding="utf-8"))) if code in LAUNCHER_HAND and os.path.exists(p) else set()
+    if SURFACE == "ticker":
+        return set()
+    if SURFACE in LAUNCHER_SURF:    # what the launcher's table has already (es.json by hand; game-<code>.json from the in-game table)
+        p = os.path.join(LAUNCHER_I18N, ("game-" if SURFACE == "lgame" else "") + code + ".json")
+        return set(json.load(open(p, encoding="utf-8"))) if (SURFACE == "lgame" or code in ("pl", "es")) and os.path.exists(p) else set()
     keys = set()
     for f in sorted(glob.glob(os.path.join(HERE, code, "*.txt"))):
         if os.path.basename(f) == OUT_FILE:
@@ -169,7 +187,7 @@ def save_cache(code, c):
 
 def pending(code, limit=None):
     """[(group, key)] still to translate for a language"""
-    if (SURFACE == "launcher" and code in LAUNCHER_HAND) or (SURFACE == "srv" and code == "pl"):
+    if (SURFACE in LAUNCHER_SURF and code in LAUNCHER_HAND) or (SURFACE == "srv" and code == "pl"):
         return []
     cache, hk, nd = load_cache(code), human_keys(code), nd_keys()
     out = []
@@ -229,7 +247,15 @@ def system_prompt(lang):
         "and / or, only / also) and that no number or condition is missing.",
         "- Natural, correct grammar, as a professional game translator writes it. Never a word-for-word copy of the English.",
     ]
-    if SURFACE == "ext":
+    if SURFACE == "ticker":
+        t += [
+            "- {A} is a person's name, filled in at run time. Keep it, unchanged. The name cannot be inflected: word the sentence so that the bare name "
+            "is right (it is the subject, or stands after a colon). No possessive or case ending on it.",
+            "- Where a word must agree with the person's gender write {A?masculine|feminine}: whole words or endings, for example "
+            "\"{A} est {A?tombé|tombée} malade.\" Use it only where the language needs it; gender-neutral wording is better. Languages without gender: never.",
+            "- Keep the joke, the tone and the final full stop.",
+        ]
+    elif SURFACE == "ext":
         t += [
             "- {1} {2} ... are values filled in at run time (numbers or names). Keep each one exactly once (unless the English uses it "
             "only as an English plural ending, see below); you may move them to fit the grammar.",
@@ -293,7 +319,7 @@ def requests_for(lang, rows, chunk=CHUNK):
             "messages": [{"role": "user", "content": "Translate these strings into %s:\n%s" % (lang.name, user)}],
             "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": SCHEMA}},
         }
-        cid = "%s%s-%d-%s" % ("" if SURFACE == "ext" else SURFACE[0] + "-", lang.cid, i // chunk, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
+        cid = "%s%s-%d-%s" % ("" if SURFACE == "ext" else {"lgame": "g"}.get(SURFACE, SURFACE[0]) + "-", lang.cid, i // chunk, hashlib.sha1(user.encode("utf-8")).hexdigest()[:8])
         out.append((cid, params, items))
     return out
 
@@ -307,6 +333,13 @@ def check(lang, key, tr):
         return "the text id instead of a translation"
     if re.search(r"(?i)\b(en|english) text\b|text missing|needs english", tr) and not re.search(r"(?i)english", key):
         return "a note instead of a translation"
+    if SURFACE == "ticker":
+        bare = re.sub(r"\{A\?[^|{}]*\|[^|{}]*\}", "", tr)
+        if "{A}" not in bare:
+            return "{A} (the name) is missing"
+        if re.search(r"[{}|]", bare.replace("{A}", "")) or "\n" in tr:
+            return "malformed braces: only {A} and {A?masculine|feminine}"
+        return ""
     if SURFACE != "ext":
         return loc_check.check_named(lang, key, from_model(key, tr))
     return loc_check.check_pair(lang, key, from_model(key, tr))
@@ -604,7 +637,7 @@ def write_srv(l, cache):
 def write_launcher(l, cache):
     if l.code in LAUNCHER_HAND:
         return
-    p = os.path.join(LAUNCHER_I18N, l.code + ".json")
+    p = os.path.join(LAUNCHER_I18N, {"lgame": "game-", "ticker": "ticker-"}.get(SURFACE, "") + l.code + ".json")
     out = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
     n = 0
     for _, k in surface_catalog():
@@ -613,8 +646,7 @@ def write_launcher(l, cache):
             out[k] = c["tr"]
             n += 1
     json.dump(out, open(p, "w", encoding="utf-8", newline="\n"), ensure_ascii=False, indent=1)
-    print("translate: release/launcher/src/i18n/%s.json: %d strings (%d new); game names: python release/launcher/scripts/gen-i18n.py %s"
-          % (l.code, len(out), n, l.code))
+    print("translate: release/launcher/src/i18n/%s: %d strings (%d new)" % (os.path.basename(p), len(out), n))
 
 
 def cmd_write(a):
@@ -625,7 +657,7 @@ def cmd_write(a):
         if SURFACE == "srv":
             write_srv(l, cache)
             continue
-        if SURFACE == "launcher":
+        if SURFACE in LAUNCHER_SURF:
             write_launcher(l, cache)
             continue
         hk, nd = human_keys(l.code), nd_keys()
@@ -688,8 +720,9 @@ def main():
     ap.add_argument("--wait", action="store_true", help="collect: wait until the batches end")
     ap.add_argument("--cap", type=float, default=20.0, help="submit: never let the total spent pass this many dollars (default 20)")
     ap.add_argument("--show", action="store_true", help="plan: print the first request of each language")
-    ap.add_argument("--surface", default="ext", choices=("ext", "srv", "launcher"),
-                    help="ext = the in-game text (default), srv = the server's texts, launcher = the launcher's strings")
+    ap.add_argument("--surface", default="ext", choices=("ext", "srv", "launcher", "lgame", "ticker"),
+                    help="ext = the in-game text (default), srv = the server's texts, launcher = the launcher's strings, lgame = the game names "
+                         "in the launcher that the in-game table lacks (after gen-i18n.py), ticker = its camp ticker lines")
     a = ap.parse_args()
     global SURFACE
     SURFACE = a.surface

@@ -181,12 +181,20 @@ textarea:focus { border-color: var(--accent); }
 .erow b { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; font-size: 14px; }
 .erow { min-height: 46px; }
 
-/* language buttons with flags */
-.flagbtn { display: inline-flex; align-items: center; gap: 10px; } .flag { width: 30px; height: 15px; border: 1px solid rgba(255, 255, 255, .35); flex: none; }
+/* language dropdown */
+.langsel { max-width: 340px; cursor: pointer; } .langsel option { font-size: 15px; padding: 4px 8px; }
+/* scripts Bahnschrift has no letters for: the system's own UI face per language (Windows, then Linux). Chinese and Japanese share code points: the face decides the shapes */
+:root:lang(ja) { --sans: 'Bahnschrift', 'Yu Gothic UI', 'Meiryo UI', 'Noto Sans CJK JP', 'Noto Sans JP', sans-serif; }
+:root:lang(ko) { --sans: 'Bahnschrift', 'Malgun Gothic', 'Noto Sans CJK KR', 'Noto Sans KR', sans-serif; }
+:root:lang(zh-Hans) { --sans: 'Bahnschrift', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Noto Sans SC', sans-serif; }
+:root:lang(zh-Hant) { --sans: 'Bahnschrift', 'Microsoft JhengHei UI', 'Microsoft JhengHei', 'Noto Sans CJK TC', 'Noto Sans TC', sans-serif; }
+:root:lang(th) { --sans: 'Bahnschrift', 'Leelawadee UI', 'Noto Sans Thai', sans-serif; }
+/* wide tracking tears Thai vowel and tone marks off their letters and makes these scripts hard to read */
+:root:is(:lang(th), :lang(ja), :lang(ko), :lang(zh-Hans), :lang(zh-Hant)) :not(#t-main):not(#t-sub) { letter-spacing: 0 !important; }
 .orow b, .lrow b { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.15; font-size: 14px; } .orow, .lrow { min-height: 46px; }
 /* no ellipsis in GEAR UP: long Polish names wrap, rows grow */
 #lo-body .orow, #lo-body .lrow, #lo-body .erow { height: auto; align-items: center; }
-#lo-body .orow b, #lo-body .lrow b, #lo-body .erow b, #lo-body .pv b { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; min-width: 0; }
+#lo-body .orow b, #lo-body .lrow b, #lo-body .erow b, #lo-body .pv b { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; hyphens: auto; min-width: 0; }
 #lo-body .orow .lvs { flex: none; }
 .st span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; line-height: 1.25; }
 
