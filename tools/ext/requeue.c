@@ -280,7 +280,7 @@ static void close_watch_tick(void) {
     if (now < next) return;
     next = now + 2000;
     if (!g_cw_tok[0] && !clan_token(g_cw_tok)) { g_cw_tok[0] = 0; return; }
-    HWND fg = GetForegroundWindow();
+    HWND fg = fg_wnd();
     DWORD pid = 0, tid = fg ? GetWindowThreadProcessId(fg, &pid) : 0;
     if (pid != GetCurrentProcessId()) { tid = 0; EnumWindows(cw_find, (LPARAM)&tid); }   // (in front or not: a player who alt-tabs at boot is watched too)
     if (!tid) return;                                                // (the game window's thread is the one that gets the close)

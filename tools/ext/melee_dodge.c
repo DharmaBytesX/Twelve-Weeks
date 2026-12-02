@@ -1816,7 +1816,7 @@ static int mdg_combat_off(void) {
     return off;
 }
 static float mdg_clip_len(uint64_t sid) {
-    uint64_t d2[2] = {SID_PLAYER, sid}, rd = dc_call(fnv64("get-animation-duration"), 2, d2);
+    uint64_t d2[2] = {SID_PLAYER, sid}, rd = gad_call(d2);
     float dur = 0; uint32_t dl = (uint32_t)rd; memcpy(&dur, &dl, 4);
     return rd != ~0ULL && dur > 0.2f && dur < 30.0f ? dur : 0.0f;
 }

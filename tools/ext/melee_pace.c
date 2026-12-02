@@ -173,7 +173,7 @@ static void mpace_tick(void) {
         uint64_t prev = g_mp.last_start;
         g_mp.start = now; g_mp.last_start = now; g_mp.t60_start = g_t60 ? g_t60 : 1; g_mp.whiff_done = 0; g_mp.swings++;
         g_mp.until = now + (uint64_t)ms; g_mp.on = ms > 0; g_mp_fire_t = g_mp_mask_t = 0;
-        uint64_t clip = mstag_clip_of(g_ms_curmove), da[2] = {SID_PLAYER, clip}, dr = clip ? dc_call(fnv64("get-animation-duration"), 2, da) : ~0ULL;
+        uint64_t clip = mstag_clip_of(g_ms_curmove), da[2] = {SID_PLAYER, clip}, dr = clip ? gad_call(da) : ~0ULL;
         float dur = 0; uint32_t lo = (uint32_t)dr; memcpy(&dur, &lo, 4);
         static int nl;
         if (LOGCAP(nl, 120)) xlog("mpace: swing #%d start (%s, move %llx, clip %llx %.2f s), %llu ms since the previous swing start, next swing start held %d ms", g_mp.swings, wpn ? "weapon" : "fists",

@@ -20,24 +20,36 @@ static void mp_vram_init(void) {
     typedef long (__stdcall *fn_desc1)(void *, void *);
     typedef unsigned long (__stdcall *fn_rel)(void *);
     fn_enum en = (fn_enum)((void **)*fac)[12];       // IDXGIFactory1::EnumAdapters1
-    void *best = NULL; unsigned long long bestmem = 0; char bestname[64] = "";
+    // (player PCs list virtual displays / an iGPU next to the real GPU, so "biggest adapter" was a guess.) Every
+    // hardware adapter is listed with what THIS process holds on it (QueryVideoMemoryInfo current usage is per process); the one we use most is the
+    // game's render adapter. No usage anywhere (probe before the first frame) = the biggest one, as before.
+    void *best = NULL; unsigned long long bestmem = 0, bestuse = 0; char bestname[64] = "";
+    char all[600]; int ao = 0; all[0] = 0;
     for (unsigned i = 0; i < 16; i++) {
         void **ad = NULL;
         if (en(fac, i, (void **)&ad) < 0 || !ad) break;
         struct { WCHAR name[128]; UINT ven, dev, sub, rev; SIZE_T ded, sys, shared; LUID luid; UINT flags; } desc;   // DXGI_ADAPTER_DESC1
         memset(&desc, 0, sizeof desc);
         void **a3 = NULL;
-        if (((fn_desc1)((void **)*ad)[10])(ad, &desc) >= 0 && !(desc.flags & 2) && desc.ded >= bestmem &&
+        if (((fn_desc1)((void **)*ad)[10])(ad, &desc) >= 0 && !(desc.flags & 2) &&
             ((fn_qi)((void **)*ad)[0])(ad, &IID_A3, (void **)&a3) >= 0 && a3) {
-            if (best) ((fn_rel)((void **)*(void **)best)[2])(best);
-            best = a3; bestmem = desc.ded; WideCharToMultiByte(CP_ACP, 0, desc.name, -1, bestname, sizeof bestname, NULL, NULL);
+            typedef long (__stdcall *fn_q)(void *, UINT, int, mp_vmi *);
+            mp_vmi l = {0}; unsigned long long use = 0;
+            if (((fn_q)((void **)*a3)[14])(a3, 0, 0, &l) >= 0) use = l.usage;
+            char nm[64]; WideCharToMultiByte(CP_ACP, 0, desc.name, -1, nm, sizeof nm, NULL, NULL);
+            if (ao < (int)sizeof all - 1) ao += snprintf(all + ao, SNLEFT(all, ao), "%s'%s' %04x:%04x %llu MB, ours %llu MB", ao ? "; " : "", nm, desc.ven, desc.dev,
+                                                       (unsigned long long)desc.ded >> 20, use >> 20);
+            if (!best || use > bestuse || (use == bestuse && desc.ded > bestmem)) {
+                if (best) ((fn_rel)((void **)*(void **)best)[2])(best);
+                best = a3; bestmem = desc.ded; bestuse = use; strcpy(bestname, nm);
+            } else ((fn_rel)((void **)*a3)[2])(a3);
         }
         ((fn_rel)((void **)*ad)[2])(ad);
     }
     ((fn_rel)((void **)*fac)[2])(fac);
     if (!best) { xlog("mem: vram probe unavailable (no IDXGIAdapter3)"); return; }
     g_mp_adapter = best; g_mp_vram_state = 1;
-    xlog("mem: vram probe on '%s' (%llu MB dedicated)", bestname, bestmem >> 20);
+    xlog("mem: vram probe on '%s' (%llu MB dedicated, %s) | adapters: %s", bestname, bestmem >> 20, bestuse ? "the one this process draws on" : "biggest - no usage yet", all);
 }
 static int mp_vram(int group, mp_vmi *o) {            // group 0 = local, 1 = non-local
     typedef long (__stdcall *fn_q)(void *, UINT, int, mp_vmi *);
@@ -151,6 +163,13 @@ static void mem_probe_tick(void) {
     }
     xlog("mem: %s ws %llu MB, private %llu MB, commit %llu MB, pagefaults +%llu/10s, %s", edge ? (in ? "[match start]" : "[match end]") : "", (unsigned long long)(pmc.WorkingSetSize >> 20),
          (unsigned long long)(pmc.PrivateUsage >> 20), (unsigned long long)(pmc.PagefileUsage >> 20), (unsigned long long)dpf, v);
+    // (hitches double after 5 minutes in a match) what the ext asked the engine for since this match started, every 10 s:
+    // objects spawned and not killed, particles, stuck arrows, bound frames. A count that only climbs is a pile-up candidate.
+    static LONG64 b_alive, b_part, b_arrow, b_bf;
+    LONG64 alive = g_own_spawn_obj - g_own_kill_ent;
+    if (edge && in) { b_alive = alive; b_part = g_own_particles; b_arrow = g_own_stuck_arrow; b_bf = g_own_bound_frame; }
+    xlog("mem: ours this match: objects alive %lld, particles %lld, stuck arrows %lld, bound frames %lld", (long long)(alive - b_alive),
+         (long long)(g_own_particles - b_part), (long long)(g_own_stuck_arrow - b_arrow), (long long)(g_own_bound_frame - b_bf));
     if (edge) mem_own_summary(in);
 }
 
@@ -266,6 +285,19 @@ static void perf_line_tick(void) {
             ub[best] = 1;
             o += snprintf(line + o, SNLEFT(line, o), " %.44s avg %.3f ms (peak %.2f);", g_sub_name[best], (double)g_sub_acc[best] * k / n, (double)g_sub_max[best] * k);
         }
+    }
+    {   // ui_w path walks (t2r-ext.c ui_w): count / time per frame + the 4 paths with the most time (calls per frame, share not found)
+        o += snprintf(line + o, SNLEFT(line, o), " | ui_w: %.1f calls/frame, %.3f ms/frame, top:", (double)g_uiw_n / n, (double)g_uiw_q * k / n);
+        char ub[64] = {0};
+        for (int r = 0; r < 4; r++) {
+            int best = -1;
+            for (int i = 0; i < 64; i++) if (!ub[i] && g_uiw_st[i].n && (best < 0 || g_uiw_st[i].q > g_uiw_st[best].q)) best = i;
+            if (best < 0) break;
+            ub[best] = 1;
+            o += snprintf(line + o, SNLEFT(line, o), " %s %.2f/frame %.3f ms/frame (%u%% not found);", g_uiw_st[best].nm, (double)g_uiw_st[best].n / n,
+                          (double)g_uiw_st[best].q * k / n, g_uiw_st[best].n ? 100u * g_uiw_st[best].miss / g_uiw_st[best].n : 0u);
+        }
+        memset(g_uiw_st, 0, sizeof g_uiw_st); g_uiw_n = 0; g_uiw_q = 0;
     }
     {   // pacing (frame-time histogram, 0.25 ms bins): what perf30's average hides at high fps
         uint64_t tot = 0; for (int b = 0; b <= 200; b++) tot += g_pl_hist[b];

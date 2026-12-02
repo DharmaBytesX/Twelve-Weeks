@@ -2474,7 +2474,7 @@ static void skills_tick(void) {
         uint64_t *k = (uint64_t *)(o + 0x2c78 + 8 * s);
         if (*k && !(*k & SK_TAG)) { uint64_t n = sk_norm(*k); xlog("skills: row %d old skill %llx -> %llx", s + 1, (unsigned long long)*k, (unsigned long long)n); *k = n; }
     }
-    sk_compute();
+    SUBP("skills: compute", sk_compute());
     // winmm's perk mask (its perk code: FUN_18001d6b0 every frame) from the 2013 skills
     if (o) *(uint64_t *)(o + 0x2c70) = (skl(SK_AGILITY) >= 2 ? 0x08 : 0);   // (Sharpshooter's old 0x20 'no sway' perk is gone: exact 2013 sway / wobble numbers, sk_aim_values)
     uint64_t top = top_page();
@@ -2485,26 +2485,26 @@ static void skills_tick(void) {
         return;
     }
     if (!was_match) { was_match = 1; g_sk_death_streak = 0; if (sd_off()) xlog("slowdown: off (t2r-no-slowdown.txt)"); else xlog("slowdown: move x%.2f, %d systems calmed", (double)SD_MOVE, SD_SYSTEMS + 1); }
-    if (!(g_frame % 30)) { sk_alone(); sk_upgrades(1); sk_bomb_fuse(1); }
+    if (!(g_frame % 30)) SUBP("skills: alone + upgrades (1/30)", sk_alone(); sk_upgrades(1); sk_bomb_fuse(1));
     if (!(g_frame % 120)) { static uint64_t sk_last; if (bw_every_ms(&sk_last, GetTickCount64(), 1900)) sk_sync_send(); }   // wall clock (bwpolicy.h): every 120 frames was 0.83 s at 144 fps
-    sk_aware();
-    sk_marks();
-    sk_radar();
+    SUBP("skills: aware", sk_aware());
+    SUBP("skills: marks", sk_marks());
+    SUBP("skills: radar", sk_radar());
     fat_healed_poll();
-    gift_tick();
+    SUBP("skills: gift", gift_tick());
     dpadlog_tick();
     sk_fat_heal();
-    sk_stats();
+    SUBP("skills: stats", sk_stats());
     sk_second_chance();
     sk_craft_hooks();
     craft_keep_hook();
-    sk_movement();
-    sk_sprint_meter(sk_hp() > 0);
+    SUBP("skills: movement", sk_movement());
+    SUBP("skills: sprint meter", sk_sprint_meter(sk_hp() > 0));
     sk_pistol_zoom(sk_hp() > 0);
     sk_fort_parts();
     sk_heal_self_award();
     sk_kit_cap();
-    cp_tick();
+    SUBP("skills: cp", cp_tick());
     if (g_sk_revived_by < 4 && g_t60 - g_sk_revived_at >= 3 && !g_downed) {   // Reviver: more health
         // 2013 (rules/revive.md, net-revive-settings +0x0c + booster 0x798cc53b): revive hp 40 + 20/25/30 hp = 60/65/70.
         // (older build: 48/50/52, "+20/25/30 %"; t2r-2013-revive-off.txt brings it back)

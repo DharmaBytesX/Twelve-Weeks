@@ -284,17 +284,24 @@ static void bb_melee_note(int who, int blade) { if (who >= 0 && who <= T2R_MAX_P
 // ---- file-existence polling off the main thread (perf: ~150 opt-in / opt-out file checks, ~40 of them polled every 1-2 s from the tick, several on
 // the SAME frame (frame % 120); one slow file-system call (antivirus on the game folder, a busy disk) is a visible frame hitch). GetFileAttributesA
 // below is this wrapper: the first look at a path is real; a file that was ABSENT is answered from a cache and re-checked by a background thread when
-// the answer is 1.5 s old (a file that appears is seen one poll later, up to ~2 s); a file that EXISTS is always asked for real (consumed files, deletes).
+// the answer is 1.5 s old (a file that appears is seen one poll later, up to ~2 s).
+// a file that EXISTS is cached the same way. Before, it was asked for real on every poll, and every install has the
+// launcher's feature flag files (t2r-melee-duel.txt, t2r-uc4-downed.txt, ...), which the features poll all match long: ~4 real file-system calls
+// per second on the game thread. One of them waiting behind the game's own streaming or an antivirus scan froze the frame (fleet watchdog
+// samples in NtQueryAttributesFile under fa_poll during 0.7-1.2 s ticks). Our own writes / deletes / renames forget the cached answer (the
+// fa_* wrappers below fa_forget), so the next poll asks for real. A file another program deletes or creates is seen up to ~2 s later.
 #define FA_N 2048    // a long A/B session reached 462 of 512 slots (distinct polled paths grow per match); a full table = every poll a real disk call
 static volatile LONG64 g_fac_n, g_fac_real, g_fac_bg;     // perf30c: fa_poll calls, real file-system calls on the asking thread, re-checks by the background thread
 static struct { uint64_t h, at; DWORD res; volatile LONG pend; char path[MAX_PATH]; } g_fap[FA_N];
 static volatile LONG g_fa_lk, g_fa_thread;
-static void fa_lock(void) { while (InterlockedCompareExchange(&g_fa_lk, 1, 0)) YieldProcessor(); }
+// the game thread spun here while the background re-check thread held the lock. That thread ran at
+// THREAD_PRIORITY_BELOW_NORMAL, and a busy CPU could pause it inside the lock, so the spin lasted until it ran again (a priority inversion,
+// watchdog samples inside fa_poll during 0.7-1.2 s ticks). Now: a short spin, then SwitchToThread() so a paused holder gets the core.
+static void fa_lock(void) { for (int i = 0; InterlockedCompareExchange(&g_fa_lk, 1, 0); i++) { if (i < 64) YieldProcessor(); else SwitchToThread(); } }
 static void fa_unlock(void) { InterlockedExchange(&g_fa_lk, 0); }
 static uint64_t fa_hash(const char *p) { uint64_t h = 0xcbf29ce484222325ULL; while (*p) h = (h ^ (uint8_t)*p++) * 0x100000001b3ULL; return h; }
 static DWORD WINAPI fa_worker(LPVOID u) {
-    (void)u;
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    (void)u;                                            // (normal priority: it holds fa_lock for a few stores, see fa_lock)
     for (;;) {
         Sleep(250);
         for (int i = 0; i < FA_N; i++) {
@@ -328,14 +335,16 @@ static DWORD fa_poll(const char *path) {
     g_fac_n++;
     fa_lock();
     k = fa_find(h, path, &fr);
-    if (k >= 0 && g_fap[k].res == INVALID_FILE_ATTRIBUTES) {
+    if (k >= 0) {                                       // (absent or present: the cached answer, re-checked in the background when 1.5 s old)
+        DWORD res = g_fap[k].res;
         if (now - g_fap[k].at >= 1500 && !g_fap[k].pend) { g_fap[k].pend = 1; start = 1; }
         fa_unlock();
         if (start && InterlockedCompareExchange(&g_fa_thread, 1, 0) == 0) {
             HANDLE t = CreateThread(NULL, 0, fa_worker, NULL, 0, NULL);
             if (t) CloseHandle(t); else { InterlockedExchange(&g_fa_thread, 0); fa_lock(); if (!strcmp(g_fap[k].path, path)) g_fap[k].pend = 0; fa_unlock(); }   // PT81b: no worker = no re-check ever: clear pend so the next poll retries the thread
         }
-        return INVALID_FILE_ATTRIBUTES;
+        if (res == INVALID_FILE_ATTRIBUTES) SetLastError(ERROR_FILE_NOT_FOUND);
+        return res;
     }
     fa_unlock();
     g_fac_real++;
@@ -356,6 +365,56 @@ static void fa_forget(const char *path) {
     fa_unlock();
 }
 #define GetFileAttributesA fa_poll
+// our own file changes forget the cached answer (see fa_poll): every later write / delete / rename of the ext goes through these
+static FILE *fa_fopen(const char *p, const char *m) {
+    FILE *f = fopen(p, m);                              // (release: rel_fopen)
+    if (m && (strchr(m, 'w') || strchr(m, 'a') || strchr(m, '+'))) fa_forget(p);
+    return f;
+}
+#undef fopen
+#define fopen(p, m) fa_fopen(p, m)
+static int fa_remove(const char *p) { int r = remove(p); fa_forget(p); return r; }
+#define remove(p) fa_remove(p)
+static int fa_rename(const char *a, const char *b) { int r = rename(a, b); fa_forget(a); fa_forget(b); return r; }
+#define rename(a, b) fa_rename(a, b)
+static BOOL fa_delete(LPCSTR p) { BOOL r = DeleteFileA(p); fa_forget(p); return r; }
+#define DeleteFileA(p) fa_delete(p)
+static BOOL fa_movex(LPCSTR a, LPCSTR b, DWORD fl) { BOOL r = MoveFileExA(a, b, fl); fa_forget(a); fa_forget(b); return r; }
+#define MoveFileExA(a, b, fl) fa_movex(a, b, fl)
+static BOOL fa_move(LPCSTR a, LPCSTR b) { BOOL r = MoveFileA(a, b); fa_forget(a); fa_forget(b); return r; }
+#define MoveFileA(a, b) fa_move(a, b)
+static BOOL fa_copy(LPCSTR a, LPCSTR b, BOOL x) { BOOL r = CopyFileA(a, b, x); fa_forget(b); return r; }
+#define CopyFileA(a, b, x) fa_copy(a, b, x)
+static HANDLE fa_cfa(LPCSTR p, DWORD acc, DWORD share, LPSECURITY_ATTRIBUTES sa, DWORD disp, DWORD fl, HANDLE tpl) {
+    HANDLE h = CreateFileA(p, acc, share, sa, disp, fl, tpl);   // (release: rel_cfa)
+    if (disp != OPEN_EXISTING || (fl & FILE_FLAG_DELETE_ON_CLOSE)) fa_forget(p);
+    return h;
+}
+#undef CreateFileA
+#define CreateFileA(p, a, s, sa, d, f, t) fa_cfa(p, a, s, sa, d, f, t)
+// ---- the foreground window, polled off the game thread. game_focused() is asked from ~150 places, many per
+// frame, and each was a GetForegroundWindow() system call. When the window manager is busy (alt-tab, overlays, another program not
+// answering) that call blocks: fleet watchdog samples sat in win32u under lq_tick / mdu_p31_tick for 1-2 s. A thread asks every 16 ms and
+// the game thread reads the answer. Until the thread runs (or if it can not start) the game thread asks for real, as before.
+static volatile HWND g_fg_hwnd;
+static volatile LONG g_fg_ours = -1, g_fg_thread;          // g_fg_ours: 1 = our process owns the foreground window, -1 = not polled yet
+static DWORD WINAPI fg_worker(LPVOID u) {
+    (void)u;
+    DWORD me = GetCurrentProcessId();
+    for (;;) {
+        HWND h = GetForegroundWindow(); DWORD pid = 0;
+        if (h) GetWindowThreadProcessId(h, &pid);
+        g_fg_hwnd = h; InterlockedExchange(&g_fg_ours, h && pid == me);
+        Sleep(16);
+    }
+    return 0;
+}
+static void fg_start(void) {
+    if (g_fg_thread || InterlockedCompareExchange(&g_fg_thread, 1, 0) != 0) return;
+    HANDLE t = CreateThread(NULL, 0, fg_worker, NULL, 0, NULL);
+    if (t) CloseHandle(t); else InterlockedExchange(&g_fg_thread, 0);
+}
+static HWND fg_wnd(void) { fg_start(); return g_fg_ours >= 0 ? g_fg_hwnd : GetForegroundWindow(); }
 
 #define MELEE_WEAPON_DAMAGE 40.0f                  // crowbar vs player
 #define DC_COUNTER_DMG 40.0f                       // ps55: a counter does 40 (> 25: the victim-side rescale leaves it alone). Was 20.25f. The .25 marked it as authored: the victim-side <= 25 rescale
@@ -1347,6 +1406,32 @@ static const struct { uint64_t id; int32_t row, col; } RECIPE_IDS[] = {
 // ---------------------------------------------------------------- game state
 static uint8_t match_substate(void) {          // ctx(0x180135388)+0x2b80; 6 = in game
     return *(volatile uint8_t *)(VMA(0x180135388) + 0x2b80);
+}
+// perf : get-animation-duration(entity, clip) stalled the tick 59 - 384 ms in player logs, and the melee / paired-move code asks
+// it again for the same clip on every swing. In a match (state 6) a known length (0 < len < 30 s) is kept per (entity, clip); unknown / not loaded is never
+// kept, so a clip that loads later is still found. The table is emptied whenever the state leaves 6 or our body's process changes (gad_tick bumps
+// g_clipc_epoch), so every match / respawn asks the engine afresh. Same return as dc_call (raw float bits in the low 32, ~0 = failed).
+// g_clipc_epoch also empties psync_pair_end's walk cache (paired.c).
+static unsigned g_clipc_epoch = 1;
+static struct { uint64_t ent, clip, r; } g_gad[64];
+static unsigned g_gad_n, g_gad_epoch;
+static uint64_t gad_call(uint64_t *ec) {
+    if (match_substate() != 6) return dc_call(0xf2479f03cc29ee77ULL /* get-animation-duration */, 2, ec);
+    if (g_gad_epoch != g_clipc_epoch) { memset(g_gad, 0, sizeof g_gad); g_gad_n = 0; g_gad_epoch = g_clipc_epoch; }
+    unsigned n = g_gad_n < 64 ? g_gad_n : 64;
+    for (unsigned i = 0; i < n; i++) if (g_gad[i].ent == ec[0] && g_gad[i].clip == ec[1]) return g_gad[i].r;
+    uint64_t r = dc_call(0xf2479f03cc29ee77ULL /* get-animation-duration */, 2, ec);
+    float d = 0; uint32_t lo = (uint32_t)r; memcpy(&d, &lo, 4);
+    if (r != ~0ULL && d > 0.0f && d < 30.0f) { unsigned k = g_gad_n++ & 63; g_gad[k].ent = ec[0]; g_gad[k].clip = ec[1]; g_gad[k].r = r; }
+    return r;
+}
+static void gad_tick(void) {
+    typedef void *(*fn_me)(void);
+    static int was6; static void *was_me;
+    int s6 = match_substate() == 6;
+    void *me = s6 ? ((fn_me)VMA(0x180050390))() : NULL;
+    if (s6 != was6 || me != was_me) g_clipc_epoch++;
+    was6 = s6; was_me = me;
 }
 
 static void log_native(uint64_t sid, const char *name) {
@@ -38060,7 +38145,7 @@ static void mstagger_tick(void) {
     if (g_ms.active) return;                                                    // one stagger per swing
     if (g_downed || g_down_dying || g_exec_until || psync_active() || local_hp() <= 0.0f) { xlog("meleestagger: hit during swing - not applied (busy: downed / execution / paired move)"); return; }
     uint64_t clip = mstag_clip_of(g_ms.move);
-    uint64_t da[2] = {SID_PLAYER, clip}, dr = clip ? dc_call(fnv64("get-animation-duration"), 2, da) : ~0ULL;
+    uint64_t da[2] = {SID_PLAYER, clip}, dr = clip ? gad_call(da) : ~0ULL;
     float dur = 0; uint32_t lo = (uint32_t)dr; memcpy(&dur, &lo, 4);
     if (!clip || dr == ~0ULL || !(dur > 0.2f && dur < 10.0f)) { xlog("meleestagger: hit during swing (move %llx) - swing clip not resolved (clip %llx, dur %.2f), nothing changed", (unsigned long long)g_ms.move, (unsigned long long)clip, dur); return; }
     g_ms.clip = clip; g_ms.active = 1; g_ms.until_ms = now + MSTAG_MS;
@@ -38515,7 +38600,7 @@ static void feature_mark_position(void) {
     int pressed = now && !down, box = now_box && !down_box;   // F3: same, tagged as a supply box
     down = now; down_box = now_box;
     if (!(pressed || box) || match_substate() != 6) return;
-    HWND fg = GetForegroundWindow();
+    HWND fg = fg_wnd();
     DWORD pid = 0;
     GetWindowThreadProcessId(fg, &pid);
     if (pid != GetCurrentProcessId()) return;            // only the focused game window
@@ -45269,8 +45354,11 @@ static void feature_test_kill(void) {
 }
 
 static int game_focused(void) {
+    fg_start();
+    LONG v = g_fg_ours;
+    if (v >= 0) return (int)v;                                  // (the earlier bench said 9 ns, but the call can block for seconds: fg_worker)
     DWORD pid = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &pid);      // (bench: 9 ns - a cache would cost more than this, left as is)
+    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
     return pid == GetCurrentProcessId();
 }
 
@@ -45914,7 +46002,7 @@ static void hud_geom(void) {
     int w = 0, h = 0, src = 0;
     if (!IsBadReadPtr(pw, 8) && *pw >= 320 && *pw <= 16384 && *ph >= 200 && *ph <= 8192) { w = *pw; h = *ph; src = 1; }
     else {
-        HWND hw = GetForegroundWindow();
+        HWND hw = fg_wnd();
         DWORD pid = 0; RECT rc;
         if (hw && (GetWindowThreadProcessId(hw, &pid), pid == GetCurrentProcessId()) && GetClientRect(hw, &rc) && rc.right > 0 && rc.bottom > 0) { w = rc.right; h = rc.bottom; src = 2; }
     }
@@ -49789,7 +49877,26 @@ static void feature_loadout_persist(void) {
 // --- the list page
 typedef uint64_t (*fn_widget_t)(const char *, uint64_t);
 typedef void (*fn_settext_t)(uint64_t, const char *);
-static uint64_t ui_w(const char *path) { return ((fn_widget_t)VMA(0x18000E180))(path, MENU_STACK); }
+// perf30 "ui_w:" : calls per frame, time, and the paths that cost most (per path pointer; a path that is not on the stack
+// walks every page = the slow case), so the next handle cache targets the right call sites. In a match only (g_pl_counting), reset by each perf30 line.
+typedef struct { const char *p; char nm[44]; uint32_t n, miss; int64_t q; } uiw_st_t;
+static uiw_st_t g_uiw_st[64]; static uint64_t g_uiw_n; static int64_t g_uiw_q;
+static uint64_t ui_w(const char *path) {
+    if (!g_pl_counting) return ((fn_widget_t)VMA(0x18000E180))(path, MENU_STACK);
+    LARGE_INTEGER a, b; QueryPerformanceCounter(&a);
+    uint64_t r = ((fn_widget_t)VMA(0x18000E180))(path, MENU_STACK);
+    QueryPerformanceCounter(&b);
+    int64_t d = b.QuadPart - a.QuadPart;
+    g_uiw_n++; g_uiw_q += d;
+    uiw_st_t *s = &g_uiw_st[((uintptr_t)path >> 3) * 0x9E3779B1u >> 26 & 63];
+    if (s->p != path) {
+        if (s->p && s->q > d * 64) return r;           // a busier path holds the slot
+        memset(s, 0, sizeof *s); s->p = path;
+        if (path) { size_t i = 0; for (; i < sizeof s->nm - 1 && path[i]; i++) s->nm[i] = path[i]; s->nm[i] = 0; }
+    }
+    s->n++; s->q += d; if (!r) s->miss++;
+    return r;
+}
 // Shared text setter for every page of the mod (timers included). Engine trait: a gui2 text widget that is set EVERY frame
 // misses draws on some frames (flicker; the post-match parts counter needed every 3rd frame). So a widget is only written
 // when its string differs from what this helper last put in it (per widget handle, 256-slot cache, FNV of the string); an
@@ -50160,7 +50267,7 @@ static int ui_rect_ss(uint64_t w, float *x0, float *y0, float *x1, float *y1) {
 static int ui_select_is_mouse(void);   // (ui_click_gate_tick's neighbour: a select edge that came from a click)
 static int ne_key_edge(int vk, int *held);
 static int ui_cursor_canvas(float *cx, float *cy) {   // the cursor in canvas units, only while our window is focused
-    HWND hw = GetForegroundWindow();
+    HWND hw = fg_wnd();
     DWORD pid = 0;
     if (!hw || (GetWindowThreadProcessId(hw, &pid), pid != GetCurrentProcessId())) return 0;
     POINT pt; RECT rc;
@@ -54252,7 +54359,7 @@ static LRESULT CALLBACK wheel_gm_proc(int code, WPARAM wp, LPARAM lp) {
 static void wheel_gm_install(void) {
     static int tried;
     if (g_wheel_gm_hook || tried > 3) return;
-    HWND fg = GetForegroundWindow();
+    HWND fg = fg_wnd();
     DWORD pid = 0, tid = fg ? GetWindowThreadProcessId(fg, &pid) : 0;
     if (!tid || pid != GetCurrentProcessId()) return;                 // (the game's window in front: its thread is the one that pumps)
     tried++;
@@ -54275,7 +54382,7 @@ static int wheel_notches(void) {       // whole notches since the last call (+ =
         d = InterlockedExchange(&g_wheel_acc, 0);
     }
     DWORD pid = 0;
-    GetWindowThreadProcessId(GetForegroundWindow(), &pid);
+    GetWindowThreadProcessId(fg_wnd(), &pid);
     if (pid != GetCurrentProcessId()) return 0;
     static int rem;
     rem += d;
@@ -57544,9 +57651,9 @@ static void feature_match_loadout(void) {
     static uint64_t opened;
     static char entered_done;
     static uint64_t esc_pop_at;               // Esc in the CHANGE LOADOUT list (judged 3 frames after the press, see below)
-    loc_pause_labels();
-    pause_mission_tick();
-    lp_root_counter();
+    SUBP("loadout: pause labels", loc_pause_labels());
+    SUBP("loadout: pause mission", pause_mission_tick());
+    SUBP("loadout: lp root counter", lp_root_counter());
     if (g_lo_state != LO_MATCH) esc_pop_at = 0;
     if (g_lo_state != LO_MATCH) entered_done = 0;
     if (!g_lo_loaded || match_substate() != 6) {
@@ -57575,7 +57682,7 @@ static void feature_match_loadout(void) {
         }
         // winmm's page handlers don't run during a match (the page showed the bare skill picker):
         // run the list page ourselves (lo_list_page skips a second call in the same frame)
-        if (!g_gu13 && top == PAGE_SKILL) lo_list_page(!entered_done ? (entered_done = 1) : 0);
+        if (!g_gu13 && top == PAGE_SKILL) SUBP("loadout: list page", lo_list_page(!entered_done ? (entered_done = 1) : 0));
         return;
     }
     // pause menu (Esc) -> CHANGE LOADOUT: that button (to1/pause-menu menuList.changeLoadout,
@@ -62697,7 +62804,9 @@ static void lq_fill(void) {                         // the message: the clan lin
                                                     : "YOU ARE ABOUT TO LEAVE THE MATCH.");
 }
 static void lq_tick(void) {
-    int up = match_substate() == 6 && ui_w("anim-group.menuList.leaveGame") != 0 && ui_w("anim-group.lqBox") != 0;
+    // perf : the two ui_w path walks cost ~0.96 ms on EVERY match frame (player logs). LEAVE GAME exists only
+    // on the Esc page, and hud_state_tick (earlier in this tick) already says whether a menu page / to1/pause-menu is on the stack: no menu = no lookups.
+    int up = match_substate() == 6 && g_hud_menu && ui_w("anim-group.menuList.leaveGame") != 0 && ui_w("anim-group.lqBox") != 0;
     g_lq.menu_up = up;
     int back = menu_edge(fnv64("menu-back"), &g_lq.hb), mu = menu_edge(fnv64("menu-up"), &g_lq.hu), md = menu_edge(fnv64("menu-down"), &g_lq.hd);
     int ml = menu_edge(0xe087ad207d99e6a0ULL /* menu-left */, &g_lq.hl), mr = menu_edge(0xa23d5059e72fc835ULL /* menu-right */, &g_lq.hr);
@@ -74792,6 +74901,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(feature_music_stingers());
     PF(lms_tick());                                // lms.c: 2013 Last One Standing / Sudden Death states
     PF(feature_overtime());                         // overtime.c: hold the match clock while a team is out of lives (before anything reads the clock)
+    PF(gad_tick());                                 // clip caches (get-animation-duration, psync_pair_end): emptied on a match state / own body change
     PF(lq_tick());                                  // LEAVE GAME's ARE YOU SURE box (before the end hold: both act on the leave hook)
     PF(rp_tick());                                  // REPORT PLAYER box over the ESC menu (report.c)
     PF(feature_match_end_hold());                   // winmm's leave held back for the banner + fade to black (before the banner reads g_me_hold_on)

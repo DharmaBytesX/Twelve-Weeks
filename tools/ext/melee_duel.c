@@ -3460,20 +3460,20 @@ static void mdu_tick(void) {
     mdu_fw_vic_hold_tick();   // ps47
     mdu_sep_note();                                                        // ps40 D4: both roots for the engine-delta spacing rule (mdu_sep_adelta)
     if (!(g_mdu.sw_on && !g_mdu.sw_done)) mdu_yaw_track();                 // ps23: our facing while no duel swing places it (the next swing's turn starts from it)
-    mdu_wallfan_tick();                                                    // the wall steer's ray fan round the opponent
-    mfp_tick();                                                            // the finisher fan checks, one row per frame once the opponent is one hit from down
-    mfg_tick();                                                            // ps41: the finisher rows' path gates, one probe in flight, while the opponent is one hit from down
+    SUBP("mdu: wallfan", mdu_wallfan_tick());                              // the wall steer's ray fan round the opponent
+    SUBP("mdu: mfp finisher fan", mfp_tick());                             // the finisher fan checks, one row per frame once the opponent is one hit from down
+    SUBP("mdu: mfg path gates", mfg_tick());                               // ps41: the finisher rows' path gates, one probe in flight, while the opponent is one hit from down
     mdu_press_latch_tick();                                                // v5-sfx: no melee press restarts a finisher windup / a running finisher, counter or disarm
     if (!mdu_on()) { if (g_mdu.slot >= 0) mdu_end("switched off", 1, MDUO_END); return; }
-    dtl_tick();                                                            // melee_duel_tl.c: queue, catch-up rates, snap detector, 30 s summary
-    mct_tick();                                                            // melee_duel_contact.c: the replica's rate to its contact frame, the warp's end, the per-blow contact metrics
-    sptl_tick();                                                           // melee_duel_sptl.c: restored swing speed / stop, the per-exchange SP timeline line
-    mst_tick();                                                            // melee_duel_stance.c: SP's fighting stance on both bodies between blows
+    SUBP("mdu: dtl", dtl_tick());                                          // melee_duel_tl.c: queue, catch-up rates, snap detector, 30 s summary
+    SUBP("mdu: mct", mct_tick());                                          // melee_duel_contact.c: the replica's rate to its contact frame, the warp's end, the per-blow contact metrics
+    SUBP("mdu: sptl", sptl_tick());                                        // melee_duel_sptl.c: restored swing speed / stop, the per-exchange SP timeline line
+    SUBP("mdu: mst stance", mst_tick());                                   // melee_duel_stance.c: SP's fighting stance on both bodies between blows
     uint64_t now = GetTickCount64();
     mdu_sound_tick(now);
-    mdp_tick(now);                                                         // melee_duel_parry.c: parry / clash sounds + the pair being placed
+    SUBP("mdu: mdp parry", mdp_tick(now));                                 // melee_duel_parry.c: parry / clash sounds + the pair being placed
     mdv_tick(now);                                                         // C1 verdict: the blow's damage on the victim's ACK
-    bq_tick(now);                                                          // melee_beat.c: owner resolve, PLAY_AT starts, the duel record death / leave end
+    SUBP("mdu: bq beat", bq_tick(now));                                    // melee_beat.c: owner resolve, PLAY_AT starts, the duel record death / leave end
     mdw_tick(now);                                                         // v5-pinfix3 3: the duel blows' durability ledger
     if (g_mdu.slot < 0 && !mdu_los_off()) {                                // keep the line-of-sight verdict of every near puppet fresh (the pick and the engage read it)
         float mb3[16]; const float *ml3 = uc4_my_loc(mb3);

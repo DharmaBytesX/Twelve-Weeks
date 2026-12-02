@@ -490,7 +490,7 @@ static void psync_hold_end_pose(uint64_t ent, uint64_t sid, float dur_s, const c
 }
 static float psync_dur(uint64_t ent, uint64_t sid) {
     uint64_t d2[2] = {ent, sid};
-    uint64_t rd = dc_call(fnv64("get-animation-duration"), 2, d2);
+    uint64_t rd = gad_call(d2);
     float dur = 0; uint32_t dl = (uint32_t)rd; memcpy(&dur, &dl, 4);
     return rd != ~0ULL && dur > 0.2f && dur < 30.0f ? dur : 0.0f;
 }
@@ -1111,39 +1111,78 @@ static int psync_place(int k, float ph, float *out) {
 // (no non-frozen carrier half is touched: melee pairs only), clips read through our own body. ph_out[k] = the world placement at phase `ph`;
 // bit k of the result = half k (0 attacker, 1 victim) is readable. Used by the upgraded one-shot's path gate (a victim was forced to fall
 // through the map): the 2013 side swing carries both bodies ~2.3 m with no collider, over whatever is there.
-static int psync_pair_end(const float *ap7, uint64_t att_sid, uint64_t vic_sid, float ph, int gun, float out[2][8]) {
+// perf : the half's walk below reads the clip through our own body with an unbound BoundFrame, so its result (pid) depends on
+// (clip, phase) only - never on the ap. The finisher fan (melee_duel.c mfp: 11 phases per row) walked it from phase 0 every call, ~570
+// get-channel-locator-from-ap-ref natives per row = the 5 - 7 ms mdu_tick spikes of the player logs (1000+ natives in one tick). In a match a solved
+// (clip, phase) is kept and reused bit for bit; a failed one (clip not loaded) is never kept. Emptied with g_clipc_epoch (match state / own body change).
+typedef struct { uint64_t sid; uint32_t ph; uint32_t epoch; float pid[8]; } ps_pe_t;
+static ps_pe_t g_ps_pe[1024];
+static ps_pe_t *ps_pe_slot(uint64_t sid, float ph, int insert) {
+    uint32_t pb; memcpy(&pb, &ph, 4);
+    uint64_t hh = (sid ^ ((uint64_t)pb * 0x9E3779B97F4A7C15ULL)) * 0xff51afd7ed558ccdULL;
+    unsigned h = (unsigned)(hh >> 54);
+    for (unsigned i = 0; i < 8; i++) {
+        ps_pe_t *e = &g_ps_pe[(h + i) & 1023];
+        int live = e->epoch == g_clipc_epoch && e->sid;
+        if (live && e->sid == sid && e->ph == pb) return e;
+        if (!live) { if (!insert) return NULL; e->sid = sid; e->ph = pb; e->epoch = g_clipc_epoch; return e; }
+    }
+    if (!insert) return NULL;
+    ps_pe_t *e = &g_ps_pe[h & 1023]; e->sid = sid; e->ph = pb; e->epoch = g_clipc_epoch; return e;
+}
+// one half's placement in ap space at phase `ph` (pid; the caller composes the ap): 0 = not readable (no offset / clip not loaded / no unique root)
+static int ps_half_pid(uint64_t sid, float ph, float pid[8]) {
     static const float id7[7] = {0, 0, 0, 0, 0, 0, 1};
     psync_bf id;
     psync_bf_make(&id, id7);
+    float c0[8], ic0[8];
+    if (!psync_offset(SID_PLAYER, sid, c0)) return 0;
+    ps_inverse(c0, ic0);
+    float hy = 0.0f, s8[8] = {0};
+    int steps = 1 + (int)(ph / 0.02f);
+    for (int i = 1; i <= steps; i++) {
+        float p = ph * (float)i / (float)steps, e[8], m[8];
+        if (!psync_expected(SID_PLAYER, sid, &id, p, e)) return 0;
+        ps_compose(ic0, e, m);
+        float th = uc4_yaw(m);
+        float a = uc4_wrap(th * 0.5f), b = uc4_wrap(th * 0.5f + 180.0f);
+        float y = __builtin_fabsf(uc4_wrap(a - hy)) <= __builtin_fabsf(uc4_wrap(b - hy)) ? a : b;
+        hy = y;
+        float r = y * 0.0174533f, cs = __builtin_cosf(r), sn = __builtin_sinf(r);
+        float a11 = 1.0f + cs, a12 = sn, a21 = -sn, a22 = 1.0f + cs, det = a11 * a22 - a12 * a21;
+        if (__builtin_fabsf(det) < 1e-4f) return 0;
+        s8[0] = (m[0] * a22 - a12 * m[2]) / det;
+        s8[2] = (a11 * m[2] - a21 * m[0]) / det;
+        s8[1] = m[1] * 0.5f; s8[3] = 1.0f;
+        s8[4] = 0.0f; s8[5] = __builtin_sinf(r * 0.5f); s8[6] = 0.0f; s8[7] = __builtin_cosf(r * 0.5f);
+    }
+    ps_compose(c0, s8, pid);
+    return 1;
+}
+static int psync_pair_end(const float *ap7, uint64_t att_sid, uint64_t vic_sid, float ph, int gun, float out[2][8]) {
+    (void)gun;
     float a8[8];
     ps_ap8(ap7, a8);
-    int got = 0;
+    int got = 0, in6 = match_substate() == 6;
     for (int k = 0; k < 2; k++) {
         uint64_t sid = k ? vic_sid : att_sid;
-        float c0[8], ic0[8];
-        if (!psync_offset(SID_PLAYER, sid, c0)) continue;
-        ps_inverse(c0, ic0);
-        float hy = 0.0f, s8[8] = {0};
-        int steps = 1 + (int)(ph / 0.02f), ok = 1;
-        for (int i = 1; i <= steps && ok; i++) {
-            float p = ph * (float)i / (float)steps, e[8], m[8];
-            if (!psync_expected(SID_PLAYER, sid, &id, p, e)) { ok = 0; break; }
-            ps_compose(ic0, e, m);
-            float th = uc4_yaw(m);
-            float a = uc4_wrap(th * 0.5f), b = uc4_wrap(th * 0.5f + 180.0f);
-            float y = __builtin_fabsf(uc4_wrap(a - hy)) <= __builtin_fabsf(uc4_wrap(b - hy)) ? a : b;
-            hy = y;
-            float r = y * 0.0174533f, cs = __builtin_cosf(r), sn = __builtin_sinf(r);
-            float a11 = 1.0f + cs, a12 = sn, a21 = -sn, a22 = 1.0f + cs, det = a11 * a22 - a12 * a21;
-            if (__builtin_fabsf(det) < 1e-4f) { ok = 0; break; }
-            s8[0] = (m[0] * a22 - a12 * m[2]) / det;
-            s8[2] = (a11 * m[2] - a21 * m[0]) / det;
-            s8[1] = m[1] * 0.5f; s8[3] = 1.0f;
-            s8[4] = 0.0f; s8[5] = __builtin_sinf(r * 0.5f); s8[6] = 0.0f; s8[7] = __builtin_cosf(r * 0.5f);
-        }
-        if (!ok) continue;
         float pid[8];
-        ps_compose(c0, s8, pid);
+        ps_pe_t *ce = in6 && sid ? ps_pe_slot(sid, ph, 0) : NULL;
+        if (ce) {
+            memcpy(pid, ce->pid, sizeof pid);
+#ifndef T2R_RELEASE
+            static unsigned nchk, nbad;           // dev builds: every 16th hit is walked again and compared bit for bit (proof line "pscache:")
+            float fr[8];
+            if ((++nchk & 15) == 0 && ps_half_pid(sid, ph, fr)) {
+                if (memcmp(fr, pid, sizeof fr) && nbad++ < 20) xlog("pscache: MISMATCH clip %llx phase %.3f: cached %.4f %.4f %.4f / %.4f, walked %.4f %.4f %.4f / %.4f",
+                    (unsigned long long)sid, ph, pid[0], pid[1], pid[2], pid[7], fr[0], fr[1], fr[2], fr[7]);
+                if ((nchk & 1023) == 0) xlog("pscache: %u hits checked by a fresh walk, %u mismatches", nchk / 16, nbad);
+            }
+#endif
+        } else {
+            if (!ps_half_pid(sid, ph, pid)) continue;
+            if (in6 && sid) { ps_pe_t *ne = ps_pe_slot(sid, ph, 1); memcpy(ne->pid, pid, sizeof pid); }
+        }
         ps_compose(a8, pid, out[k]);
         if (ps_loc_ok(out[k])) got |= 1 << k;
     }
