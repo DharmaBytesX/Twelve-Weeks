@@ -3554,20 +3554,71 @@ def make_boltscar_close_info(gamebin_dc1, overlay_dc1):
     print(f"audio: bolt-scar bolt-close -> its own sfx-info-light record at {close_rec:#x} (copy of the shared {shared:#x}; module {len(b)} bytes)")
 
 
+# Suppressed Tac heard across the map: its event (the Seraphite double barrel's, a loud shotgun) carries 150 m, more
+# than the unsuppressed Tac (Abby's event, 100 m), and its reflectivity entry is the shotguns' echo set. The game's own suppressed pistols carry
+# 50 m at -2 dB (sfx-info-full half floats at +0x14: level dB, full-level distance, range, exponent), and every suppressed event of the game
+# (Beretta, Glock, MPX5) has its own, quieter echo set in audio/reflectivity.bin. The suppressed Tac takes both from the Beretta's suppressed shot.
+# The event is defined twice, in its weapon module and in the global aud-sfx1; which copy the game plays is not known, so both get the same record.
+# T2R_TAC_SUPP_RANGE=0 = the 150 m / shotgun echo (the flags edit stays in the weapon module only, as before).
+TAC_SUPP_EVENT = "sfx-shotgun-dbl-barrel-scar-npc"
+TAC_SUPP_LIKE = "sfx-pistol-beretta-player-suppressed"
+TAC_SUPP_RANGE = os.environ.get("T2R_TAC_SUPP_RANGE", "1") != "0"
+
+
+def sfx_info_record(b, name):
+    """offset of the sfx-info-full record of event `name` in an audio module's bytes"""
+    from dcfile import fnv
+    n = struct.unpack_from("<I", b, 0x14)[0]
+    base = struct.unpack_from("<Q", b, 0x18)[0] or 0x28
+    for i in range(n):
+        sid, typ, obj = struct.unpack_from("<QQQ", b, base + 24 * i)
+        if sid == fnv(name) and typ == fnv("sfx-info"):
+            rec = struct.unpack_from("<Q", b, obj + 8)[0]
+            assert struct.unpack_from("<Q", b, rec - 8)[0] == fnv("sfx-info-full"), f"{name}: not an sfx-info-full"
+            return rec
+    raise AssertionError(f"{name}: no sfx-info in the module")
+
+
 def make_tac_sfx_overlay(gamebin_dc1, overlay_dc1):
-    """aud-sfx-wpn-shotgun-dbl-barrel-scar.bin: the suppressed Tac's shot event
-    (sfx-shotgun-dbl-barrel-scar-npc-info, sfx-info-full) has flags +0x04 = 0x80 like every
-    regular shot (0x88 for most); the Beretta's suppressed shot - no echo - has 0. GUESS: those
-    bits route the shot into the environment reverb / reflections (the echo that still
-    heard with every tail layer silent). The suppressed Tac's gets 0."""
-    src = os.path.join(gamebin_dc1, "audio-sfx", "weapons", "aud-sfx-wpn-shotgun-dbl-barrel-scar.bin")
-    b = bytearray(open(src, "rb").read())
-    assert len(b) == 825 and b[0x250:0x258] == bytes.fromhex("0000070080000000"), "audio module layout changed"
-    b[0x254] = 0
-    out = os.path.join(overlay_dc1, "audio-sfx", "weapons")
-    os.makedirs(out, exist_ok=True)
-    open(os.path.join(out, "aud-sfx-wpn-shotgun-dbl-barrel-scar.bin"), "wb").write(b)
-    print("audio: suppressed Tac shot event flags 0x80 -> 0 (as the Beretta's suppressed shot)")
+    """the suppressed Tac's shot event: flags +0x04 0x80 -> 0 like the Beretta's suppressed shot (GUESS: the reverb / reflection routing), its level
+    and range = the Beretta's suppressed shot's (TAC_SUPP_*), its reflectivity entry = the suppressed guns' set"""
+    from dcfile import fnv, DcFile
+    weapons = os.path.join(gamebin_dc1, "audio-sfx", "weapons")
+    like = open(os.path.join(weapons, "aud-sfx-wpn-pistol-a-semi-auto.bin"), "rb").read()
+    lr = sfx_info_record(like, TAC_SUPP_LIKE)
+    block = like[lr + 0x14:lr + 0x1c]
+    files = [os.path.join("audio-sfx", "weapons", "aud-sfx-wpn-shotgun-dbl-barrel-scar.bin"), "aud-sfx1.bin", os.path.join("audio", "reflectivity.bin")]
+    for rel in files[:2] if TAC_SUPP_RANGE else files[:1]:
+        b = bytearray(open(os.path.join(gamebin_dc1, rel), "rb").read())
+        r = sfx_info_record(b, TAC_SUPP_EVENT)
+        assert b[r:r + 8] == bytes.fromhex("0000070080000000") and b[r + 0x14:r + 0x1c] == struct.pack("<4e", -1, 5, 150, 1.25), f"{rel}: layout changed"
+        b[r + 4] = 0
+        if TAC_SUPP_RANGE:
+            b[r + 0x14:r + 0x1c] = block
+        out = os.path.join(overlay_dc1, rel)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        open(out, "wb").write(b)
+    if not TAC_SUPP_RANGE:
+        for rel in files[1:]:
+            stale = os.path.join(overlay_dc1, rel)
+            if os.path.exists(stale):
+                os.remove(stale)
+        print("audio: suppressed Tac shot event flags 0x80 -> 0; range 150 m and shotgun echo left (T2R_TAC_SUPP_RANGE=0)")
+        return
+    f = DcFile(open(os.path.join(gamebin_dc1, files[2]), "rb").read())
+    at = {}
+    for name in (TAC_SUPP_EVENT, TAC_SUPP_LIKE):
+        key = struct.pack("<Q", fnv(name))
+        o = f.data.find(key)
+        assert o > 0 and f.data.find(key, o + 1) < 0 and f.q(o + 8) == 6 and f.is_ptr(o + 0x10), f"reflectivity.bin: {name} entry not found once"
+        at[name] = o
+    f.set_ptr(at[TAC_SUPP_EVENT] + 0x10, f.q(at[TAC_SUPP_LIKE] + 0x10))
+    out = os.path.join(overlay_dc1, files[2])
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    open(out, "wb").write(f.save())
+    lv, full, rng, ex = struct.unpack("<4e", block)
+    print(f"audio: suppressed Tac shot = {lv:g} dB, full {full:g} m, range {rng:g} m, exponent {ex:g} (was -1 dB / 150 m), flags 0x80 -> 0, "
+          "echo set = the suppressed guns'")
 
 
 # Remote players' footsteps (a sprinting enemy audible only from ~10 m, clear at ~5 m,
