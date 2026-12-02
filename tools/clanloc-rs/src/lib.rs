@@ -456,7 +456,10 @@ impl Tr<'_> {
                 Tok::Lit(x) => out.push_str(&x),
                 Tok::Sw(p, m, f) => out.push_str(if caps.gender(p) == 'f' { &f } else { &m }),
                 Tok::Var(k) => match caps.get(&k) {
-                    Some(v) => out.push_str(&self.value(&k, v, depth + 1)?),
+                    Some(v) => {
+                        let v = self.value(&k, v, depth + 1)?;
+                        glue(self.code, &mut out, &v);
+                    }
                     None if self.code == "en" => {
                         // coverage checks: the English pronoun again
                         let (p, forms) = pron(&k)?;
@@ -516,6 +519,69 @@ impl Tr<'_> {
         }
         Some(out)
     }
+}
+
+/// a slot's text after a preposition: "de" + "le bureau" = "du bureau", "de" + "Amy" = "d'Amy" (French), "a" + "el" = "al" (Spanish), ...
+fn glue(code: &str, out: &mut String, v: &str) {
+    let rules: &[(&str, &str, &str)] = match code {
+        "fr" => &[("de ", "le ", "du "), ("de ", "les ", "des "), ("à ", "le ", "au "), ("à ", "les ", "aux ")],
+        "es" | "es-419" => &[("de ", "el ", "del "), ("a ", "el ", "al ")],
+        "pt" | "pt-BR" => &[
+            ("de ", "o ", "do "),
+            ("de ", "a ", "da "),
+            ("de ", "os ", "dos "),
+            ("de ", "as ", "das "),
+            ("em ", "o ", "no "),
+            ("em ", "a ", "na "),
+            ("em ", "os ", "nos "),
+            ("em ", "as ", "nas "),
+            ("a ", "o ", "ao "),
+            ("por ", "o ", "pelo "),
+            ("por ", "a ", "pela "),
+        ],
+        "it" => &[
+            ("di ", "il ", "del "),
+            ("di ", "la ", "della "),
+            ("di ", "i ", "dei "),
+            ("di ", "le ", "delle "),
+            ("di ", "gli ", "degli "),
+            ("di ", "l'", "dell'"),
+            ("a ", "il ", "al "),
+            ("a ", "la ", "alla "),
+            ("a ", "l'", "all'"),
+            ("da ", "il ", "dal "),
+            ("da ", "la ", "dalla "),
+            ("da ", "l'", "dall'"),
+            ("in ", "il ", "nel "),
+            ("in ", "la ", "nella "),
+            ("in ", "l'", "nell'"),
+            ("su ", "il ", "sul "),
+            ("su ", "la ", "sulla "),
+            ("su ", "l'", "sull'"),
+        ],
+        _ => &[],
+    };
+    // the preposition has to be a whole word
+    let after = |out: &str, w: &str| out.strip_suffix(w).is_some_and(|h| h.is_empty() || h.ends_with([' ', '(', '«', '\u{a0}', '\u{27}', '’']));
+    for (w, art, both) in rules {
+        if let Some(r) = v.strip_prefix(art) {
+            if after(out, w) {
+                out.truncate(out.len() - w.len());
+                out.push_str(both);
+                out.push_str(r);
+                return;
+            }
+        }
+    }
+    if code == "fr" && v.starts_with(['A', 'E', 'I', 'O', 'U', 'É', 'È', 'Ê', 'a', 'e', 'i', 'o', 'u', 'é', 'è', 'ê', 'â', 'î', 'ô']) {
+        for (w, e) in [("de ", "d'"), ("que ", "qu'"), ("De ", "D'"), ("Que ", "Qu'")] {
+            if after(out, w) {
+                out.truncate(out.len() - w.len());
+                out.push_str(e);
+            }
+        }
+    }
+    out.push_str(v);
 }
 
 /// where a slot at `pos` may end: at each place the text after it starts
@@ -621,7 +687,7 @@ pub fn translate(code: &str, text: &str) -> Option<String> {
     }
     if let Some((n, r)) = day_prefix(s) {
         // "DAY 4: THE HEADLINE. The story."
-        return Some(format!("{}: {}", tr.phrase(&format!("DAY {n}"), 0)?, mixed(&tr, r)?));
+        return Some(format!("{}{} {}", tr.phrase(&format!("DAY {n}"), 0)?, if code == "fr" { "\u{a0}:" } else { ":" }, mixed(&tr, r)?));
     }
     mixed(&tr, s)
 }
@@ -730,10 +796,35 @@ pub fn unknown<'a>(code: &str, text: &'a str) -> Vec<&'a str> {
     pieces(s).into_iter().map(|(a, b)| &s[a..b]).filter(|p| tr.sentence(p).is_none()).collect()
 }
 
+fn bare_label(code: &str, t: String) -> String {
+    let arts: &[&str] = match code {
+        "fr" => &["le ", "la ", "les ", "l'", "l’", "un ", "une "],
+        "es" | "es-419" => &["el ", "la ", "los ", "las ", "un ", "una "],
+        "it" => &["il ", "lo ", "la ", "i ", "gli ", "le ", "l'", "l’", "un ", "uno ", "una ", "un'", "un’"],
+        "pt" | "pt-BR" => &["o ", "a ", "os ", "as ", "um ", "uma "],
+        "de" => &["der ", "die ", "das ", "ein ", "eine "],
+        "nl" => &["de ", "het ", "een "],
+        "el" => &["ο ", "η ", "το ", "οι ", "τα ", "ένας ", "μια ", "ένα "],
+        "hu" => &["a ", "az ", "egy "],
+        _ => &[],
+    };
+    // (the capital letter of a place name stays: "La Colina" is a name)
+    match arts.iter().find_map(|a| t.strip_prefix(a)) {
+        Some(r) if !r.is_empty() => r.to_string(),
+        _ => t,
+    }
+}
+
 /// A short label ("SICK BAY", "Scout", "WEEK 2 - DAY 3", "STORY - RAID - DAY 4 - STEP 2"): each part of it; an unknown part makes it None.
 pub fn label(code: &str, text: &str) -> Option<String> {
     let tr = Tr { code, caps: false, tab: table(code)? };
-    let part = |p: &str| tr.phrase(p.trim(), 0).or_else(|| tr.best(p.trim(), false, 0).map(|t| t.trim_end_matches(['.', '。']).to_string()));
+    let part = |p: &str| {
+        let p = p.trim();
+        let t = tr.phrase(p, 0).or_else(|| tr.best(p, false, 0).map(|t| t.trim_end_matches(['.', '。']).to_string()))?;
+        // a label has the article only where the English has it
+        let l = lower(p);
+        Some(if no_article(&l) == l { bare_label(code, t) } else { t })
+    };
     let parts: Option<Vec<String>> = text.split(" - ").map(part).collect();
     let t = parts?.join(" - ");
     Some(if all_caps(text) { upper(code, &t) } else { t })
@@ -750,6 +841,12 @@ mod tests {
         assert_eq!(translate("en", "Selah is gone.").as_deref(), Some("Selah is gone."));
         assert_eq!(translate("en", "DAY 4: SELAH IS GONE.").as_deref(), Some("DAY 4: SELAH IS GONE."));
         assert_eq!(label("en", "WEEK 2 - DAY 3").as_deref(), Some("WEEK 2 - DAY 3"));
+        let mut o = "venait de ".to_string();
+        glue("fr", &mut o, "le bureau");
+        assert_eq!(o, "venait du bureau");
+        let mut o = "le lit de ".to_string();
+        glue("fr", &mut o, "Amy");
+        assert_eq!(o, "le lit d'Amy");
         assert_eq!(title("en", "SELAH IS GONE").as_deref(), Some("Selah is gone"));
         assert_eq!(translate_cut("en", "Selah is gone. Nobody kn…").as_deref(), Some("Selah is gone."));
         assert_eq!(widget("en", "Selah is gone. Selah is gone. Selah is gone.", 30, 150).as_deref(), Some("Selah is gone. Selah is gone."));

@@ -308,7 +308,7 @@ def system_prompt(lang):
         t += [
             "- This is the journal of a camp of survivors after the end of the world: short stories about the clan's people, written by the people of the camp. "
             "Tone: plain, dry, literary, sometimes dark, sometimes funny. Translate like a good novel translator: natural %s prose, not word for word. "
-            "'You' is the player, addressed informally (singular). 'We' is the camp. Past tense stays past, present stays present." % lang.name,
+            "'You' is the player, one person, always in the familiar singular form (tu, du, ты, ty, 너), never the polite or the plural form (French tu / ton, never vous or votre; Russian ты; Czech ty with -l jsi; Korean 너 or no pronoun, never 당신). 'We' is the camp. Past tense stays past, present stays present." % lang.name,
             "- {slots} are filled in at run time. Keep every slot exactly as written, each one at least once. What they hold: {A} {B} {C} {D} {AW} {name} a person's "
             "name; {names} {list} a list of names; {A_role} a job like scout; {map} {kmap} {ymap} {prev_map} the bare name of a raid place (Hospital, Downtown); "
             "{place} {place2} {kplace} {dest} {camp} {spot} a place; {E} {enemies} {enemy} {enemy_n} {leader} {grp} a group of people; {ill} {ill_a} an illness; "
@@ -316,6 +316,9 @@ def system_prompt(lang):
             "{site} {inj} a body part / an injury; {cause} what hurt somebody; {sup} {need} {short} {lost} {gain} {n} {k} {kills} {deaths} {x} {r} {hs} {dw} {kd} {day} numbers; "
             "{nd_in} {nd_after} {nd_ago} {ago} {kd_ago} {when} a time like '3 days ago'; {dn_p} {ex_t} 'twice', '3 times'; {hs_p} {ex_p} {rv_p} '3 headshots'; "
             "{smell} {sound} {air} what one smells or hears; {prog} how far the work is.",
+            "- 'slots' of a string lists exactly the slots its translation has: all of them, no other. A sentence whose list has no {A} has no name for person A: "
+            "write a pronoun, an ending, {A?masculine|feminine} or a noun ('our friend', 'the body'), never {A}. A name that is in the list never drops out, also where "
+            "your language would leave it out.",
             "- A name or phrase in a slot always stands in its basic form (nominative, as in a dictionary, with or without an article as that phrase has it) and cannot "
             "be inflected or contracted. Word the sentence so that this is correct: make it the subject, put it after a colon, a dash or in brackets, or after a word "
             "that does not change it. Never a case ending, possessive ending or particle glued to a slot unless it is right for every value.",
@@ -389,7 +392,11 @@ def requests_for(lang, rows, chunk=CHUNK):
     for i in range(0, len(rows), chunk):
         part = rows[i:i + chunk]
         items = [("s%d" % (j + 1), g, k) for j, (g, k) in enumerate(part)]
-        user = json.dumps([{"id": sid, "group": g, "en": source_form(k)[0]} for sid, g, k in items], ensure_ascii=False, indent=0)
+        rows_ = [{"id": sid, "group": g, "en": source_form(k)[0]} for sid, g, k in items]
+        if SURFACE == "clan":
+            for r, (_sid, _g, k) in zip(rows_, items):
+                r["slots"] = " ".join("{%s}" % x for x in sorted(clan_slots(k)[0])) or "none"
+        user = json.dumps(rows_, ensure_ascii=False, indent=0)
         params = {
             "model": MODEL,
             "max_tokens": MAX_TOKENS,
@@ -732,7 +739,8 @@ def write_launcher(l, cache):
 def write_clan(l, cache):
     """tools/clanloc-rs/data/<code>.txt: the translations in the order of en.txt (an empty line = none yet)"""
     rows = clan_rows()
-    out = [(cache.get(khash(t)) or {}).get("tr", "") for _k, t in rows]
+    bare = lambda t: not re.search(r"\w", CLAN_CHECK.sub("", t))              # "{A}, {B}." is the same in every language
+    out = [(cache.get(khash(t)) or {}).get("tr", "") or (t if bare(t) else "") for _k, t in rows]
     open(os.path.join(CLAN_DATA, l.code + ".txt"), "w", encoding="utf-8", newline="\n").write("".join(x + "\n" for x in out))
     print("translate: tools/clanloc-rs/data/%s.txt: %d of %d" % (l.code, sum(1 for x in out if x), len(out)))
 
