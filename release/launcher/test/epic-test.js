@@ -36,4 +36,44 @@ T('gameStore: an Epic install without .egstore is still epic through its manifes
   fs.rmSync(path.join(epicGame, '.egstore'), { recursive: true, force: true });
   assert.strictEqual(d.gameStore(epicGame, man), 'epic');
 });
-console.log(`epic-test: ${passed} passed`);
+// ---- the Epic exes themselves
+const inst = require('../lib/game/install');
+const xp = require('../lib/game/exepatch');
+const pe = (ts, size) => { const b = Buffer.alloc(4096); b.writeUInt16LE(0x5a4d, 0); b.writeUInt32LE(0x80, 0x3c); b.writeUInt32LE(0x4550, 0x80); b.writeUInt32LE(ts, 0x88); b.writeUInt32LE(size, 0x80 + 24 + 56); return b; };
+T('exeBuild tells the four exes apart by timestamp and image size', () => {
+  for (const x of d.EXE_BUILDS) {
+    const g = mkTmp('epic-exe-');
+    put(g, x.name, pe(x.ts, x.size));
+    const e = d.exeBuild(g, x.name);
+    assert.strictEqual(e.known, true); assert.strictEqual(e.variant, x.variant); assert.strictEqual(e.store, x.store);
+  }
+  assert.strictEqual(new Set(d.EXE_BUILDS.map((x) => x.ts + ':' + x.size)).size, 4);
+  const g = mkTmp('epic-exe-'); put(g, 'tlou-ii.exe', pe(d.EXE_TIMESTAMP, 0x9a6b000));
+  assert.strictEqual(d.exeBuild(g).known, false);
+  put(g, 'tlou-ii.exe', pe(d.EXE_L_TIMESTAMP, d.EXE_EPIC_L_IMAGE_SIZE)); // the -l build under the other name
+  assert.strictEqual(d.exeBuild(g).known, false);
+});
+T('the variant follows the file: Steam exe inside an Epic folder = the Steam pair', () => {
+  const g = mkTmp('epic-swap-'); put(g, '.egstore/x', 'm'); put(g, 'tlou-ii.exe', pe(d.EXE_TIMESTAMP, d.EXE_IMAGE_SIZE));
+  assert.strictEqual(d.exeBuild(g).variant, 'steam');
+});
+const rest = (async () => {
+  const g = mkTmp('epic-ch-');
+  put(g, 'tlou-ii.exe', pe(d.EXE_TIMESTAMP, d.EXE_EPIC_IMAGE_SIZE)); put(g, 'tlou-ii-l.exe', pe(d.EXE_L_TIMESTAMP, d.EXE_EPIC_L_IMAGE_SIZE));
+  assert.strictEqual((await d.chooseGameExe(g, {}, { avx2: true })).variant, 'epic');
+  const l = await d.chooseGameExe(g, {}, { avx2: false });
+  assert.strictEqual(l.variant, 'epicl'); assert.strictEqual(l.name, 'tlou-ii-l.exe');
+  passed++;
+  const client = mkTmp('epic-cl-'), w = Buffer.alloc(3000, 5), e = Buffer.alloc(5000, 6), wn = Buffer.from(w), en = Buffer.from(e); wn[9] = 1; en[4000] = 2;
+  put(g, 'winmm.dll', w); put(g, 't2r-ext.dll', e);
+  await assert.rejects(inst.applyExeVariant({ clientDir: client, game: g, variant: 'epic' }), /Epic Games version of the game, and this mod version has no files/);
+  put(client, 't2r-exe-l/winmm.dll.patch', 'x'); put(client, 't2r-exe-l/t2r-ext.dll.patch', 'x');
+  assert.strictEqual(inst.clientHasVariant(client, 'epicl'), false); // the Steam -l patches are no help to Epic
+  assert.strictEqual(inst.clientHasVariant(client, 'steam'), true);
+  put(client, 't2r-exe-epic/winmm.dll.patch', xp.makePatch(w, wn)); put(client, 't2r-exe-epic/t2r-ext.dll.patch', xp.makePatch(e, en));
+  await inst.applyExeVariant({ clientDir: client, game: g, variant: 'epic' });
+  assert.ok(fs.readFileSync(path.join(g, 'winmm.dll')).equals(wn) && fs.readFileSync(path.join(g, 't2r-ext.dll')).equals(en));
+  assert.strictEqual(inst.installedVariant(g), 'epic');
+  passed++;
+})();
+rest.then(() => console.log(`epic-test: ${passed} passed`)).catch((e) => { console.error('FAIL', e); process.exit(1); });
