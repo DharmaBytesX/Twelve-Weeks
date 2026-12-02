@@ -177,7 +177,11 @@ static void *lip_vc_of(uint8_t *obj) {
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
     if (!vt || IsBadReadPtr(vt + 0x648 / 8, 8)) return NULL;
     uint8_t *fn = (uint8_t *)vt[0x648 / 8];
-    if (fn < exe || fn > exe + 0x4000000) return NULL;                    // not an exe method: not a character
+    if (fn < exe || fn > exe + 0x4000000 || IsBadReadPtr(fn, 10)) return NULL;   // not an exe method: not a character
+    // every character class shares one getter (exe+47f330, tlou-ii-l.exe exe+47fca0; its bytes are unique in both). A stale body is another
+    // object: slot 0x648 of its class is some other method, and the call wrote through a wild pointer (crash exe+133da84, 5 players).
+    static const uint8_t get[10] = {0x48,0x8b,0x81,0xb8,0x22,0x00,0x00, 0x48,0x85,0xc0};
+    if (memcmp(fn, get, sizeof get)) return NULL;
     void *vc = ((void *(*)(void *))fn)(obj);
     return vc && !IsBadReadPtr(vc, 0x40) ? vc : NULL;
 }
@@ -307,8 +311,8 @@ static void lip_tick(void) {
                  *(void **)(v + 0x50), *(uint32_t *)(v + 0x58), (void *)vch_owner(v));
         }
         for (uint32_t s = 0; s < T2R_MAX_PEERS; s++) {
-            uint8_t *c = g_pa_chr[s];
-            if (!c) continue;
+            uint8_t *c = lip_body((int)s);                                // looked up fresh: the g_pa_chr copy can be a removed body
+            if (!c || IsBadReadPtr(c, 8)) continue;
             uint8_t *v = (uint8_t *)lip_vc_of(c);
             xlog("lipsync diag:   slot %u body %p vt exe+%llx -> vt[0x648] vc %p (vt exe+%llx owner %p)", s, c, (unsigned long long)(*(uintptr_t *)c - eb), v,
                  v ? (unsigned long long)(*(uintptr_t *)v - eb) : 0ULL, v ? (void *)vch_owner(v) : NULL);
