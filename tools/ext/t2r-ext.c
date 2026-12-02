@@ -27246,6 +27246,7 @@ static int dm_side(uint64_t h, const float *mp) {
     int d = dir_around(vl, mp);
     return d == 2 ? 1 : d == 3 ? 2 : 0;
 }
+static void mpace_kick_took(void);          // melee_pace.c: the remembered copy of the press that started the kick is dropped
 // the ground strike in place of the engine's swing; 1 = started. Never stops the swing unless the strike's carrier is loaded.
 static float g_dm_contact_s = DK_CONTACT;   // the contact delay of the strike that is playing
 static int dm_strike_start(int slot, uint64_t h, const float *mp, float dist, int *side_out, int engine_busy) {
@@ -27277,6 +27278,7 @@ static int dm_strike_start(int slot, uint64_t h, const float *mp, float dist, in
     // (write null+0x1340, rcx 0) right here. Only stop a swing the engine really started.
     if (engine_busy) g_stop_melee_orig(sr, 1, sa, 0);
     dm_play(T2R_US, side, 0, "our strike");
+    mpace_kick_took();
     g_dm_kick_frame = g_frame ? g_frame : 1;
     g_dm_kick_t60 = g_t60 ? g_t60 : 1; g_dm_play_end_t60 = g_dm_kick_t60 + S60(s1 - s0);
     g_dm_contact_s = contact;

@@ -14,7 +14,7 @@
 // starts) - no SendInput, the real press is just delivered late. Never while downed / dying / in a paired move / execution / finisher / stun / backpack,
 // and a combo that is part of a paired move (psync, gx, ctxdown, early finisher) is not paced: those have their own placement.
 // Tune: t2r-melee-pace.txt "<fist ms> <weapon ms> <whiff ms> <dodged extra ms>" (default 850 950 1000 300). Off: t2r-no-melee-pace.txt. Replay off (presses in
-// the lock are then dropped): t2r-no-melee-pace-replay.txt. All re-read every 2 s.
+// the lock are then dropped): t2r-no-melee-pace-replay.txt. A remembered press never becomes a kick by itself: see mpace_kick_took / mpace_kick_stale. All re-read every 2 s.
 #define MP_FIST_MS 850               // halfway between our old 700 / 850 and SP's connected cadence ~1035 (re/sp-melee-measure-1026.md)
 #define MP_WPN_MS 950
 #define MP_WHIFF_MS 1000
@@ -23,7 +23,7 @@
 #define MP_MASK_MS 50
 #define MP_FIRE_MS 100
 static void mex_why_free(uint64_t now);   // melee_exchange.c: why a free swing did not become an exchange (log)
-static struct { int cfg[4], off, replay_off, on, buf, hooked, last_atk, swings, fire_reads, whiff_done, lastp, path, pad_reads0;
+static struct { int cfg[4], off, replay_off, on, buf, hooked, last_atk, swings, fire_reads, whiff_done, lastp, path, pad_reads0, buf_down;
                 uint64_t start, until, t60_start, last_move, cfg_at, buf_at, fire_at, last_start, vlock_until; } g_mp = {.cfg = {MP_FIST_MS, MP_WPN_MS, MP_WHIFF_MS, MP_DODGE_EXTRA_MS}};
 static int mq_pace_free(void);                 // melee_qte.c: a QTE exchange runs (the beat clock replaces the pace lock)
 static int mex_engage_buffered(void);          // melee_exchange.c: the buffered press becomes an exchange ENGAGE when an enemy stands in front
@@ -103,6 +103,25 @@ static const char *mpace_path_name(int p) { return p == 1 ? "pad" : "wrapper"; }
 static uint64_t mpace_swing_start(void) { return g_mp.start; }
 static int mpace_locked(void) { uint64_t now = GetTickCount64(); return (g_mp.on && now < (g_mp.until > g_mp.vlock_until ? g_mp.until : g_mp.vlock_until) + 300) || g_mp.buf || g_mp.fire_at || (g_mp.vlock_until && now < g_mp.vlock_until); }
 static void mpace_wrapper_press(uint64_t now) { g_mp_mask_t = now + MP_MASK_MS; g_mp_fire_t = now + MP_MASK_MS + MP_FIRE_MS; g_mp.fire_at = now; g_mp.fire_reads = 0; g_mp.path = 2; }
+// Downed kick: the kick reads the raw press itself, so the press that started it was also remembered here and replayed when the lock ended: a second kick
+// that nobody pressed, up to 1.5 s later, often over a player who had already raised the gun. The kick now uses the press up.
+static int mpace_kick_replay_old(void) { return GetFileAttributesA("t2r-kick-replay-old.txt") != INVALID_FILE_ATTRIBUTES; }
+static void mpace_kick_took(void) {
+    if ((!g_mp.buf && !g_mp.fire_at) || mpace_kick_replay_old()) return;
+    static int n; if (LOGCAP(n, 40)) xlog("mpace: the downed kick used the press up - %s dropped", g_mp.buf ? "its buffered copy" : "its replay");
+    g_mp.buf = 0; g_mp.fire_at = 0; g_mp.path = 0; g_mp_fire_t = g_mp_mask_t = 0;
+}
+static int mpace_down_target(void) {           // a downed enemy is the only target in kick reach: a melee press now is a kick
+    float mb[16]; const float *mp = player_locator(mb);
+    return mp && __builtin_isfinite(mp[0]) && __builtin_isfinite(mp[2]) && dm_target(mp, DM_KICK_REACH, NULL) >= 0;
+}
+// The replay of a remembered press would be a kick: why it must not be one (NULL = replay it). A press made at a standing enemy is not a kick at the body
+// they became; aim or fire down now = the player wants to shoot.
+static const char *mpace_kick_stale(void) {
+    if (mpace_kick_replay_old() || !mpace_down_target()) return NULL;
+    if (pad_cmd_on("aim") || pad_cmd_on("fire")) return "we aim / shoot";
+    return g_mp.buf_down ? NULL : "it was pressed before the enemy was down";
+}
 static void mpace_replay_check(uint64_t now) {
     if (!g_mp.fire_at) return;
     unsigned reads = g_mp.path == 1 ? padinj_reads_true("melee-attack") : (unsigned)g_mp.fire_reads;
@@ -110,7 +129,7 @@ static void mpace_replay_check(uint64_t now) {
     else if (now > g_mp.fire_at + MP_MASK_MS + MP_FIRE_MS + 150) {
         xlog("mpace: replayed press NOT taken by the engine (path %s, %u reads saw it, %u pad frames applied, no swing started)", mpace_path_name(g_mp.path), reads, padinj_applied());
         g_mp_fire_t = g_mp_mask_t = 0; g_mp.fire_at = 0;
-        if (g_mp.path == 1 && !g_mp.replay_off) { mpace_wrapper_press(now); xlog("mpace: retrying the press through the native wrapper"); }
+        if (g_mp.path == 1 && !g_mp.replay_off && !mpace_kick_stale()) { mpace_wrapper_press(now); xlog("mpace: retrying the press through the native wrapper"); }
         else g_mp.path = 0;
     }
 }
@@ -204,7 +223,7 @@ static void mpace_tick(void) {
     int pr = pad_cmd_on("melee-attack") || (blk && padinj_blocked_raw()) || (game_focused() && (GetAsyncKeyState(0x46) & 0x8000));
     if (pr && interact_down()) pr = 0;
     if (pr && !g_mp.lastp && now < eff && now - g_mp.start >= 60 && !g_mp.replay_off && !g_mp.buf) {   // < 60 ms in = the press that started this swing (seen in the same tick as the start)
-        g_mp.buf = 1; g_mp.buf_at = now;
+        g_mp.buf = 1; g_mp.buf_at = now; g_mp.buf_down = mpace_down_target();
         static int nb; if (LOGCAP(nb, 80)) xlog("mpace: melee press %llu ms into the lock buffered (fires in %lld ms)", (unsigned long long)(now - g_mp.start), (long long)(eff - now));
     }
     g_mp.lastp = pr;
@@ -222,6 +241,10 @@ static void mpace_tick(void) {
         // downed us. A stale press is dropped: only a press in the last 450 ms of the lock is carried over. (log 60052: a stale buffered press fired): 250 ms; later 400 ms (live logs: 1-11 presses per player dropped silently).
         g_mp.buf = 0;
         xlog("mpace: lock over after %llu ms - buffered press dropped (pressed %llu ms ago, too old to replay)", (unsigned long long)(now - g_mp.start), (unsigned long long)(now - g_mp.buf_at));
+    }
+    if (g_mp.buf) {
+        const char *ks = mpace_kick_stale();
+        if (ks) { g_mp.buf = 0; static int nk; if (LOGCAP(nk, 40)) xlog("mpace: lock over - buffered press dropped, it would kick a downed enemy: %s (pressed %llu ms ago)", ks, (unsigned long long)(now - g_mp.buf_at)); }
     }
     if (g_mp.buf && mex_engage_buffered()) { g_mp.buf = 0; xlog("mpace: lock over after %llu ms - the buffered press (pressed %llu ms ago) starts a melee exchange", (unsigned long long)held, (unsigned long long)(now - g_mp.buf_at)); }
     else if (g_mp.buf) {
