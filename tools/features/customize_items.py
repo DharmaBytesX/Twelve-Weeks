@@ -427,7 +427,8 @@ PORTED_PAKS = sorted({x for v in PORTED.values() for x in v["paks"] if x.startsw
 PORTS_LIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "data", "scar_ports.json")
 # (cz-ports2: skin paks without the texture hash collision, + WORLD_STOCK. cz-ports stays as the builds before it list it.)
 # (cz-ports4: ISLANDER LONG COAT's shirt cuffs on the wrists - scar_garment_port SLEEVE HELPERS; only scar-t2r-isle1f differs from cz-ports3.)
-PORTS_DIR = os.environ.get("T2R_CZ_PORTS_DIR", "../t2r-wt/cz-ports4")
+# (cz-ports5: HOODED RAINCOAT's coat on joints every LOD poses - scar_garment_port allowed_sets; only scar-t2r-brutefem-01-jacket-nocloth differs from cz-ports4.)
+PORTS_DIR = os.environ.get("T2R_CZ_PORTS_DIR", "../t2r-wt/cz-ports5")
 # the look2-prop record a rebuilt cloth prop copies: its source prop's own (the same cloth, renamed)
 PORT_CLOTH_SRC = {"scar-t2r-elder2m-jkcloth": "scar-reuben-jacket-cloth", "scar-t2r-isle1f-jkcloth": "scar-emily-jacket-cloth"}
 MOD_PROPS = {}                   # prop -> (actor, template prop), as MOD_PARTS
