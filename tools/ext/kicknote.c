@@ -34,9 +34,9 @@ static void kn_parse(const char *t, char *out, size_t n) {
         for (const char *c = ls; *c && k < 3; c++) if (*c >= '0' && *c <= '9') { v[k++] = atoi(c); while (c[1] >= '0' && c[1] <= '9') c++; }
         int now_ok = strstr(t, "search again now") || strstr(t, "od razu");
         g_kn.title = "REMOVED FOR PACKET LOSS";
-        if (k == 3) snprintf(out, n, now_ok ? "YOUR CONNECTION LOST %d PERCENT OF ITS PACKETS FOR OVER %d SECONDS (LIMIT %d PERCENT). YOU CAN SEARCH AGAIN NOW."
-                                            : "YOUR CONNECTION LOST %d PERCENT OF ITS PACKETS FOR OVER %d SECONDS (LIMIT %d PERCENT), THE SECOND TIME IN A SHORT WHILE.", v[0], v[1], v[2]);
-        else snprintf(out, n, "YOUR CONNECTION LOST TOO MANY PACKETS.");
+        if (k == 3) snprintf(out, n, now_ok ? "Your connection lost %d percent of its packets for over %d seconds (limit %d percent). You can search again now."
+                                            : "Your connection lost %d percent of its packets for over %d seconds (limit %d percent), the second time in a short while.", v[0], v[1], v[2]);
+        else snprintf(out, n, "Your connection lost too many packets.");
         return;
     }
     // ping limit: "... your ping to the host was <ms> ms for over <s> seconds (limit <lim> ms)." / PL "... ping do hosta wynosi\xc5\x82 <ms> ms przez ponad <s> s (limit <lim> ms)."
@@ -45,8 +45,8 @@ static void kn_parse(const char *t, char *out, size_t n) {
         int v[3] = {0, 0, 0}, k = 0;
         for (const char *c = pg; *c && k < 3; c++) if (*c >= '0' && *c <= '9') { v[k++] = atoi(c); while (c[1] >= '0' && c[1] <= '9') c++; }
         g_kn.title = "KICKED FOR HIGH PING";
-        if (k == 3) snprintf(out, n, "YOUR PING TO THE HOST WAS <font color=\"#ECE9E2\">%d MS</font> FOR OVER %d SECONDS. THE LIMIT IS %d MS.", v[0], v[1], v[2]);
-        else snprintf(out, n, "YOUR PING TO THE HOST WAS TOO HIGH.");
+        if (k == 3) snprintf(out, n, "Your ping to the host was <font color=\"#E6E6E6\">%d ms</font> for over %d seconds. The limit is %d ms.", v[0], v[1], v[2]);
+        else snprintf(out, n, "Your ping to the host was too high.");
         return;
     }
     g_kn.title = "KICKED FROM THE MATCH";
@@ -54,9 +54,9 @@ static void kn_parse(const char *t, char *out, size_t n) {
     const char *a = strstr(t, "no input for ");
     if (a) secs = atoi(a + 13);
     else if ((a = strstr(t, "przez ")) && strstr(t, "(AFK)")) secs = atoi(a + 6);
-    if (secs > 0) snprintf(out, n, "NO INPUT FOR %d SECONDS (AFK).", secs);
-    else if (r[0]) snprintf(out, n, "AN ADMIN REMOVED YOU FROM THE MATCH. REASON: <font color=\"#ECE9E2\">%s</font>", r);
-    else snprintf(out, n, "AN ADMIN REMOVED YOU FROM THE MATCH.");
+    if (secs > 0) snprintf(out, n, "No input for %d seconds (AFK).", secs);
+    else if (r[0]) snprintf(out, n, "An admin removed you from the match. Reason: <font color=\"#E6E6E6\">%s</font>", r);
+    else snprintf(out, n, "An admin removed you from the match.");
 }
 // msg_hook / notice.c: a kick text came in. 1 = the box takes it (the caller shows no toast), 0 = no page in this build (toast as before).
 static int kn_set(const char *t) {
@@ -85,43 +85,14 @@ static int kn_note(const char *title, const char *msg) {
     xlog("kick notice: note \"%s\" -> due (substate %d)", title, (int)match_substate());
     return 1;
 }
-// The page (notice_widgets.py kick_layout) keeps 3 text lines for knMsg (LINE 76 units each, then 64 to the button). A message that wraps to a 4th
-// line ran into the CLOSE button. Lines are estimated by a greedy
-// word wrap of the shown text (translated, tags removed) at KN_LINE_CH characters;
-// a 37-character line fits and a 41 one does not, so 36 errs toward one line too many (a little more room, never an overlap). 4 lines: the text moves up 20 and the button down 36
-// (gaps 36 / 44 / 44 to the rule, the button and the box edge). 5+: also scaled down to 4 lines' height, centred again.
-#define KN_LINE_CH 36
-#define KN_MSG_X 112.0f      // kick_layout: PAD, msg y, button x / y, inner width
-#define KN_MSG_Y 280.0f
-#define KN_BTN_X 500.0f
-#define KN_BTN_Y 572.0f
-#define KN_INNER 1416.0f
-static int kn_lines(const char *s) {
-    char t[512]; size_t k = 0;
-    for (const char *p = s; *p && k + 1 < sizeof t; p++) {
-        if (*p == '<') { while (*p && *p != '>') p++; if (!*p) break; continue; }
-        t[k++] = *p;
-    }
-    t[k] = 0;
-    int lines = 1, col = 0;
-    for (char *w = strtok(t, " "); w; w = strtok(NULL, " ")) {
-        int n = 0;
-        for (const unsigned char *c = (const unsigned char *)w; *c; c++) if ((*c & 0xC0) != 0x80) n++;
-        if (col && col + 1 + n > KN_LINE_CH) { lines++; col = n; }
-        else col += (col ? 1 : 0) + n;
-    }
-    return lines;
-}
+// The page is built for a two line message; the foot moves down (and the box up) for the lines this one really takes.
+#define KN_MAX 6                       // = notice_widgets.KICK_MAX
+static mb_t g_kn_mb;
 static void kn_fit(void) {
-    const char *tr = loc_tr(g_kn.msg);
-    int n = kn_lines(tr ? tr : g_kn.msg);
-    float s = n > 4 ? 4.0f / (float)n : 1.0f;
-    float dy = n >= 4 ? -20.0f : 0.0f;
-    uint64_t m = ui_w("anim-group.knBox.knMsg"), b = ui_w("anim-group.knBox.knBtn");
-    w_scale(m, s, s);
-    w_pivot(m, KN_MSG_X + KN_INNER * (1.0f - s) * 0.5f, KN_MSG_Y + dy);
-    w_pivot(b, KN_BTN_X, KN_BTN_Y + (n >= 4 ? 36.0f : 0.0f));
-    static int nl; if (LOGCAP(nl, 6)) xlog("kick notice: text ~%d line(s) - text %+.0f, button %+.0f, scale %.2f", n, dy, n >= 4 ? 36.0f : 0.0f, s);
+    int n = mb_lines(g_kn.msg, MB_PT, MB_FW);
+    if (n > KN_MAX) n = KN_MAX;
+    mb_height(&g_kn_mb, "anim-group.knBox", "kn", mb_body_h(n));
+    static int nl; if (LOGCAP(nl, 6)) xlog("kick notice: text ~%d line(s)", n);
 }
 static void kn_page(int entered) {
     static uint64_t t0, out_at; static int h_sel, h_back, gone, hov_last, refill;
@@ -131,15 +102,15 @@ static void kn_page(int entered) {
         g_kn.st = 3; t0 = now; out_at = 0; gone = 0; hov_last = -1; refill = 10;
         h_sel = h_back = 1;                         // whatever is held when the page opens
         a_grp = a_dim = a_btn = -1.0f;
+        mb_begin(&g_kn_mb, mb_body_h(2));
         xlog("kick notice: page up - \"%.120s\"", g_kn.msg);
     }
     if (entered || (refill && !--refill)) {
-        ui_text("anim-group.knBox.knTitle", g_kn.title ? g_kn.title : "KICKED FROM THE MATCH");
-        ui_text("anim-group.knBox.knMsg", g_kn.msg);
-        ui_text("anim-group.knBox.knBtn.knBtnTx", "CLOSE");
-        ui_text("anim-group.knHint.knHintTx", "CLOSE");
+        mb_text("anim-group.knBox.knMsg", g_kn.msg);
         kn_fit();
     }
+    static const char *const KN_BTNS[1] = {"CLOSE"};
+    mb_draw(&g_kn_mb, "anim-group.knBox", "kn", g_kn.title ? g_kn.title : "KICKED FROM THE MATCH", KN_BTNS, 1, 0);
     if (gone) { w_alpha(ui_w("anim-group"), 0.0f); w_alpha(ui_w("knDimG"), 0.0f); return; }
     int sel = menu_edge(0x6695c5b7921bb5ddULL /* menu-select */, &h_sel);
     int back = menu_edge(fnv64("menu-back"), &h_back);
@@ -151,7 +122,7 @@ static void kn_page(int entered) {
         return;
     }
     int locked = now - t0 < KN_LOCK_MS;
-    int hov = ui_mouse_over("anim-group.knBox.knBtn", 1);
+    int hov = mb_hover(&g_kn_mb) == 0;
     if (hov && hov != hov_last && !locked) ui_sfx("sfx-cycle");
     hov_last = hov;
     int act = !locked && ((g_click_edge && hov) || (sel && !ui_select_is_mouse()) || back);
@@ -160,9 +131,9 @@ static void kn_page(int entered) {
     float fin = (float)(now - t0) / 250.0f; if (fin > 1.0f) fin = 1.0f;
     ln_put("anim-group", &a_grp, fin);
     ln_put("knDimG", &a_dim, fin);
-    ln_put("anim-group.knBox.knBtn", &a_btn, locked ? 0.5f : 1.0f);
+    ln_put("anim-group.knBox.knFoot.knBtn0", &a_btn, locked ? 0.5f : 1.0f);
 }
-static int kn_click_hit(void) { return ui_mouse_over("anim-group.knBox.knBtn", 1); }
+static int kn_click_hit(void) { return mb_hover(&g_kn_mb) == 0; }
 // once a frame (main tick, after ln_tick): push the box when the MP menu is on top, the title has gone and the launch notice is done
 static void kn_tick(void) {
     uint64_t top = top_page(), now = GetTickCount64();

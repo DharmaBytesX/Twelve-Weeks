@@ -1,9 +1,8 @@
 // Launch notice: once per game start, the unfinished-state notice (to1/launch-notice, tools/features/notice_widgets.py; look =
-// launch_notice_preview.py mockup v2). It is pushed on the MP menu while the TWELVE WEEKS entry page (loadseq.c, TITLE stack, drawn over the
+// the message box, mbox.c). It is pushed on the MP menu while the TWELVE WEEKS entry page (loadseq.c, TITLE stack, drawn over the
 // menu stack) still covers the screen, and loadseq holds its hand-off fade until the notice is up - so when the title fades out the notice
 // is already there (it happens under the twelve weeks loading screen).
-//   - I ACKNOWLEDGE is locked for LN_READ_MS from the moment the title has gone (countdown in its label, a bar along the box's bottom edge
-//     empties); CLOSE / CLOSE, DON'T SHOW AGAIN are greyed until it is ticked. Back does nothing (the notice must be acknowledged).
+//   - I ACKNOWLEDGE is locked for LN_READ_MS from the moment the title has gone (countdown in its label); CLOSE / CLOSE, DON'T SHOW AGAIN are greyed until it is ticked. Back does nothing (the notice must be acknowledged).
 //   - CLOSE, DON'T SHOW AGAIN writes t2r-notice.txt ("seen <LN_VER>") next to the exe; LN_VER goes up when the text changes enough to show
 //     it to everyone again. After the first close the notice never comes back in this run (not after matches).
 //   - while it is due / up, the clan pages (side pick, event, post-match ...) wait (feature_clan: ln_busy()).
@@ -12,9 +11,11 @@
 // t2r-test-autofind.txt (A/B automation): ticks + closes itself once unlocked.   Logs: 'notice: ...'.   Included from t2r-ext.c before the clan event code.
 #define LN_READ_MS 10000
 #define LN_VER 2                       // 2 = public release: shown again once to everyone, even after DON'T SHOW AGAIN on 1
-#define LN_EM "<font color=\"#ECE9E2\">"
+#define LN_EM "<font color=\"#E6E6E6\">"
 static struct { int st, pushes; uint64_t pushed_at, hold_t0; } g_ln;    // st: 0 unknown, 1 due, 2 pushed, 3 up, 4 done
 static uint64_t g_ln_page;
+static mb_t g_ln_mb;
+#define LN_H 1248.0f                   // = notice_widgets.layout()["h"]
 static int ln_seen(void) {
     FILE *f = exe_side_open("t2r-notice.txt", "r");
     if (!f) return 0;
@@ -42,18 +43,16 @@ static int ln_hold_fade(uint64_t now) {
 static int ui_select_is_mouse(void);
 static void ln_fill(int left_s) {
     char b[160];
-    ui_text("anim-group.lnBox.lnP0", "TWELVE WEEKS IS OUT, BUT IT IS STILL " LN_EM "UNFINISHED</font>. THIS IS AN EARLY, WORK-IN-PROGRESS RELEASE, " LN_EM "NOT THE FINISHED GAME</font>.");
-    ui_text("anim-group.lnBox.lnHead", "WHAT THAT MEANS");
-    ui_text("anim-group.lnBox.lnB0", "PERFORMANCE IS " LN_EM "NOT FINAL</font>: STUTTERS, LONG LOADS AND FRAME DROPS CAN HAPPEN.");
-    ui_text("anim-group.lnBox.lnB1", "GAMEPLAY IS " LN_EM "NOT FINAL</font>: WEAPONS, MELEE, MAPS AND BALANCE STILL CHANGE FROM UPDATE TO UPDATE.");
-    ui_text("anim-group.lnBox.lnB2", "EXPECT " LN_EM "BUGS AND CRASHES</font>, DISCONNECTS, BROKEN ANIMATIONS AND ROUGH EDGES.");
-    ui_text("anim-group.lnBox.lnB3", "SOME FEATURES ARE " LN_EM "MISSING OR PLACEHOLDER</font>.");
-    ui_text("anim-group.lnBox.lnP1", "BY PLAYING, YOU AGREE TO REPORT THE BUGS YOU FIND WITH " LN_EM "REPORT A BUG</font> IN THE LAUNCHER. SAY WHAT HAPPENED AND WHERE. EVERY REPORT HELPS.");
+    mb_text("anim-group.lnBox.lnP0", "Twelve Weeks is out, but it is still " LN_EM "unfinished</font>. This is an early, work-in-progress release, " LN_EM "not the finished game</font>.");
+    mb_text("anim-group.lnBox.lnB0", "Performance is " LN_EM "not final</font>: stutters, long loads and frame drops can happen.");
+    mb_text("anim-group.lnBox.lnB1", "Gameplay is " LN_EM "not final</font>: weapons, melee, maps and balance still change from update to update.");
+    mb_text("anim-group.lnBox.lnB2", "Expect " LN_EM "bugs and crashes</font>, disconnects, broken animations and rough edges.");
+    mb_text("anim-group.lnBox.lnB3", "Some features are " LN_EM "missing or placeholder</font>.");
+    mb_text("anim-group.lnBox.lnP1", "By playing, you agree to report the bugs you find with " LN_EM "Report a bug</font> in the launcher. Say what happened and where. Every report helps.");
     // (the countdown flickered every second - the timer fix: double-buffered through the hidden twin lnAckB)
-    if (left_s > 0) { snprintf(b, sizeof b, "I ACKNOWLEDGE (%d)", left_s); ui_text_db("anim-group.lnBox.lnCheck.lnAck", b); }
-    else ui_text_db("anim-group.lnBox.lnCheck.lnAck", "I ACKNOWLEDGE");
-    ui_text("anim-group.lnBox.lnBtn0.lnBtn0Tx", "CLOSE");
-    ui_text("anim-group.lnBox.lnBtn1.lnBtn1Tx", "CLOSE, DON'T SHOW AGAIN");
+    if (left_s > 0) snprintf(b, sizeof b, "I ACKNOWLEDGE (%d)", left_s);
+    else snprintf(b, sizeof b, "I ACKNOWLEDGE");
+    mb_text("anim-group.lnBox.lnCheck.lnAck", b);
 }
 static void ln_put(const char *path, float *last, float a) {      // alpha writes only on change (re-asserted every 30 frames)
     if (*last == a && g_frame % 30) return;
@@ -72,13 +71,14 @@ static void ln_close(int never) {
 }
 static void ln_page(int entered) {
     static uint64_t t0, read_t0, out_at; static int focus, ticked, h_sel, h_back, h_u, h_d, h_l, h_r, refill, gone, last_left, hov_last, never;
-    static float a_ck, a_b0, a_b1, a_fr, a_grp, a_dim, a_tm; static int v_tick, v_fo0, v_fo1, v_icon;
+    static float a_ck, a_b0, a_b1, a_fr, a_grp, a_dim; static int v_tick;
     uint64_t now = GetTickCount64();
     if (entered) {
         g_ln.st = 3; g_ln.pushes = 0;
         t0 = now; read_t0 = 0; out_at = 0; focus = 0; ticked = 0; gone = 0; refill = 10; last_left = -1; hov_last = -1; never = 0;
         h_sel = h_back = h_u = h_d = h_l = h_r = 1;              // whatever is held when the page opens
-        a_ck = a_b0 = a_b1 = a_fr = a_grp = a_dim = a_tm = -1.0f; v_tick = v_fo0 = v_fo1 = v_icon = -1;
+        a_ck = a_b0 = a_b1 = a_fr = a_grp = a_dim = -1.0f; v_tick = -1;
+        mb_begin(&g_ln_mb, LN_H);
         ln_fill(LN_READ_MS / 1000);
         xlog("notice: page up (%s)", g_lds_hold ? "under the TWELVE WEEKS title" : "over the MP menu");
     } else if (refill && !--refill) ln_fill(last_left > 0 ? last_left : 0);
@@ -104,8 +104,7 @@ static void ln_page(int entered) {
     int hov = -1;
     if (!locked) {
         if (ui_mouse_over("anim-group.lnBox.lnCheck", 1)) hov = 0;
-        else if (ticked && ui_mouse_over("anim-group.lnBox.lnBtn0", 1)) hov = 1;
-        else if (ticked && ui_mouse_over("anim-group.lnBox.lnBtn1", 1)) hov = 2;
+        else if (ticked && mb_hover(&g_ln_mb) >= 0) hov = 1 + mb_hover(&g_ln_mb);
     }
     if (hov >= 0 && hov != hov_last && hov != focus) { focus = hov; ui_sfx("sfx-cycle"); }
     hov_last = hov;
@@ -137,23 +136,15 @@ static void ln_page(int entered) {
     ln_put("lnDimG", &a_dim, fin);
     ln_put("anim-group.lnBox.lnCheck", &a_ck, locked ? 0.4f : 1.0f);
     ln_put("anim-group.lnBox.lnCheck.lnCheckFr", &a_fr, locked ? 0.35f : focus == 0 ? 1.0f : 0.45f);
-    ln_put("anim-group.lnBox.lnBtn0", &a_b0, ticked ? 1.0f : 0.35f);
-    ln_put("anim-group.lnBox.lnBtn1", &a_b1, ticked ? 1.0f : 0.35f);
+    ln_put("anim-group.lnBox.lnFoot.lnBtn0", &a_b0, ticked ? 1.0f : 0.35f);
+    ln_put("anim-group.lnBox.lnFoot.lnBtn1", &a_b1, ticked ? 1.0f : 0.35f);
     ln_vis("anim-group.lnBox.lnCheck.lnTick", &v_tick, ticked);
-    ln_vis("anim-group.lnBox.lnBtn0.lnBtn0Fo", &v_fo0, ticked && focus == 1);
-    ln_vis("anim-group.lnBox.lnBtn1.lnBtn1Fo", &v_fo1, ticked && focus == 2);
-    ln_vis("anim-group.lnHint.lnHintIcon", &v_icon, !locked);
-    ui_text_db("anim-group.lnHint.lnHintTx", locked ? "READ THE NOTICE" : ticked ? "SELECT" : "TICK");
-    float tm = !read_t0 ? 1.0f : locked ? 1.0f - (float)rd / LN_READ_MS : 0.0f;
-    if (fabsf(tm - a_tm) > 0.002f || (tm == 0.0f && a_tm != 0.0f)) {
-        a_tm = tm;
-        uint64_t w = ui_w("anim-group.lnBox.lnTimer");
-        if (tm > 0.0f) { w_visible(w, 1); w_scale(w, tm, 1.0f); } else w_visible(w, 0);
-    }
+    static const char *const LN_BTNS[2] = {"CLOSE", "CLOSE, DON'T SHOW AGAIN"};
+    mb_draw(&g_ln_mb, "anim-group.lnBox", "ln", "TWELVE WEEKS IS UNFINISHED", LN_BTNS, 2, ticked && focus ? focus - 1 : -1);
 }
 // the click gate (ui_click_gate_tick): the notice's clickable controls under the cursor
 static int ln_click_hit(void) {
-    return ui_mouse_over("anim-group.lnBox.lnCheck", 1) || ui_mouse_over("anim-group.lnBox.lnBtn0", 1) || ui_mouse_over("anim-group.lnBox.lnBtn1", 1);
+    return ui_mouse_over("anim-group.lnBox.lnCheck", 1) || mb_hover(&g_ln_mb) >= 0;
 }
 // once a frame (main tick): push the notice when the MP menu is on top
 static void ln_tick(void) {

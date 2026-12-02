@@ -38,9 +38,6 @@ YOU ARE THE HOST => JESTEŚ GOSPODARZEM
 WAITING FOR THE HOST TO START => CZEKANIE NA START GOSPODARZA
 JOINED THE LOBBY => DOŁĄCZONO DO LOBBY
 STARTING => START
-TYPE THE LOBBY CODE YOUR FRIEND SEES => WPISZ KOD LOBBY, KTÓRY WIDZI ZNAJOMY
-THE CODE HAS 5 LETTERS => KOD MA 5 ZNAKÓW
-JOINING... => DOŁĄCZANIE...
 TYPE THE CODE     ENTER  JOIN     ESC  CANCEL => WPISZ KOD     ENTER  DOŁĄCZ     ESC  ANULUJ
 UP / DOWN  LETTER     LEFT / RIGHT  MOVE     A  JOIN     B  CANCEL => GÓRA / DÓŁ  ZNAK     LEWO / PRAWO  RUCH     A  DOŁĄCZ     B  ANULUJ
 NO LOBBY WITH THAT CODE => NIE MA LOBBY Z TYM KODEM
@@ -133,3 +130,7 @@ The host sets every player's team. NO TEAM players are put where there is room. 
 Every player picks their own team. NO TEAM players are put where there is room. => Każdy gracz wybiera swoją drużynę. Gracze BEZ DRUŻYNY trafiają tam, gdzie jest miejsce.
 Pick the map of the next match, or let the lobby vote / the server pick at random from the pool. Greyed maps are not in the pool: picking one adds it. => Wybierz mapę następnego meczu albo pozwól lobby zagłosować / serwerowi wylosować z puli. Szare mapy są poza pulą: wybranie dodaje ją do puli.
 Select a map to put it in the pool or take it out. VOTE and RANDOM pick from the pool only. Maps a member's game cannot load are not listed. => Wybierz mapę, aby dodać ją do puli lub ją usunąć. GŁOSOWANIE i LOSOWA wybierają tylko z puli. Map, których gra któregoś członka nie wczyta, nie ma na liście.
+JOIN => DOŁĄCZ
+Type the lobby code your friend sees. => Wpisz kod lobby, który widzi znajomy.
+The code has 5 letters. => Kod ma 5 znaków.
+Joining... => Dołączanie...

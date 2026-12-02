@@ -28,6 +28,7 @@ import json
 import os
 import t2guid
 
+import msgbox_widgets as mb
 from clan_widgets import Builder, _templates, SUPPLY_BLUE, PM_TEXT, PM_DIM
 from matchflow_widgets import TEXT, CREAM, MAPIMG
 from nr_style import lm as tlm      # (was gearup13_widgets.tlm, same box; moved to the shared frame in ui-redesign-1117)
@@ -136,23 +137,22 @@ def build_lobby_page(main):
         b.text(f"smV{k}", sm, tlm(520, 140 + k * 74, 492, 64, right=1), "", 38, TEXT, align=2, tracking=2)
     # JOIN WITH CODE (modal)
     cd = b.group("cdBox", a, b.tl(0, 0, 3840, 2160), visible=0, depth=6.0)["guid"]
-    b.rect("cdDim", cd, b.bleed(), 0xFF000000, 170)
-    bx = b.group("cdPanel", cd, b.tl(1320, 700, 1200, 620))["guid"]
-    b.image("cdBlur", bx, b.fill(), "general-textures/blur-background.png", 0xFFFFFFFF, 255)
-    b.rect("cdBg", bx, b.fill(), 0xFF000000, 200)
-    b.frame("cdEdge", bx, b.fill(), 0xFFFFFFFF, 70, 2.0)
-    b.text("cdTitle", bx, b.tl(60, 40, 1080, 90), "JOIN WITH CODE", 54, TITLE, tracking=4)
-    b.text("cdSub", bx, b.tl(60, 128, 1080, 50), "TYPE THE LOBBY CODE YOUR FRIEND SEES", 28, DIM, face="Alternate", tracking=6)
-    cw, gap = 160, 32
-    x0 = (1200 - (CODE_LEN * cw + (CODE_LEN - 1) * gap)) // 2
+    mb.dim(b, cd, "cd")
+    bx, foot = mb.panel(b, cd, "cd", 510, "JOIN WITH CODE", ("JOIN", "CANCEL"), name="cdPanel")
+    mb.body(b, "cdSub", bx, mb.TOP, 1, "Type the lobby code your friend sees.")
+    cw, gap = 180, 32
+    x0 = (mb.FW - (CODE_LEN * cw + (CODE_LEN - 1) * gap)) // 2
     for k in range(CODE_LEN):
-        g = b.group(f"cdCell{k}", bx, b.tl(x0 + k * (cw + gap), 220, cw, 200))["guid"]
-        b.rect(f"cdCellBg{k}", g, b.fill(), 0xFFFFFFFF, 14)
-        b.rect(f"cdCellUl{k}", g, b.tl(0, 194, cw, 6), 0xFFFFFFFF, 120)
-        b.rect(f"cdCellCur{k}", g, b.tl(0, 194, cw, 6), SUPPLY_BLUE, 255, visible=0)
-        b.text(f"cdCh{k}", g, b.tl(0, 0, cw, 194), "", 120, TEXT, align=1, tracking=0)
-    b.text("cdErr", bx, b.tl(60, 450, 1080, 50), "", 30, 0xFFF2625A, face="Alternate", align=1, tracking=5)
-    b.text("cdKeys", bx, b.tl(60, 520, 1080, 50), "ENTER  JOIN     ESC  CANCEL", 28, DIM, face="Alternate", align=1, tracking=6)
+        g = b.group(f"cdCell{k}", bx, b.tl(x0 + k * (cw + gap), mb.CY + 190, cw, 210))["guid"]
+        b.rect(f"cdCellBg{k}", g, b.fill(), mb.TILE, mb.TILE_A)
+        b.rect(f"cdCellUl{k}", g, b.tl(0, 206, cw, 4), mb.WHITE, 90)
+        b.frame(f"cdCellCur{k}", g, b.fill(), mb.WHITE, 255, 3.0, visible=0)
+        mb.label(b, f"cdCh{k}", g, 0, 105, cw, 200, "", 110, mb.WHITE, center=1)
+        mb.twin(b, f"cdCh{k}")
+    b.text("cdErr", bx, b.tl(0, mb.CY + 418, mb.FW, 60), "", 34, mb.RED, align=1)
+    mb.twin(b, "cdErr")
+    mb.note(b, "cdKeys", foot)
+    mb.twin(b, "cdKeys")
     # order: the main pieces first (the page root first), then ours under anim-group, the rows inside menuList
     at = items.index(pc["menuList"]) + 1
     items[at:at] = rows

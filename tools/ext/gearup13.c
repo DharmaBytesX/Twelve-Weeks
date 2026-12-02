@@ -49,7 +49,7 @@ static struct { int ok, view, col, slot, opt, off; } g_gu_keep;    // the edit v
 // RENAME state (the name being typed: code points, cursor, the pad's held states; see the RENAME section)
 // mode 0: RENAME on the edit view; 1: the CREATE LOADOUT name box on the list; 2: RENAME of the focused custom loadout on the list (slot = its custom slot; 0 uses the active one). sel: the prefilled default is selected (the first letter typed replaces it),
 // dflt: the text is still the prefilled default (saved as "" = the default label, so it follows the language)
-static struct { int on, mode, sel, dflt, n, cur, pad, slot, h_u, h_d, h_l, h_r, h_sel, h_act, h_back, h_nx; uint32_t cp[LO_NM_MAX]; uint64_t t_u, t_d, t0, f0, click_f; } GN;
+static struct { int on, mode, sel, dflt, n, cur, pad, slot, h_u, h_d, h_l, h_r, h_sel, h_act, h_back, h_nx; uint32_t cp[LO_NM_MAX]; uint64_t t_u, t_d, t0, t_open, f0, click_f; } GN;
 static volatile LONG g_kt_on;               // 1 = a name is typed: the keyboard hook eats the keys (kt_ll_proc)
 static volatile LONG g_kt_enter;            // 1 = only Enter is eaten (chat.c: the in-game chat can open; Enter reaches kt_next, never the game or the menu)
 
@@ -557,8 +557,22 @@ static const char *gu_nofont(const char *s, char *o, size_t n) {         // s wi
     o[k] = 0;
     return o;
 }
+#define GU_NB_H 310.0f                          // = gearup13_widgets.py nbCard
+static mb_t g_nb_mb;
+static uint64_t g_nb_t0;
+static int g_nb_foc;
 static void gu_nb_fill(void) {                  // the name box's hint line (the keys are boxed prompts now)
-    ui_text("anim-group.nb.nbHint", GN.pad ? "UP / DOWN  LETTER     LEFT / RIGHT  MOVE" : "TYPE A NAME");
+    if (g_nb_t0 != GN.t_open) { g_nb_t0 = GN.t_open; g_nb_foc = 0; mb_begin(&g_nb_mb, GU_NB_H); }
+    mb_text("anim-group.nb.nbCard.nbFoot.nbHint", GN.pad ? "UP / DOWN  LETTER     LEFT / RIGHT  MOVE" : "");
+}
+static int gu_nb_draw(void) {                   // every frame the box is up: title + CREATE / SAVE, CANCEL -> the button under the cursor (-1 none)
+    const char *bt[2] = {GN.mode == 1 ? "CREATE" : "SAVE", "CANCEL"};
+    if (g_nb_t0 != GN.t_open) return -1;
+    int hv = mb_hover(&g_nb_mb), f = hv > 0 ? hv : 0;
+    if (hv >= 0 && f != g_nb_foc) ui_sfx("sfx-cycle");
+    g_nb_foc = f;
+    mb_draw(&g_nb_mb, "anim-group.nb.nbCard", "nb", "NAME YOUR LOADOUT", bt, 2, f);
+    return hv;
 }
 
 // ------------------------------------------------------------------ list view
@@ -1399,7 +1413,7 @@ static void gn_start(int mode, int slot, const char *init, const char *how) {
     while (*p && GN.n < LO_NM_MAX) p = lo_nm_dec(p, &GN.cp[GN.n++]);
     GN.cur = GN.n;
     GN.sel = GN.dflt = mode == 1 && GN.n > 0;
-    GN.on = 1; GN.t0 = GetTickCount64(); GN.f0 = GN.click_f = g_frame;
+    GN.on = 1; GN.t0 = GN.t_open = GetTickCount64(); GN.f0 = GN.click_f = g_frame;
     GN.pad = how[0] == 'p';
     GN.h_u = GN.h_d = GN.h_l = GN.h_r = GN.h_sel = GN.h_act = GN.h_back = GN.h_nx = 1;     // whatever is held now
     GN.t_u = GN.t_d = ~0ULL;
@@ -1501,6 +1515,8 @@ static int gn_tick(int click) {
     if (moved) { ui_sfx("sfx-cycle"); GN.t0 = GetTickCount64(); G.dirty = 1; }
     if (back) { g_gu13_repush_until = g_frame + 10; gn_end(0, "menu-back"); return 1; }     // (the engine may pop the page on menu-back: it comes back on the same view)
     if ((sel && !click) || nx) { gn_end(1, nx ? "menu-next" : "menu-select"); return 1; }
+    int nbv = gu_nb_draw();
+    if (click && nbv >= 0) { gn_end(nbv == 0, nbv == 0 ? "SAVE button" : "CANCEL button"); return 1; }
     if (click && g_gu_hov_sel) { gn_end(1, "SAVE clicked"); return 1; }
     if (click && g_gu_hov_rst) { GN.dflt = 0; if (GN.sel) gn_unsel(1); else gn_delete(GN.cur >= GN.n); ui_sfx("sfx-cycle"); GN.t0 = GetTickCount64(); G.dirty = 1; return 1; }
     if (click && g_gu_hov_back) { gn_end(0, "CANCEL clicked"); return 1; }
@@ -1519,7 +1535,7 @@ static void gn_text(char *t, size_t tn) {      // the name with the cursor (a bl
 static void gn_title(void) {                     // CREATE LOADOUT and RENAME: the NAME YOUR LOADOUT box's field
     char t[256];
     gn_text(t, sizeof t);
-    ui_text_raw("anim-group.nb.nbField", t);
+    mb_text("anim-group.nb.nbCard.nbField", t);       // (the blinking cursor: double-buffered)
 }
 // the breadcrumb (nrui.c nr_header: GEAR UP | the page). It re-places the divider / rule from the measured widths, so it is written only when the text changes
 static void gu_head_set(const char *page) {

@@ -20,6 +20,7 @@ import t2guid
 
 import nr_style as N
 from nr_style import WHITE, GREY, ACC, pt, lm
+import msgbox_widgets as mb
 from clan_widgets import Builder, _templates
 
 PAGE = "gearup13"
@@ -55,7 +56,6 @@ LS_DESC_W = 1000
 LS_DESC_Y, LS_DESC_H = 448, 560
 LB_X0, LB_X1, LB_Y = DX0L, 3700, 1240   # the LP bar
 PERK_Y = 1500
-NB_X, NB_Y, NB_W, NB_H = 1220, 760, 1400, 500   # the NAME YOUR LOADOUT box
 
 # ---- edit (mockup x 2)
 SX0, SL_Y0, SL_P, THUMB_W, THUMB_H = 148, 300, 224, 256, 152      # ladder
@@ -217,16 +217,15 @@ def build_page(main):
     # ------------------------------------------------------------ the NAME YOUR LOADOUT box (CREATE LOADOUT / RENAME; gearup13.c gn_*). Under the boxed prompts,
     # which read CREATE / SAVE, CANCEL, DELETE while it is open. The field is the name being typed with its cursor, prefilled CUSTOM LOADOUT n.
     nb = b.group("nb", a, b.tl(0, 0, 3840, 2160), visible=0)["guid"]
-    b.rect("nbDim", nb, b.bleed(), 0xFF000000, 170)
-    b.rect("nbCard", nb, b.tl(NB_X, NB_Y, NB_W, NB_H), N.TILE, 245)
-    b.frame("nbFrame", nb, b.tl(NB_X, NB_Y, NB_W, NB_H), WHITE, 70, 2.0)
-    b.text("nbHead", nb, lm(NB_X + 70, NB_Y + 50, NB_W - 140, 90), "NAME YOUR LOADOUT", pt(30), WHITE, tracking=3)
-    b.rect("nbSep", nb, b.tl(NB_X + 70, NB_Y + 156, NB_W - 140, N.HAIR), WHITE, N.HAIR_A)
-    b.rect("nbBox", nb, b.tl(NB_X + 70, NB_Y + 196, NB_W - 140, 120), N.TILE, 230)
-    b.frame("nbBoxFrame", nb, b.tl(NB_X + 70, NB_Y + 196, NB_W - 140, 120), WHITE, 255, 3.0)
-    b.text("nbField", nb, lm(NB_X + 110, NB_Y + 196, NB_W - 220, 120), "CUSTOM LOADOUT 7", pt(30), WHITE, tracking=3)
-    b.text("nbSub", nb, lm(NB_X + 70, NB_Y + 350, NB_W - 140, 56), "UP TO 20 LETTERS", pt(20), GREY, tracking=3)
-    b.text("nbHint", nb, lm(NB_X + 70, NB_Y + 418, NB_W - 140, 56), "", pt(20), GREY, tracking=3)
+    mb.dim(b, nb, "nb")
+    nc, foot = mb.panel(b, nb, "nb", 310, "NAME YOUR LOADOUT", ("SAVE", "CANCEL"), name="nbCard")
+    b.rect("nbBox", nc, b.tl(0, mb.CY + 80, mb.FW, 124), mb.TILE, mb.TILE_A)
+    b.frame("nbBoxFrame", nc, b.tl(0, mb.CY + 80, mb.FW, 124), WHITE, 255, 3.0)
+    mb.label(b, "nbField", nc, 32, mb.CY + 142, mb.FW - 64, 120, "CUSTOM LOADOUT 7", mb.PT, WHITE)
+    mb.twin(b, "nbField")               # (the blinking cursor: ui_text_db)
+    b.text("nbSub", nc, b.tl(0, mb.CY + 222, mb.FW, 60), "Up to 20 letters.", 34, mb.GREY)
+    mb.note(b, "nbHint", foot)
+    mb.twin(b, "nbHint")
 
     N.prompt_slots(b, a)                                           # the boxed key prompts (nrui.c nr_prompts), last: above the name box's dim
     w = {k: copy.deepcopy(v) for k, v in main.items() if k != "items"}

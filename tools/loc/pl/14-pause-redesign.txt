@@ -12,6 +12,8 @@ STAY => ZOSTAŃ
 # the box restyled like the launch notice (ARE YOU SURE?, LEAVE MATCH | STAY)
 ARE YOU SURE? => CZY NA PEWNO?
 LEAVE MATCH => OPUŚĆ MECZ
-YOU ARE ABOUT TO LEAVE THE MATCH. => ZARAZ OPUŚCISZ MECZ.
 YOUR CLAN => TWÓJ KLAN
-WILL SUFFER. => UCIERPI.
+# ARE YOU SURE? in the game's own message box
+You are about to leave the match. => Zaraz opuścisz mecz.
+You are about to leave the match. Your clan => Zaraz opuścisz mecz. Twój klan
+will suffer. => ucierpi.

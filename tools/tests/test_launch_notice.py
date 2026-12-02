@@ -1,5 +1,5 @@
 """test_launch_notice.py - the launch notice page (tools/features/notice_widgets.py) and its driver (tools/ext/launchnote.c) agree: every widget
-path launchnote.c writes exists in the built page, names are unique, the box and the prompt under it sit inside the 3840 x 2160 canvas, text slots
+path launchnote.c writes exists in the built page, names are unique, the box sits inside the 3840 x 2160 canvas, text slots
 do not overlap, and every English text piece the driver sets (cut at the <font> tags the way the loc layer cuts it) has a Polish entry in
 tools/loc/pl/11-notice.txt and in tools/ext/loc_pl.h. No game files needed (a stub of the main menu stands in for the real one).
   python tools/tests/test_launch_notice.py"""
@@ -68,21 +68,17 @@ def abs_rect(i):
 
 bx, by_, bw, bh = abs_rect(P["anim-group.lnBox"])
 check(bx >= 0 and by_ >= 0 and bx + bw <= nw.W and by_ + bh <= nw.H, "box inside the canvas (%d,%d %dx%d)" % (bx, by_, bw, bh))
-hx, hy, hw, hh = abs_rect(P["anim-group.lnHint"])
-check(hy + hh <= nw.H, "prompt under the box inside the canvas (bottom %d)" % (hy + hh))
-check(hy >= by_ + bh, "prompt below the box")
 slots = sorted((abs_rect(P["anim-group.lnBox." + n]) for n, _, _ in nw.SLOTS), key=lambda r: r[1])
 ov = [k for k in range(len(slots) - 1) if slots[k][1] + slots[k][3] > slots[k + 1][1]]
 check(not ov, "text slots do not overlap")
 lay = nw.layout()
-check(lay["check"] > lay["lnP1"] and lay["btn"] > lay["check"] and lay["h"] > lay["btn"] + 124, "checkbox, then buttons, then the box edge")
+check(lay["check"] > lay["lnP1"] and lay["h"] > lay["check"], "checkbox, then the foot")
 
 # every text piece the driver sets has a Polish entry (the loc layer cuts at tags and trims blanks)
-texts = re.findall(r'ui_text(?:_db)?\("[^"]+",\s*((?:"(?:[^"\\]|\\.)*"\s*(?:LN_EM\s*)?)+)\)', src)
+texts = re.findall(r'mb_text\("[^"]+",\s*((?:"(?:[^"\\]|\\.)*"\s*(?:LN_EM\s*)?)+)\)', src)
 texts += re.findall(r'snprintf\(b, sizeof b, ("(?:[^"\\]|\\.)*")', src)
-texts += re.findall(r'locked \? ("[^"]+") : ticked \? ("[^"]+") : ("[^"]+")', src)[0] if re.search(r'locked \? "', src) else []
-for t in re.findall(r'ui_text_db\("([^"]+)"', src):
-    check(t + "B" in P, "double-buffer twin %sB exists (the timer flicker fix)" % t)
+texts += re.findall(r'LN_BTNS\[2\] = \{("[^"]+"), ("[^"]+")\}', src)[0]
+check("anim-group.lnBox.lnCheck.lnAckB" in P, "double-buffer twin lnAckB exists (the timer flicker fix)")
 pieces = set()
 for t in texts:
     t = t.replace("LN_EM", '"<font>"')                 # (the emphasis macro = a tag: the loc layer cuts there)
@@ -123,7 +119,7 @@ kused = set(re.findall(r'"((?:anim-group|knDimG)(?:\.[A-Za-z0-9]+)*)"', ksrc))
 kmiss = sorted(u for u in kused if u not in KP)
 check(not kmiss, "every widget path kicknote.c writes exists (%d paths)%s" % (len(kused), (": missing " + ", ".join(kmiss)) if kmiss else ""))
 kpieces = set()
-for f in re.findall(r'(?:ui_text\("[^"]+",\s*|snprintf\(out, n, )("(?:[^"\\]|\\.)*")', ksrc):
+for f in re.findall(r'(?:mb_text\("[^"]+",\s*|snprintf\(out, n, )("(?:[^"\\]|\\.)*")', ksrc):
     for piece in re.split(r"<[^>]*>", f.strip('"').replace('\\"', '"')):
         piece = piece.strip()
         if re.search(r"[A-Za-z]{2}", piece) and piece != "%s":

@@ -32,13 +32,15 @@ enum { RPP_FORM, RPP_SENDING, RPP_SENT };
 #define RP_BODY RP_PANEL ".rpBody"
 
 static struct {
-    int open, shown, phase, focus, reason, fo_vis, hov_last, ncand, ci;
+    int open, shown, phase, focus, reason, hov_last, ncand, ci;
     char cand[8][48];
     char err[128], msg[256];
     uint64_t t0, block_until;
     WORD pb; uint64_t rep_at; int rep_dir;
 } g_rp;
 static ced_t g_rp_ed;
+static mb_t g_rp_mb;
+#define RP_H_FORM 1000.0f            // = report_widgets.BOX_H
 
 // ------------------------------------------------------------------ worker (one report at a time)
 static volatile LONG g_rp_busy, g_rp_res;            // res: 0 none yet, 1 sent, 2 refused / failed (g_rp_wmsg says why)
@@ -125,11 +127,11 @@ static int rp_send(void) {
     return 1;
 }
 static const char *rp_why_text(const char *w) {      // the server's reason -> the player's line
-    if (!strcmp(w, "too many reports today")) return "YOU HAVE SENT TOO MANY REPORTS TODAY.";
-    if (!strcmp(w, "already reported")) return "YOU ALREADY REPORTED THIS PLAYER TODAY.";
+    if (!strcmp(w, "too many reports today")) return "You have sent too many reports today.";
+    if (!strcmp(w, "already reported")) return "You already reported this player today.";
     if (!strcmp(w, "not listed") || !strcmp(w, "no such player") || !strcmp(w, "not in that match") || !strcmp(w, "match too old"))
-        return "THIS PLAYER CAN NOT BE REPORTED FROM HERE. USE REPORT A PLAYER IN THE LAUNCHER.";
-    return "THE SERVER DID NOT ANSWER. TRY AGAIN.";
+        return "This player can not be reported from here. Use Report a player in the launcher.";
+    return "The server did not answer. Try again.";
 }
 
 // ------------------------------------------------------------------ open / close
@@ -145,7 +147,7 @@ static void rp_open(const char *nm) {
     if (!g_rp.ncand) return;
     g_rp.ci = 0;
     for (int i = 0; nm && i < g_rp.ncand; i++) if (!strcmp(g_rp.cand[i], nm)) g_rp.ci = i;
-    g_rp.open = 1; g_rp.shown = 0; g_rp.phase = RPP_FORM; g_rp.focus = RPF_R0; g_rp.reason = -1; g_rp.fo_vis = -1; g_rp.hov_last = -1;
+    g_rp.open = 1; g_rp.shown = 0; g_rp.phase = RPP_FORM; g_rp.focus = RPF_R0; g_rp.reason = -1; g_rp.hov_last = -1;
     g_rp.err[0] = g_rp.msg[0] = 0; g_rp.t0 = GetTickCount64(); g_rp.pb = 0xFFFF; g_rp.rep_at = 0;
     memset(&g_rp_ed, 0, sizeof g_rp_ed);
     kt_raw_install();
@@ -221,57 +223,49 @@ static void rp_act(void) {                            // select on the focused i
     if (f >= RPF_R0 && f < RPF_FIELD) { g_rp.reason = f - RPF_R0; g_rp.err[0] = 0; ui_sfx("sfx-select"); return; }
     if (f == RPF_FIELD) { rp_type_start(); return; }
     if (f == RPF_SEND) {
-        if (g_rp.reason < 0) { snprintf(g_rp.err, sizeof g_rp.err, "PICK A REASON FIRST."); g_rp.focus = RPF_R0; ui_sfx("sfx-cycle"); return; }
+        if (g_rp.reason < 0) { snprintf(g_rp.err, sizeof g_rp.err, "Pick a reason first."); g_rp.focus = RPF_R0; ui_sfx("sfx-cycle"); return; }
         if (rp_send()) { g_rp.phase = RPP_SENDING; g_rp.err[0] = 0; ui_sfx("sfx-select"); }
         (void)now;
     }
 }
 
 // ------------------------------------------------------------------ drawing
+static const char *rp_tr(const char *s) { const char *t = loc_tr(s); return t ? t : s; }
 static void rp_draw(uint64_t now) {
     char b[CH_BUF + 64];
     int form = g_rp.phase != RPP_SENT;
-    ui_text(RP_PANEL ".rpTitle", form ? "REPORT PLAYER" : "REPORT SENT");
-    ui_visible(RP_BODY, form);
-    ui_visible(RP_PANEL ".rpMsg", !form);
-    if (!form) ui_text(RP_PANEL ".rpMsg", g_rp.msg);
+    mb_vis(RP_BODY, form);
+    mb_vis(RP_PANEL ".rpMsg", !form);
+    if (!form) mb_text(RP_PANEL ".rpMsg", g_rp.msg);
+    mb_height(&g_rp_mb, RP_PANEL, "rp", form ? RP_H_FORM : mb_body_h(3));
     // the player
-    ui_text(RP_BODY ".rpPlName", g_rp.ci < g_rp.ncand ? g_rp.cand[g_rp.ci] : "");
-    ui_visible(RP_BODY ".rpPlHl", g_rp.focus == RPF_PLAYER);
+    mb_text(RP_BODY ".rpPl.rpPlName", g_rp.ci < g_rp.ncand ? g_rp.cand[g_rp.ci] : "");
+    mb_vis(RP_BODY ".rpPl.rpPlHl", g_rp.focus == RPF_PLAYER);
     float aa = g_rp.ncand > 1 ? (g_rp.focus == RPF_PLAYER ? 1.0f : 0.6f) : 0.15f;
-    w_alpha(ui_w(RP_BODY ".rpPlPrev"), aa); w_alpha(ui_w(RP_BODY ".rpPlNext"), aa);
+    mb_alpha(RP_BODY ".rpPl.rpPlPrev", aa); mb_alpha(RP_BODY ".rpPl.rpPlNext", aa);
     // the reasons
     for (int i = 0; i < RP_N; i++) {
         char p[96];
-        snprintf(p, sizeof p, RP_BODY ".rpR%d.rpR%dHl", i, i); ui_visible(p, g_rp.focus == RPF_R0 + i);
-        snprintf(p, sizeof p, RP_BODY ".rpR%d.rpR%dOn", i, i); ui_visible(p, g_rp.reason == i);
-        snprintf(p, sizeof p, RP_BODY ".rpR%d.rpR%dTx", i, i); w_alpha(ui_w(p), g_rp.reason == i || g_rp.focus == RPF_R0 + i ? 1.0f : 0.72f);
+        snprintf(p, sizeof p, RP_BODY ".rpR%d.rpR%dHl", i, i); mb_vis(p, g_rp.focus == RPF_R0 + i);
+        snprintf(p, sizeof p, RP_BODY ".rpR%d.rpR%dOn", i, i); mb_vis(p, g_rp.reason == i);
+        snprintf(p, sizeof p, RP_BODY ".rpR%d.rpR%dTx", i, i); mb_alpha(p, g_rp.reason == i || g_rp.focus == RPF_R0 + i ? 1.0f : 0.72f);
     }
     // the field
     if (g_rp_ed.on) ced_show(&g_rp_ed, b, sizeof b, now);
     else snprintf(b, sizeof b, "%s", g_rp_ed.b);
-    ui_text(RP_BODY ".rpFld.rpFldTx", b);
-    ui_visible(RP_BODY ".rpFld.rpFldPh", !g_rp_ed.on && !g_rp_ed.len);
-    ui_visible(RP_BODY ".rpFld.rpFldFo", g_rp_ed.on || g_rp.focus == RPF_FIELD);
-    w_alpha(ui_w(RP_BODY ".rpFld.rpFldFo"), g_rp_ed.on ? 1.0f : 0.55f);
-    snprintf(b, sizeof b, "%d / %d", g_rp_ed.nch, CH_MAXC);
-    ui_text(RP_BODY ".rpTxCnt", b);
-    ui_text(RP_PANEL ".rpErr", g_rp.err);
+    mb_text(RP_BODY ".rpFld.rpFldTx", b);
+    mb_vis(RP_BODY ".rpFld.rpFldPh", !g_rp_ed.on && !g_rp_ed.len);
+    mb_vis(RP_BODY ".rpFld.rpFldFo", g_rp_ed.on || g_rp.focus == RPF_FIELD);
+    mb_alpha(RP_BODY ".rpFld.rpFldFo", g_rp_ed.on ? 1.0f : 0.55f);
+    snprintf(b, sizeof b, "%d | %d", g_rp_ed.nch, CH_MAXC);
+    mb_text(RP_BODY ".rpTxCnt", b);
+    // the line left of the buttons: what went wrong, or how to end typing
+    mb_text(RP_PANEL ".rpFoot.rpErr", form && !g_rp_ed.on ? g_rp.err : "");
+    mb_text(RP_PANEL ".rpFoot.rpHint", g_rp_ed.on ? "ENTER  DONE TYPING" : "");
     // the buttons
-    ui_visible(RP_PANEL ".rpBtn0", form);
-    ui_text(RP_PANEL ".rpBtn0.rpBtn0Tx", g_rp.phase == RPP_SENDING ? "SENDING..." : "SEND REPORT");
-    w_alpha(ui_w(RP_PANEL ".rpBtn0"), g_rp.phase == RPP_SENDING ? 0.5f : g_rp.reason < 0 ? 0.6f : 1.0f);
-    ui_text(RP_PANEL ".rpBtn1.rpBtn1Tx", form ? "CANCEL" : "CLOSE");
-    if (g_rp.focus != g_rp.fo_vis) {
-        g_rp.fo_vis = g_rp.focus;
-        ui_visible(RP_PANEL ".rpBtn0.rpBtn0Fo", g_rp.focus == RPF_SEND);
-        ui_visible(RP_PANEL ".rpBtn1.rpBtn1Fo", g_rp.focus == RPF_CANCEL);
-    }
-    // the prompts under the box
-    ui_visible(RP_BOX ".rpHint.rpHintIc0", !g_rp_ed.on && form);
-    ui_text(RP_BOX ".rpHint.rpHintTx0", g_rp_ed.on ? "ENTER  DONE TYPING" : form ? "SELECT" : "");
-    ui_visible(RP_BOX ".rpHint.rpHintIc1", !g_rp_ed.on);
-    ui_text(RP_BOX ".rpHint.rpHintTx1", g_rp_ed.on ? "" : form ? "CANCEL" : "CLOSE");
+    const char *bt[2] = {form ? g_rp.phase == RPP_SENDING ? "SENDING..." : "SEND REPORT" : NULL, form ? "CANCEL" : "CLOSE"};
+    mb_draw(&g_rp_mb, RP_PANEL, "rp", form ? "REPORT PLAYER" : "REPORT SENT", bt, 2, g_rp.focus == RPF_SEND ? 0 : g_rp.focus == RPF_CANCEL ? 1 : -1);
+    if (form) mb_alpha(RP_PANEL ".rpFoot.rpBtn0", g_rp.phase == RPP_SENDING ? 0.5f : g_rp.reason < 0 ? 0.6f : 1.0f);
     float fin = (float)(now - g_rp.t0) / 200.0f;          // fades in like the leave box (0.2 s)
     w_alpha(ui_w(RP_BOX), fin > 1.0f ? 1.0f : fin < 0.0f ? 0.0f : fin);
 }
@@ -316,14 +310,14 @@ static void rp_tick(void) {
     g_rp_up = 1;
     kt_keepalive();
     rp_pad_block();
-    if (!g_rp.shown) { g_rp.shown = 1; g_rp.fo_vis = -1; ui_visible(RP_BOX, 1); }
+    if (!g_rp.shown) { g_rp.shown = 1; ui_visible(RP_BOX, 1); mb_begin(&g_rp_mb, RP_H_FORM); }
     // the worker's answer
     LONG res = g_rp_res;
     if (g_rp.phase == RPP_SENDING && res && !g_rp_busy) {
         InterlockedExchange(&g_rp_res, 0);
         if (res == 1) {
             g_rp.phase = RPP_SENT; g_rp.focus = RPF_CANCEL; g_rp_ed.on = 0;
-            snprintf(g_rp.msg, sizeof g_rp.msg, "THANK YOU. EVERY REPORT IS REVIEWED.\n%s  -  %s\n%s", g_rp.cand[g_rp.ci], loc_tr(RP_TAG[g_rp.reason]), g_rp_wmsg);   // (the reason in the active language: the line itself is a name)
+            snprintf(g_rp.msg, sizeof g_rp.msg, "%s\n%s, %s\n%s", rp_tr("Thank you. Every report is reviewed."), g_rp.cand[g_rp.ci], rp_tr(RP_TAG[g_rp.reason]), g_rp_wmsg);   // (each piece in the active language: the whole text is no table entry)
             ui_sfx("sfx-select");
         } else {
             g_rp.phase = RPP_FORM;
@@ -371,12 +365,11 @@ static void rp_tick(void) {
     }
     if (!g_rp.open) return;
     // mouse: hover moves the focus, a click acts on what is under it
-    int hov = -1;
-    if (ui_mouse_over(RP_PANEL ".rpBtn0", 1) && g_rp.phase != RPP_SENT) hov = RPF_SEND;
-    else if (ui_mouse_over(RP_PANEL ".rpBtn1", 1)) hov = RPF_CANCEL;
+    int hov = -1, bh = mb_hover(&g_rp_mb);
+    if (bh >= 0) hov = bh == 0 ? RPF_SEND : RPF_CANCEL;
     else if (g_rp.phase != RPP_SENT) {
         if (ui_mouse_over(RP_BODY ".rpFld", 0)) hov = RPF_FIELD;
-        else if (ui_mouse_over(RP_BODY ".rpPlName", 0) || ui_mouse_over(RP_BODY ".rpPlPrev", 0) || ui_mouse_over(RP_BODY ".rpPlNext", 0)) hov = RPF_PLAYER;
+        else if (ui_mouse_over(RP_BODY ".rpPl", 0)) hov = RPF_PLAYER;
         else for (int i = 0; i < RP_N && hov < 0; i++) { char p[64]; snprintf(p, sizeof p, RP_BODY ".rpR%d", i); if (ui_mouse_over(p, 0)) hov = RPF_R0 + i; }
     }
     if (hov >= 0 && hov != g_rp.hov_last && !g_rp_ed.on) { if (g_rp.focus != hov) ui_sfx("sfx-cycle"); g_rp.focus = hov; }
@@ -385,8 +378,8 @@ static void rp_tick(void) {
     if (click && hov >= 0) {
         if (g_rp_ed.on && hov != RPF_FIELD) g_rp_ed.on = 0;
         g_rp.focus = hov;
-        if (hov == RPF_PLAYER) {                                  // the arrows: left half = previous, right half = next
-            int prev = ui_mouse_over(RP_BODY ".rpPlPrev", 0);
+        if (hov == RPF_PLAYER) {                                  // a click on < = the previous player, anywhere else on the row = the next
+            int prev = ui_mouse_over(RP_BODY ".rpPl.rpPlPrev", 0);
             if (g_rp.ncand > 1) { g_rp.ci = (g_rp.ci + g_rp.ncand + (prev ? -1 : 1)) % g_rp.ncand; ui_sfx("sfx-cycle"); }
         } else if (hov != RPF_FIELD || !g_rp_ed.on) rp_act();
     } else if (click && g_rp_ed.on) g_rp_ed.on = 0;        // a click elsewhere ends typing

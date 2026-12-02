@@ -417,58 +417,19 @@ def _pnr_rule_scale(it, x0, x1):
     it["scale.x"] = float(max(2.0, x1 - x0) / nr.RULE_W0)
 
 
-# the LEAVE GAME confirm box: the launch / kick
-# notice look (notice_widgets.py) - dim, black box with the thin grey frame, a centred title, a rule, the message, two framed buttons (the focused
-# one has the white frame), the prompts under the box. t2r-ext lq_tick shows it, moves the focus and fills lqMsg.
-LQ_W = 1640                              # = notice_widgets.KN_W
-LQ_BTN_W, LQ_BTN_H, LQ_BTN_GAP = 688, 124, 40
-
-
-def lq_layout():
-    """-> box-relative y of the title, rule, message, buttons + the box height (= notice_widgets.kick_layout, a 2-line message)"""
-    y = 84
-    L = {"title": y}
-    y += 110 + 30
-    L["rule"] = y
-    y += 56
-    L["msg"] = y
-    y += 2 * 76 + 64
-    L["btn"] = y
-    y += LQ_BTN_H + 80
-    L["h"] = y
-    return L
-
-
+# the LEAVE GAME confirm box (add_pause_nr lqBox): the game's own message box (msgbox_widgets.py). t2r-ext lq_tick shows it, moves the focus and
+# fills lqMsg; mbox.c places the title's rule and the buttons.
 def add_leave_box(b, a):
-    """lqBox: lqDim, lqPanel(+Fr), lqTitle, lqRule, lqMsg, lqBtn0 (LEAVE MATCH) / lqBtn1 (STAY) with Bg / Fr / Fo / Tx, lqHint (select + back)"""
-    import notice_widgets as nw
-    L = lq_layout()
-    bw, bh = LQ_W, L["h"]
-    bx, by_ = (W - bw) / 2, (H - bh) / 2 - 40
+    """lqBox > lqBlur / lqDim, lqPanelG > lqTitle, lqRule, lqMsg, lqFoot > lqBtn0 (LEAVE MATCH) / lqBtn1 (STAY), each Hit / Fo / Tx"""
+    import msgbox_widgets as mb
     lq = b.group("lqBox", a, b.tl(0, 0, W, H), visible=0)["guid"]
-    b.rect("lqDim", lq, b.bleed(), 0xFF000000, 215)     # (darker than the notice's 120: the busy scoreboard page is under it)
-    box = b.group("lqPanelG", lq, b.tl(bx, by_, bw, bh))["guid"]
-    b.rect("lqPanel", box, b.fill(), nw.FILL, 246)
-    b.frame("lqPanelFr", box, b.fill(), 0xFF464646, 255, 2.0)
-    inner = bw - 2 * nw.PAD
-    b.text("lqTitle", box, b.tl(nw.PAD, L["title"], inner, 110), "ARE YOU SURE?", nw.KN_TITLE_PT, nw.WHITE, align=1, tracking=6)
-    b.line("lqRule", box, nw.PAD, L["rule"], bw - nw.PAD, L["rule"], 0xFF3A3A3A, 255, 2.0)
-    b.text("lqMsg", box, b.tl(nw.PAD, L["msg"], inner, 2 * nw.LINE), LQ_MSG_CLAN, nw.KN_MSG_PT, nw.BODY, align=1, multiline=1, valign=0, tracking=3)
-    x0 = (bw - 2 * LQ_BTN_W - LQ_BTN_GAP) / 2
-    for i, label in enumerate(("LEAVE MATCH", "STAY")):
-        g = b.group("lqBtn%d" % i, box, b.tl(x0 + i * (LQ_BTN_W + LQ_BTN_GAP), L["btn"], LQ_BTN_W, LQ_BTN_H))["guid"]
-        b.rect("lqBtn%dBg" % i, g, b.fill(), nw.BTN_FILL, 255)
-        b.frame("lqBtn%dFr" % i, g, b.fill(), nw.FRAME, 255, 2.0)
-        b.frame("lqBtn%dFo" % i, g, b.fill(), nw.FOCUS, 255, 4.0, visible=int(i == 1))     # STAY has the focus when the box comes up
-        b.text("lqBtn%dTx" % i, g, b.fill(), label, nw.BTN_PT, nw.WHITE, align=1, tracking=4)
-    hg = b.group("lqHint", lq, b.tl(bx, by_ + bh + 44, bw, 60))["guid"]
-    b.image("lqHintIc0", hg, b.tl(0, 2, 56, 56), "menu:select", 0xFFFFFFFF)
-    b.text("lqHintTx0", hg, b.tl(76, 0, 500, 60), "SELECT", nw.HINT_PT, nw.DIM, tracking=4)
-    b.image("lqHintIc1", hg, b.tl(420, 2, 56, 56), "menu:back", 0xFFFFFFFF)
-    b.text("lqHintTx1", hg, b.tl(496, 0, 600, 60), "STAY", nw.HINT_PT, nw.DIM, tracking=4)
+    mb.dim(b, lq, "lq")
+    box, _f = mb.panel(b, lq, "lq", mb.TOP - mb.CY + mb.LINE_H + 40, "ARE YOU SURE?", ("LEAVE MATCH", "STAY"), name="lqPanelG")
+    mb.body(b, "lqMsg", box, mb.TOP, 3, LQ_MSG_CLAN)
+    next(i for i in b.items if i["name"] == "lqBtn1Fo")["visible"] = 1      # STAY has the focus when the box comes up
 
 
-LQ_MSG_CLAN = 'YOU ARE ABOUT TO LEAVE THE MATCH.\nYOUR CLAN <font color="#fd6d51">WILL SUFFER.</font>'     # = t2r-ext lq_fill
+LQ_MSG_CLAN = 'You are about to leave the match. Your clan <font color="#fd6d51">will suffer.</font>'     # = t2r-ext lq_fill
 
 
 def add_pause_nr(wdir):

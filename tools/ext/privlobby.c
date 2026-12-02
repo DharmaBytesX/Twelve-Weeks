@@ -361,6 +361,11 @@ static void pl_open(const char *why) {             // from the mode box: our lob
 }
 static int pl_code_ok(char c) { return (c >= 'A' && c <= 'Z' && c != 'I' && c != 'O') || (c >= '2' && c <= '9'); }
 static const char PL_ALPHA[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+#define PL_CD "anim-group.cdBox.cdPanel"
+#define PL_CD_H 510.0f               // = private13_widgets.py cdPanel
+static mb_t g_pl_mb;
+static int g_pl_mbf, g_pl_mbh;        // the focused button (JOIN unless the mouse is on CANCEL), the last hovered one
+static int g_pl_mbup;
 static void pl_code_open(void) {
     PLL.code_open = 1; PLL.cur = 0; memset(PLL.code, 0, sizeof PLL.code); PLL.err[0] = 0; PLL.code_ms = GetTickCount64();
     for (int vk = 8; vk < 0xC0; vk++) PLL.hk[vk] = (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -370,25 +375,25 @@ static void pl_code_open(void) {
 static void pl_code_close(const char *why) { PLL.code_open = 0; PLL.dirty = 1; xlog("private: JOIN WITH CODE closed (%s)", why); }
 static void pl_code_send(void) {
     int n = (int)strlen(PLL.code);
-    if (n < PL_CODE_LEN) { ui_sfx("sfx-menu-error"); snprintf(PLL.err, sizeof PLL.err, "THE CODE HAS 5 LETTERS"); PLL.dirty = 1; return; }
+    if (n < PL_CODE_LEN) { ui_sfx("sfx-menu-error"); snprintf(PLL.err, sizeof PLL.err, "The code has 5 letters."); PLL.dirty = 1; return; }
     if (PL.s.in && !strcmp(PL.s.code, PLL.code)) { pl_code_close("own code"); return; }
     pl_queue(PL_S_JOIN, PLL.code);
     ui_sfx("sfx-select");
-    snprintf(PLL.err, sizeof PLL.err, "JOINING...");
+    snprintf(PLL.err, sizeof PLL.err, "Joining...");
     PLL.dirty = 1;
 }
 static void pl_code_fill(void) {
     char p[96], c[4];
     for (int k = 0; k < PL_CODE_LEN; k++) {
-        snprintf(p, sizeof p, "anim-group.cdBox.cdPanel.cdCell%d.cdCh%d", k, k);
+        snprintf(p, sizeof p, PL_CD ".cdCell%d.cdCh%d", k, k);
         c[0] = PLL.code[k] ? PLL.code[k] : 0; c[1] = 0;
         if (!c[0] && k == PLL.cur && g_pad_mode) { c[0] = 'A'; }               // (the pad's letter picker starts at A, drawn dim until it is taken)
-        pl_text(p, c[0] ? c : "");
-        snprintf(p, sizeof p, "anim-group.cdBox.cdPanel.cdCell%d.cdCellCur%d", k, k);
-        pl_vis(p, k == PLL.cur);
+        mb_text(p, c[0] ? c : "");
+        snprintf(p, sizeof p, PL_CD ".cdCell%d.cdCellCur%d", k, k);
+        mb_vis(p, k == PLL.cur);
     }
-    pl_text("anim-group.cdBox.cdPanel.cdErr", PLL.err);
-    pl_text("anim-group.cdBox.cdPanel.cdKeys", g_pad_mode ? "UP / DOWN  LETTER     LEFT / RIGHT  MOVE     A  JOIN     B  CANCEL" : "TYPE THE CODE     ENTER  JOIN     ESC  CANCEL");
+    mb_text(PL_CD ".cdErr", PLL.err);
+    mb_text(PL_CD ".cdFoot.cdKeys", g_pad_mode ? "UP / DOWN  LETTER     LEFT / RIGHT  MOVE" : "");
 }
 static void pl_code_tick(uint64_t now, int up, int down, int left, int right, int sel, int back, int esc) {
     int foc = game_focused();
@@ -492,9 +497,10 @@ static void pl_lobby_fill(void) {
     pl_text("anim-group.stTx", st);
     // the code box
     pl_vis("anim-group.cdBox", PLL.code_open);
-    if (PLL.code_open) {
-        pl_text("anim-group.cdBox.cdPanel.cdTitle", "JOIN WITH CODE");
-        pl_text("anim-group.cdBox.cdPanel.cdSub", "TYPE THE LOBBY CODE YOUR FRIEND SEES");
+    if (!PLL.code_open) g_pl_mbup = 0;
+    else {
+        if (!g_pl_mbup) { g_pl_mbup = 1; g_pl_mbf = 0; g_pl_mbh = -1; mb_begin(&g_pl_mb, PL_CD_H); }
+        mb_text(PL_CD ".cdSub", "Type the lobby code your friend sees.");
         pl_code_fill();
     }
 }
@@ -624,7 +630,18 @@ static void pl_lobby_tick(uint64_t now) {
         if (!pl_focused(PL_ROWS[3])) pl_focus(PL_ROWS[3]);          // modal: the menu's own focus never walks off while the box is up
         if (sel && ui_select_is_mouse()) sel = 0;
         pl_code_tick(now, up, down, left, right, sel, back, esc);
-        if (click && !ui_mouse_over("anim-group.cdBox.cdPanel", 1)) pl_code_close("click outside");
+        if (g_pl_mbup && PLL.code_open) {                           // the two buttons: the mouse moves the frame and clicks (keyboard / pad: Enter / A joins, Esc / B cancels)
+            static const char *const CD_BTNS[2] = {"JOIN", "CANCEL"};
+            int hv = mb_hover(&g_pl_mb);
+            if (hv >= 0 && hv != g_pl_mbh && hv != g_pl_mbf) { g_pl_mbf = hv; pl_sfx(now); }
+            if (hv < 0) g_pl_mbf = 0;
+            g_pl_mbh = hv;
+            mb_draw(&g_pl_mb, PL_CD, "cd", "JOIN WITH CODE", CD_BTNS, 2, g_pl_mbf);
+            if (mb_settle()) PLL.dirty = 1;
+            if (click && hv == 0) pl_code_send();
+            else if (click && hv == 1) pl_code_close("CANCEL clicked");
+            else if (click && !mb_over(&g_pl_mb)) pl_code_close("click outside");
+        }
     } else if (now - PLL.enter_ms > 200) {
         int row = -1;
         for (int k = 0; k < 5 && row < 0; k++) {

@@ -52460,8 +52460,10 @@ static int ms_requeue_hold(const char **why) {
     *why = "the mission pick"; return 1;
 }
 static int g_lds_hold, g_ent_st;
+#include "mbox.c"              // the message box all our boxes share (msgbox_widgets.py): layout, buttons, double-buffered texts
 #include "launchnote.c"        // the unfinished-state notice once per game start: to1/launch-notice under the TWELVE WEEKS title
 #include "kicknote.c"          // the kick text as a box on the MP menu that stays until closed: to1/kick-notice
+#include "reconnect.c"         // RECONNECT? after a lost connection (to1/reconnect); no server side yet: dev test file only
 static int g_eva_page_test;    // the event page on screen was pushed by t2r-ev-test.txt (no event behind it: it books nothing)
 static int ev_art_test_push(void);
 static void ev_close(const clan_t *c, const char *why) {
@@ -53221,7 +53223,7 @@ static void feature_clan(void) {
         if (c.st == 1) { cl13_open_check(); cz_open_check(); panel_tick(&c, fresh); }     // (the CLAN row opens the CLAN page while searching too)
         return;
     }
-    if (top != PAGE_MAIN || ln_busy() || kn_busy()) return;   // (launchnote.c / kicknote.c: the launch notice and the kick box go first, the clan pages wait)
+    if (top != PAGE_MAIN || ln_busy() || kn_busy() || rc_busy()) return;   // (launchnote.c / kicknote.c / reconnect.c: the launch notice and the kick box go first, the clan pages wait)
     if (ce_test_push()) return;                         // t2r-ce-test.txt: the end screens on demand (clanend.c)
     ev_offer(&c, now);                                  // a clan event's screen (announcement / result) when one is due
     if (g_pm.pending && g_pm.sb < 2) {                  // back on the MP menu after a clan match: the scoreboard of both teams comes first
@@ -55228,7 +55230,7 @@ static int steam_connected(void) {
 #include <tlhelp32.h>
 static int g_no_lnote;
 static const char *const LNOTE_TITLE = "START FROM THE LAUNCHER";
-static const char *const LNOTE_MSG = "MATCHES NEED THE TWELVE WEEKS LAUNCHER. CLOSE THE GAME, OPEN THE LAUNCHER AND PRESS PLAY. DO NOT START THE GAME FROM STEAM.";
+static const char *const LNOTE_MSG = "Matches need the Twelve Weeks launcher. Close the game, open the launcher and press PLAY. Do not start the game from Steam.";
 static int steam_helper_missing(void) {
     static uint64_t at; static int missing = -1;
     if (!g_steam_only || g_no_lnote || steam_connected()) return 0;
@@ -60123,6 +60125,8 @@ static void ui_click_gate_tick(void) {
         hit = ln_click_hit();                    // launchnote.c: the I ACKNOWLEDGE box and the two buttons
     } else if (g_kn_page && top == g_kn_page) {
         hit = kn_click_hit();                    // kicknote.c: the CLOSE button
+    } else if (g_rc_page && top == g_rc_page) {
+        hit = rc_click_hit();                    // reconnect.c: the two buttons
     } else gated = 0;
     if (top != PAGE_SKILL) g_sk_chip_hov = -1;
     if (g_click_edge && gated && n_log++ < 30) xlog("click gate: click on %s -> %s", page_name(top), hit ? "over a button, passed" : "empty space, select suppressed");
@@ -62477,17 +62481,17 @@ static volatile int g_me_installed, g_me_hold_on;      // hold_on: the hold is r
 static volatile int g_me_pending;                       // a mode-0 leave was held back
 static uint64_t g_me_end;                               // winmm's end tick of the running hold (0 = none)
 static int g_me_released;
-// ---- LEAVE GAME confirm ("in a similar style of the TWELVE WEEKS IS
-// UNFINISHED notice"). LEAVE GAME on the Esc menu reaches this hook as a mode-0 leave of a running match (session state 4, not ended) while the Esc menu is
-// up (g_lq.menu_up, lq_tick). The first one is held and the box anim-group.lqBox (pause_restyle_widgets.add_leave_box: the launch notice look, ARE YOU
+// ---- LEAVE GAME confirm (the game's own message box look,
+// mbox.c). LEAVE GAME on the Esc menu reaches this hook as a mode-0 leave of a running match (session state 4, not ended) while the Esc menu is
+// up (g_lq.menu_up, lq_tick). The first one is held and the box anim-group.lqBox (pause_restyle_widgets.add_leave_box: ARE YOU
 // SURE?, LEAVE MATCH | STAY) comes up on the Esc page with STAY focused. Select again (Enter / the pad's A: the stock focus is still on LEAVE GAME, so the
 // same leave comes here again) = the focused button: LEAVE MATCH lets it through, STAY closes the box and drops it. Left / right move the focus, the mouse
 // focuses the button under it and a click acts on it. Esc / menu-back / up / down (the stock focus moved off LEAVE GAME) = stay. Fail-safe: when the Esc
 // page goes away by itself right after the press (not by Esc / back), the held leave is released at once (the old behaviour, never a trap).
 // Off: t2r-no-leave-confirm.txt. Log 'leave confirm: ...'.
 static struct { int open, menu_up, shown, quit_key, hu, hd, hb, hl, hr, focus, hov_last, fo_vis, stay_sel; uint64_t t0, click_at; void *ctx; } g_lq;
-#define LQ_BTN0 "anim-group.lqBox.lqPanelG.lqBtn0"
-#define LQ_BTN1 "anim-group.lqBox.lqPanelG.lqBtn1"
+#define LQ_PANEL "anim-group.lqBox.lqPanelG"
+static mb_t g_lq_mb;
 static int g_lq_held_now;                               // me_leave_hook held this call (lq_site_stub reads it)
 static int lq_off(void) {
     static int on = -1; static uint64_t chk;
@@ -62848,14 +62852,15 @@ static void install_lq_site(void) {
 }
 static int lq_gate(int *hit) {                   // (ui_click_gate_tick)
     if (!g_lq.open || !g_lq.shown) return 0;
-    *hit = ui_mouse_over(LQ_BTN0, 1);
+    *hit = mb_hover(&g_lq_mb) == 0;
     return 1;
 }
 static void lq_fill(void) {                         // the message: the clan line only when there is a living clan to lose the day's supplies
     clan_t c = clan_get();
     int clan = !g_no_clan && c.ok && c.st == 1;
-    ui_text("anim-group.lqBox.lqPanelG.lqMsg", clan ? "YOU ARE ABOUT TO LEAVE THE MATCH.\nYOUR CLAN <font color=\"#fd6d51\">WILL SUFFER.</font>"
-                                                    : "YOU ARE ABOUT TO LEAVE THE MATCH.");
+    const char *m = clan ? "You are about to leave the match. Your clan <font color=\"#fd6d51\">will suffer.</font>" : "You are about to leave the match.";
+    mb_text(LQ_PANEL ".lqMsg", m);
+    mb_height(&g_lq_mb, LQ_PANEL, "lq", mb_body_h(mb_lines(m, MB_PT, MB_FW)));
 }
 static void lq_tick(void) {
     // perf : the two ui_w path walks cost ~0.96 ms on EVERY match frame (player logs). LEAVE GAME exists only
@@ -62885,9 +62890,9 @@ static void lq_tick(void) {
         xlog("leave confirm: %s - staying in the match", back || esc ? "back" : "focus moved");
         return;
     }
-    if (!g_lq.shown) { g_lq.shown = 1; ui_visible("anim-group.lqBox", 1); lq_fill(); }
+    if (!g_lq.shown) { g_lq.shown = 1; ui_visible("anim-group.lqBox", 1); mb_begin(&g_lq_mb, mb_body_h(1)); lq_fill(); }
     // focus: left / right, the mouse moving onto a button; a click acts on the button under it
-    int hov = ui_mouse_over(LQ_BTN0, 1) ? 0 : ui_mouse_over(LQ_BTN1, 1) ? 1 : -1;
+    int hov = mb_hover(&g_lq_mb);
     int f0 = g_lq.focus;
     if (hov >= 0 && hov != g_lq.hov_last) g_lq.focus = hov;
     g_lq.hov_last = hov;
@@ -62906,11 +62911,8 @@ static void lq_tick(void) {
         lq_leave_now(g_lq.ctx);
         return;
     }
-    if (g_lq.focus != g_lq.fo_vis) {
-        g_lq.fo_vis = g_lq.focus;
-        ui_visible(LQ_BTN0 ".lqBtn0Fo", g_lq.focus == 0);
-        ui_visible(LQ_BTN1 ".lqBtn1Fo", g_lq.focus == 1);
-    }
+    static const char *const LQ_BTNS[2] = {"LEAVE MATCH", "STAY"};
+    mb_draw(&g_lq_mb, LQ_PANEL, "lq", "ARE YOU SURE?", LQ_BTNS, 2, g_lq.focus);
     float fin = (float)(now - g_lq.t0) / 200.0f;   // the box fades in (0.2 s)
     w_alpha(ui_w("anim-group.lqBox"), fin > 1.0f ? 1.0f : fin < 0.0f ? 0.0f : fin);
 }
@@ -74907,6 +74909,7 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(ui_click_gate_tick());                      // mouse clicks count only over a clickable widget (hook of the menu-select query)
     PF(ln_tick());                                 // launch notice (launchnote.c), before the clan pages
     PF(kn_tick());                                 // kick box (kicknote.c), after the launch notice, before the clan pages
+    PF(rc_tick());                                 // RECONNECT? (reconnect.c), after the kick box
     if (!g_no_clan) PF(feature_clan());
     PF(feature_menu_scene());                      // faction MP menu background (after the clan state)
     PF(feature_menu_scout());
