@@ -576,7 +576,7 @@ public sealed partial class ProjectPanel
 	}
 
 	/// <summary>Right-click on an empty spot or on a folder of the tree.</summary>
-	private ContextMenu FolderMenu(string key)
+	internal ContextMenu FolderMenu(string key)
 	{
 		string? rel = UserRel(key);
 		ContextMenu m = new ContextMenu();
@@ -604,7 +604,7 @@ public sealed partial class ProjectPanel
 		return m;
 	}
 
-	private ContextMenu AssetMenu(AssetEntry a)
+	internal ContextMenu AssetMenu(AssetEntry a)
 	{
 		if (a.Id.StartsWith("key:", StringComparison.Ordinal))
 		{

@@ -3,6 +3,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 using Newtonsoft.Json.Linq;
 using TLOUSceneEditor.Core;
@@ -125,6 +128,67 @@ public partial class MainWindow
 					NewSceneAsset("Sub");
 					Check(File.Exists(ProjectStore.Full("Sub/New Scene.pak")), "new scene file");
 					Log.Info("project test: shot renaming");
+					break;
+				}
+				case 4:
+				{
+					// the right-click menus, clicked without opening them (an open menu takes the keyboard)
+					void Click(ItemsControl m, params string[] path)
+					{
+						MenuItem? mi = null;
+						ItemsControl at = m;
+						foreach (string h in path)
+						{
+							mi = at.Items.OfType<MenuItem>().FirstOrDefault(i => (string)i.Header == h);
+							if (mi == null)
+							{
+								Check(false, "menu entry missing: " + string.Join(" > ", path));
+								return;
+							}
+							at = mi;
+						}
+						Check(mi!.IsEnabled, "menu entry enabled: " + string.Join(" > ", path));
+						mi.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+					}
+					_project!.Reveal("Sub/Barrels.prefab");
+					ContextMenu fm = _project.FolderMenu("Project/Sub");
+					rep.Add("     folder menu: " + string.Join(" | ", fm.Items.OfType<MenuItem>().Select(i => i.Header + (i.Items.Count > 0 ? " > " + string.Join(", ", i.Items.OfType<MenuItem>().Select(x => x.Header + (x.IsEnabled ? "" : " (off)"))) : "") + (i.IsEnabled ? "" : " (off)"))));
+					Click(fm, "Create", "Folder");
+					Click(_project.FolderMenu("Project/Sub"), "Create", "Material");
+					Click(_project.FolderMenu("Project/Sub"), "Create", "Text Note");
+					Click(_project.FolderMenu("Project/Sub"), "Create", "Scene");
+					string[] made = Directory.GetFileSystemEntries(ProjectStore.Full("Sub")).Select(Path.GetFileName).ToArray()!;
+					rep.Add("     Sub now holds: " + string.Join(", ", made));
+					Check(made.Contains("New Folder") && made.Any(n => n.EndsWith(".mat")) && made.Any(n => n.EndsWith(".txt") || n.EndsWith(".md")) && made.Count(n => n.EndsWith(".pak")) == 2, "folder, material, text note and scene were made");
+					AssetEntry? ba = _project.AllAssets.FirstOrDefault(a => a.File == "Sub/Barrels.prefab");
+					Check(ba != null, "prefab is listed");
+					if (ba != null)
+					{
+						_project.Reveal(ba.File!);
+						rep.Add("     prefab menu: " + string.Join(" | ", _project.AssetMenu(ba).Items.OfType<MenuItem>().Select(i => i.Header + (i.IsEnabled ? "" : " (off)"))));
+						Click(_project.AssetMenu(ba), "Duplicate");
+						Check(ProjectStore.Files().Count(f => f.StartsWith("Sub/Barrels")) == 2, "duplicate made a second prefab");
+					}
+					Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+					{
+						(string Folder, string Name)? got = AskPrefabTarget("Level object: test", "my-prefab", ProjectStore.DefaultPrefabFolder, ".prefab");
+						Check(got is { Folder: "Exported Prefabs", Name: "renamed-prefab" }, $"save window answered: {got?.Folder} / {got?.Name}");
+					}));
+					Log.Info("project test: shot dialog");
+					break;
+				}
+				case 5:
+				{
+					Window? d = Application.Current.Windows.OfType<Window>().FirstOrDefault(x => x.Title == "Save Prefab");
+					Check(d != null, "the save window opened");
+					if (d != null)
+					{
+						ComboBox cb = FindAllVisualOrLogical<ComboBox>(d).First();
+						Check((string)((ComboBoxItem)cb.SelectedItem).Content == "Project/Exported Prefabs", "it starts at " + ((ComboBoxItem)cb.SelectedItem).Content);
+						rep.Add("     folders offered: " + string.Join(", ", cb.Items.OfType<ComboBoxItem>().Select(i => i.Content)));
+						FindAllVisualOrLogical<TextBox>(d).First().Text = "renamed-prefab";
+						FindAllVisualOrLogical<Button>(d).First(b => b.IsDefault).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+					}
 					break;
 				}
 				default:
