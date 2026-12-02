@@ -223,6 +223,7 @@ public sealed partial class ViewportHost
 			}
 		}
 		_swapQueue = null;
+		RemakeSkinMaterials();
 		_retireIn = 4;
 		Log.Phase($"draw mode {DrawMode}: full-size textures applied, {_texCache.Count + _alphaTex.Count} texture(s), {_matCache.Count} material(s)");
 		LogMaterialDiag();
@@ -432,6 +433,10 @@ public sealed partial class ViewportHost
 	/// <summary>After a rebuild: the stub materials / textures no instance uses any more.</summary>
 	private void DisposeRetiredTex()
 	{
+		if (_retiredMats.Count > 0)
+		{
+			RemakeSkinMaterials();
+		}
 		foreach (Material m in _retiredMats)
 		{
 			try { m.Dispose(); } catch { }

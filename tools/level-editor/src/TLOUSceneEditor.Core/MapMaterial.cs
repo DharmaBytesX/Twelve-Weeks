@@ -39,16 +39,58 @@ public sealed class MapTexture
 			_fullTried = true;
 			try
 			{
+				var (rgba, w, h) = DecodeFull(cap);
+				if (rgba == null)
+				{
+					return false;
+				}
+				Full = rgba; FullW = w; FullH = h;
+				return true;
+			}
+			catch
+			{
+				Full = null;
+				return false;
+			}
+		}
+	}
+
+	/// <summary>The best copy for a small preview (largest side `cap`): decoded from the game dicts and NOT kept, else the pak's stub.</summary>
+	public (byte[]? Rgba, int W, int H) Preview(int cap)
+	{
+		byte[]? full = Full;
+		if (full != null)
+		{
+			return (full, FullW, FullH);
+		}
+		try
+		{
+			var d = DecodeFull(cap);
+			if (d.Rgba != null)
+			{
+				return d;
+			}
+		}
+		catch
+		{
+		}
+		byte[]? s = Rgba();
+		return s != null ? (s, Width, Height) : (null, 0, 0);
+	}
+
+	/// <summary>The game dicts' copy box-downsampled to at most `cap`; null when they have none bigger than the stub.</summary>
+	private (byte[]? Rgba, int W, int H) DecodeFull(int cap)
+	{
 				TextureDictionary.Entry? e = TextureDictionary.Lookup(Hash);
 				if (e == null || e.Width <= Width)
 				{
-					return false;
+					return (null, 0, 0);
 				}
 				byte[]? raw = TextureDictionary.Read(e);
 				byte[]? rgba = raw == null ? null : BcDecoder.DecodeTopMip((int)e.Format, e.Width, e.Height, raw);
 				if (rgba == null)
 				{
-					return false;
+					return (null, 0, 0);
 				}
 				int w = e.Width, h = e.Height;
 				while ((w > cap || h > cap) && w >= 2 && h >= 2)
@@ -68,15 +110,7 @@ public sealed class MapTexture
 					}
 					rgba = d; w = nw; h = nh;
 				}
-				Full = rgba; FullW = w; FullH = h;
-				return true;
-			}
-			catch
-			{
-				Full = null;
-				return false;
-			}
-		}
+				return (rgba, w, h);
 	}
 
 	/// <summary>Top mip decoded to RGBA8 (null = format not supported / bad payload). Cached.</summary>
@@ -128,6 +162,9 @@ public sealed class MapMaterial
 
 	/// <summary>sRGB multiplier of a layer drawn under a "-tint" colour swatch layer (LayerBlend), null = none.</summary>
 	public Vector3? Tint;
+
+	/// <summary>Its colour texture is the engine's "missing" rainbow, never seen in game: draw it plain grey.</summary>
+	public bool ShowsMissing => Albedo?.Path != null && Albedo.Path.Contains("default-missing", System.StringComparison.OrdinalIgnoreCase);
 
 	/// <summary>True for the engine's "MATERIAL MISSING" placeholder that a pak stores for submeshes whose material lives in another pak.</summary>
 	public bool IsPlaceholder => Name.StartsWith("shared/utilities/rainbow", System.StringComparison.OrdinalIgnoreCase);

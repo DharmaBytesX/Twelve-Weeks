@@ -77,6 +77,10 @@ PREFIX = "t2r-pf-"
 MERGED_SKIP = ("terrain", "-veg", "ivy", "grass", "foliage")   # world-space merged meshes NOT taken into a prefab (ground, vegetation)
 
 
+PROP_SIZE = 6.0                # an object narrower than this (m) is a prop: of a merged mesh only whole pieces inside its own box belong to it
+PROP_SLACK = 0.1
+
+
 def level_name(name):
     return PREFIX + name
 
@@ -147,6 +151,58 @@ def resolve(s, game=None, log=print):
             "hide": hide, "merged": [(o, by[o].names[0][0]) for o in merged if by[o].names], "box": [float(x) for x in list(lo) + list(hi)], "pivot": [float(x) for x in piv]}
 
 
+def _pieces(T):
+    """connected piece label per triangle of T (n, 3, 3), corners welded at 1 mm"""
+    _u, inv = np.unique(np.round(T.reshape(-1, 3), 3), axis=0, return_inverse=True)
+    inv = inv.reshape(-1, 3)
+    par = list(range(len(_u)))
+
+    def find(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    for a, b, c in inv:
+        a = find(a)
+        par[find(b)] = a
+        par[find(c)] = a
+    return np.array([find(a) for a in inv[:, 0]])
+
+
+def stray_pieces(r, log=print):
+    """A prop's merged meshes: pieces of the room that only reach into the box (the floor and wall of a level's shadow mesh, a sign beside
+    the prop) are not the prop.  -> [(mesh name, submesh, triangles to cut)]: every piece with a triangle in the box that is not wholly
+    inside the main placement's own box (+ PROP_SLACK).  Buildings keep the plain box cut: their parts are welded to the ground pieces."""
+    m = r["main"]
+    if max(float(m.whi[0] - m.wlo[0]), float(m.whi[2] - m.wlo[2])) >= PROP_SIZE:
+        return []
+    lo, hi = np.array(r["box"][:3]), np.array(r["box"][3:])
+    ml, mh = np.array(m.wlo, float) - PROP_SLACK, np.array(m.whi, float) + PROP_SLACK
+    by = {it.pak_off: it for it in r["insts"]}
+    out = []
+    for o, _nm in r["merged"]:
+        for n, ids in by[o].names:
+            for i in ids:
+                T = le.submesh_tris(r["pak"], i)
+                if not len(T):
+                    continue
+                c = T.mean(1)
+                inb = ((c >= lo) & (c <= hi)).all(1)
+                if not inb.any():
+                    continue
+                lab = _pieces(T)
+                drop = []
+                for k in np.unique(lab[inb]):
+                    t = np.nonzero(lab == k)[0]
+                    P = T[t].reshape(-1, 3)
+                    if not ((P.min(0) >= ml).all() and (P.max(0) <= mh).all()):
+                        drop += [int(x) for x in t]
+                if drop:
+                    log("  %s #%d: %d triangles of pieces that only reach into the box are cut" % (n.split("/")[-1], i, len(drop)))
+                    out.append((n, i, drop))
+    return out
+
+
 def collision_keep(r, margin, log=print):
     """{phys item index: (all keys, kept keys)} = triangles wholly inside the main record's oriented box grown by margin (floors included)"""
     out = {}
@@ -213,6 +269,10 @@ def edits(s, r, keepc):
     e_m = [{"name": "prefab %s: %s outside the box (%d)" % (s["name"], nm, k), "level": lvl, "box": b, "action": "remove", "tolerant": True,
             "render": {"world": True, "instances": False, "cut_name": nm, "mode": "centroid"}, "collision": False}
            for _o, nm in r.get("merged", []) for k, b in enumerate(slabs)]
+    e_m += [{"name": "prefab %s: %s stray pieces #%d" % (s["name"], nm, i), "level": lvl, "box": [-B, -B, -B, B, B, B], "action": "remove",
+             "tolerant": True, "collision": False,
+             "render": {"world": True, "instances": False, "cut_name": nm, "cut_index": [i], "cut_tris": t, "mode": "centroid"}}
+            for nm, i, t in r.get("stray", [])]
     return [e_r, e_v] + e_m, [e_c]
 
 
@@ -255,6 +315,7 @@ def extract(name, out=None, game=None, log=print):
     s = load(name)
     lvl = level_name(s["name"])
     r = resolve(s, game, log)
+    r["stray"] = stray_pieces(r, log)
     keepc = collision_keep(r, float(s.get("margin", 0.3)), log)
     out = out or os.path.join(OUT, s["name"])
     os.makedirs(out, exist_ok=True)
@@ -267,9 +328,9 @@ def extract(name, out=None, game=None, log=print):
         plans += le.plan_edits([rend_edits[1]], r["pak"], None)
     except SystemExit as ex:
         log("  visibility not opened: %s" % ex)
-    if rend_edits[2:]:                                      # kept merged meshes cut to the box (one plan call: one world_cut per slab)
+    if rend_edits[2:]:                                      # kept merged meshes cut to the box (one plan call: one world_cut per slab / stray submesh)
         pm = le.plan_edits(rend_edits[2:], r["pak"], None)
-        log("  merged meshes cut to the box: %d triangles outside it" % sum(len(v) for pl in pm for v in pl["cut"].values()))
+        log("  merged meshes cut to the object: %d triangles outside it" % sum(len(v) for pl in pm for v in pl["cut"].values()))
         plans += pm
     le.apply_plans(plans, open(r["render"], "rb").read(), None, out_r, None, log, r["pak"])
     # collision: the phys level's -phys pak, only the triangles inside the box

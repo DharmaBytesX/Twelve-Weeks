@@ -2600,6 +2600,7 @@ public sealed partial class ViewportHost : IDisposable
 		_gizmo.AddSelectable(modelInstance);
 		Log.Phase("add: transform");
 		ApplyMarkerTransform(spawner, markerEntry);
+		PaintMarker(spawner, modelInstance, MarkerColor(spawner));   // again: its textured parts need the marker entry
 		UpdatePropCollision(spawner);
 		if (_settings.ShowNameLabels)
 		{
@@ -2624,6 +2625,7 @@ public sealed partial class ViewportHost : IDisposable
 		{
 			value.Dispose();
 		}
+		DropSkin(spawner);
 		if (_markers.Remove(spawner, out var value2))
 		{
 			_instanceToSpawner.Remove(value2.Instance);
@@ -2666,6 +2668,7 @@ public sealed partial class ViewportHost : IDisposable
 			{
 				ApplyMarkerTransform(spawner, value2);
 			}
+			MoveSkin(spawner, value2.Instance);
 		}
 		UpdatePropCollision(spawner);
 	}
@@ -2677,6 +2680,7 @@ public sealed partial class ViewportHost : IDisposable
 		var (restQ, restLift) = entry.UsesArtGroupMesh ? RestOf(spawner) : (Quaternion.Identity, 0f);
 		Vector3 safeOff = entry.UsesArtGroupMesh && MapKit.IsLockbox(spawner) ? MapKit.SafeOffset(effectiveRotationQuaternion) : Vector3.Zero;   // the safe mesh's origin is its corner, the marker is the candidate p
 		entry.Instance.SetTransform(new Transform(new Vect(spawner.Position.X + safeOff.X, spawner.Position.Y + (entry.UsesArtGroupMesh ? (restLift > 0f ? restLift : MapKit.Lift(spawner)) : 0f), spawner.Position.Z + safeOff.Z), effectiveRotationQuaternion * restQ, new Vect(vector.X, vector.Y, vector.Z)));
+		MoveSkin(spawner, entry.Instance);
 	}
 
 	private (Mesh Mesh, Vector3 BaseScale, bool UsesArtGroup) ResolveMarkerMesh(Spawner spawner)
@@ -3110,6 +3114,7 @@ public sealed partial class ViewportHost : IDisposable
 				PaintMarker(item2, value2.Instance, ProcessTypeColors.Highlighted(item2.ProcessType));
 			}
 		}
+		UpdateSkinBoxes();
 	}
 
 	private ColorVect MarkerColor(Spawner spawner)
@@ -3707,6 +3712,7 @@ public sealed partial class ViewportHost : IDisposable
 		_skippedMapGroups.Clear();
 		_sessionTriangleCapBonus = 0;
 		SkippedMapGroupsChanged?.Invoke();
+		DropAllSkins();
 		foreach (MarkerEntry value2 in _markers.Values)
 		{
 			_gizmo.RemoveSelectable(value2.Instance);

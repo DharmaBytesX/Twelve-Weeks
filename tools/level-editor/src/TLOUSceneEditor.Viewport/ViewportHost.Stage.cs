@@ -120,6 +120,7 @@ public sealed partial class ViewportHost
 		}
 		_stagePosed[s] = mesh;
 		ApplyMarkerTransform(s, e);
+		PaintMarker(s, e.Instance, MarkerColor(s));   // the posed body replaces the textured parts
 		return true;
 	}
 

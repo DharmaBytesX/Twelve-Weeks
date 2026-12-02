@@ -67,6 +67,8 @@ public sealed partial class ViewportHost
 		DrawMode = mode;
 		UpdateTexturedLighting();
 		RequeueDrawMode();
+		RefreshAllMarkerColors();   // objects: textured parts on / off
+		UpdateSkinBoxes();
 	}
 
 	/// <summary>Rebuilds every level item for the current mode (mode change, or the full-size textures arriving).</summary>

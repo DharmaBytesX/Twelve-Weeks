@@ -7,6 +7,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
 using TLOUSceneEditor.Core;
 using U = TLOUSceneEditor.Unity.UnityLook;
@@ -277,7 +278,7 @@ public sealed class AssetInspector : DockPanel
 				Log.Warn($"preview {art}: {ex.Message}");
 				meshes = new List<MeshData>();
 			}
-			(MeshGeometry3D? geo, int tris, System.Numerics.Vector3 size) = Build(meshes);
+			(Model3DGroup? geo, int tris, System.Numerics.Vector3 size) = Build(meshes);
 			Dispatcher.BeginInvoke(() =>
 			{
 				if (id != _loadId)
@@ -290,12 +291,7 @@ public sealed class AssetInspector : DockPanel
 					return;
 				}
 				_previewNote.Text = "";
-				MaterialGroup mat = new MaterialGroup();
-				mat.Children.Add(new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xC8))));
-				mat.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(0x30, 0x30, 0x30)), 25));
-				GeometryModel3D gm = new GeometryModel3D(geo, mat) { BackMaterial = mat };
-				gm.Freeze();
-				_model.Content = gm;
+				_model.Content = geo;
 				_previewStats.Text = $"{tris:N0} tris   {size.X:0.##} x {size.Y:0.##} x {size.Z:0.##} m";
 				_yaw = 215;
 				_pitch = 22;
@@ -305,8 +301,54 @@ public sealed class AssetInspector : DockPanel
 		});
 	}
 
-	/// <summary>Flat-shaded geometry centred and scaled to a unit radius (vertices split per triangle so the facets read like Unity's preview).</summary>
-	private static (MeshGeometry3D?, int, System.Numerics.Vector3) Build(List<MeshData> meshes)
+	/// <summary>The preview material of a game material: its colour texture (cut-outs transparent), else its plain colour.</summary>
+	private static Material PreviewMaterial(MapMaterial? m)
+	{
+		Brush br = new SolidColorBrush(Color.FromRgb(0xC8, 0xC8, 0xC8));
+		if (m is { ShowsMissing: false })
+		{
+			var (px, w, h) = m.Albedo != null ? m.Albedo.Preview(512) : (null, 0, 0);
+			if (px != null && w > 0 && h > 0)
+			{
+				byte[] bgra = new byte[w * h * 4];
+				byte[]? op = null;
+				int ow = 0, oh = 0;
+				if (m.AlphaTested && m.Opacity != null)
+				{
+					(op, ow, oh) = m.Opacity.Preview(512);
+				}
+				System.Numerics.Vector3 t = m.Tint ?? System.Numerics.Vector3.One;
+				for (int y = 0; y < h; y++)
+				{
+					for (int x = 0; x < w; x++)
+					{
+						int o = (y * w + x) * 4;
+						bgra[o] = (byte)Math.Clamp(px[o + 2] * t.Z, 0, 255);
+						bgra[o + 1] = (byte)Math.Clamp(px[o + 1] * t.Y, 0, 255);
+						bgra[o + 2] = (byte)Math.Clamp(px[o] * t.X, 0, 255);
+						bgra[o + 3] = op == null || op[(y * oh / h * ow + x * ow / w) * 4] * 3 >= 128 ? (byte)255 : (byte)0;
+					}
+				}
+				BitmapSource bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bgra, w * 4);
+				bmp.Freeze();
+				br = new ImageBrush(bmp) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 1, 1), Stretch = Stretch.Fill };
+			}
+			else
+			{
+				byte C(float v) => (byte)Math.Clamp(v * 255f, 0f, 255f);
+				br = new SolidColorBrush(Color.FromRgb(C(m.BaseColor.X), C(m.BaseColor.Y), C(m.BaseColor.Z)));
+			}
+		}
+		br.Freeze();
+		MaterialGroup g = new MaterialGroup();
+		g.Children.Add(new DiffuseMaterial(br));
+		g.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x18)), 25));
+		g.Freeze();
+		return g;
+	}
+
+	/// <summary>Flat-shaded, textured geometry centred and scaled to a unit radius (vertices split per triangle so the facets read like Unity's preview).</summary>
+	private static (Model3DGroup?, int, System.Numerics.Vector3) Build(List<MeshData> meshes)
 	{
 		int tris = meshes.Sum(m => m.Indices.Count / 3);
 		if (tris == 0)
@@ -325,12 +367,17 @@ public sealed class AssetInspector : DockPanel
 		System.Numerics.Vector3 c = (lo + hi) * 0.5f;
 		float r = Math.Max(0.01f, (hi - lo).Length() * 0.5f);
 		int step = tris > 400000 ? (int)Math.Ceiling(tris / 400000.0) : 1;   // very heavy art: every n-th triangle is enough for a preview
-		Point3DCollection pos = new Point3DCollection(Math.Min(tris, 400000) * 3);
-		Vector3DCollection nrm = new Vector3DCollection(Math.Min(tris, 400000) * 3);
+		Model3DGroup all = new Model3DGroup();
 		int k = 0;
-		foreach (MeshData m in meshes)
+		foreach (IGrouping<MapMaterial?, MeshData> grp in meshes.SelectMany(x => LayerBlend.Parts(x) ?? new List<MeshData> { x }).GroupBy(x => x.Material))
+		{
+		Point3DCollection pos = new Point3DCollection();
+		Vector3DCollection nrm = new Vector3DCollection();
+		PointCollection tex = new PointCollection();
+		foreach (MeshData m in grp)
 		{
 			int n = m.Vertices.Count;
+			bool uv = m.UVs != null && m.UVs.Count == n;
 			for (int i = 0; i + 2 < m.Indices.Count; i += 3, k++)
 			{
 				if (k % step != 0)
@@ -356,11 +403,23 @@ public sealed class AssetInspector : DockPanel
 				nrm.Add(vn);
 				nrm.Add(vn);
 				nrm.Add(vn);
+				foreach (int vi in new[] { a, b, d })
+				{
+					tex.Add(uv ? new Point(m.UVs![vi].X, m.UVs[vi].Y) : new Point(0, 0));
+				}
 			}
 		}
-		MeshGeometry3D g = new MeshGeometry3D { Positions = pos, Normals = nrm };
-		g.Freeze();
-		return (g, tris, hi - lo);
+		if (pos.Count > 0)
+		{
+			Material mat = PreviewMaterial(grp.Key);
+			GeometryModel3D gm = new GeometryModel3D(new MeshGeometry3D { Positions = pos, Normals = nrm, TextureCoordinates = tex }, mat) { BackMaterial = mat };
+			gm.Freeze();
+			// cut-outs last: WPF's depth buffer hides what is drawn after a transparent pixel
+			all.Children.Insert(grp.Key?.AlphaTested == true ? all.Children.Count : 0, gm);
+		}
+		}
+		all.Freeze();
+		return (all, tris, hi - lo);
 	}
 
 	private void UpdateCamera()

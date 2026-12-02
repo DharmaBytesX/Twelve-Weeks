@@ -143,6 +143,7 @@ public sealed partial class ViewportHost
 		{
 			if (DrawMode >= SceneDrawMode.Textured)
 			{
+				DropSkin(s);
 				inst.SetMaterial(GpuMaterial(m));
 				_customMarkers.Add(s);
 				return;
@@ -152,6 +153,13 @@ public sealed partial class ViewportHost
 				color = ColorVect.FromRgb24(m.FlatRgb);
 			}
 		}
+		else if (!filtered && SyncSkin(s))
+		{
+			inst.SetMaterial(GhostMaterial());   // the textured parts are drawn instead; the marker's own mesh stays for picking and the gizmo
+			_customMarkers.Add(s);
+			return;
+		}
+		DropSkin(s);
 		if (_customMarkers.Remove(s))
 		{
 			inst.SetMaterial(_factory.AssetLoader.MaterialBuilder.DefaultMaterial);
@@ -248,9 +256,11 @@ public sealed partial class ViewportHost
 	public void ReloadArt(string art)
 	{
 		_artGroupMeshCache.Remove(art);
+		_artSkins.Remove(art, out ArtSkin? oldSkin);
 		foreach (Spawner s in _markers.Keys.Where(k => string.Equals(MapKit.PreviewArt(k), art, StringComparison.OrdinalIgnoreCase)).ToList())
 		{
 			OnSpawnerChanged(s);
 		}
+		oldSkin?.DisposeMeshes();
 	}
 }

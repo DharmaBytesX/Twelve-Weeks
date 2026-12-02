@@ -197,6 +197,7 @@ public sealed partial class ViewportHost
 		}
 		if (hidden && _hiddenSpawners.Add(s))
 		{
+			DropSkin(s);
 			_scene.Remove(entry.Instance);
 			_gizmo.RemoveSelectable(entry.Instance);
 		}
@@ -207,6 +208,7 @@ public sealed partial class ViewportHost
 			{
 				_gizmo.AddSelectable(entry.Instance);
 			}
+			PaintMarker(s, entry.Instance, MarkerColor(s));
 		}
 	}
 
@@ -497,7 +499,12 @@ public sealed partial class ViewportHost
 
 	/// <summary>CPU half of an art group load (extract + parse), safe on a worker thread.</summary>
 	/// <summary>The art group's meshes from the game archives (thread safe; the Project window previews use it).</summary>
-	public static List<MeshData> LoadArtMeshes(string artGroup, string gameMain) => LoadArtGroupMeshData(artGroup, gameMain);
+	public static List<MeshData> LoadArtMeshes(string artGroup, string gameMain)
+	{
+		List<MeshData> d = LoadArtGroupMeshData(artGroup, gameMain);
+		ResolveArtMaterials(artGroup, d, gameMain);
+		return d;
+	}
 
 	private static List<MeshData> LoadArtGroupMeshData(string artGroup, string gameMain)
 	{
@@ -583,7 +590,7 @@ public sealed partial class ViewportHost
 			Exception? error = null;
 			try
 			{
-				data = LoadArtGroupMeshData(artGroup, gameMain);
+				data = LoadArtMeshes(artGroup, gameMain);
 			}
 			catch (Exception ex)
 			{
@@ -617,6 +624,7 @@ public sealed partial class ViewportHost
 			try
 			{
 				mesh = MeshBuilding.BuildMergedMesh(_factory, data, artGroup);
+				NoteArtSkin(artGroup, data);
 			}
 			catch (Exception ex)
 			{

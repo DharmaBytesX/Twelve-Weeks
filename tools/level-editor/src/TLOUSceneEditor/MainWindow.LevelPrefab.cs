@@ -113,7 +113,7 @@ public partial class MainWindow
 			return;
 		}
 		var (parts, dressing) = BakedMove.Group(_viewport?.MapItems ?? Array.Empty<MapItem>(), it);
-		var (lo, hi) = BakedMove.Bounds(parts.Concat(dressing));
+		var (lo, hi) = BakedMove.Bounds(parts);   // not the dressing: things beside it pulled the pivot out of the object
 		static double R(float v) => Math.Round(v, 3);
 		JObject spec = new JObject
 		{

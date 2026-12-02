@@ -61,6 +61,10 @@ public static class LevelPrefabs
 			{
 				continue;
 			}
+			if (MapKit.IsProxyGeometry(g.Name, g.AssetPath))
+			{
+				continue;   // the level's shadow-only mesh: the game never draws it (the map view skips it too)
+			}
 			bool world = g.Transform.IsIdentity;   // a merged mesh of the whole level: only its part inside the prefab's box belongs to it
 			foreach (MeshData m in g.Meshes)
 			{
@@ -83,10 +87,11 @@ public static class LevelPrefabs
 		}
 		if (box == null)
 		{
-			return new MeshData { Name = m.Name, SourcePath = m.SourcePath, Vertices = v, Indices = m.Indices, UVs = m.UVs, Material = m.Material, MaterialId = m.MaterialId };
+			return new MeshData { Name = m.Name, SourcePath = m.SourcePath, Vertices = v, Indices = m.Indices, UVs = m.UVs, Material = m.Material, MaterialId = m.MaterialId, Streams = m.Streams };
 		}
 		Vector3 lo = box.Value.Lo - pivot, hi = box.Value.Hi - pivot;
 		Dictionary<int, int> map = new Dictionary<int, int>();
+		List<int> src = new List<int>();
 		MeshData r = new MeshData { Name = m.Name, SourcePath = m.SourcePath, UVs = m.UVs != null ? new List<Vector2>() : null, Material = m.Material, MaterialId = m.MaterialId };
 		for (int i = 0; i + 2 < m.Indices.Count; i += 3)
 		{
@@ -94,6 +99,10 @@ public static class LevelPrefabs
 			if ((uint)a >= v.Count || (uint)b >= v.Count || (uint)c >= v.Count)
 			{
 				continue;
+			}
+			if (a == b || b == c || a == c)
+			{
+				continue;   // cut away by the extract
 			}
 			Vector3 mid = (v[a] + v[b] + v[c]) / 3f;
 			if (mid.X < lo.X || mid.Y < lo.Y || mid.Z < lo.Z || mid.X > hi.X || mid.Y > hi.Y || mid.Z > hi.Z)
@@ -106,9 +115,26 @@ public static class LevelPrefabs
 				{
 					map[k] = n = r.Vertices.Count;
 					r.Vertices.Add(v[k]);
+					src.Add(k);
 					r.UVs?.Add(k < m.UVs!.Count ? m.UVs[k] : Vector2.Zero);
 				}
 				r.Indices.Add(n);
+			}
+		}
+		if (m.Streams != null)
+		{
+			r.Streams = new Dictionary<int, float[]>();
+			foreach (KeyValuePair<int, float[]> st in m.Streams)
+			{
+				float[] d = new float[src.Count * 4];
+				for (int i = 0; i < src.Count; i++)
+				{
+					for (int k = 0; k < 4 && src[i] * 4 + k < st.Value.Length; k++)
+					{
+						d[i * 4 + k] = st.Value[src[i] * 4 + k];
+					}
+				}
+				r.Streams[st.Key] = d;
 			}
 		}
 		return r.Indices.Count > 0 ? r : null;

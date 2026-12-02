@@ -102,6 +102,9 @@ public partial class MainWindow
 					t.Interval = TimeSpan.FromSeconds(20);
 					break;
 				case 2:
+					Check(pf != null && _viewport!.TexturedParts(pf) > 1, $"level prefab is drawn with {(pf != null ? _viewport!.TexturedParts(pf) : 0)} textured parts");
+					Check(prop != null && _viewport!.TexturedParts(prop) == 0 && _viewport.MaterialOf(prop) != null, "an object with a Project material keeps that instead");
+					_document.Select(pf);
 					Log.Info("project test: shot textured");
 					t.Interval = TimeSpan.FromSeconds(6);
 					break;

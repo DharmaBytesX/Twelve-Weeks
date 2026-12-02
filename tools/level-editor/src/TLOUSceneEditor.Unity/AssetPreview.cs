@@ -23,7 +23,7 @@ public static class AssetPreview
 	public static Func<string, List<MeshData>>? MeshLoader;
 
 	public const int ThumbSize = 128;
-	private const int Version = 3;
+	private const int Version = 4;   // 4 = textured
 
 	private static readonly Dictionary<string, ImageSource?> Mem = new Dictionary<string, ImageSource?>(StringComparer.OrdinalIgnoreCase);
 	private static readonly List<(string Art, Action<ImageSource?> Done, Dispatcher D)> Queue = new List<(string, Action<ImageSource?>, Dispatcher)>();
@@ -189,12 +189,40 @@ public static class AssetPreview
 		float scale = Math.Min(W, H) * 0.47f / r;
 		float[] z = new float[W * H];
 		Array.Fill(z, float.MaxValue);
-		float[] shade = new float[W * H];
+		Vector3[] shade = new Vector3[W * H];
+		Dictionary<MapTexture, (byte[]? Rgba, int W, int H)> texs = new Dictionary<MapTexture, (byte[]?, int, int)>();
+		(byte[]? Rgba, int W, int H) Tex(MapTexture? t)
+		{
+			if (t == null)
+			{
+				return (null, 0, 0);
+			}
+			if (!texs.TryGetValue(t, out var r0))
+			{
+				texs[t] = r0 = t.Preview(256);
+			}
+			return r0;
+		}
+		Color bc = baseColor ?? Color.FromRgb(0xD6, 0xD6, 0xD6);
 		bool[] hit = new bool[W * H];
 		Vector3 light = Vector3.Normalize(new Vector3(-0.45f, 0.7f, 0.65f));   // view space, towards the light: upper left, in front of the model
-		foreach (MeshData m in meshes)
+		foreach (MeshData m in meshes.SelectMany(x => LayerBlend.Parts(x) ?? new List<MeshData> { x }))
 		{
 			int n = m.Vertices.Count;
+			Surface surf = new Surface { Base = new Vector3(bc.R, bc.G, bc.B) };
+			if (m.Material is { ShowsMissing: false } && baseColor == null)
+			{
+				surf.Base = m.Material.BaseColor * 255f;
+				surf.Tint = m.Material.Tint ?? Vector3.One;
+				if (m.UVs != null && m.UVs.Count == n)
+				{
+					(surf.Tex, surf.TW, surf.TH) = Tex(m.Material.Albedo);
+					if (m.Material.AlphaTested)
+					{
+						(surf.Op, surf.OW, surf.OH) = Tex(m.Material.Opacity);
+					}
+				}
+			}
 			Vector3[] t = new Vector3[n];
 			for (int i = 0; i < n; i++)
 			{
@@ -223,17 +251,24 @@ public static class AssetPreview
 				{
 					nrm = -nrm;   // two-sided
 				}
-				float s = 0.22f + 0.78f * Math.Max(0f, Vector3.Dot(nrm, light)) + 0.10f * nrm.Z;
-				Raster(a, b, d, s, W, H, z, shade, hit);
+				float s = 0.34f + 0.91f * Math.Max(0f, Vector3.Dot(nrm, light)) + 0.10f * nrm.Z;
+				Vector2 ua = default, ub = default, ud = default;
+				if (surf.Tex != null || surf.Op != null)
+				{
+					ua = m.UVs![i0];
+					ub = m.UVs[i1];
+					ud = m.UVs[i2];
+				}
+				Raster(a, b, d, s, surf, ua, ub, ud, W, H, z, shade, hit);
 			}
 		}
-		Color bc = baseColor ?? Color.FromRgb(0xD6, 0xD6, 0xD6);
 		byte[] px = new byte[w * h * 4];
 		for (int y = 0; y < h; y++)
 		{
 			for (int x = 0; x < w; x++)
 			{
-				float sr = 0, cov = 0;
+				Vector3 sr = Vector3.Zero;
+				float cov = 0;
 				for (int sy = 0; sy < ss; sy++)
 				{
 					for (int sx = 0; sx < ss; sx++)
@@ -251,12 +286,12 @@ public static class AssetPreview
 				{
 					continue;
 				}
-				float s = Math.Clamp(sr / cov, 0f, 1.25f);
 				float al = cov / (ss * ss);
+				Vector3 s = sr / cov * al;
 				// premultiplied BGRA
-				px[po + 0] = (byte)Math.Clamp(bc.B * s * al, 0, 255);
-				px[po + 1] = (byte)Math.Clamp(bc.G * s * al, 0, 255);
-				px[po + 2] = (byte)Math.Clamp(bc.R * s * al, 0, 255);
+				px[po + 0] = (byte)Math.Clamp(s.Z, 0, 255 * al);
+				px[po + 1] = (byte)Math.Clamp(s.Y, 0, 255 * al);
+				px[po + 2] = (byte)Math.Clamp(s.X, 0, 255 * al);
 				px[po + 3] = (byte)(255 * al);
 			}
 		}
@@ -265,8 +300,17 @@ public static class AssetPreview
 		return bmp;
 	}
 
-	private static void Raster(Vector3 a, Vector3 b, Vector3 c, float s, int W, int H, float[] z, float[] shade, bool[] hit)
+	/// <summary>What a mesh's pixels look like: its colour texture (tinted), cut-out map, or plain colour (0..255).</summary>
+	private sealed class Surface
 	{
+		public Vector3 Base, Tint = Vector3.One;
+		public byte[]? Tex, Op;
+		public int TW, TH, OW, OH;
+	}
+
+	private static void Raster(Vector3 a, Vector3 b, Vector3 c, float s, Surface sf, Vector2 ua, Vector2 ub, Vector2 uc, int W, int H, float[] z, Vector3[] shade, bool[] hit)
+	{
+		s = Math.Clamp(s, 0f, 1.35f);
 		int minX = Math.Max(0, (int)MathF.Floor(MathF.Min(a.X, MathF.Min(b.X, c.X))));
 		int maxX = Math.Min(W - 1, (int)MathF.Ceiling(MathF.Max(a.X, MathF.Max(b.X, c.X))));
 		int minY = Math.Max(0, (int)MathF.Floor(MathF.Min(a.Y, MathF.Min(b.Y, c.Y))));
@@ -298,8 +342,23 @@ public static class AssetPreview
 				int o = y * W + x;
 				if (depth < z[o])
 				{
+					Vector3 col = sf.Base;
+					if (sf.Tex != null || sf.Op != null)
+					{
+						Vector2 uv = ua * w0 + ub * w1 + uc * w2;
+						float u = uv.X - MathF.Floor(uv.X), v = uv.Y - MathF.Floor(uv.Y);
+						if (sf.Op != null && sf.Op[(Math.Min(sf.OH - 1, (int)(v * sf.OH)) * sf.OW + Math.Min(sf.OW - 1, (int)(u * sf.OW))) * 4] * 3 < 128)
+						{
+							continue;   // cut-out (same x3 as the scene's Textured mode)
+						}
+						if (sf.Tex != null)
+						{
+							int q = (Math.Min(sf.TH - 1, (int)(v * sf.TH)) * sf.TW + Math.Min(sf.TW - 1, (int)(u * sf.TW))) * 4;
+							col = new Vector3(sf.Tex[q], sf.Tex[q + 1], sf.Tex[q + 2]) * sf.Tint;
+						}
+					}
 					z[o] = depth;
-					shade[o] = s;
+					shade[o] = col * s;
 					hit[o] = true;
 				}
 			}

@@ -323,7 +323,7 @@ public partial class MainWindow
 			Vector3 pos = new Vector3(p[0], p[1], p[2]), scale = new Vector3(sc[0], sc[1], sc[2]);
 			foreach (MeshData m in meshes)
 			{
-				all.Add(new MeshData { Name = m.Name, Indices = m.Indices, Vertices = m.Vertices.Select(v => Vector3.Transform(v * scale, q) + pos).ToList() });
+				all.Add(new MeshData { Name = m.Name, Indices = m.Indices, UVs = m.UVs, Material = m.Material, MaterialId = m.MaterialId, Streams = m.Streams, Vertices = m.Vertices.Select(v => Vector3.Transform(v * scale, q) + pos).ToList() });
 			}
 		}
 		return all;
