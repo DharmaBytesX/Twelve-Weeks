@@ -24,7 +24,7 @@ public partial class MainWindow
 			return false;
 		}
 		List<string> rep = new List<string>();
-		int fails = 0, step = 0, wait = 0;
+		int fails = 0, step = 0, wait = 0, settle = 0;
 		void Check(bool ok, string what)
 		{
 			rep.Add((ok ? "ok   " : "FAIL ") + what);
@@ -44,6 +44,11 @@ public partial class MainWindow
 			{
 				GameView? g = _viewport!.GameViewInstance;
 				Spawner? a = StageModel(0), b = StageModel(1);
+				if (a != null && b != null)
+				{
+					Vector3 mid = (a.Position + b.Position) * 0.5f + new Vector3(0, 1f, 0), eye = mid + new Vector3(0.5f, 0.6f, -6f);
+					_viewport.CameraController.PlaceAt(new Location(eye.X, eye.Y, eye.Z), mid - eye);
+				}
 				switch (step)
 				{
 				case 0:
@@ -52,14 +57,19 @@ public partial class MainWindow
 						break;
 					}
 					wait = 0;
-					Check(_stage != null && a != null && b != null, "the stage is open with two characters");
+					if (settle == 0)
+					{
+						Check(_stage != null && a != null && b != null, "the stage is open with two characters");
+					}
 					if (a == null || b == null)
 					{
 						End();
 						return;
 					}
-					Vector3 mid = (a.Position + b.Position) * 0.5f + new Vector3(0, 1f, 0), eye = mid + new Vector3(0.5f, 0.6f, -6f);
-					_viewport.CameraController.PlaceAt(new Location(eye.X, eye.Y, eye.Z), mid - eye);
+					if (++settle < 4)
+					{
+						break;   // the scene frames itself once it is loaded
+					}
 					ToggleGameView();
 					step++;
 					break;

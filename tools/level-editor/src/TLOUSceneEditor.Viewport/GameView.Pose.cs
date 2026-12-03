@@ -27,6 +27,8 @@ public sealed partial class GameView
 		public Task<PosePiece[]?> Read = Task.FromResult<PosePiece[]?>(null);
 		public StagePoses.Anim? Anim;
 		public int Frame = int.MinValue;
+		public Task<byte[]>? Work;   // the next frame, made in the background
+		public bool Shown;
 	}
 
 	private readonly Dictionary<string, PoseState> _poses = new Dictionary<string, PoseState>(StringComparer.OrdinalIgnoreCase);
@@ -53,30 +55,56 @@ public sealed partial class GameView
 			_want.RemoveAt(_want.Count - 1);   // the grey body stays until the real one can move
 			return false;
 		}
-		LivePosed++;
-		if (st.Frame == frame && ReferenceEquals(st.Anim, anim))
+		if (st.Work is { IsCompleted: true } done)
 		{
-			return true;
+			st.Work = null;
+			if (done.IsCompletedSuccessfully)
+			{
+				_later.Enqueue(done.Result);
+				st.Shown = true;
+			}
 		}
-		st.Frame = frame;
-		st.Anim = anim;
+		if (st.Work == null && (st.Frame != frame || !ReferenceEquals(st.Anim, anim)))
+		{
+			st.Frame = frame;
+			st.Anim = anim;
+			int first = m.First;
+			st.Work = Task.Run(() => PoseMessage(pieces, first, anim, frame));
+		}
+		if (!st.Shown)
+		{
+			_want.RemoveAt(_want.Count - 1);
+			return false;
+		}
+		LivePosed++;
+		return true;
+	}
+
+	private static byte[] PoseMessage(PosePiece[] pieces, int first, StagePoses.Anim? anim, int frame)
+	{
+		Parallel.ForEach(pieces, p => Bend(p, anim, frame));
+		int size = 4;
 		foreach (PosePiece p in pieces)
 		{
-			Bend(p, anim, frame);
+			size += 24 + 4 * p.Out.Length;
 		}
-		_later.Enqueue(Message(13, w =>
+		byte[] b = new byte[8 + size];
+		Span<int> head = MemoryMarshal.Cast<byte, int>(b.AsSpan());
+		head[0] = 13;
+		head[1] = size;
+		head[2] = pieces.Length;
+		int at = 12;
+		for (int i = 0; i < pieces.Length; i++)
 		{
-			w.Write(pieces.Length);
-			for (int i = 0; i < pieces.Length; i++)
-			{
-				PosePiece p = pieces[i];
-				w.Write(m.First + i);
-				w.Write(p.P.Length);
-				w.Write(p.Bound.X); w.Write(p.Bound.Y); w.Write(p.Bound.Z); w.Write(p.Bound.W);
-				w.Write(MemoryMarshal.AsBytes(p.Out.AsSpan()));
-			}
-		}));
-		return true;
+			PosePiece p = pieces[i];
+			Span<byte> o = b.AsSpan(at);
+			MemoryMarshal.Write(o, first + i);
+			MemoryMarshal.Write(o[4..], p.P.Length);
+			MemoryMarshal.Write(o[8..], p.Bound);
+			MemoryMarshal.AsBytes(p.Out.AsSpan()).CopyTo(o[24..]);
+			at += 24 + 4 * p.Out.Length;
+		}
+		return b;
 	}
 
 	private static PosePiece[]? ReadPose(string dir, StagePoses.Skin skin)
@@ -144,45 +172,42 @@ public sealed partial class GameView
 	{
 		int n = p.P.Length, jc = a?.JointCount ?? 0, f0 = a == null ? 0 : Math.Clamp(frame, 0, a.Frames - 1) * jc * 12;
 		float[] m = a?.M ?? Array.Empty<float>(), o = p.Out;
-		Parallel.For(0, (n + 2047) / 2048, part =>
+		Span<float> b = stackalloc float[12];
+		for (int v = 0; v < n; v++)
 		{
-			Span<float> b = stackalloc float[12];
-			for (int v = part * 2048, end = Math.Min(n, v + 2048); v < end; v++)
+			b.Clear();
+			float ws = 0;
+			for (int k = 0; k < 4; k++)
 			{
-				b.Clear();
-				float ws = 0;
-				for (int k = 0; k < 4; k++)
+				float w = p.W[4 * v + k];
+				int j = p.J[4 * v + k];
+				if (w <= 0)
 				{
-					float w = p.W[4 * v + k];
-					int j = p.J[4 * v + k];
-					if (w <= 0)
-					{
-						continue;
-					}
-					ws += w;
-					if (j >= jc)
-					{
-						b[0] += w;
-						b[5] += w;
-						b[10] += w;
-						continue;
-					}
-					for (int c = 0; c < 12; c++)
-					{
-						b[c] += w * m[f0 + 12 * j + c];
-					}
+					continue;
 				}
-				if (ws <= 1e-6f)
+				ws += w;
+				if (j >= jc)
 				{
-					b[0] = b[5] = b[10] = ws = 1;
+					b[0] += w;
+					b[5] += w;
+					b[10] += w;
+					continue;
 				}
-				Vector4 q = p.P[v], nn = p.N[v], tt = p.T[v];
-				Vector3 x = new Vector3(b[0] * q.X + b[1] * q.Y + b[2] * q.Z + b[3], b[4] * q.X + b[5] * q.Y + b[6] * q.Z + b[7], b[8] * q.X + b[9] * q.Y + b[10] * q.Z + b[11]) / ws;
-				Put(4 * v, x, q.W);
-				Put(4 * (n + v), Turn(b, nn), nn.W);
-				Put(4 * (2 * n + v), Turn(b, tt), tt.W);
+				for (int c = 0; c < 12; c++)
+				{
+					b[c] += w * m[f0 + 12 * j + c];
+				}
 			}
-		});
+			if (ws <= 1e-6f)
+			{
+				b[0] = b[5] = b[10] = ws = 1;
+			}
+			Vector4 q = p.P[v], nn = p.N[v], tt = p.T[v];
+			Vector3 x = new Vector3(b[0] * q.X + b[1] * q.Y + b[2] * q.Z + b[3], b[4] * q.X + b[5] * q.Y + b[6] * q.Z + b[7], b[8] * q.X + b[9] * q.Y + b[10] * q.Z + b[11]) / ws;
+			Put(4 * v, x, q.W);
+			Put(4 * (n + v), Turn(b, nn), nn.W);
+			Put(4 * (2 * n + v), Turn(b, tt), tt.W);
+		}
 		Vector3 lo = new Vector3(float.MaxValue), hi = new Vector3(float.MinValue);
 		for (int v = 0; v < n; v++)
 		{
