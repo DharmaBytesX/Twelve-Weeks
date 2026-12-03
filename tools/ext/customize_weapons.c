@@ -161,7 +161,7 @@ static int czw_place_line(czw_place_t *T, const char *ln) {       // one line of
         const int n = sscanf(q, "%f %f %f %f %39s %f %f %f %f", v, v + 1, v + 2, v + 3, a, v + 4, v + 5, v + 6, v + 7);
         if (n != 5 && n != 9) return 0;
         if (n == 5) memset(v + 4, 0, 16);
-        memcpy(P->pos, v, 12); P->yaw = v[3] * CZW_RAD; memcpy(P->off, v + 4, 12); P->turn = v[7] * CZW_RAD; snprintf(P->actor, sizeof P->actor, "%s", strcmp(a, "-") ? a : "");
+        memcpy(P->pos, v, 12); P->yaw = v[3] * CZW_RAD; memcpy(P->off, v + 4, 12); P->turn = v[7] * CZW_RAD; snprintf(P->actor, sizeof P->actor, "%s", strcmp(a, "-") && strncmp(a, "t2r-pf-", 7) ? a : "");      // (t2r-pf-: an own level of the scene)
         P->ok = 1;
         return 1;
     }

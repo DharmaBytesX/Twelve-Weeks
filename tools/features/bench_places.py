@@ -12,8 +12,11 @@ gun, the lamps and the camera keep pos / yaw. bench.actor can be any bench of th
 its pak.
 guns (optional): what single models have of their own there, [{"gun": "<weapon>/<model key>" (gun_models.h), ...}]. move / turn = how far it is
 moved (bench frame, metres) and turned (degrees about x, y, z: y first, then x, then z) on its first side, move2 / turn2 = on its other side.
+A bench.actor that starts with "t2r-pf-" is no actor but a bench cut out of a level: the build makes a copy of that level with only the bench
+left, moved to its place, as one more level of the menu scene (menu_scenes.bench_levels). Moving it needs a build.
 camera = its own camera: pitch, yaw (off the bench's), fov (degrees, across), dist (metres), side, at (what it looks at, off the gun's middle)."""
 import json
+import math
 import os
 import re
 import sys
@@ -21,6 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(HERE, "bench_places.json")
 OUT = os.path.join(os.path.dirname(HERE), "ext", "bench_places.h")
+LEVEL = "t2r-pf-"
 SCENES = {"wlf": 1, "ser": 2}               # = menu_scenes.py name -> side
 
 
@@ -33,7 +37,19 @@ def _num(v, n, what):
 def actors():
     """the bench models the json names"""
     d = json.load(open(SRC, encoding="utf-8"))
-    return sorted({s["bench"]["actor"] for s in d["scenes"].values()} - {"", "-"})
+    return sorted(a for a in {s["bench"]["actor"] for s in d["scenes"].values()} - {"", "-"} if not a.startswith(LEVEL))
+
+
+def levels():
+    """{scene: (prefab name, position, yaw)} of the benches that are levels: bench_models.py place's arguments"""
+    out = {}
+    for name, s in json.load(open(SRC, encoding="utf-8"))["scenes"].items():
+        b = s["bench"]
+        if b["actor"].startswith(LEVEL):
+            y, (x, h, z) = math.radians(b["yaw"]), b.get("offset", [0, 0, 0])
+            c, n = math.cos(y), math.sin(y)
+            out[name] = (b["actor"][len(LEVEL):], [b["pos"][0] + x * c + z * n, b["pos"][1] + h, b["pos"][2] - x * n + z * c], b["yaw"] + b.get("turn", 0))
+    return out
 
 
 def gun_ids():

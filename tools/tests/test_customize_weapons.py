@@ -36,7 +36,7 @@ def test_places():
     d = json.load(open(B.SRC, encoding="utf-8"))
     assert open(B.OUT, encoding="utf-8").read() == B.header(d), "run tools/features/bench_places.py"
     assert set(d["scenes"]) == {"wlf", "ser"}
-    assert all(s["bench"]["actor"] in menu_scenes.BENCH_ACTORS for s in d["scenes"].values() if s["bench"]["actor"])
+    assert all(s["bench"]["actor"] in menu_scenes.BENCH_ACTORS for s in d["scenes"].values() if s["bench"]["actor"] and not s["bench"]["actor"].startswith(B.LEVEL))
 
 
 def test_pictures():

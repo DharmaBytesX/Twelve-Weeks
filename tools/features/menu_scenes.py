@@ -25,7 +25,10 @@ spawner), so these spawner poses matter less than t2r-ext's MS_POSE (keep both t
 """
 import math
 import os
+import re
 import struct
+import subprocess
+import sys
 
 import bench_places
 import gun_models
@@ -195,6 +198,42 @@ def _cstr(f, o):
     return f.data[o:f.data.index(b"\0", o)].decode("latin1")
 
 
+def bench_levels(stage, paths, order, scenes):
+    """the workbenches that are cut out of a level (bench_places.py): one more level per scene. Returns scenes with it. Made by the level editor's
+    bench_models.py (T2R_BENCH_TOOLS = its folder, else <T2R_ROOT>/tools/local/SceneEditor/sdk; it needs T2R_MAPS_TOOLS, prefab_level.py's)"""
+    want = bench_places.levels()
+    if not want:
+        return scenes
+    root = os.environ.get("T2R_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    tool = os.path.join(os.environ.get("T2R_BENCH_TOOLS") or os.path.join(root, "tools", "local", "SceneEditor", "sdk"), "bench_models.py")
+    if not os.path.exists(tool):
+        raise SystemExit("bench_places.json names a bench that is a level (%s), but there is no %s (T2R_BENCH_TOOLS)" % (want, tool))
+    out = []
+    reg = os.path.join(stage, "pak68.txt")
+    for sc in scenes:
+        if sc["name"] not in want:
+            out.append(sc)
+            continue
+        name, pos, yaw = want[sc["name"]]
+        lvl = "t2r-bench-" + sc["name"]
+        r = subprocess.run([sys.executable, tool, "place", name] + ["%.4f" % x for x in pos] + ["%.4f" % yaw, os.path.join(stage, "pak68"), lvl],
+                           capture_output=True, text=True)
+        pak = os.path.join(stage, "pak68", lvl + ".pak")
+        blk = [ln.strip() for ln in r.stdout.split("\n") if re.match(r"(level-name|level-id|package|particle-module|actor|symbol) ", ln)]
+        if r.returncode or not os.path.exists(pak) or "level-name " + lvl not in blk:
+            raise SystemExit("bench level %s: %s\n%s" % (name, r.stdout[-400:], r.stderr[-800:]))
+        lines = open(reg, encoding="latin1").read().rstrip("\n").split("\n")
+        if "level-name " + lvl not in lines:
+            open(reg, "w", encoding="latin1", newline="\n").write("\n".join(lines + blk) + "\n")
+        p = "pak68/" + lvl + ".pak"
+        for lst in (paths, order):
+            if p not in lst:
+                lst.insert(lst.index("pak68/" + MENU_SRC_PAK) + 1, p)
+        print("menu scene %s: bench %s as level %s (%.1f MB)" % (sc["name"], name, lvl, os.path.getsize(pak) / 1e6))
+        out.append(dict(sc, levels=sc["levels"] + [lvl]))
+    return out
+
+
 def patch_level_sets(path, scenes=MENU_SCENES):
     """New level lists for the scenes' level sets; the level-set-arrays block is a copy of
     tsk-to1-main-menu's (to1-all part set) with list 0 = the scene's levels."""
@@ -302,6 +341,7 @@ def patch_registry(path, scenes=MENU_SCENES):
 def apply(stage, paths, order, scenes=MENU_SCENES):
     """Everything on the staged mod tree. Returns level-sets-test.bin's new size (modules.bin)."""
     check_tasks(os.path.join(stage, "bin", "dc1", "test-tasks.bin"), scenes)
+    scenes = bench_levels(stage, paths, order, scenes)
     src = open(os.path.join(stage, "pak68", MENU_SRC_PAK), "rb").read()   # (the default scene rewrites it)
     for sc in scenes:
         pak = sc["pak"] + "-ingame.pak"
