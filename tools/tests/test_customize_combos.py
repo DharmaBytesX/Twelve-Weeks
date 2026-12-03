@@ -26,6 +26,8 @@ import customize_looks as CL      # noqa
 import dc_data_patches as dp      # noqa
 from dcfile import DcFile         # noqa
 
+if len(sys.argv) < 2:
+    sys.exit("test_customize_combos needs the characters.bin of a finished data build: python tools/tests/test_customize_combos.py <characters.bin>")
 f = DcFile(open(sys.argv[1], "rb").read())
 D = f.data
 looks = dp._look_table(f)

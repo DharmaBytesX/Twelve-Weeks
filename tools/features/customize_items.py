@@ -967,7 +967,7 @@ if GLOVES:
 # ARMOR_DIR, staged by build_dll.stage_armor). Every part is HIDDEN at spawn (ARMOR_PARTS: customize_looks makes its record so); the ext shows it
 # while that piece is worn. No list / T2R_CZ_ARMOR=0 = the row holds the Rattler set only.
 ARMOR_LIST = os.path.join(os.path.dirname(HATS_LIST), "armor_sets.json")
-ARMOR_DIR = os.environ.get("T2R_CZ_ARMOR_DIR", "../t2r-wt/cz-armor1")
+ARMOR_DIR = os.environ.get("T2R_CZ_ARMOR_DIR", "../t2r-wt/cz-armor2")
 ARMOR_TEMPLATE = {"m": ("slaver-male-helmpd-02", "slaver-vest-04-torso", "slaver-male-helmpd-02"),      # the look2-mesh records [helmet, vest,
                   "f": ("slaver-fhelm1-rattler-helmet-02", "slaver-fvest1-01-torso", "slaver-fhelm1-rattler-helmet-02")}     # helmet without shield] copy
 
