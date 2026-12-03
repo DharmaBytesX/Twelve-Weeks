@@ -20,6 +20,11 @@
 // MUTED (admin site mutes, social.py mutes.txt): every server chat reply carries "mute" (0 / -1 = for good / seconds left) and S_MUTE (20) asks only
 //   that, once a minute in a match or on the MP menu. While muted Enter does not open the typing line: the picked tab gets YOU ARE MUTED (+ time left and the
 //   reason), and a line typed before the mute came is not sent. The server refuses a muted player's party / lobby lines on its own.
+// SERVER FIRST (a muted player's line used to go out peer to peer before the server's copy was checked): a MATCH / TEAM line goes to the server first
+//   (S_MLOG) and goes out to the peers only when the server answers ok. A refused line ("muted": muted, or the slur strike that just muted us; "rate")
+//   or one without an answer is not sent and its tab says why. A line with a slur (chat.h ch_censor) is never sent at all: only the server's copy goes
+//   (the strike + automatic mute). Receivers drop, instead of starring, a peer line with a slur, and every line from a player the server lists as
+//   chat-muted in our match (S_MUTE "cmuted"), so an older or changed client's lines do not show either.
 // OFF: OPTIONS > MULTIPLAYER > DISABLE CHAT (a child row of DISABLE MP UI: g_mp_hide[3]) or t2r-no-chat.txt next to the exe: no box, no ESC block, Enter is the game's,
 //   nothing is received or shown.
 #include "chat.h"
@@ -172,19 +177,67 @@ static uint16_t g_ch_seq;
 static struct { uint8_t b[6 + CH_BUF]; int len, k; uint64_t t0; } g_ch_rs[4];   // resends of our newest lines (copy 2 at +150 ms, copy 3 at +450 ms)
 static struct { uint16_t seq[16]; int n; } g_ch_seen[T2R_MAX_PEERS];
 static void ch_own_name(char *o, size_t n) { char ln[16], lt[6]; if (ne_local_load(ln, lt) && ln[0]) { char c[40]; ch_clean(ln, strlen(ln), c, sizeof c, 24); snprintf(o, n, "%s", c); } else snprintf(o, n, "%s", nt_pl() ? "TY" : "YOU"); }
-static void ch_mlog(int chan, const char *text);
-static void ch_send_peer(int chan, const char *text) {
+// the server's go comes first: ch_send_peer only queues the line (g_ch_pend); ch_net_tick sends its S_MLOG copy, and ch_peer_out puts it
+// on screen and out to the peers once the server said ok (ch_pend_done)
+static void ch_peer_out(int chan, const char *text) {
     uint8_t b[6 + CH_BUF];
     int len = ch_pkt_build(b, sizeof b, chan, ++g_ch_seq, text);
     if (!len) return;
     char me[40]; ch_own_name(me, sizeof me);
-    if (chan == CH_TEAM) ch_add_team(me, ch_name_col(me, 1, "#D9D86A"), text);     // our own line: shown at once (the broadcast never comes back to us)
+    if (chan == CH_TEAM) ch_add_team(me, ch_name_col(me, 1, "#D9D86A"), text);     // our own line (the broadcast never comes back to us)
     else ch_add(chan, me, ch_name_col(me, 1, "#D9D86A"), text);
     if (!g_send_tramp || match_substate() != 6) { xlog("chat: %s line kept local (no match session)", CH_TAB[chan]); return; }
     g_send_tramp(MSG_CHAT, b, (uint64_t)len, 0xff);
     for (int i = 0; i < 4; i++) if (!g_ch_rs[i].len) { memcpy(g_ch_rs[i].b, b, (size_t)len); g_ch_rs[i].len = len; g_ch_rs[i].k = 1; g_ch_rs[i].t0 = GetTickCount64(); break; }
-    ch_mlog(chan, text);
     xlog("chat: sent %s line (%d bytes, seq %u)", CH_TAB[chan], len - 6, (unsigned)g_ch_seq);
+}
+#define CH_PEND_MAX 4
+static struct { int chan, send; char t[CH_BUF]; } g_ch_pend[CH_PEND_MAX];  // MATCH / TEAM lines waiting for the server (send 0 = a slur line: only the server's copy goes)
+static int g_ch_pn, g_ch_pfly;                       // g_ch_pfly: g_ch_pend[0]'s S_MLOG is the request in flight
+static void ch_send_peer(int chan, const char *text) {
+    if (g_ch_pn >= CH_PEND_MAX) { ch_note(chan, nt_pl() ? "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ" : "TOO MANY MESSAGES - WAIT A MOMENT"); return; }
+    char c[CH_BUF];
+    snprintf(c, sizeof c, "%s", text);
+    int slur = ch_censor(c) > 0;
+    g_ch_pend[g_ch_pn].chan = chan; g_ch_pend[g_ch_pn].send = !slur;
+    snprintf(g_ch_pend[g_ch_pn].t, sizeof g_ch_pend[0].t, "%s", text);
+    g_ch_pn++;
+    if (slur) {
+        ch_note(chan, nt_pl() ? "NIE WYSŁANO - OBRAŹLIWE SŁOWA SĄ ZABRONIONE" : "NOT SENT - SLURS ARE NOT ALLOWED");
+        xlog("chat: %s line with a slur - not sent to the match, server copy only", CH_TAB[chan]);
+    }
+}
+// the server's answer to g_ch_pend[0] (have: 1 = a reply, d = it; else no reply); the line goes out only on ok
+static void ch_pend_done(LONG have, const ch_pchat_t *d) {
+    if (!g_ch_pn) return;
+    int chan = g_ch_pend[0].chan, send = g_ch_pend[0].send;
+    char t[CH_BUF]; snprintf(t, sizeof t, "%s", g_ch_pend[0].t);
+    g_ch_pn--; g_ch_pfly = 0;
+    memmove(&g_ch_pend[0], &g_ch_pend[1], sizeof g_ch_pend[0] * (size_t)g_ch_pn);
+    if (!send) return;                               // (the slur line: its note is already on the tab; the reply's mute is applied by ch_net_tick)
+    if (!d) have = 3;
+    if (have == 1 && d->ok) { ch_peer_out(chan, t); return; }
+    // (a mute that is new to us: the reply's "mute" asked S_MUTE at once, whose answer puts YOU ARE MUTED + the reason in the chat)
+    if (have == 1 && !strcmp(d->err, "muted")) { xlog("chat: %s line refused by the server (muted)", CH_TAB[chan]); return; }
+    if (have == 1 && !strcmp(d->err, "rate")) { ch_note(chan, nt_pl() ? "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ" : "TOO MANY MESSAGES - WAIT A MOMENT"); return; }
+    ch_note(chan, nt_pl() ? "NIE WYSŁANO - BRAK ODPOWIEDZI SERWERA" : "NOT SENT - NO ANSWER FROM THE SERVER");
+    xlog("chat: %s line not sent (server %s%s)", CH_TAB[chan], have == 1 ? "refused: " : "did not answer", have == 1 ? d->err : "");
+}
+// the chat-muted players of our match (S_MUTE "cmuted"): their peer lines are dropped
+static char g_ch_cm[12][24];
+static int g_ch_ncm;
+static void ch_cmuted_set(char (*names)[24], int n) {
+    int ch = n != g_ch_ncm;
+    for (int i = 0; i < n && i < 12 && !ch; i++) ch = strcmp(g_ch_cm[i], names[i]) != 0;
+    g_ch_ncm = n < 12 ? n : 12;
+    for (int i = 0; i < g_ch_ncm; i++) snprintf(g_ch_cm[i], sizeof g_ch_cm[0], "%s", names[i]);
+    if (ch) { char b[320]; int o = 0; for (int i = 0; i < g_ch_ncm; i++) o += snprintf(b + o, SNLEFT(b, o), "%s%s", i ? ", " : "", g_ch_cm[i]); xlog("chat: chat-muted in this match: %s", g_ch_ncm ? b : "nobody"); }
+}
+static int ch_cmuted(const char *nm) {
+    char c[24];
+    if (!g_ch_ncm || ch_clean(nm, strlen(nm), c, sizeof c, 23) <= 0) return 0;
+    for (int i = 0; i < g_ch_ncm; i++) if (!strcmp(c, g_ch_cm[i])) return 1;
+    return 0;
 }
 static void ch_resend_tick(uint64_t now) {
     for (int i = 0; i < 4; i++) {
@@ -207,6 +260,9 @@ static void ch_recv(uint32_t slot, const uint8_t *buf, uint64_t len) {
     char nm[40], who[48];
     imm_roster_name(slot, nm, sizeof nm);
     ch_clean(nm, strlen(nm), who, sizeof who, 24);
+    if (ch_cmuted(nm)) { static int n; if (LOGCAP(n, 20)) xlog("chat: %s line from slot %u (%s) dropped: chat-muted by the server", CH_TAB[chan], slot, who); return; }
+    { char c[CH_BUF]; snprintf(c, sizeof c, "%s", t);
+      if (ch_censor(c) > 0) { static int n; if (LOGCAP(n, 20)) xlog("chat: %s line from slot %u (%s) dropped: slur", CH_TAB[chan], slot, who); return; } }
     if (chan == CH_TEAM) ch_add_team(who, ch_name_col(nm, 0, "#48A8D8"), t);      // (a teammate's: TEAM + MATCH)
     else ch_add(chan, who, ch_name_col(nm, 0, mate ? "#48A8D8" : "#E04848"), t);
     static int nl; if (LOGCAP(nl, 60)) xlog("chat: %s line from slot %u (%s)", CH_TAB[chan], slot, who);
@@ -329,7 +385,6 @@ static void ch_q(int sub, const char *arg) {
     if (g_ch_qn >= 6) { memmove(&g_ch_q[0], &g_ch_q[1], sizeof g_ch_q[0] * 5); g_ch_qn = 5; }
     g_ch_q[g_ch_qn].sub = sub; snprintf(g_ch_q[g_ch_qn].arg, sizeof g_ch_q[0].arg, "%s", arg); g_ch_qn++;
 }
-static void ch_mlog(int chan, const char *text) { char a[CH_BUF + 4]; snprintf(a, sizeof a, "%c\n%s", chan == CH_TEAM ? 't' : 'm', text); ch_q(CH_S_MLOG, a); }
 static int ch_in_party(void);
 static int g_ch_menu_up;                             // the MP menu / FIND MATCH CHAT panel is on screen (the party lines are polled there too)
 static void ch_party_lines(const ch_pchat_t *d) {
@@ -364,12 +419,16 @@ static void ch_admin_lines(const ch_pchat_t *d) {
 }
 static void ch_net_tick(uint64_t now, int in_match) {
     LONG have = InterlockedExchange(&g_ch_have, 0);
+    int pend = have && g_ch_job.sub == CH_S_MLOG && g_ch_pfly, parsed = 0;
     if (have == 1) {
         static ch_pchat_t d;
         if (ch_pchat_parse(&d, g_ch_rep, (size_t)g_ch_replen)) {
+            parsed = 1;
             int lob = g_ch_job.sub == CH_S_LSAY || g_ch_job.sub == CH_S_LCHAT;
             if (d.hm) ch_mute_set(d.mute, g_ch_job.sub == CH_S_MUTE ? d.why : NULL);
             if (d.hv && g_ch_job.sub == CH_S_MUTE) vc_vban_set(d.vban, d.vwhy, d.vbn, d.nvb);
+            if (d.hcm && g_ch_job.sub == CH_S_MUTE) ch_cmuted_set(d.cmn, d.ncm);
+            if (pend) ch_pend_done(1, &d);             // the line waiting for the server's go
             if (!d.ok && !strcmp(d.err, "muted")) {        // (a line typed just before the mute reached us)
                 if (!d.hm) ch_mute_set(-1, NULL);
                 if (g_ch_job.sub != CH_S_MLOG) ch_mute_note(lob ? CH_LOBBY : CH_PARTY);
@@ -394,7 +453,15 @@ static void ch_net_tick(uint64_t now, int in_match) {
             if (d.has && !lob) ch_party_lines(&d);
         }
     }
+    if (pend && !parsed) ch_pend_done(have, NULL);   // (no answer, or one we could not read: the line is not sent)
     if (g_ch_busy) return;
+    if (g_ch_pn && !g_ch_pfly) {                     // MATCH / TEAM lines first: each goes out only on the server's ok
+        char a[CH_BUF + 4];
+        snprintf(a, sizeof a, "%c\n%s", g_ch_pend[0].chan == CH_TEAM ? 't' : 'm', g_ch_pend[0].t);
+        if (ch_rpc(CH_S_MLOG, a)) g_ch_pfly = 1;
+        else ch_pend_done(3, NULL);                  // (no token / no thread: dropped, its tab says so)
+        return;
+    }
     if (g_ch_qn) {
         if (ch_rpc(g_ch_q[0].sub, g_ch_q[0].arg)) { memmove(&g_ch_q[0], &g_ch_q[1], sizeof g_ch_q[0] * (size_t)(g_ch_qn - 1)); g_ch_qn--; }
         return;

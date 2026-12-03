@@ -227,9 +227,10 @@ static int ch_pkt_parse(const uint8_t *b, size_t len, int *chan, uint16_t *seq, 
 // the party chat part of an op 0xD9 reply (social.py S_PCHAT / S_PSAY): {"pchat":{"lines":[{"id","name","t","me","age"}],"last":N}}
 #define CH_PL_MAX 20
 typedef struct { int id, me, age; char name[40], t[CH_BUF]; } ch_pl_t;
-typedef struct { int ok, has, last, n, lk, ha, alast, an; ch_pl_t al[CH_PL_MAX]; int mute, hm, vban, hv, nvb; char err[16], why[256], vwhy[96], vbn[12][24]; ch_pl_t l[CH_PL_MAX]; } ch_pchat_t;   // lk: the LOBBY channel's key (S_LSAY / S_LCHAT replies,);
-                                                                     // mute (hm = the reply had it,): 0 / -1 = for good / seconds left; why = the S_MUTE reason
+typedef struct { int ok, has, last, n, lk, ha, alast, an; ch_pl_t al[CH_PL_MAX]; int mute, hm, vban, hv, nvb, hcm, ncm; char err[16], why[256], vwhy[96], vbn[12][24], cmn[12][24]; ch_pl_t l[CH_PL_MAX]; } ch_pchat_t;   // lk: the LOBBY channel's key (S_LSAY / S_LCHAT replies);
+                                                                     // mute (hm = the reply had it): 0 / -1 = for good / seconds left; why = the S_MUTE reason
                                                                      // vban / vwhy (hv = had it): our own voice ban, same encoding; vbn = voice-banned names in our match
+                                                                     // cmn / ncm (hcm = had it): the chat-muted names in our match (S_MUTE "cmuted")
 // the admin lines of the match (social.py S_ACHAT): {"achat":{"lines":[{"id","name","t","age"}],"last":N}} -> al / an / alast, apart from the party
 // block (the two id counters are separate); ha = the reply had an "achat" key at all (an older server has none)
 static int ch_pchat_parse(ch_pchat_t *d, const char *text, size_t len) {
@@ -250,6 +251,15 @@ static int ch_pchat_parse(ch_pchat_t *d, const char *text, size_t len) {
                 char nm[64]; fj_str(&j, nm, sizeof nm);
                 if (j.bad) break;
                 if (d->nvb < 12) ch_clean(nm, strlen(nm), d->vbn[d->nvb++], sizeof d->vbn[0], 23);
+            }
+        }
+        else if (!strcmp(k, "cmuted")) {
+            if (!fj_eat(&j, '[')) { j.bad = 1; break; }
+            d->hcm = 1;
+            while (fj_more(&j)) {
+                char nm[64]; fj_str(&j, nm, sizeof nm);
+                if (j.bad) break;
+                if (d->ncm < 12) ch_clean(nm, strlen(nm), d->cmn[d->ncm++], sizeof d->cmn[0], 23);
             }
         }
         else if (!strcmp(k, "err")) fj_str(&j, d->err, sizeof d->err);
