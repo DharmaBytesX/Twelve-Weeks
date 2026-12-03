@@ -3,7 +3,7 @@
 // Load list: every LevelMgr::Update builds the list of levels to load from two registries. It holds 106 + 1088 = 1194 entries of 40
 // bytes and nothing checks that when it is filled. The multiplayer level, the menu worlds and a map are 1206 and more: the entries
 // behind the end overwrite the DependentProcessNode pool, loads hang and the game crashes soon after. Both users of the setting
-// (LoadRegistry::Initialize, LevelMgr::Init) allocate from the sum, so one constant makes it 1450.
+// (LoadRegistry::Initialize, LevelMgr::Init) allocate from the sum, so one constant makes it 1530.
 //
 // Bounding boxes: the resource table holds 1500 of 32 bytes, with a bitmap and a hash map in one heap object. A login with none free
 // only writes an error line, the box is then missing. -> 3548. Only numbers change, no code moves; the object grows by 0x10100 bytes.

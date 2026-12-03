@@ -5,9 +5,9 @@
 // The engine sizes its pools from the memory map table (.rdata exe+0x2c3ea80, 32-byte rows {u32 id, u32 context,
 // u64 size, ...}) and asserts at boot that the rows of each context add up exactly to their budget row. So every
 // growth moves a budget too:
-//   main level heap  row 0x55 (context 6) +1024 MB: 512 MB from row 0x59 (the PSO pre-loading heap, same context, which
+//   main level heap  row 0x55 (context 6) +1408 MB: 896 MB from row 0x59 (the PSO pre-loading heap, same context, which
 //                    stays empty: 0 of 512 pages in every player log) and 512 MB with row 0x02 (the context-6 budget, a
-//                    context-2 row) +512 MB. Both heaps are committed whole at boot, so the 512 MB that move cost nothing;
+//                    context-2 row) +512 MB. Both heaps are committed whole at boot, so the 896 MB that move cost nothing;
 //   render buffer    row 0xcb (context 8) +1024 MB, with row 0x05 (the context-8 budget, a context-2 row) +1024 MB;
 //   the context-2 budget (imm64 of `mov rax, 13894 MB` at exe+0x8b54dd) grows by both.
 // Any byte that is not the expected original leaves everything as it is (status 2) and the game runs stock.
@@ -44,7 +44,7 @@ namespace levelheap {
 	static_assert(offsetof(Section, rows) == 0x40, ".t2rlh table offset");
 
 	constexpr uint64_t kMove = 512ull << 20;       // new memory for the main level heap, whole 2 MB pages
-	constexpr uint64_t kPsoMove = 512ull << 20;    // and what the PSO pre-loading heap gives it
+	constexpr uint64_t kPsoMove = 896ull << 20;    // and what the PSO pre-loading heap gives it
 	constexpr uint64_t kRbMove = 1024ull << 20;    // whole 64 MB render buffer chunks
 	constexpr uint32_t kBudgetRva = 0x8B54DF;
 	constexpr uint64_t kBudget = 0x364600000ull;

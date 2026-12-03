@@ -1,5 +1,5 @@
 // written by tools/winmm_abi/engine_tables_sites.py from the four game exes. Do not edit by hand.
-constexpr uint32_t kListStock = 0x440, kList = 0x540;   // setting; the list holds this + 106
+constexpr uint32_t kListStock = 0x440, kList = 0x590;   // setting; the list holds this + 106
 constexpr uint32_t kBoxesStock = 1500, kBoxes = 3548;
 constexpr Kind kKinds[] = {   // stock constant, new constant, bytes
 	{ 0x17, 0x37, 1 },

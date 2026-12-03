@@ -63,7 +63,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
 		geoslots::Apply();          // engine geometry table 5000 -> 8072 slots before the engine makes it (src/loader/geo-slots.cpp)
 		actorslots::Apply();        // actor lines per level 512 -> 896 before the engine reads its level list (src/loader/actor-slots.cpp)
 		meshpools::Apply();         // skinning models 16384 -> 32768 before the engine makes its mesh pools (src/loader/mesh-pools.cpp)
-		enginetables::Apply();      // load list 1194 -> 1450, bounding boxes 1500 -> 3548 before the engine makes them (src/loader/engine-tables.cpp)
+		enginetables::Apply();      // load list 1194 -> 1530, bounding boxes 1500 -> 3548 before the engine makes them (src/loader/engine-tables.cpp)
 		proclimit::Apply();         // engine process limit 10000 -> 16000 before the boot code reads it (src/loader/proc-limit.cpp)
 		winmm_proxy::ResolveReal();
 		Initialize(hModule);

@@ -4,8 +4,8 @@
 
 Two tables that are full with the whole CUSTOMIZE set loaded (1.6.10721; needs capstone + numpy):
   load list   LevelMgr's list of levels to load: entries = cfg[8] + cfg[12] = 106 + 1088 = 1194, appended without a bounds check. The
-              settings are constants of one boot function, both users allocate from the sum. 1088 -> 1344, the list holds 1450
-              (LoadRegistry's own pool holds 1500, LevelMgr's per-level list 1536).
+              settings are constants of one boot function, both users allocate from the sum. 1088 -> 1424, the list holds 1530
+              (the list joins two registries of at most 1500 each; LevelMgr's per-level list holds 1536).
   boxes       ResourceTable's bounding boxes: 1500 entries of 32 bytes, a bitmap of 24 qwords (the last one holds 28 bits) and a hash map
               with 1504 buckets in one allocation. -> 3548 entries, 56 qwords, 3552 buckets.
 Finds every constant of both in the four exes and writes winmm/src/loader/engine-tables-sites.inc. --check only compares.
@@ -20,7 +20,7 @@ from geo_slots_sites import BUILDS, Exe, le
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INC = os.path.join(os.path.dirname(os.path.dirname(HERE)), "winmm", "src", "loader", "engine-tables-sites.inc")
-LIST, NEW_LIST = 0x440, 0x540
+LIST, NEW_LIST = 0x440, 0x590
 WORDS, NEW_WORDS = 23, 55                              # full bitmap qwords; a 28-bit one follows
 CAP, NEW_CAP = WORDS * 64 + 28, NEW_WORDS * 64 + 28    # 1500, 3548
 MAP = 0x20 + CAP * 32
