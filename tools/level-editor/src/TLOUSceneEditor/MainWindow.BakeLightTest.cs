@@ -71,6 +71,7 @@ public partial class MainWindow
 				Log.Info("bakelight test: shot after");
 				await Wait(() => false, 8);
 				s.Position += new Vector3(3f, 0f, 0f);
+				_document.NotifyChanged(s);
 				await Wait(() => false, 4);
 				Check(_viewport!.BakeOutOfDate > 0, "a moved copy counts as not baked");
 			}

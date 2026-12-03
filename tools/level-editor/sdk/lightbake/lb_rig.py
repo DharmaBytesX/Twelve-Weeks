@@ -69,8 +69,11 @@ def skytex(sk): d=tex_dirs(); return (sk(d)*(d[...,1:2]>-.05)).astype('<f4')
 def bins(d): 
     e=np.minimum(7,(np.maximum(d[...,1],0)*8).astype(int)); a=np.minimum(23,((np.arctan2(d[...,2],d[...,0])/6.2831853+.5)*24).astype(int)); return np.where(d[...,1]<0,NS,e*24+a)
 def _run(p,bufl,M,cost,consts,tail):
-    st=int(np.clip(6e8/cost,32,32768))
-    for q in range(0,M,st): G.run(p,bufl,consts(q)+tail,st)
+    """in pieces of about 60 ms, so that the editor and the desktop keep drawing (a long piece makes Windows reset the card).  Never much
+    smaller than a fixed size: the time of a piece also holds the waiting for other programs, smaller pieces would then only be slower"""
+    lo=int(np.clip(1.2e8/cost,32,32768)); hi=4*lo; st=lo; q=0
+    while q<M:
+        t=time.time(); G.run(p,bufl,consts(q)+tail,st); d=time.time()-t; q+=st; st=int(np.clip(st*np.clip(.06/max(d,1e-4),.5,2),lo,hi))
 def sky_columns(S,W,sky,sund,T,spp=256,bounce=4,eps=.01,jit=2.):
     M=len(T[0]); tb=G.Buf(np.concatenate(T,1).astype('<f4')); o=G.Buf(M*596*4); sb=G.Buf(sky); p=sh('s',SRC_SKY)
     _run(p,[W.vb,W.mb,W.gb,tb,o,None,bufs(S,W),sb],M,spp*(bounce+1)*2*30,lambda q:[M,spp,bounce,1,q,0],[float(eps),float(jit),float(R0)]+[float(v) for v in sund]); r=o.read().reshape(M,596); return r[:,:594].reshape(M,198,3).copy(),r[:,595].copy()

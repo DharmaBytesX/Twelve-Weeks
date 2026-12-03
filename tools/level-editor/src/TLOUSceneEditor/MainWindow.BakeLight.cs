@@ -219,7 +219,7 @@ public partial class MainWindow
 		ShowBakeBar(true);
 		string? key = _sceneKey;
 		string end;
-		bool hidden = false;
+		bool paused = false;
 		try
 		{
 			if (!_viewport.GameViewOn)
@@ -241,13 +241,19 @@ public partial class MainWindow
 				copies = _viewport.LevelPrefabCopies();
 				Log.Phase($"bake light: {copies.Count} object(s) in {key}");
 				Task<string> run = Task.Run(() => _viewport.BakeLight(copies, (p, t) => Dispatcher.BeginInvoke(() => BakeProgress(p, t))));
-				if (_settings.BakeHideEditor)
+				await Task.WhenAny(run, Task.Delay(1500));   // the job file is written, the bake has started
+				if (!run.IsCompleted)
 				{
-					await Task.WhenAny(run, Task.Delay(1500));   // the job file is written, the bake has started
-					if (!run.IsCompleted)
+					paused = true;   // both at once on the graphics card can make Windows reset it
+					if (_settings.BakeHideEditor)
 					{
 						HideForBake();
-						hidden = true;
+					}
+					else
+					{
+						_viewport.StopGameView();
+						UpdateUnityToolbar();
+						NoticeKit("The Game view is off while the light bakes; it comes back by itself.");
 					}
 				}
 				end = await run;
@@ -260,7 +266,6 @@ public partial class MainWindow
 		finally
 		{
 			_bakingLight = false;
-			hidden |= _bakeHidden;
 			ShowAfterBake();
 			ShowBakeBar(false);
 		}
@@ -268,18 +273,18 @@ public partial class MainWindow
 		{
 			Log.Info($"Bake light: done, {copies.Count} object(s), {(DateTime.Now - _bakeStart).TotalSeconds:0} s.");
 			NoticeKit($"Light baked for {copies.Count} object(s).");
-			if (key == _sceneKey && (_viewport.GameViewOn || hidden))
-			{
-				if (_viewport.GameViewOn)
-				{
-					ToggleGameView();   // starts again with the new light
-				}
-				ToggleGameView();
-			}
 		}
 		else
 		{
 			NoticeKit(end == "stopped" ? "Bake stopped." : "Bake light did not work: " + end);
+		}
+		if (key == _sceneKey && (paused || (end.Length == 0 && _viewport.GameViewOn)))
+		{
+			if (_viewport.GameViewOn)
+			{
+				ToggleGameView();   // starts again with the new light
+			}
+			ToggleGameView();
 		}
 		return end;
 	}
