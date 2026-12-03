@@ -46353,6 +46353,7 @@ static float g_body_vis_frac[T2R_MAX_PEERS];
 static int g_no_body_vis;
 static int g_no_mark_style;                    // t2r-no-mark-style.txt: old mark look (winmm highlight) and old teammate outline fade
 static uint8_t g_mark_glow[T2R_MAX_PEERS];     // marked enemy with a Hawk-Eyed marker on our team: Lev-style outline + red tint
+static uint64_t g_prone_spot_until[T2R_MAX_PEERS];   // feature_prone_spot: we aimed at this prone enemy long enough - tag shown, markable until then
 static uint8_t g_grass_prone[T2R_MAX_PEERS];    // feature_grass_prone_tag: enemy lies prone in grass (nametag shows)
 static int8_t g_listen_on[T2R_MAX_PEERS];       // feature_listen_2013's last listen-mode-visible answer per slot (-1 unknown, 0 hidden, 1 shown; visdiag reads it)
 static uint8_t g_mark_buddy_on[T2R_MAX_PEERS]; // buddy draw mode applied by feature_mark_style (feature_listen_2013 leaves the slot alone)
@@ -46563,6 +46564,8 @@ static void feature_nametags_draw(void) {
         if ((aimed && aimed == h) || g_test_killkey) tag_until[slot] = now + 2000;
         if (!mate && sk_aware_until() > now && sk_aware_until() > tag_until[slot]) tag_until[slot] = sk_aware_until();   // Awareness   // aimed at: stays 2 s, then fades (test: always)
         if (!mate && g_grass_prone[slot] && tag_until[slot] < now + 400) tag_until[slot] = now + 400;   // a prone enemy in grass: tag held while it lies there (LOS fade + range below still apply)
+        int spotted = !mate && g_prone_spot_until[slot] > now;
+        if (spotted && tag_until[slot] < g_prone_spot_until[slot]) tag_until[slot] = g_prone_spot_until[slot];
         int marked = peer[0x9fc];
         // 2013 enemy highlight (Sudden Death / Last One Standing): every enemy shows as a marked red tag, with the cycle's fade
         float lha = !mate && !marked ? lms_hl_alpha() : 0.0f, lhl = lha > 0.02f ? lha : 1.0f;
@@ -46650,7 +46653,7 @@ static void feature_nametags_draw(void) {
         appear[slot] += (1.0f - appear[slot]) * 0.14f;
         const float tag_fade = appear[slot] * tag_master;
         // 2013: enemy names within 60 m; now 30 m (tag range halved, Awareness II 60 m)
-        if (!mate && !marked && !g_no_tag_los && dist > sk_tag_range()) continue;
+        if (!mate && !marked && !g_no_tag_los && dist > (spotted ? 60.0f : sk_tag_range())) continue;
         { static uint64_t lastlog; uint64_t tn = GetTickCount64(); static int nl;
           if (tn - lastlog > 5000 && nl++ < 40) { lastlog = tn; xlog("nametag: slot %u %s %.1f m %s", slot, mate ? "mate" : "enemy", dist, !mate && g_tag_hidden[slot] ? "behind wall, hidden" : "shown"); } }
         float x, y;
@@ -47365,6 +47368,96 @@ static void feature_grass_prone_tag(void) {
         }
     }
 }
+// ---- a prone enemy you aim at gets its nametag ------------------------------------------------------------------------------------
+// The body visibility rays (body_vis_tick) use the static world mask 0x207, which stops on tall grass: a player lying in grass counts as fully hidden,
+// so it got no nametag and could not be marked while it shot at you. Now: while we aim (sights / scope), the reticle is near the prone body (90 px + 0.7
+// of the body's height on screen, about 5 degrees) and a ray with the shot mask 0x1b07 (passes grass, stops on walls) reaches it, a timer runs. After
+// 2.5 s in total the enemy counts as visible: the tag shows (up to 60 m) and it can be marked, until 3 s after we stop aiming at it. Looking away runs
+// the timer back at the same speed. Smoke still blocks it. t2r-prone-spot-old.txt next to the exe = the old rules (listen mode too).
+#define PSPOT_NEED_MS 2500.0f
+#define PSPOT_KEEP_MS 3000
+static int prone_spot_on(void) {
+    static int on = -1; static uint64_t at;
+    uint64_t now = GetTickCount64();
+    if (on < 0 || now - at > 2000) { FILE *f = exe_side_open("t2r-prone-spot-old.txt", "r"); on = f == NULL; if (f) fclose(f); at = now; }
+    return on;
+}
+static void feature_prone_spot(void) {
+    typedef uint8_t *(*fn_peer)(uint32_t);
+    typedef void *(*fn_proc)(uint64_t);
+    typedef const float *(*fn_loc)(void *, float *);
+    static float prog[T2R_MAX_PEERS];
+    static uint64_t job[T2R_MAX_PEERS][2], kick_f[T2R_MAX_PEERS], clear_ms[T2R_MAX_PEERS], jh[T2R_MAX_PEERS];
+    static float jd[T2R_MAX_PEERS][2];
+    static uint64_t last;
+    uint64_t now = GetTickCount64(), none = 0;
+    float dt = last && now - last < 200 ? (float)(now - last) : 0.0f;
+    last = now;
+    if (match_substate() != 6 || g_no_body_vis || !prone_spot_on()) {
+        for (int i = 0; i < T2R_MAX_PEERS; i++) { prog[i] = 0; g_prone_spot_until[i] = 0; job[i][0] = job[i][1] = 0; clear_ms[i] = 0; }
+        return;
+    }
+    static int aiming;
+    if (!(g_frame % 4)) { uint64_t a = g_downed || local_hp() <= 0.0f ? ~0ULL : dc_call(fnv64("player-is-aiming?"), 0, &none); aiming = a != ~0ULL && (a & 0xff); }
+    uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL);
+    uint32_t me = *(uint32_t *)VMA(0x180138090);
+    float cp[3], cd[3];
+    int cam = cam_pos_dir(cp, cd);
+    for (uint32_t slot = 0; slot < T2R_MAX_PEERS; slot++) {
+        uint8_t *peer = ((fn_peer)t2r_peer)(slot);
+        uint64_t h = peer ? *(uint64_t *)(peer + 0x60) : 0;
+        int lying = slot != me && h && peer[4] && !peer[5] && !is_teammate(slot) && peer[0x86] && !g_peer_downed[slot];
+        if (!lying || jh[slot] != h) { prog[slot] = 0; g_prone_spot_until[slot] = 0; job[slot][0] = job[slot][1] = 0; clear_ms[slot] = 0; jh[slot] = h; if (!lying) continue; }
+        for (int k = 0; k < 2; k++) {                // last kick's answers
+            if (!job[slot][k]) continue;
+            g_ray_err = 0;
+            float t = ray_t(job[slot][k]);
+            job[slot][k] = 0;
+            if (!g_ray_err && !(t >= 0.0f && t < 1.0f && (1.0f - t) * jd[slot][k] > 0.7f)) clear_ms[slot] = now;     // clear, or the hit is the body itself
+        }
+        void *proc = ((fn_proc)VMA(0x18000A200))(h);
+        float b[16];
+        const float *l = proc ? ((fn_loc)(exe + 0x133db30))((uint8_t *)proc + 0x100, b) : NULL;
+        int on = 0;
+        if (l && cam && aiming) {
+            float qx = l[4], qy = l[5], qz = l[6], qw = l[7];
+            float fx = 2 * (qx * qz + qw * qy), fz = 1 - 2 * (qx * qx + qy * qy), fl = __builtin_sqrtf(fx * fx + fz * fz);
+            if (fl > 0.1f && fl < 2.0f) { fx /= fl; fz /= fl; } else fx = fz = 0.0f;
+            float head[4] = {l[0] + fx * 0.7f, l[1] + 0.3f, l[2] + fz * 0.7f, 1}, mid[4] = {l[0], l[1] + 0.25f, l[2], 1};
+            float dx = l[0] - cp[0], dy = l[1] - cp[1], dz = l[2] - cp[2], dist = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
+            float hx, hy, mx, my;
+            if (dist < 60.0f && dx * cd[0] + dy * cd[1] + dz * cd[2] > 0.5f && tag_project(head, &hx, &hy, NULL) && tag_project(mid, &mx, &my, NULL)) {
+                float vx = mx - hx, vy = my - hy, vl = vx * vx + vy * vy;
+                float tt = vl > 1e-3f ? ((640.0f - hx) * vx + (360.0f - hy) * vy) / vl : 0.0f;
+                tt = tt < 0.0f ? 0.0f : tt > 1.0f ? 1.0f : tt;
+                float ex = hx + vx * tt - 640.0f, ey = hy + vy * tt - 360.0f;
+                on = __builtin_sqrtf(ex * ex + ey * ey) <= 90.0f + 0.7f * __builtin_sqrtf(vl) && !smoke_line(cp, mid);
+            }
+            if (on && g_frame - kick_f[slot] >= 6) {
+                kick_f[slot] = g_frame;
+                const float *pt[2] = {head, mid};
+                for (int k = 0; k < 2; k++) {
+                    float px = pt[k][0] - cp[0], py = pt[k][1] - cp[1], pz = pt[k][2] - cp[2];
+                    jd[slot][k] = __builtin_sqrtf(px * px + py * py + pz * pz);
+                    job[slot][k] = world_ray_kick_m(cp, pt[k], 0, 0x1b07);
+                }
+            }
+        }
+        int seen = on && clear_ms[slot] && now - clear_ms[slot] < 350;
+        prog[slot] += seen ? dt : -dt;
+        if (prog[slot] < 0.0f) prog[slot] = 0.0f;
+        if (prog[slot] > PSPOT_NEED_MS) prog[slot] = PSPOT_NEED_MS;
+        if (seen && prog[slot] >= PSPOT_NEED_MS) {
+            static int nl;
+            if (g_prone_spot_until[slot] <= now && LOGCAP(nl, 60)) xlog("prone spot: slot %u - aimed at for %.1f s, nametag on, can be marked (body rays through grass-blocking mask: %.0f%%)", slot, PSPOT_NEED_MS / 1000.0f, g_body_vis_frac[slot] * 100.0f);
+            g_prone_spot_until[slot] = now + PSPOT_KEEP_MS;
+        }
+        if (g_prone_spot_until[slot] > now && clear_ms[slot] && now - clear_ms[slot] < PSPOT_KEEP_MS) {   // visible for the tag, the mark and its sight test
+            g_tag_hidden[slot] = 0;
+            if (seen) { g_body_vis[slot] = 1; g_body_vis_ms[slot] = now; }
+        }
+    }
+}
 static void feature_listen_2013(void) {
     typedef uint8_t *(*fn_peer)(uint32_t);
     typedef void *(*fn_proc)(uint64_t);
@@ -47419,7 +47512,13 @@ static void feature_listen_2013(void) {
             why = speed[slot] > LISTEN_SPRINT_MPS ? "sprinting" : "moving";
         }
         if (radar_marked_shot((int)slot)) { hold = LISTEN_SHOT_HOLD_MS; why = "shot"; }   // unsuppressed shot (g_shot_until): always heard
+        // A prone enemy that lies still is not shown, whatever it does: shots and the hold from before it lay down do not count, only its own movement
+        // (and 1.5 s after it). Aiming at it brings up its nametag instead (feature_prone_spot). t2r-prone-spot-old.txt = the old rules.
+        static uint64_t moved_at[T2R_MAX_PEERS];
+        if (speed[slot] > LISTEN_SHOW_MPS) moved_at[slot] = now;
+        int lying = prone && !g_peer_downed[slot] && prone_spot_on();
         if (hold && now + hold > hold_until[slot]) hold_until[slot] = now + hold;
+        if (lying) { hold_until[slot] = moved_at[slot] ? moved_at[slot] + LISTEN_HOLD_MS : 0; if (speed[slot] <= LISTEN_SHOW_MPS) why = NULL; }
         //: 'prone always shows' showed a motionless prone player for as long as they lay there.
         // - prone now behaves like standing still (shown while moving: a crawl is > 0.35 m/s,
         // and for the hold after a noise; hidden when still). A prone enemy in grass gets its nametag instead (feature_grass_prone_tag).
@@ -75116,6 +75215,7 @@ __declspec(dllexport) void t2r_tick(void) {
     // here they trailed the camera by a frame
     PROF(18, feature_teammate_outline());
     PF(feature_tag_los());
+    PF(feature_prone_spot());                      // after the body rays: a prone enemy we aim at long enough counts as visible
     PF(feature_mark_style());
     PROF(19, feature_hawkeye());
     PROF(20, feature_mp_entry());
