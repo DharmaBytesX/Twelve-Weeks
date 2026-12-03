@@ -6,6 +6,9 @@ buy menu) / collectiblesTab (source menu-collectibles/collect-root.widget = the 
 button1..3 (the third carries hud/player-menu/collectibles-tab). MP has no collectibles, so the third tab button and its page are hidden
 (visible 0); the other two stay as they are. T2R_JOURNAL_TAB=1 keeps the stock tab. UNVERIFIED in game: if the tab bar script
 (ss-hud2-proto-tab-bar) still lets the shoulder buttons land on the hidden page, the next step is dropping the tab from that script's list.
+
+The store tab's picture (button2 > image0) is centred in the same pass: the stock layout draws it at its own size from the left edge of a rect made for
+the narrow supplements pill, so the wider two-coin picture (build_dll.py swaps the path) stuck out to the right of the hover box.
 """
 import json
 import os
@@ -20,9 +23,8 @@ REL = os.path.join("pc", "menu-player-tabs", "page-player-menu-tabs-pc.widget.js
 
 
 def hide_journal_tab(pak_path):
-    """Returns the number of widgets hidden (0 = pak untouched)."""
-    if os.environ.get("T2R_JOURNAL_TAB") == "1":
-        return 0
+    """Returns the number of widgets hidden. The store tab's picture is centred in its button either way."""
+    keep_journal = os.environ.get("T2R_JOURNAL_TAB") == "1"
     tmp = tempfile.mkdtemp(prefix="t2r_tabs_")
     try:
         subprocess.run([GUI2, "extract", pak_path, tmp, "--sidbase", SIDBASE], check=True, capture_output=True)
@@ -31,8 +33,13 @@ def hide_journal_tab(pak_path):
         byg = {i["guid"]: i for i in w["items"]}
         top = [i for i in w["items"] if i.get("name") in ("button3", "collectiblesTab")]
         assert any(i["name"] == "button3" for i in top) and any(i["name"] == "collectiblesTab" for i in top), "player-menu tab widgets changed"
+        store = [i for i in w["items"] if i.get("class") == "Image" and i.get("path", "").endswith(("supplement-tab", "coin-category"))]
+        assert len(store) == 1 and store[0]["alignH"] in (0, 1) and store[0]["scaleMode"] == "Original", "player-menu store tab icon changed"
+        store[0]["alignH"] = 1          # 0 = from the left edge of the rect, 1 = centred
         n = 0
         for i in w["items"]:
+            if keep_journal:
+                break
             p = i
             while p is not None and p not in top:
                 p = byg.get(p.get("parent"))
