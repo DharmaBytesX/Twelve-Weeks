@@ -2049,6 +2049,35 @@ static void prone_crawl_diag(void) {
     if (ema > 0.1f && !(g_frame % 90) && nl < 40) { nl++; xlog("prone crawl: ground %.2f m/s at rate x%.2f, curves x%.2f%s%s", ema, g_pc_mul, g_dps_mul, g_downed ? " (downed)" : "", sk_prone_upg_held() ? " (prone-speed-increase held)" : ""); }
 }
 static float mxs_factor(float *lo);                // melee_exchange.c: our speed factor while in a melee exchange / sequence
+#ifndef T2R_RELEASE
+// dev: t2r-agi-test.txt "<crouch> <walk>" = these factors (before the global slowdown) instead of Agility's; the crouch / walk ground speed is logged
+static void agi_test(float *cro, float *run) {
+    typedef const float *(*fn)(void);
+    (void)sizeof(fn);
+    static float tc, tr; static uint64_t at; static int on;
+    uint64_t now = GetTickCount64();
+    if (!at || now - at > 500) { at = now; on = 0; FILE *f = exe_side_open("t2r-agi-test.txt", "r"); if (f) { on = fscanf(f, "%f %f", &tc, &tr) == 2 && tc > 0.3f && tc < 3.0f && tr > 0.3f && tr < 3.0f; fclose(f); } }
+    if (on) { *cro = tc; *run = tr; }
+    static float px, pz, ema; static uint64_t pf; static float b[16];
+    const float *l = player_locator(b);
+    if (!l || match_substate() != 6 || g_downed) { pf = 0; ema = 0; return; }
+    if (pf && g_frame > pf && g_frame - pf < 10) {
+        float dx = l[0] - px, dz = l[2] - pz, v = __builtin_sqrtf(dx * dx + dz * dz) * 1000.0f / ((float)(g_frame - pf) * frame_ms_c());
+        if (v < 12.0f) ema += (v - ema) * 0.1f;
+    }
+    px = l[0]; pz = l[2]; pf = g_frame;
+    if (ema > 0.2f && !(g_frame % 30)) {
+        uint64_t none = 0, cr = dc_call(fnv64("player-is-crouched?"), 0, &none), pr = dc_call(fnv64("player-is-prone?"), 0, &none), ai = dc_call(fnv64("player-is-aiming?"), 0, &none);
+        xlog("agi test: ground %.2f m/s crouched %d prone %d aiming %d, factors crouch x%.2f walk x%.2f (slowdown x%.2f)%s", ema, cr != ~0ULL && (cr & 0xff), pr != ~0ULL && (pr & 0xff), ai != ~0ULL && (ai & 0xff), *cro, *run, sd_mul(), on ? " FILE" : "");
+    }
+}
+#endif
+static int agi_old(void) {
+    static int v = -1; static uint64_t at;
+    uint64_t n = GetTickCount64();
+    if (v < 0 || n - at > 2000) { at = n; FILE *f = exe_side_open("t2r-agi-old.txt", "r"); v = f != NULL; if (f) fclose(f); }
+    return v;
+}
 static void sk_movement(void) {
     float s_spr = g_sk_mv[0], s_cro = g_sk_mv[1], s_run = g_sk_mv[2];
     static const float M[3] = {1.0f, 1.05f, 1.10f};
@@ -2057,7 +2086,12 @@ static void sk_movement(void) {
     float spr = g_downed || !sk_sprint_meter_off() ? 1.0f : M[skl(SK_MARATHON) % 3];
     float cro = ag >= 2 ? 1.19f : ag >= 1 ? 1.15f : 1.0f;
     float run = ag >= 2 ? 1.09f : 1.0f;
-    { float sd = sd_mul(); spr *= sd; cro *= sd; run *= sd; }
+#ifndef T2R_RELEASE
+    agi_test(&cro, &run);
+#endif
+    // The global slowdown ate most of Agility (II: 1.19 x 0.90 = only 1.07 of the stock crouch). Agility's own speeds are full speeds now:
+    // crouch I x1.15 / II x1.19, walk II x1.09 of stock, against x0.90 without the skill. t2r-agi-old.txt next to the exe = slowed as before.
+    { float sd = sd_mul(); int full = !agi_old(); spr *= sd; if (cro == 1.0f || !full) cro *= sd; if (run == 1.0f || !full) run *= sd; }
     // slowed (not locked) while in a melee exchange; sprint is brought down to the slowed run so holding sprint gains nothing (sprint ~ 1.75x run)
     float mxs_lo = 1.0f, mxs = mxs_factor(&mxs_lo); static float mxs_prev = 1.0f; int mxs_quiet = mxs != 1.0f || mxs_prev != 1.0f; mxs_prev = mxs;
     if (mxs != 1.0f) { float k = mxs_lo < 1.0f ? (1.0f - mxs) / (1.0f - mxs_lo) : 0.0f; spr *= mxs * (1.0f - 0.435f * k); cro *= mxs; run *= mxs; }      // slowdown.h: -10 % on top of the perk factors (they stay relative)
