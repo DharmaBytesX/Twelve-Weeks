@@ -263,7 +263,7 @@ static void czc_fill(void) {
             if (k == fac) { ax = x; aw = w; }
             x += w + 80.0f;
         }
-        float ex = x - 80.0f + 28.0f;
+        float ex = x - 80.0f + 52.0f;      // (28 put the E glyph on the end of WEAPONS)
         w_pivot(ui_w("anim-group.tabs.tbE"), ex + 30.0f, NR_TAB_Y);
         w_pivot(ui_w("anim-group.tabs.tbEHit"), ex + 30.0f, NR_TAB_Y);
         uint64_t u = ui_w("anim-group.tabs.tbU");

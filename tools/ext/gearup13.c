@@ -1256,6 +1256,7 @@ static volatile uint8_t g_kb_mdown;              // mouse buttons whose down the
 // (The pages read Esc themselves with GetAsyncKeyState, which this does not touch; Backspace's first press still reaches the engine as its
 // menu-back.) customize.c cz_back_gate keeps g_kt_escb fresh; a gate not polled for 500 ms lets everything through.
 static volatile LONG g_kt_escb;
+static volatile uint8_t g_kt_escb_dn[256];       // makes eaten for the CUSTOMIZE gate (their breaks are eaten too). Not g_kt_rdown: t2r_gaks answers "up" for those, and CUSTOMIZE reads Esc itself
 static volatile ULONGLONG g_kt_escb_seen;
 static volatile uint8_t g_kt_bs_down;            // Backspace's make reached the game and its break did not yet
 typedef UINT (WINAPI *fn_grid)(HRAWINPUT, UINT, LPVOID, PUINT, UINT);
@@ -1263,15 +1264,16 @@ static fn_grid g_grid_real;
 static int kt_raw_eat(RAWKEYBOARD *kb) {
     int vk = kb->VKey & 0xFF, up = (kb->Flags & RI_KEY_BREAK) != 0;
     if (!vk || vk == 0xFF) return 0;
-    if (up) { if (vk == VK_BACK) g_kt_bs_down = 0; if (g_kt_rdown[vk]) { g_kt_rdown[vk] = 0; return 1; } return 0; }
+    if (up) { if (vk == VK_BACK) g_kt_bs_down = 0; if (g_kt_escb_dn[vk]) { g_kt_escb_dn[vk] = 0; return 1; } if (g_kt_rdown[vk]) { g_kt_rdown[vk] = 0; return 1; } return 0; }
     if (GetTickCount64() < g_kb_gate_until) { g_kt_rdown[vk] = 1; return 1; }      // (keybind.c is taking a key)
     if ((vk == VK_ESCAPE || vk == VK_BACK) && g_kt_escb && !g_kt_on && GetTickCount64() - g_kt_escb_seen < 500) {
         if (vk == VK_ESCAPE || g_kt_bs_down) {   // every Esc make; a Backspace make while it is already down = a key repeat
-            g_kt_rdown[vk] = 1;
+            g_kt_escb_dn[vk] = 1;
             static int n; if (LOGCAP(n, 6)) xlog("customize: %s kept from the game (CUSTOMIZE up or just closed: it would reach the search page)", vk == VK_ESCAPE ? "Esc" : "a Backspace repeat");
             return 1;
         }
     }
+    g_kt_escb_dn[vk] = 0;                                // (a make that reaches the game: so does its break)
     if (vk == VK_BACK && !g_kt_on) g_kt_bs_down = 1;     // (a make the text editor below takes never reaches the game: not counted)
     if (!(g_kt_on || (g_kt_enter && vk == VK_RETURN)) || GetTickCount64() - g_kt_seen >= 500) return 0;
     int mod = vk == VK_SHIFT || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_CONTROL || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_MENU ||
