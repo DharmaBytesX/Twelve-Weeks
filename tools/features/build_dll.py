@@ -1234,19 +1234,19 @@ def stage_modfs(salt=0):
     print(f"model: held bags {', '.join(hb)}")
     _prof.lap('model: held_bag_pak')
     # Rattler armour parts for the armoured looks (tools/models/armour_rattler.py, re/armor-rattler.md): the
-    # helmet is a game pak (level add only), the vest a renamed slaver-male-04 kit copy with only the vest drawing
+    # helmet and the vest are renamed copies in plain police paint (armour_police), the vest pak with only the vest drawing
     import armour_rattler
     rat_rep = {}
     rat = armour_rattler.build(os.path.join(STAGE, "actor97"), report=rat_rep)
     armour_rattler.verify(rat)
     assert (dc_data_patches.ARMOUR_RIG_HELMET, dc_data_patches.ARMOUR_RIG_TORSO, dc_data_patches.ARMOUR_RIG_VEST_ACTOR) == \
         (armour_rattler.HELMET_ACTOR, armour_rattler.VEST_PART, armour_rattler.VEST_ACTOR), "armour_rattler names != dc_data_patches"
-    p = "actor97/" + armour_rattler.VEST_ACTOR + ".pak"
-    for lst in (paths, order):
-        if p not in lst:
-            anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
-            lst.insert(lst.index(anchor) + 1, p)
-    print(f"model: Rattler armour {armour_rattler.HELMET_ACTOR} (game pak) + {armour_rattler.VEST_ACTOR} {rat_rep}")
+    for p in ("actor97/" + armour_rattler.VEST_ACTOR + ".pak", "actor97/" + armour_rattler.HELMET_ACTOR + ".pak"):
+        for lst in (paths, order):
+            if p not in lst:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
+                lst.insert(lst.index(anchor) + 1, p)
+    print(f"model: police armour {armour_rattler.HELMET_ACTOR} + {armour_rattler.VEST_ACTOR} {rat_rep}")
     _prof.lap('model: armour_rattler')
     # clothes pushed in under the armour / backpacks pulled over it: the copies the twins swap in
     # (tools/models/armour_push.py; the rigged backpacks are built first - the later backpack block reuses the cache)
@@ -1801,6 +1801,7 @@ def stage_modfs(salt=0):
     stage_hats(paths, order)
     stage_gloves(paths, order)
     stage_armor(paths, order)
+    stage_armor_fit(paths, order)
     stage_kellie(paths, order)
     stage_halfmask(paths, order)
     stage_hairparts(paths, order)                       # (after stage_hats: it replaces bare-head copies under their own names)
@@ -2327,6 +2328,32 @@ def stage_armor(paths, order):
                 l.insert(l.index(anchor) + 1, p)
         tot += len(data)
     print(f"model: armour sets: {len(ci.ARMOR['paks'])} paks ({tot} bytes) from {ci.ARMOR_DIR}")
+
+
+def stage_armor_fit(paths, order):
+    """actor97/t2ra*.pak: the armour-fitted copies of this build's CUSTOMIZE clothes (customize_items.armor_fit: tools/models/data/armor_fit.json +
+    the prebuilt files in ARMOR_FIT_DIR, made by tools/models/armor_fit.py), each checked against the list, as stage_armor."""
+    import hashlib
+    import customize_items as ci
+    fit = ci.armor_fit()
+    if not fit:
+        print(f"model: armour-fitted copies NOT shipped (T2R_CZ_ARMOR_FIT=0, or {ci.ARMOR_FIT_DIR} does not hold the files of {ci.ARMOR_FIT_LIST})")
+        return
+    out97 = os.path.join(STAGE, "actor97")
+    adds = dc_data_patches.MP_LEVEL_ADDS + dc_data_patches.FEMALE_LEVEL_ADDS
+    tot, paks = 0, {e["pak"]: e["size"] for e in fit.values()}
+    for a, want in sorted(paks.items()):
+        data = open(os.path.join(ci.ARMOR_FIT_DIR, a + ".pak"), "rb").read()
+        assert [len(data), hashlib.sha1(data).hexdigest()] == list(want), f"{a}: {ci.ARMOR_FIT_DIR} holds another file than the listed one (tools/models/armor_fit.py)"
+        assert "actor " + a in adds, f"{a}: staged but not in the level adds"
+        open(os.path.join(out97, a + ".pak"), "wb").write(data)
+        p = "actor97/" + a + ".pak"
+        for l in (paths, order):
+            if p not in l:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in l else "actor97/gui2-widgets.pak"
+                l.insert(l.index(anchor) + 1, p)
+        tot += len(data)
+    print(f"model: armour-fitted copies: {len(fit)} parts in {len(paks)} paks ({tot} bytes) from {ci.ARMOR_FIT_DIR}")
 
 
 def stage_hats(paths, order):

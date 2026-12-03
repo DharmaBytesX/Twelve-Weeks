@@ -3925,7 +3925,7 @@ static int armor_rigid_mask(uint64_t chr, int hero, uint64_t obj[2], int mask, i
 // ---------------------------------------------------------------- skinned armour (re/armor-rig.md, re/armor-rattler.md)
 // The helmet / vest as LOOK PARTS instead of rigid attachments. The build adds an armoured twin
 // "<look>-t2r-arm" of every faction pool look (dc_data_patches.ARMOUR_LOOK_*: the base look's parts +
-// the Rattler helmet slaver-male-helmet-02 (game look part) + the Rattler plate carrier slaver-vest-04-torso
+// the police helmet slaver-male-helmpd-02 (armour_police copy) + the Rattler plate carrier slaver-vest-04-torso
 // (tools/models/armour_rattler.py: slaver-male-04's torso with everything but the vest collapsed), both
 // hidden at spawn; real NPC parts on base-male-skel, weighted and textured by ND). Every player spawns with the twin
 // of its look: the own / puppet spawn hooks swap the look string for the spawn call only (the network
@@ -3939,7 +3939,7 @@ static int armor_rigid_mask(uint64_t chr, int hero, uint64_t obj[2], int mask, i
 // see dc_look_exists) and must be a look2 record carrying its own sid and name.
 // Logs "armor rig: ...".
 #define ARMOR_RIG_SUFFIX "-t2r-arm"
-static const char *const ARMOR_RIG_MESH[2] = {"slaver-male-helmet-02", "slaver-vest-04-torso"};   // = dc_data_patches.ARMOUR_RIG_HELMET / _TORSO
+static const char *const ARMOR_RIG_MESH[2] = {"slaver-male-helmpd-02", "slaver-vest-04-torso"};   // = dc_data_patches.ARMOUR_RIG_HELMET / _TORSO
 // The FEMALE looks (rows 12..15, they wore the old blue rigid meshes) have their own pieces: the same Rattler
 // helmet + plate carrier in their base-female-skel authoring (tools/models/armour_female.py), other part names (ARMOR_RIG_MESH_F).
 // Their twins are optional (a build without T2R_FEMALE / with T2R_NO_FEMALE_ARMOUR has none: those looks keep the rigid attach).
@@ -3968,13 +3968,14 @@ static const char *const ARMOR_RIG_CLASH[ARMOR_RIG_N] = {      // part hidden wh
 // in `mask` (bit 0 helmet, bit 1 vest) shows: copy on, original off; else the other way. Only when the copy
 // is really on the character (presence probe), else the original stays. The Seraphite coat / WLF 05 shirt
 // are cloth PROPS (own processes): the twin carries both coats and armor_coat_apply shows one per vest state.
-#define ARMOR_RIG_BODY_N 4
+#define ARMOR_RIG_BODY_N 6
 typedef struct { const char *orig, *copy; int mask; } armor_body_t;
 static const armor_body_t *cz_body_pair(int idx, int k);     // customize_compose.c: a body wearing a composed outfit has its own pairs (NULL = not one)
 static const char *cz_body_clash(int idx, int look_i);
 #define CZ_HAIR_CLASH_N 4
 static const char *cz_body_armor(int idx, int k);           // customize_compose.c: the k-th piece of the outfit's armour set, NULL = the Rattler piece
 static const char *cz_body_hair(int idx, int k);            // customize_compose.c: a composed body's separate hair parts (helmet on: hidden)
+static int cz_body_coat(int idx, const char **orig, const char **copy);   // customize_compose.c: a composed body's coat prop + its armour-fitted copy, -1 = not composed
 static int cz_body_voice(int idx, int vfac);                // customize_compose.c: the voice of a composed body's face (KELLIE: female voice C, both sides), -1 = the look's
 static int cz_body_head_swap(int idx, const char **fit, const char **stock);   // customize_compose.c: helmet on = stock head instead of the hat-fitted one
 static int cz_row_of_look(uint64_t look, int which);        // customize_compose.c: the pool row a composed look answers (0 torso, 1 lower, 2 bag), -1 = not one
@@ -4228,7 +4229,7 @@ static void armor_rig_body(int idx, uint64_t chr, int look_i, int want, const in
         const armor_body_t *b = armor_body_at(idx, look_i, k);
         if (!b->orig || !ok[k]) continue;
         int on = (want & b->mask) != 0;
-        if (((g_bp_worn_hidden && chr == SID_PLAYER) || (idx >= 0 && idx < T2R_MAX_PEERS && g_bp_pup_off[idx])) && (strstr(b->copy, "backpack") || strstr(b->copy, "bp-"))) {
+        if (((g_bp_worn_hidden && chr == SID_PLAYER) || (idx >= 0 && idx < T2R_MAX_PEERS && g_bp_pup_off[idx])) && (strstr(b->copy, "backpack") || strstr(b->copy, "bp-") || strstr(b->copy, "-owenb"))) {
             gvis_set(idx, chr, b->copy, 0, "the TAB backpack prop (worn bag off)");
             gvis_set(idx, chr, b->orig, 0, "the TAB backpack prop (worn bag off)");
             continue;
@@ -9101,6 +9102,16 @@ static int armor_coat_copy_name(const char *orig, char *cp, size_t cap) {
     snprintf(cp, cap, "%.*s%s%s", (int)(m - orig), orig, tag, m + ol);
     return 1;
 }
+// the cloth coat of body idx and its pushed copy: a composed outfit's own pair (customize_compose.c), else the pool look's. 0 = none
+static int armor_coat_names(int idx, int look_i, const char **orig, char *cp, size_t cap) {
+    if (look_i < 0 || look_i >= ARMOR_RIG_N) return 0;
+    const char *co, *cc;
+    int z = cz_body_coat(idx, &co, &cc);
+    if (z == 0) return 0;
+    if (z > 0) { *orig = co; snprintf(cp, cap, "%s", cc); return 1; }
+    *orig = ARMOR_COAT[look_i];
+    return armor_coat_copy_name(*orig, cp, cap);
+}
 static int coat_reboot_prop(const coat_prop_t *p);
 // t2r-no-coat-reboot.txt = no reboot-cloth anywhere (re-read every 2 s)
 static int coat_reboot_allowed(void) {
@@ -9120,7 +9131,9 @@ static int rs_coat_hide_now(int idx) {
     return (g_rs_hide_f[idx] && g_rs_hide_f[idx] == g_frame) || (g_rs_hide_hook_f[idx] && g_frame - g_rs_hide_hook_f[idx] <= 1);
 }
 static void armor_coat_apply(int idx, uint8_t *chr, int look_i, int want) {
-    if (idx < 0 || idx > T2R_US || !chr || look_i < 0 || look_i >= ARMOR_RIG_N || !ARMOR_COAT[look_i]) return;
+    char cp[64];
+    const char *orig;
+    if (idx < 0 || idx > T2R_US || !chr || !armor_coat_names(idx, look_i, &orig, cp, sizeof cp)) return;
     typeof(g_coat[0]) *c = &g_coat[idx];
     const char *who = idx == T2R_US ? "own" : "slot ";
     int wn = idx == T2R_US ? 0 : idx;
@@ -9128,9 +9141,6 @@ static void armor_coat_apply(int idx, uint8_t *chr, int look_i, int want) {
     if (!on && !c->hid[0] && !c->hid[1]) return;
     int disp = coat_set_disp(chr);
     if (disp < 0) return;
-    char cp[64];
-    const char *orig = ARMOR_COAT[look_i];
-    if (!armor_coat_copy_name(orig, cp, sizeof cp)) return;
     const char *nm[2] = {orig, cp};
     coat_prop_t p[2];
     int f[2];
@@ -9264,13 +9274,12 @@ static int coat_reboot_prop(const coat_prop_t *p) {
 // frame with little root movement. Every body (us + each puppet) now gets reboot-cloth on: a one-frame move >= COAT_JUMP_M, its down
 // starting / ending, its paired move starting / ending, and a respawn (new process).
 static int proc_pos(uint8_t *proc, float out[3]);
-static int coat_reboot_body(uint8_t *chr, int look_i) {
-    if (!chr || look_i < 0 || look_i >= ARMOR_RIG_N || !ARMOR_COAT[look_i]) return 0;
+static int coat_reboot_body(int idx, uint8_t *chr, int look_i) {
+    char cp[64];
+    const char *orig;
+    if (!chr || !armor_coat_names(idx, look_i, &orig, cp, sizeof cp)) return 0;
     int disp = coat_set_disp(chr);
     if (disp < 0) return 0;
-    const char *orig = ARMOR_COAT[look_i];
-    char cp[64];
-    if (!armor_coat_copy_name(orig, cp, sizeof cp)) return 0;
     const char *nm[2] = {orig, cp};
     int n = 0;
     for (int k = 0; k < 2; k++) {
@@ -9352,8 +9361,9 @@ static void coat_jump_check(void) {
         if (!why && g_frame - born[idx] >= 120 && !((g_frame + (uint64_t)idx) % 15)) {   // where the coat props ARE vs the body
             int disp = coat_set_disp(chr);
             char cp[64];
-            if (disp >= 0 && armor_coat_copy_name(ARMOR_COAT[look_i], cp, sizeof cp)) {
-                const char *nm[2] = {ARMOR_COAT[look_i], cp};
+            const char *corig;
+            if (disp >= 0 && armor_coat_names(idx, look_i, &corig, cp, sizeof cp)) {
+                const char *nm[2] = {corig, cp};
                 static uint64_t said[T2R_MAX_PEERS + 1];
                 for (int k = 0; k < 2; k++) {
                     coat_prop_t p; float cpz[3];
@@ -9371,7 +9381,7 @@ static void coat_jump_check(void) {
             }
         }
         if (!why) continue;
-        int n = coat_reboot_body(chr, look_i);
+        int n = coat_reboot_body(idx, chr, look_i);
         if (LOGCAP(nlog, 120))
             xlog("coat: reboot-cloth sent to %d coat props of %s %d - %s (%.2f m this frame, frame %llu, %llu frames since the last; downed %d, psync %d)",
                  n, idx == T2R_US ? "own body" : "slot", idx == T2R_US ? 0 : idx, why, d, (unsigned long long)g_frame,

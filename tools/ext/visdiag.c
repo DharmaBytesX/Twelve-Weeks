@@ -357,7 +357,7 @@ static void vz_body(int who, uint64_t h, uint8_t *proc) {
     static struct { uint8_t *e; uint8_t *mat; uint32_t orig; } sv[T2R_MAX_PEERS + 1][24];
     static struct { uint8_t *e, *mat; int vis; char why[40]; } cc[48]; static int ncc;
     static uint64_t sidm, sidf;
-    if (!sidm) { sidm = fnv64("slaver-male-helmet-02"); sidf = fnv64("slaver-fhelm1-rattler-helmet-02"); }
+    if (!sidm) { sidm = fnv64("slaver-male-helmpd-02"); sidf = fnv64("slaver-fhelm1-rattler-helmet-02"); }
     int want = g_visor_broken[who] != 0;
     if (!want && !applied[who]) return;
     if (!proc || IsBadReadPtr(proc, 0x1b8)) return;

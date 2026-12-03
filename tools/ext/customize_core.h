@@ -322,7 +322,15 @@ typedef struct { const char *name; uint8_t hidden; } cz_part_t;
 // with its first 11 characters aliased) has no pushed copy of its own: under the helmet it is the STOCK head's pushed copy
 // ('militia-farm01-head-NN'; what the copy changes - the cap's shadow band, the grime - is under the helmet or stays stock there).
 // Only a head of a pool look has one in the superset (WLF female: 13); the others stay as they are, as their stock heads did.
+// The copies of every other top, coat, bag and head (tools/models/armor_fit.py) are listed: CZ_PUSHED_FIT (customize_items.h). The list comes first; a
+// part that stands for a stock one (the hand-tint / bare-head names below) is looked up by its own name, then by the stock part's.
+static int cz_pushed_fit(const char *n, char *out, int cap) {
+    for (int i = 0; i < CZ_NPUSHED_FIT; i++)
+        if (!strcmp(CZ_PUSHED_FIT[i][0], n)) { int k = snprintf(out, (size_t)cap, "%s", CZ_PUSHED_FIT[i][1]); return k > 0 && k < cap; }
+    return 0;
+}
 CZ_API int cz_pushed_name(const char *n, char *out, int cap) {
+    if (cz_pushed_fit(n, out, cap)) return 1;
     static const char *const R[][2] = {{"-t2r-bp-rigged", "-t2r-bp-armour"}, {"-male-", "-arm1-"}, {"-female-", "-farm01-"}};
     if (!strncmp(n, "t2r-fh-f-h", 10) && n[10] && !strncmp(n + 11, "ale-head-", 9)) {
         int k = snprintf(out, (size_t)cap, "militia-farm01-head-%s", n + 20);
@@ -331,10 +339,16 @@ CZ_API int cz_pushed_name(const char *n, char *out, int cap) {
     // a WLF top's hand-tint copy (tools/models/wlf_hand_tint.py: 't2r-wh-f-hhale-NN-torso' / 't2r-wh-m-hhe-NN-torso'): under the vest
     // it is the STOCK torso's pushed copy (the arms are not swapped; what skin the torso part shows is under the vest)
     if (!strncmp(n, "t2r-wh-f-hhale-", 15) && strstr(n, "-torso") && !strstr(n, "arm-")) {
+        char st[0x40];
+        snprintf(st, sizeof st, "militia-female-%s", n + 15);
+        if (cz_pushed_fit(st, out, cap)) return 1;
         int k = snprintf(out, (size_t)cap, "militia-farm01-%s", n + 15);
         return k > 0 && k < cap;
     }
     if (!strncmp(n, "t2r-wh-m-hhe-", 13) && strstr(n, "-torso") && !strstr(n, "arm-")) {
+        char st[0x40];
+        snprintf(st, sizeof st, "militia-male-%s", n + 13);
+        if (cz_pushed_fit(st, out, cap)) return 1;
         int k = snprintf(out, (size_t)cap, "militia-arm1-%s", n + 13);
         return k > 0 && k < cap;
     }
@@ -350,7 +364,10 @@ CZ_API int cz_pushed_name(const char *n, char *out, int cap) {
     }
     return 0;
 }
-CZ_API int cz_is_pushed(const char *n) { return strstr(n, "-arm1-") || strstr(n, "-farm01-") || strstr(n, "-bp-armour") || strstr(n, "-pushed-"); }
+CZ_API int cz_is_pushed(const char *n) {
+    if (!strncmp(n, "t2ra", 4)) for (int i = 0; i < CZ_NPUSHED_FIT; i++) if (!strcmp(CZ_PUSHED_FIT[i][1], n)) return 1;
+    return strstr(n, "-arm1-") || strstr(n, "-farm01-") || strstr(n, "-bp-armour") || strstr(n, "-pushed-");
+}
 static int cz_in(const char *const *l, const char *n) { for (; l && *l; l++) if (!strcmp(*l, n)) return 1; return 0; }
 // CONFLICT (hood options are locked out when wearing a piece without a hood): an item cannot be
 // worn while the worn item of ANOTHER category hides every one of its parts - it would be equipped and draw nothing. With the
@@ -487,6 +504,16 @@ CZ_API int cz_armour_pairs(const cz_part_t *sup, const uint8_t *keep, int n, con
         int j = 0;
         while (j < n && !(keep[j] && !strcmp(sup[j].name, q))) j++;
         orig[k] = sup[i].name; copy[k] = sup[j].name;
+        // A stock head a hat hides: its pushed copy goes under the helmet, and without the helmet the head the hat wears comes back (the
+        // hat-fitted 't2r-h?-...-head-NN'), never the hidden stock head beside it.
+        if (sup[i].hidden) {
+            const char *t = strstr(sup[i].name, "-head-");
+            for (int h = 0; h < n; h++)
+                if (keep[h] && !sup[h].hidden && !strncmp(sup[h].name, "t2r-h", 5)) {
+                    const char *u = strstr(sup[h].name, "-head-");
+                    if (u && !strcmp(u, t)) orig[k] = sup[h].name;
+                }
+        }
         mask[k] = strstr(sup[i].name, "hooddown") ? 3 : strstr(sup[i].name, "-head-") ? 1 : 2;
         k++;
     }
