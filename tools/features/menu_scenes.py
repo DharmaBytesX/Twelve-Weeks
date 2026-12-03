@@ -198,6 +198,36 @@ def _cstr(f, o):
     return f.data[o:f.data.index(b"\0", o)].decode("latin1")
 
 
+def seen_from_everywhere(pak):
+    """A level that moved is drawn only while the camera stands in one of its visibility records (VIS_INFO_1), and those stayed at the level's old
+    place: outside all of them the engine draws nothing of the level (exe+17bc140: no record = the default "visible" is cleared). One record whose every cell sees everything gets planes and a box that hold any camera."""
+    root = os.environ.get("T2R_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    maps = os.environ.get("T2R_MAPS_TOOLS") or os.path.join(root, "tools", "maps")
+    if maps not in sys.path:
+        sys.path.insert(0, maps)
+    import prefab_level
+    level_edit, ndpak = prefab_level.le, prefab_level.ndpak
+    p = ndpak.Pak(pak)
+    v = level_edit.VisInfo(p)
+    cells = {}
+    for k, _nd, off, _lo, _hi, base in v.leaves():
+        r = v.decode(off, base)
+        cells.setdefault(k, []).append(-1 if r is None else bin(int.from_bytes(r[0], "little")).count("1"))
+    full = [k for k, c in cells.items() if min(c) == v.nbytes * 8 and v.planes(k)]
+    assert full, (pak, "no visibility record that sees everything")
+    k = full[0]
+    e, _prio, _box = v.rec(k)
+    d = bytearray(p.d)
+    pp = v.ptr(e + 8)
+    for i in range(len(v.planes(k))):
+        struct.pack_into("<f", d, pp + 16 * i + 12, -1.0e6)       # inside = n . p + d <= 0
+    struct.pack_into("<6f", d, e + 0x18, -1.0e5, -1.0e5, -1.0e5, 1.0e5, 1.0e5, 1.0e5)
+    open(pak, "wb").write(d)
+    w = level_edit.VisInfo(ndpak.Pak(pak))
+    for at in ((0.0, 0.0, 0.0), (-38.0, -6.0, 1038.0), (4000.0, 500.0, -4000.0)):
+        assert bin(w.bitset_at(at)).count("1") == v.nbytes * 8, (pak, "not seen from", at)
+
+
 def bench_levels(stage, paths, order, scenes):
     """the workbenches that are cut out of a level (bench_places.py): one more level per scene. Returns scenes with it. Made by the level editor's
     bench_models.py (T2R_BENCH_TOOLS = its folder, else <T2R_ROOT>/tools/local/SceneEditor/sdk; it needs T2R_MAPS_TOOLS, prefab_level.py's)"""
@@ -222,6 +252,7 @@ def bench_levels(stage, paths, order, scenes):
         blk = [ln.strip() for ln in r.stdout.split("\n") if re.match(r"(level-name|level-id|package|particle-module|actor|symbol) ", ln)]
         if r.returncode or not os.path.exists(pak) or "level-name " + lvl not in blk:
             raise SystemExit("bench level %s: %s\n%s" % (name, r.stdout[-400:], r.stderr[-800:]))
+        seen_from_everywhere(pak)
         lines = open(reg, encoding="latin1").read().rstrip("\n").split("\n")
         if "level-name " + lvl not in lines:
             open(reg, "w", encoding="latin1", newline="\n").write("\n".join(lines + blk) + "\n")
