@@ -816,6 +816,10 @@ static const char *craft_sid_name(uint64_t s) {
     return g && strcmp(g, "?") ? g : NULL;
 }
 static uint64_t craft_item_hook(uint64_t recipe, uint64_t equip, uint64_t c) {
+    if (match_substate() == 6 && local_hp() <= 0.0f) {      // the death-screen store shows the crafting tab too: no craft while dead (the item would go into the dead body's pack and be lost)
+        static int nd; if (LOGCAP(nd, 6)) xlog("craft: refused while dead");
+        return 0;
+    }
     static int n;
     g_sk_cr_done = 1;
     if (!(equip & 0xff)) return g_craft_item_orig(recipe, equip, c);

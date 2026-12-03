@@ -517,6 +517,7 @@ static float g_du_pf;                      // (defined with du_pause_factor belo
 #define DU_STORE_TABS 6
 static uint64_t g_du_lock_path;            // the container the tabs were disabled on (0 = none)
 static int g_du_lock_n;
+static uint64_t du_menu_path(void);
 static void du_store_unlock(const char *why) {
     if (!g_du_lock_path) return;
     for (int i = 0; i < DU_STORE_TABS; i++) {
@@ -529,7 +530,7 @@ static void du_store_unlock(const char *why) {
 }
 static void du_store_lock(int tab) {
     if (g_du_lock_path) return;
-    uint64_t path = dc_call(fnv64("menu2-get-player-menu-path"), 0, NULL);
+    uint64_t path = du_menu_path();
     if (!path || path == ~0ULL) return;
     int n = 0;
     for (int i = 0; i < DU_STORE_TABS; i++) {
@@ -557,6 +558,7 @@ static int du_store_tab(void) {
     }
     return tab;
 }
+static int g_du_store_btn;                  // the backpack button is down
 static int du_store_button(void) {          // the backpack button: inventory-open command, TAB, pad View (XInput BACK); edge
     typedef DWORD (WINAPI *fn_xs)(DWORD, void *);
     static int held, xi_tried; static fn_xs xs;
@@ -570,8 +572,24 @@ static int du_store_button(void) {          // the backpack button: inventory-op
         for (DWORD u = 0; u < 4; u++) if (xs(u, &st) == 0 && (st.b & 0x0020)) on = 1;   // BACK / View
     }
     int e = on && !held;
-    held = on;
+    held = g_du_store_btn = on;
     return e;
+}
+// menu2-push-player-menu and menu2-get-player-menu-path are typed natives (record +0x10 = the C++ function: exe+0xbbea50 void(int tab),
+// exe+0xf7dc80 StringId64(hidden result)); dc_call only knows the script entry at +8 and answered ~0 for both, so nothing opened.
+static void *du_native(const char *name) {
+    uint8_t *rec = (uint8_t *)((fn_lookup)VMA(0x18000A190))(fnv64(name));
+    if (!rec || IsBadReadPtr(rec + 0x10, 8)) return NULL;
+    void *fn = *(void **)(rec + 0x10);
+    return is_code(fn) ? fn : NULL;
+}
+static uint64_t du_menu_path(void) {
+    typedef uint64_t *(*fn_path)(uint64_t *);
+    static fn_path fn; static int tried;
+    if (!tried) { tried = 1; fn = (fn_path)du_native("menu2-get-player-menu-path"); }
+    uint64_t v = 0;
+    if (fn) fn(&v);
+    return v;
 }
 static void du_store_close(const char *why) {
     du_store_unlock(why);
@@ -579,7 +597,7 @@ static void du_store_close(const char *why) {
     g_du_store_open = 0;
     int act = player_menu_active();
     if (act != 1) { xlog("dead store: %s - menu already closed (active %d)", why, act); return; }
-    uint64_t path = dc_call(fnv64("menu2-get-player-menu-path"), 0, NULL);
+    uint64_t path = du_menu_path();
     uint64_t a[2] = {MENU_STACK, path}, r = ~0ULL;
     if (path && path != ~0ULL) r = dc_call(fnv64("menu2-pop-page-and-all-above"), 2, a);
     xlog("dead store: %s - closing the player menu (path %llx, pop -> %llx, active after %d)", why, (unsigned long long)path,
@@ -593,7 +611,13 @@ static void du_store_tick(uint64_t now, int avail) {
     if (g_du_store_open) {
         if (!avail) { du_store_close("respawn near / death screen leaving"); return; }
         int act = player_menu_active();
-        if (act == 1) { g_du_store_gone = 0; if (now - g_du_store_t0 > 150) du_store_lock(du_store_tab()); }
+        if (act == 1) {
+            g_du_store_gone = 0;
+            // the page has no tab container that menu2-disable-tab takes here (0 tabs found), so the tab keys are off for the frame (frame-scoped, every frame)
+            uint64_t c = fnv64("menu-prev-tab"); dc_call(fnv64("joypad-disable-commands"), 1, &c);
+            c = fnv64("menu-next-tab"); dc_call(fnv64("joypad-disable-commands"), 1, &c);
+            if (now - g_du_store_t0 > 150) du_store_lock(du_store_tab());
+        }
         else if (now - g_du_store_t0 > 600) {                        // closed by the player (Esc / B / the backpack button) or never opened
             if (!g_du_store_gone) g_du_store_gone = now;
             else if (now - g_du_store_gone > 250) {
@@ -607,15 +631,25 @@ static void du_store_tick(uint64_t now, int avail) {
     static uint64_t labelled;                                     // the label through settext once per death screen (loc.c: SKLEP)
     if (avail && labelled != g_du.t0) { labelled = g_du.t0; du_text("t2rDeath.dStore.dStoreLbl", "STORE"); }
     du_go(&g_du.tr[DT_STORE], avail ? 1.0f : 0.0f, 0, avail ? 250 : 150, now);
-    if (!avail || !press || g_du_pf < 0.99f || now - g_du_store_t0 < 700) return;
+    // The page is pushed once the button is up again: the menu takes the same press as its own "close" (it was up for a frame and went away).
+    static uint64_t want, up_at;
+    if (!avail || g_du_pf < 0.99f || now - g_du_store_t0 < 700) { want = 0; return; }
+    if (press) { want = now; up_at = 0; }
+    if (!want || now - want > 1500) { want = 0; return; }
+    if (g_du_store_btn) { up_at = 0; return; }
+    if (!up_at) up_at = now;
+    if (now - up_at < 60) return;
+    want = 0;
     int tab = du_store_tab();
-    uint64_t t = (uint64_t)tab;
-    uint64_t r1 = dc_call(fnv64("menu2-set-desired-player-menu-tab"), 1, &t);
-    uint64_t r2 = dc_call(fnv64("menu2-push-player-menu"), 1, &t);
+    typedef void (*fn_push)(int);
+    static fn_push push; static int tried;
+    if (!tried) { tried = 1; push = (fn_push)du_native("menu2-push-player-menu"); }
+    if (!push) { static int said; if (LOGCAP(said, 2)) xlog("dead store: the game's push-player-menu is not there"); return; }
+    push(tab);
     g_du_store_open = 1; g_du_store_t0 = now; g_du_store_gone = 0;
     du_go(&g_du.tr[DT_STORE], 0.0f, 0, 100, now);
-    xlog("dead store: opened - player menu pushed on tab %d (desired-tab -> %llx, push -> %llx, active %d, parts %d)", tab,
-         (unsigned long long)r1, (unsigned long long)r2, player_menu_active(), ((int32_t (*)(void))VMA(0x180018E90))());
+    xlog("dead store: opened - player menu pushed on tab %d (active %d, parts %d)", tab,
+         player_menu_active(), ((int32_t (*)(void))VMA(0x180018E90))());
 }
 static float g_du_pf = 1.0f;
 static uint64_t g_du_pf_t;
