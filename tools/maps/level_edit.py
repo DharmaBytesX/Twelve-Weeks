@@ -2775,6 +2775,24 @@ def _digest(edits, src_paths):
     return hashlib.sha1(json.dumps(_digest_parts(edits, src_paths), sort_keys=True).encode()).hexdigest()[:12]
 
 
+def _p1_src_digest(level):
+    """sha1[:10] of the converted source paks a Part I level is edited from (p1_src.source), None for a TLOU2 level.
+    The stamp keyed only the TLOU2 archives, so a build with another Part I conversion (T2R_P1_IMPORT_WORK) re-used the edited pak of the
+    earlier conversion."""
+    import p1_src
+    if not p1_src.is_part1_level(level):
+        return None
+    h = hashlib.sha1()
+    for s in ("", "-phys"):
+        src = p1_src.source(level, s)
+        if src:
+            h.update(s.encode() + str(os.path.getsize(src)).encode())
+            with open(src, "rb") as f:
+                for b in iter(lambda: f.read(1 << 24), b""):
+                    h.update(b)
+    return h.hexdigest()[:10]
+
+
 def _edit_level(lv, le, work_dir, out_dir, game, sig, parts, log=print):
     """the ordinary edits of ONE level (build_edits' loop body for a stale level) -> [paths written]"""
     need_r = any(e.get("render", {}) is not False or (e.get("collision") or {}).get("obb_of") is not None or e["action"] == "vis_open" for e in le)
@@ -2828,7 +2846,10 @@ def build_edits(edits, work_dir=None, out_dir=None, game=None, log=print):
     for lv in levels_of(edits):
         le = [e for e in edits if e["level"] == lv]
         parts = _digest_parts(le, world_archives(game))
-        sig = _digest(le, world_archives(game))
+        p1src = _p1_src_digest(lv)
+        if p1src:
+            parts["p1src"] = p1src              # (a Part I level: its converted source pak is an input too)
+        sig = hashlib.sha1(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]      # (= _digest for a TLOU2 level)
         stamp = os.path.join(out_dir, lv + ".stamp")
         if os.path.exists(stamp):
             try:

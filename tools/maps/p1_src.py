@@ -37,7 +37,36 @@ def is_part1_level(level):
     return any(level in lv for lv in part1_maps().values())
 
 
-def conv_dir():
+def key_of(level):
+    """the Part I map whose level set holds `level` (first in sp_maps.json order), or None"""
+    return next((k for k, v in part1_maps().items() if level in v), None)
+
+
+def map_conv(key):
+    """the map's own converted folder: env T2R_P1_CONV_<KEY> (upper-case, '-' -> '_'), else the
+    "build" block of tools/part1/data/p1_maps/<key>.json ({main} = $T2R_MAIN_ROOT, {wt} = $T2R_WT) - the same rule as
+    sp_maps_build.p1_build_cfg. None = the map names none (conv_dir's shared folder)."""
+    if not key:
+        return None
+    e = os.environ.get("T2R_P1_CONV_" + key.upper().replace("-", "_"))
+    if e:
+        return e
+    iw = os.environ.get("T2R_P1_IMPORT_WORK")
+    if iw:      # the importer's conversion (p1conv install --work <dir>), as sp_maps_build.p1_build_cfg: the level edits read it too
+        return os.path.normpath(os.path.join(iw, key, "conv"))
+    f = os.path.join(os.path.dirname(HERE), "part1", "data", "p1_maps", key + ".json")
+    b = (json.load(open(f, encoding="utf-8")).get("build") or {}) if os.path.exists(f) else {}
+    if not b.get("conv"):
+        return None
+    main = os.environ.get("T2R_MAIN_ROOT") or next((r for r in ROOTS[1:] if r and os.path.isdir(os.path.join(r, "re", "part1"))), ROOTS[-1])
+    return os.path.normpath(b["conv"].format(main=main, wt=os.environ.get("T2R_WT", "../t2r-wt")))
+
+
+def conv_dir(key=None):
+    """the converted folder of map `key` (map_conv), else the shared one: $T2R_P1_CONV, else the newest complete re/part1/x/conv*"""
+    c = map_conv(key)
+    if c:
+        return c
     e = os.environ.get("T2R_P1_CONV")
     if e:
         return e
@@ -64,7 +93,7 @@ def source(level, suffix=""):
     """path of <conv>/<level><suffix>.pak or None (not a Part I level / not converted)"""
     if not is_part1_level(level):
         return None
-    d = conv_dir()
+    d = conv_dir(key_of(level))
     f = os.path.join(d, level + suffix + ".pak") if d else None
     return f if f and os.path.isfile(f) else None
 
