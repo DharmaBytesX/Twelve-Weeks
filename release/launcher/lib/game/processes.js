@@ -160,7 +160,7 @@ const spDeps = () => ({
  * @param {string} gameDir
  * @returns {Promise<object>}
  */
-const spDisable = (gameDir) => spmode.disable(gameDir, spDeps());
+const spDisable = (gameDir, opts = {}) => spmode.disable(gameDir, Object.assign(spDeps(), opts));
 /**
  * Re-enable the mod for multiplayer.
  * @param {string} gameDir
@@ -175,6 +175,12 @@ const spEnable = (gameDir) => spmode.enable(gameDir, spDeps());
  */
 const spTopUp = (gameDir, noProcs) =>
   spmode.topUp(gameDir, noProcs ? Object.assign(spDeps(), { procs: null }) : spDeps());
+/**
+ * Give the player's own mod loader files back that an older launcher parked in SP mode.
+ * @param {string} gameDir
+ * @returns {Promise<{moved: number, files: string[]}>}
+ */
+const spGiveBack = (gameDir) => spmode.giveBack(gameDir, spDeps());
 /**
  * Return the effective SP/MP mode for a game directory.
  * @param {string} gameDir
@@ -213,6 +219,7 @@ module.exports = {
   spDeps,
   spDisable,
   spEnable,
+  spGiveBack,
   spTopUp,
   spModeFor,
   gameRunning,

@@ -32,6 +32,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
   let kind = null;
   let abort = null;
   let slimChild = null;
+  let leaving = false; // the launcher closes for a self-update or an uninstall
 
   function guard(nextKind) {
     if (kind) throw new Error(`Busy (${kind}). Wait for it to finish.`);
@@ -431,6 +432,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
       if (to === 'sp') {
         result = await game.spDisable(config.values.game_dir);
         config.values.sp_mode = true;
+        config.values.sp_auto = false;
         // VN45 : Play moves other mods' loaders and *.asi / psarc files to twelve-weeks-moved; single player gets them back
         try {
           const back = quarantine.restoreMoved(config.values.game_dir, log);
@@ -441,6 +443,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
       } else {
         result = await game.spEnable(config.values.game_dir);
         config.values.sp_mode = false;
+        config.values.sp_auto = false;
       }
       config.save();
       log(
@@ -473,9 +476,12 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
       );
     return withJob('uninstall', async () => {
       const gameDir = config.values.game_dir;
+      // the player's own mods never go with the mod: parked loader files first (the disabled folder is deleted), set-aside files after
+      if (game.isGameDir(gameDir)) await game.spGiveBack(gameDir);
       const mod = game.isGameDir(gameDir)
         ? await uninst.removeMod(gameDir, { disable: game.spDisable })
         : null;
+      if (mod) quarantine.restoreMoved(gameDir, log);
       const dir = paths.clientDir();
       const same = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
       const ours =
@@ -483,6 +489,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
         same(dir, path.join(paths.portableDir(), 'client'));
       const client = uninst.removeClient(dir, { ours });
       config.values.sp_mode = false;
+      config.values.sp_auto = false;
       config.save();
       log(
         `UNINSTALL: ${
@@ -506,6 +513,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
         const c = uninst.cleanupCommand({ pid: process.pid, ...t, platform: process.platform });
         spawn(c.cmd, c.args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
         launcher = true;
+        leaving = true;
         setTimeout(() => app.quit(), 6000); // the renderer shows the result first
       }
       return { mod, client, launcher, clientDir: dir };
@@ -558,6 +566,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
           fs.renameSync(target + '.new', target);
         }
         spawn(target, [], { detached: true, stdio: 'ignore' }).unref();
+        leaving = true;
         setTimeout(() => app.quit(), 300);
         return { ok: true };
       }
@@ -575,6 +584,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
         log(
           `Launcher self-update: handing over to ${manifest.launcher.version || '?'} (fixed root)`,
         );
+        leaving = true;
         setTimeout(() => app.quit(), 600);
         return { ok: true };
       }
@@ -590,6 +600,7 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
         windowsHide: true,
       }).unref();
       log(`Launcher self-update: restarting into ${manifest.launcher.version || '?'}`);
+      leaving = true;
       setTimeout(() => app.quit(), 600);
       return { ok: true };
     });
@@ -615,6 +626,9 @@ function createJobs({ runtime, config, paths, log, send, getWindow, mode, locale
   }
 
   return {
+    get leaving() {
+      return leaving;
+    },
     get isBusy() {
       return kind !== null;
     },

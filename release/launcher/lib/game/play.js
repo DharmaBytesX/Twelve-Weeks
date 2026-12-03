@@ -936,6 +936,17 @@ async function play(opts) {
     total: 0,
   });
   const qr = quarantineForeignFiles(cfg.game_dir, log, { skipCheck: opts.skipCheck });
+  if (qr && qr.moved && qr.moved.length) {
+    // the label stays up long enough to be read: this only happens when something was moved
+    progress({
+      phase: 'play-check',
+      label: 'Your other mods are off while you play. They come back when you close the launcher.',
+      unit: 'none',
+      done: 0,
+      total: 0,
+    });
+    await new Promise((r) => setTimeout(r, opts.noticeMs == null ? 3000 : opts.noticeMs));
+  }
   if (qr && qr.reshade && qr.reshade.length)
     progress({
       phase: 'play-check',

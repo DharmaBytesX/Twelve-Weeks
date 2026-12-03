@@ -15,6 +15,8 @@
  * - ReShade: a .dll right in the game folder whose version text names
  *   ReShade and its author (crosire) moves too, under ANY name (also next to OptiScaler, which can load ReShade64.dll).
  *   The ext's scan (private) and the server refuse a ReShade that is injected from elsewhere.
+ * The files go back by themselves when the launcher closes (main/ownmods.js) or with SWITCH TO SP, so single player keeps its mods.
+ * The files go back by themselves when the launcher closes (main/ownmods.js) or with SWITCH TO SP, so single player keeps its mods.
  * Nothing is deleted. Files keep their relative path below the moved folder, so the player can put them back.
  */
 'use strict';
@@ -22,6 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const { ARCHIVES, ROOT_DLLS } = require('./clean-list');
+const { loaderOwner } = require('../spmode');
 
 const MOVED_DIR = 'twelve-weeks-moved';
 const DATA_DIR = path.join('build', 'pc', 'main');
@@ -234,7 +237,7 @@ function quarantineForeignFiles(gameDir, log, opts = {}) {
     log(`ReShade (${reshadeMoved.join(', ')}) moved to ${MOVED_DIR}: ReShade is not allowed in Twelve Weeks. For single player you can put it back by hand.`);
   if (moved.length)
     log(
-      `${moved.length} file(s) from other mods moved to ${path.join(gameDir, MOVED_DIR)}. Twelve Weeks does not run with other mods installed.`,
+      `${moved.length} file(s) from other mods moved to ${path.join(gameDir, MOVED_DIR)} for multiplayer. They go back when the launcher closes (or with SWITCH TO SP).`,
     );
   for (const b of badSize)
     log(
@@ -304,6 +307,21 @@ function restoreMoved(gameDir, log = () => {}) {
 }
 
 /**
+ * True when the player has mods of their own that Twelve Weeks set aside: files in twelve-weeks-moved, or another mod loader's winmm.dll
+ * (winmm.dll.t2r-original; not when it is the base MP mod's own loader).
+ * @param {string} gameDir
+ * @returns {boolean}
+ */
+function hasOwnMods(gameDir) {
+  if (walk(path.join(gameDir, MOVED_DIR)).some((f) => !/\.\d+$/.test(f))) return true;
+  let names = [];
+  try {
+    names = fs.readdirSync(gameDir);
+  } catch {}
+  return names.includes('winmm.dll.t2r-original') && !loaderOwner(gameDir, names).loader;
+}
+
+/**
  * File list for the error text: up to 3 names as they are, more = one entry per folder with its count ("build/pc/main/tts1/ (36)").
  * A player who emptied the language files got all 40 names in one message; the full list stays in the log.
  * @param {string[]} rels
@@ -319,4 +337,4 @@ function shortList(rels) {
   return [...dirs].map(([d, n]) => `${d} (${n})`).join(', ');
 }
 
-module.exports = { quarantineForeignFiles, restoreMoved, scan, pathHash, shortList, isReShade, MOVED_DIR, PROXY_DLLS };
+module.exports = { quarantineForeignFiles, restoreMoved, hasOwnMods, scan, pathHash, shortList, isReShade, MOVED_DIR, PROXY_DLLS };

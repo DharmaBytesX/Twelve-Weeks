@@ -25,6 +25,7 @@ const { createSocial } = require('./main/social');
 const { createMainWindow } = require('./main/window');
 const { registerIpc } = require('./main/ipc');
 const { recoverInterruptedWork, topUpSingleplayer, healClientDir } = require('./main/startup');
+const ownmods = require('./main/ownmods');
 // Discord Rich Presence (OmegaMan): lib/rpc/* - the adapter is mounted once in start, presence.js decides when the launcher may show an activity
 const { createRpcService } = require('./lib/rpc/index');
 const rpcService = require('./lib/rpc/service');
@@ -106,6 +107,7 @@ async function start() {
     getWindow,
     ban,
   });
+  if (!runtime.isScreenshot) await ownmods.resume({ config, log }); // before the window: it shows the right mode at once
   mainWindow = createMainWindow({ rootDir: __dirname, config, jobs, runtime, locale });
 
   if (!runtime.isScreenshot) {
@@ -242,6 +244,7 @@ function startNormally() {
     if (quitting) return;
     quitting = true;
     log(`Launcher quitting${jobs.isBusy ? ` (busy: ${jobs.kind})` : ''}`);
+    const updating = jobs.leaving; // a self-update or an uninstall closes the launcher: no switch
     jobs.shutdown();
     // Electron does not await async quit handlers: hold the quit until the RPC pipe closes.
     event.preventDefault();
@@ -249,6 +252,8 @@ function startNormally() {
       presence.stop();
       // capped: a hung Discord pipe must never keep the launcher from closing
       await Promise.race([rpcService.destroy().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+      // the window is gone by now; a switch cut off by the cap is undone at the next start (journal)
+      if (mainWindow && !updating) await Promise.race([ownmods.handBack({ config, mode, jobs, log }), new Promise((r) => setTimeout(r, 15000))]);
     } finally {
       app.quit();
     }

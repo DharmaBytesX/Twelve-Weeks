@@ -60,6 +60,51 @@ const baseModRoot = (name) =>
   /^modloader(\.[a-z0-9]+)?$/i.test(name) ||
   /^tlou-ii-mp\.psarc(\..+)?$/i.test(name) ||
   /^tlou-ii-mp\.log(\..+)?$/i.test(name); // (tlou-ii-mp.log = the modloader's log, a stale one next to a plain SP game reads as if the base mod still ran)
+// ndmodloader (modloader.asi + winmm.dll + mods\*.psarc) is also what players use for their OWN single-player mods. Those are theirs: parking
+// them in SP took the player's mods away. The loader
+// belongs to the base mod only when the base mod's archive is there and mods\ holds no other archive.
+/**
+ * What the mod loader files in a folder belong to.
+ * @param {string} game
+ * @param {string[]} names entries of the folder
+ * @returns {{base: boolean, loader: boolean, mods: string, modsBase: string[]}} base = the base MP mod is there, loader = the loader files are
+ *   its own, mods = the mods folder's name ('' = none), modsBase = the base mod's files in it
+ */
+function loaderOwner(game, names) {
+  const mods = names.find((n) => /^mods$/i.test(n)) || '';
+  const modsBase = [];
+  let own = false;
+  const scan = (dir, depth) => {
+    let ents = [];
+    try {
+      ents = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of ents) {
+      if (e.isDirectory()) {
+        if (depth < 3) scan(path.join(dir, e.name), depth + 1);
+      } else if (depth === 0 && /^tlou-ii-mp\.psarc(\..+)?$/i.test(e.name)) modsBase.push(e.name);
+      else if (/\.psarc$/i.test(e.name)) own = true;
+    }
+  };
+  if (mods) scan(path.join(game, mods), 0);
+  const base = modsBase.length > 0 || names.some((n) => /^tlou-ii-mp\.psarc/i.test(n));
+  return { base, loader: base && !own, mods, modsBase };
+}
+/**
+ * Entries of the base MP mod that single player parks (its loader and mods folder only when they are not the player's own).
+ * @param {string} game
+ * @param {string[]} names entries of the game folder
+ * @returns {string[]} names relative to the game folder
+ */
+function baseModItems(game, names) {
+  const o = loaderOwner(game, names);
+  const out = names.filter((n) => baseModRoot(n) && (o.loader || !/^modloader/i.test(n)));
+  if (o.loader && o.mods) out.push(o.mods);
+  else if (o.mods) for (const n of o.modsBase) out.push(path.join(o.mods, n));
+  return out;
+}
 // A version.dll / winmm.dll is ours only when it carries the sandbox's own file names (t2r-sp.c); a foreign one is never moved.
 /**
  * Check whether a DLL is the sandbox/helper DLL.
@@ -268,9 +313,34 @@ function clearIfEmpty(game) {
   try {
     fs.unlinkSync(path.join(d, JOURNAL));
   } catch {}
+  dropEmptyMods(d);
   try {
     if (!fs.readdirSync(d).length) fs.rmdirSync(d);
   } catch {}
+}
+/**
+ * Remove an empty mods folder left in the disabled folder.
+ * @param {string} d
+ * @returns {void}
+ */
+function dropEmptyMods(d) {
+  for (const n of listNames(d))
+    if (/^mods$/i.test(n))
+      try {
+        fs.rmdirSync(path.join(d, n)); // only when empty
+      } catch {}
+}
+/**
+ * Entries of a folder, [] when it cannot be read.
+ * @param {string} dir
+ * @returns {string[]}
+ */
+function listNames(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
 }
 
 // Entries of the game folder that belong to the mod. { items: [rel], dll: 'move' | 'swap' | 'none' }
@@ -290,16 +360,9 @@ function plan(game, { verifyWinmm }) {
     throw mkErr(`Cannot read the game folder ${game} (${e.code || e.message}).`, e.code);
   }
   const hasOrig = names.includes('winmm.dll.t2r-original');
-  const baseMod = names.some((n) => /^modloader\.asi$/i.test(n));
-  for (const n of names) if ((ownedRoot(n) || baseModRoot(n)) && n !== DIR_NAME) items.push(n);
-  const mods = names.find((n) => /^mods$/i.test(n));
-  if (
-    mods &&
-    (baseMod ||
-      exists(path.join(game, mods, 'tlou-ii-mp.psarc.ini')) ||
-      exists(path.join(game, mods, 'tlou-ii-mp.psarc')))
-  )
-    items.push(mods);
+  const baseMod = names.some((n) => /^modloader\.asi$/i.test(n)) && loaderOwner(game, names).loader;
+  for (const n of names) if (ownedRoot(n) && n !== DIR_NAME) items.push(n);
+  items.push(...baseModItems(game, names));
   // the backed-up foreign winmm.dll is the base mod's own loader when modloader.asi is there: it must not come back as winmm.dll in SP
   const origIsBase = hasOrig && baseMod;
   if (origIsBase) items.push('winmm.dll.t2r-original');
@@ -581,6 +644,7 @@ function executeEnableMove(game, plan, jd, deps) {
   try {
     fs.unlinkSync(path.join(plan.d, JOURNAL));
   } catch {}
+  dropEmptyMods(plan.d);
   try {
     fs.rmdirSync(plan.d);
   } catch {
@@ -593,6 +657,68 @@ function executeEnableMove(game, plan, jd, deps) {
     needsRepair,
     toolsMoved: plan.inGame.length + plan.oldListed.length,
   };
+}
+
+// GIVE BACK: an older launcher parked the player's own mod loader (modloader.*, mods\, its winmm.dll) as if it were the base mod. In SP mode they
+// go back to the game folder and leave the manifest. Nothing is overwritten.
+/**
+ * Put the player's own mod loader files back into the game folder of an install in single-player mode.
+ * @param {string} game
+ * @param {object} deps
+ * @returns {Promise<{moved: number, files: string[]}>}
+ */
+async function giveBack(game, deps) {
+  const none = { moved: 0, files: [] };
+  if (!game || !exists(path.join(game, 'tlou-ii.exe'))) return none;
+  const jd = readJournal(game);
+  if (!jd || jd.state !== 'committed' || jd.txn !== 'disable') return none;
+  const d = disabledDir(game);
+  const names = listNames(d);
+  const o = loaderOwner(d, names);
+  if (o.loader) return none; // the real base mod stays parked
+  const orig = 'winmm.dll.t2r-original';
+  const ops = [];
+  for (const n of names)
+    if (
+      jd.entries.includes(n) &&
+      !exists(path.join(game, n)) &&
+      (/^modloader(\.[a-z0-9]+)?$/i.test(n) || (/^mods$/i.test(n) && !o.modsBase.length))
+    )
+      ops.push({ rel: n, from: path.join(d, n), to: path.join(game, n) });
+  if (
+    jd.entries.includes(orig) &&
+    names.includes(orig) &&
+    !exists(path.join(game, 'winmm.dll')) &&
+    !exists(path.join(game, orig))
+  )
+    ops.push({ rel: orig, from: path.join(d, orig), to: path.join(game, 'winmm.dll'), dll: true });
+  if (!ops.length) return none;
+  if (deps.procs && (await deps.procs()).length) return none; // a running game: later
+  const done = [];
+  try {
+    for (const op of ops) {
+      move(op.from, op.to);
+      done.push(op);
+    }
+    const gone = new Set(ops.map((x) => x.rel));
+    writeJournal(
+      game,
+      Object.assign({}, jd, {
+        entries: jd.entries.filter((e) => !gone.has(e)),
+        ops: (jd.ops || []).filter((x) => !ops.some((y) => y.from === x.to)),
+        swapOriginal: jd.swapOriginal || ops.some((x) => x.dll),
+        at: new Date().toISOString(),
+      }),
+    );
+  } catch (e) {
+    for (let i = done.length - 1; i >= 0; i--) {
+      try {
+        fs.renameSync(done[i].to, done[i].from);
+      } catch {}
+    }
+    throw e;
+  }
+  return { moved: ops.length, files: ops.map((x) => x.rel) };
 }
 
 // TOP-UP of an install that is already in SP mode (a launcher older than the base-mod parking switched it, or a later install/crash left base-mod files in the
@@ -617,18 +743,10 @@ async function topUp(game, deps) {
     return { moved: 0, files: [] };
   }
   const items = [];
-  const baseMod = names.some((n) => /^modloader\.asi$/i.test(n));
+  const baseMod = names.some((n) => /^modloader\.asi$/i.test(n)) && loaderOwner(game, names).loader;
   for (const n of names)
-    if ((ownedRoot(n) || baseModRoot(n)) && n !== DIR_NAME && n !== 'winmm.dll.t2r-original')
-      items.push(n);
-  const mods = names.find((n) => /^mods$/i.test(n));
-  if (
-    mods &&
-    (baseMod ||
-      exists(path.join(game, mods, 'tlou-ii-mp.psarc.ini')) ||
-      exists(path.join(game, mods, 'tlou-ii-mp.psarc')))
-  )
-    items.push(mods);
+    if (ownedRoot(n) && n !== DIR_NAME && n !== 'winmm.dll.t2r-original') items.push(n);
+  items.push(...baseModItems(game, names));
   const ops = [],
     entries = [];
   const add = (from, rel, to) => {
@@ -727,7 +845,7 @@ function modInGame(game, verifyWinmm) {
   return (
     (exists(w) && verifyWinmm(w).ok) ||
     exists(path.join(game, 't2r-ext.dll')) ||
-    exists(path.join(game, 'modloader.asi'))
+    baseModItems(game, listNames(game)).length > 0
   ); // (SP tools never count: a sandbox winmm.dll fails verifyWinmm, t2r-sp* are not mod files)
 }
 
@@ -748,6 +866,8 @@ function modeFor(game, flag, verifyWinmm) {
 
 module.exports = {
   topUp,
+  giveBack,
+  loaderOwner,
   DIR_NAME,
   TOOLS_DIR,
   spToolName,

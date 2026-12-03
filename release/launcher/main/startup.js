@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const game = require('../lib/game');
+const quarantine = require('../lib/game/quarantine');
 
 /**
  * Undo an interrupted SP/MP switch when the launcher starts.
@@ -32,6 +33,14 @@ function recoverInterruptedWork({ config, log }) {
  */
 async function topUpSingleplayer({ config, log }) {
   if (!game.isGameDir(config.values.game_dir) || config.writesBlocked()) return;
+  const dir = config.values.game_dir;
+  try {
+    const back = await game.spGiveBack(dir); // the player's own mod loader, parked by an older launcher
+    if (back.moved) log(`SP mode: ${back.moved} of your own mod files put back into the game folder (${back.files.join(', ')})`);
+    if (game.spmode.status(dir).disabled && !(await game.psGameProcs()).length) quarantine.restoreMoved(dir, log);
+  } catch (e) {
+    log(`SP mode: your own mods could not be put back (${e.message})`);
+  }
   try {
     const topped = await game.spTopUp(config.values.game_dir);
     if (topped.moved)

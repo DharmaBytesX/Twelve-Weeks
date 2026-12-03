@@ -125,8 +125,87 @@ spmode.hooks.sleep = () => {};
   });
 
   await T('a leftover base mod (modloader.asi) in the game folder counts as the mod: PLAY SINGLEPLAYER would refuse', async () => {
-    const gd = mkGame(); await game.spDisable(gd); put(gd, 'modloader.asi', 'asi');
+    const gd = mkGame(); await game.spDisable(gd); put(gd, 'modloader.asi', 'asi'); put(gd, 'mods/tlou-ii-mp.psarc', 'p');
     assert.ok(game.spmode.modInGame(gd, (f) => game.verifyWinmm(f, 0)));
+  });
+
+  // ---- the player's OWN mods through ndmodloader (modloader.asi + its winmm.dll + mods\*.psarc): never parked
+  const ownMods = (gd) => { put(gd, 'modloader.asi', 'asi'); put(gd, 'modloader.ini', 'ini'); put(gd, 'TLOU2FirstPerson.asi', 'fp'); put(gd, 'mods/skin.psarc', 'skin'); put(gd, 'mods/sub/other.psarc', 'o'); };
+  await T('own mods: SWITCH TO SP without a Play before keeps modloader.asi and mods, and the loader dll is winmm.dll again; MP restores everything', async () => {
+    const gd = mkGame({ foreign: true }); ownMods(gd);
+    const before = snap(gd);
+    await game.spDisable(gd);
+    const s = snap(gd);
+    for (const n of ['modloader.asi', 'modloader.ini', 'TLOU2FirstPerson.asi', 'mods/skin.psarc', 'mods/sub/other.psarc']) assert.strictEqual(s[n], before[n], n);
+    assert.strictEqual(s['winmm.dll'], before['winmm.dll.t2r-original']);
+    assert.ok(!game.spmode.modInGame(gd, (f) => game.verifyWinmm(f, 0)));
+    assert.strictEqual((await game.spTopUp(gd)).moved, 0);   // the top-up must not take them
+    assert.deepStrictEqual(snap(gd), s);
+    await game.spEnable(gd);
+    assert.deepStrictEqual(snap(gd), before);
+  });
+  await T('own mods next to the base mod in the same mods folder: only the base mod archive is parked; no empty folder is left', async () => {
+    const gd = mkGame({ foreign: true }); ownMods(gd); put(gd, 'mods/tlou-ii-mp.psarc', 'mp'); put(gd, 'mods/tlou-ii-mp.psarc.ini', 'ini');
+    const before = snap(gd);
+    await game.spDisable(gd);
+    const s = snap(gd);
+    assert.strictEqual(s['mods/skin.psarc'], before['mods/skin.psarc']); assert.ok(!('mods/tlou-ii-mp.psarc' in s)); assert.ok(s['modloader.asi']);
+    assert.strictEqual(s['winmm.dll'], before['winmm.dll.t2r-original']);
+    await game.spEnable(gd);
+    assert.deepStrictEqual(snap(gd), before); assert.ok(!fs.existsSync(path.join(gd, 'Factions2-disabled')));
+    await game.spDisable(gd); await game.spEnable(gd); assert.deepStrictEqual(snap(gd), before);   // a second round is not refused (EDIRTY)
+  });
+  await T('own mods parked by an older launcher: given back in SP mode, a second call changes nothing, MP restores everything', async () => {
+    const gd = mkGame({ foreign: true }); ownMods(gd);
+    const before = snap(gd);
+    await game.spDisable(gd);
+    const dis = path.join(gd, 'Factions2-disabled'), jf = path.join(dis, spmode.JOURNAL), j = JSON.parse(fs.readFileSync(jf, 'utf8'));
+    // the old top-up: modloader.asi, mods and the loader dll into the disabled folder, swapOriginal off
+    for (const [n, to] of [['modloader.asi', 'modloader.asi'], ['mods', 'mods'], ['winmm.dll', 'winmm.dll.t2r-original']]) { fs.renameSync(path.join(gd, n), path.join(dis, to)); j.entries.push(to); j.ops.push({ from: path.join(gd, n), to: path.join(dis, to) }); }
+    j.swapOriginal = false; fs.writeFileSync(jf, JSON.stringify(j));
+    const r = await game.spGiveBack(gd);
+    assert.deepStrictEqual(r.files.sort(), ['modloader.asi', 'mods', 'winmm.dll.t2r-original']);
+    const s = snap(gd);
+    for (const n of ['modloader.asi', 'mods/skin.psarc', 'mods/sub/other.psarc']) assert.strictEqual(s[n], before[n], n);
+    assert.strictEqual(s['winmm.dll'], before['winmm.dll.t2r-original']);
+    assert.strictEqual((await game.spGiveBack(gd)).moved, 0); assert.strictEqual((await game.spTopUp(gd)).moved, 0);
+    await game.spEnable(gd);
+    assert.deepStrictEqual(snap(gd), before);
+  });
+  await T('the real base mod is not given back', async () => {
+    const gd = mkGame({ foreign: true }); put(gd, 'modloader.asi', 'asi'); put(gd, 'mods/tlou-ii-mp.psarc', 'mp');
+    await game.spDisable(gd);
+    assert.strictEqual((await game.spGiveBack(gd)).moved, 0);
+  });
+  await T('launcher close / start: own mods are on while it is closed, multiplayer is back at the next start; nobody else is switched', async () => {
+    const own = require('../main/ownmods'), q = require('../lib/game/quarantine');
+    const mk = (gd) => { const values = { game_dir: gd, sp_mode: false, sp_auto: false }; return { values, saves: 0, save() { this.saves++; }, writesBlocked: () => false }; };
+    const mode = (c) => ({ current: () => game.spModeFor(c.values.game_dir, c.values.sp_mode) }), jobs = { isBusy: false }, log = () => {};
+    const gd = mkGame({ foreign: true }); ownMods(gd);
+    q.quarantineForeignFiles(gd, log, { skipCheck: true });   // PLAY
+    assert.ok(fs.existsSync(path.join(gd, 'twelve-weeks-moved', 'modloader.asi')));
+    const mp = snap(gd), c = mk(gd);
+    assert.strictEqual(await own.resume({ config: c, log }), false);
+    assert.strictEqual(await own.handBack({ config: c, mode: mode(c), jobs: { isBusy: true }, log }), false);   // a running job: nothing
+    assert.deepStrictEqual(snap(gd), mp);
+    game.testHooks.procs = async () => [{ id: 7, window: true }];   // the game still runs: nothing moves
+    assert.strictEqual(await own.handBack({ config: c, mode: mode(c), jobs, log }), false); assert.deepStrictEqual(snap(gd), mp); assert.strictEqual(c.values.sp_auto, false);
+    game.testHooks.procs = async () => [];
+    assert.strictEqual(await own.handBack({ config: c, mode: mode(c), jobs, log }), true);
+    for (const n of ['modloader.asi', 'TLOU2FirstPerson.asi', 'mods/skin.psarc', 'winmm.dll']) assert.ok(fs.existsSync(path.join(gd, n)), n);
+    assert.ok(!game.spmode.modInGame(gd, (f) => game.verifyWinmm(f, 0))); assert.ok(!fs.existsSync(path.join(gd, 'twelve-weeks-moved')));
+    assert.strictEqual(c.values.sp_auto, true);
+    assert.strictEqual(await own.handBack({ config: c, mode: mode(c), jobs, log }), false);   // already single player
+    assert.strictEqual(await own.resume({ config: c, log }), true);
+    assert.deepStrictEqual([c.values.sp_mode, c.values.sp_auto], [false, false]);
+    q.quarantineForeignFiles(gd, log, { skipCheck: true });
+    assert.deepStrictEqual(snap(gd), mp);   // the next PLAY sees exactly the state before
+    // nobody without other mods is switched
+    const gd2 = mkGame(), b2 = snap(gd2), c2 = mk(gd2);
+    assert.strictEqual(await own.handBack({ config: c2, mode: mode(c2), jobs, log }), false); assert.deepStrictEqual(snap(gd2), b2);
+    // a switch by hand is never undone at the start
+    const gd3 = mkGame({ foreign: true }), c3 = mk(gd3); await game.spDisable(gd3); c3.values.sp_mode = true;
+    assert.strictEqual(await own.resume({ config: c3, log }), false); assert.strictEqual(game.spmode.status(gd3).disabled, true);
   });
 
   await T('t2r-steam.exe still exiting: SWITCH TO SP waits for it instead of failing', async () => {
