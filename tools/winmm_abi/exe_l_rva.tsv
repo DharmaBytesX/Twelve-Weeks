@@ -146,6 +146,7 @@ f7b740	f899f0	winmm-map high code-exact+off
 2c3eaa0	2c73ce0	winmm-map medium manual (level heap row 2, bytes checked)
 2c3eb00	2c73d40	winmm-map medium manual (level heap row 5, bytes checked)
 2c3ece0	2c73f20	winmm-map medium manual (level heap row 0x55, bytes checked)
+2c3ed60	2c73fa0	winmm-map medium manual (level heap row 0x59, bytes checked)
 2c401c0	2c75400	winmm-map medium manual (level heap row 0xcb, bytes checked)
 35bd410	35f5410	winmm-map high data-ref x1
 380a398	38423a8	winmm-map high data-ref x2

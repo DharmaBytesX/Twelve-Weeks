@@ -86,6 +86,7 @@ steam	epicl	source
 2c3eaa0	2c74ee0	medium via tlou-ii-l.exe 2c73ce0: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
 2c3eb00	2c74f40	medium via tlou-ii-l.exe 2c73d40: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
 2c3ece0	2c75120	medium via tlou-ii-l.exe 2c73f20: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
+2c3ed60	2c751a0	manual (level heap row 0x59 = row 0x55 + 0x80, bytes checked)
 2c401c0	2c76600	medium via tlou-ii-l.exe 2c75400: data-between (2c73cc0..2c771c0 shift +1200); direct map agrees
 342130	342dc0	high via tlou-ii-l.exe 342180: code-exact+off; direct map agrees
 35bd410	35f5ed0	high via tlou-ii-l.exe 35f5410: data-ref x1; direct map agrees

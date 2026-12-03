@@ -9,6 +9,7 @@ net/protocol/net-state2.hpp:800000   # 24-bit sign bit
 rt loader/level-heap.cpp:8b54df      # context-2 budget imm64 (kBudgetRva)
 rt loader/level-heap.cpp:2c3eaa0     # memory map rows (.t2rlh rows, kTabLo)
 rt loader/level-heap.cpp:2c3ece0
+rt loader/level-heap.cpp:2c3ed60
 rt loader/level-heap.cpp:2c3eb00
 rt loader/level-heap.cpp:2c401c0     # last row (kTabHiRow)
 loader/proc-limit.cpp:290000   # search window, not an address of a function

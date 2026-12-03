@@ -86,6 +86,7 @@ steam	epic	source
 2c3eaa0	2c3fca0	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
 2c3eb00	2c3fd00	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
 2c3ece0	2c3fee0	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
+2c3ed60	2c3ff60	manual (level heap row 0x59 = row 0x55 + 0x80, bytes checked)
 2c401c0	2c413c0	medium data-between (2c3ea80..2c41f80 shift +1200); NO-REFS + table of 2 pointers maps
 342130	342d70	high code-exact+off; PROVEN same function body, independent alignment agrees
 35bd410	35beed0	high data-ref x1; PROVEN same 1 references + table of 6 pointers maps

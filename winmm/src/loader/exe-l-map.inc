@@ -145,6 +145,7 @@
 { 0x2C3EAA0, 0x2C73CE0, 0x2C3FCA0, 0x2C74EE0 },   // loader/level-heap.cpp (run time)
 { 0x2C3EB00, 0x2C73D40, 0x2C3FD00, 0x2C74F40 },   // loader/level-heap.cpp (run time)
 { 0x2C3ECE0, 0x2C73F20, 0x2C3FEE0, 0x2C75120 },   // loader/level-heap.cpp (run time)
+{ 0x2C3ED60, 0x2C73FA0, 0x2C3FF60, 0x2C751A0 },   // loader/level-heap.cpp (run time)
 { 0x2C401C0, 0x2C75400, 0x2C413C0, 0x2C76600 },   // loader/level-heap.cpp (run time)
 { 0x35BD410, 0x35F5410, 0x35BEED0, 0x35F5ED0 },   // net/game/net-engine.hpp:23
 { 0x380A398, 0x38423A8, 0x380BED8, 0x3842EE8 },   // net/game/net-patches.cpp:51
