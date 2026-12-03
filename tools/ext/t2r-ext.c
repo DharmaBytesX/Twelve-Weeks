@@ -71792,6 +71792,10 @@ static void vz_reset(const char *why) {
     g_vz_level = 0; g_vz_out = 0; g_vz_unscope = 0; g_vz_w = 0; g_vz_fov_on = 0; g_vz_k = 1.0f;
 }
 static uint8_t scope_btn_hook(void *in, uint64_t action, uint64_t r8, uint8_t *scope_comp) {
+    if (g_vepr_noscope && scope_comp && !IsBadWritePtr(scope_comp + 0x698, 1) && scope_comp[0x698]) {
+        scope_comp[0x698] = 0;                                // a swap from the hunting rifle while aiming: its always-scoped answer lasts up to 4 frames longer and left this gun scoped
+        static int nl; if (LOGCAP(nl, 20)) xlog("scope: a gun without a scope was left scoped (swap while aiming), cleared");
+    }
     if (g_vepr_noscope || exec_input_blocked()) return 0;     // (no scope-in during our execution half)
     if (!g_vzoom_gun) return g_scope_btn_orig(in, action, r8);
     int scoped = (scope_comp && !IsBadReadPtr(scope_comp + 0x698, 1)) ? scope_comp[0x698] != 0 : -1;
@@ -71947,7 +71951,8 @@ static void feature_rifle_scope(void) {
         // the M14 (a Vepr clone) inherits the Vepr's scope ability but has no scope: never
         g_vzoom_gun = w == vepr;   // (base_weapon maps the suppressed twin to it)
         g_vz_wid = g_vzoom_gun ? held : 0;
-        g_vepr_noscope = w == fnv64("rifle-m14-semi")   /* (the Variable Rifle scopes from spawn, not only at upgrade II) */ || w == fnv64("rifle-burst") || w == fnv64(VZ58_ID) || w == fnv64("rifle-frontier") || w == fnv64(VINTAGE_ID);
+        g_vepr_noscope = w == fnv64("rifle-m14-semi")   /* (the Variable Rifle scopes from spawn, not only at upgrade II) */ || w == fnv64("rifle-burst") || w == fnv64(VZ58_ID) || w == fnv64("rifle-frontier") || w == fnv64(VINTAGE_ID)
+                         || w == fnv64(ASSAULT_ID);   // (its def object is the Vepr's in the game data, scope ability included)
         // El Diablo (2013: "press X while aiming to zoom in"): the hunting pistol's scope bundle
         // (tools/features/weapon_clone.add_scope_entry) - once per life when first held, as it is
         // bought mid-match (winmm gives the bought gun again at each spawn: a new instance)
