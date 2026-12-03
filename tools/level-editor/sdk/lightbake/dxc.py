@@ -4,6 +4,8 @@ _c=None
 def _find():
     for d in [os.environ.get('T2R_DXC','')]+[r'C:\Program Files\Unity Hub',r'C:\Program Files\LGHUB']+[os.path.dirname(x) for x in glob.glob(r'C:\Program Files*\*\dxil.dll')]:
         if d and os.path.exists(d+r'\dxcompiler.dll') and os.path.exists(d+r'\dxil.dll'): return d
+    for p in (r'C:\Program Files (x86)\Microsoft\Edge\Application',r'C:\Program Files\Google\Chrome\Application'):      # these sign by themselves, no dxil.dll needed
+        for x in sorted(glob.glob(p+r'\*\dxcompiler.dll'),key=os.path.getmtime,reverse=True): return os.path.dirname(x)
     raise SystemExit('no dxcompiler.dll + dxil.dll on this PC (set T2R_DXC)')
 def guid(s):
     a=s.split('-'); return (C.c_ubyte*16).from_buffer_copy(struct.pack('<IHH',int(a[0],16),int(a[1],16),int(a[2],16))+bytes.fromhex(a[3]+a[4]))
@@ -11,7 +13,7 @@ def _m(p,i,res,*at): return C.WINFUNCTYPE(res,C.c_void_p,*at)(C.cast(C.cast(p,C.
 def _init():
     global _c
     if _c: return _c
-    d=_find(); C.WinDLL(d+r'\dxil.dll'); m=C.WinDLL(d+r'\dxcompiler.dll'); f=m.DxcCreateInstance; f.restype=C.c_long; f.argtypes=[C.c_void_p]*3
+    d=_find(); os.path.exists(d+r'\dxil.dll') and C.WinDLL(d+r'\dxil.dll'); m=C.WinDLL(d+r'\dxcompiler.dll'); f=m.DxcCreateInstance; f.restype=C.c_long; f.argtypes=[C.c_void_p]*3
     l,c=C.c_void_p(),C.c_void_p()
     assert f(guid('6245d6af-66e0-48fd-80b4-4d271796748c'),guid('e5204dc7-d18c-4c3c-bdfb-851673980fe7'),C.byref(l))==0
     assert f(guid('73e22d93-e6ce-47f3-b5bf-f0664f39c1b0'),guid('8c210bf3-011f-4422-8d70-6f9acb8db617'),C.byref(c))==0

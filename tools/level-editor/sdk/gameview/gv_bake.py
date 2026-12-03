@@ -34,7 +34,7 @@ for fn in sorted(glob.glob(G+'*.pak'))+lightpaks.get(G):
             b=p.d[a+256*k:a+256*k+256]; h=struct.unpack_from('<2Q',b,0xe8)[1]; out.append((np.frombuffer(b,'<f4').copy(),h)); want.add(h)
     for t in ndpak.textures(p) if want else ():
         if t['hash'] in want: inpak[t['hash']]=(bytes(p.d[t['data']:t['data']+t['size']]),t['w'],t['mips'])
-hs={h for _,h in out}; need={h for h in hs if h not in inpak and not os.path.exists('wb/cube/%016x.bin'%h)}
+hs={h for _,h in out}; os.makedirs('wb/cube',exist_ok=True); need={h for h in hs if not os.path.exists('wb/cube/%016x.bin'%h)}      # the pak holds a small copy; the texture dictionary holds the full one
 for h,(f,w,hh,data) in (texdict.find(need) if need else {}).items(): open('wb/cube/%016x.bin'%h,'wb').write(data)
 SZ={540672:(256,7),150528:(128,7),55296:(64,7),30720:(32,6),18432:(16,5),52224:(64,6)}
 cubes={}; cb=bytearray()

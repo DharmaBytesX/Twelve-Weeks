@@ -11,12 +11,23 @@ def names():
         p=l.split()
         if len(p)>=5 and p[0] in 'FIBS' and p[3]=='p1def': o[p[1]]=(p[0],p[4])
     return o
+def module_dir():
+    """the render settings files: the checkout's copy, else unpacked once from the game's bin.psarc"""
+    r=GP.REPO+'re/gamebin/dc1/render-settings/'
+    if os.path.isdir(r): return r
+    c=GP.CACHE+'render-settings/'
+    if not os.path.exists(c+'done.txt'):
+        import editor_geometry as EG; os.makedirs(c,exist_ok=True); ar=EG.open_files(os.path.join(EG.MAIN,'bin.psarc'))
+        for n in ar[1]:
+            if str(n).startswith('dc1/render-settings/') and str(n).endswith('.bin'): open(c+os.path.basename(n),'wb').write(EG.extract(*ar,n))
+        open(c+'done.txt','w').write('1')
+    return c
 _mod=None
 def modules():
     global _mod
     if _mod is None:
         _mod={}
-        for f in sorted(glob.glob(GP.REPO+'re/gamebin/dc1/render-settings/*.bin')):
+        for f in sorted(glob.glob(module_dir()+'*.bin')):
             try:
                 for s,r in Q.DcRs(open(f,'rb').read()).syms.items(): _mod.setdefault(s,(os.path.basename(f),r))
             except Exception: pass

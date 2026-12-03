@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Level Editor Guide</title>
+<style>
+body{margin:0;background:#0a0a0b;color:#d8d8d8;font:16px/1.55 "Segoe UI",Arial,sans-serif}
+main{max-width:860px;margin:0 auto;padding:32px 20px 80px}
+h1{font-size:34px;margin:0 0 4px;color:#fff;letter-spacing:.5px}
+h2{font-size:23px;color:#fff;margin:44px 0 10px;border-top:1px solid #333;padding-top:22px}
+h3{font-size:17px;color:#fff;margin:22px 0 6px}
+p{margin:8px 0}ol,ul{margin:8px 0;padding-left:24px}li{margin:5px 0}
+b{color:#fff}kbd{background:#1d1d20;border:1px solid #444;border-radius:4px;padding:1px 6px;font:13px Consolas,monospace;color:#fff;white-space:nowrap}
+table{border-collapse:collapse;width:100%;margin:10px 0}td,th{border-bottom:1px solid #2a2a2d;padding:6px 8px;text-align:left;vertical-align:top}th{color:#fff}
+td:first-child{width:42%}
+.note{background:#141416;border-left:3px solid #8a8a8a;padding:10px 14px;margin:14px 0}
+nav{columns:2;margin:18px 0}nav a{display:block;color:#d8d8d8;padding:3px 0}
+a{color:#fff}
+@media(max-width:600px){nav{columns:1}}
+</style></head><body><main>
+<h1>Twelve Weeks Level Editor</h1>
+<p>Guide for level designers. Read "Start" and "Send your work". Look up the rest when you need it.</p>
+<nav>
+<a href="#start">1. Start</a><a href="#open">2. Open a map</a><a href="#move">3. Move around</a><a href="#windows">4. The windows</a>
+<a href="#see">5. See it like in the game</a><a href="#markers">6. Boxes, spawns and loot</a><a href="#props">7. Props and prefabs</a><a href="#prefab">8. Prefab editor</a>
+<a href="#geo">9. Change the level itself</a><a href="#light">10. Bake Light</a><a href="#check">11. Map check</a><a href="#send">12. Save and send your work</a>
+<a href="#keys">13. Keys</a><a href="#trouble">14. When something goes wrong</a>
+</nav>
+
+<h2 id="start">1. Start</h2>
+<p><b>You need:</b> Windows 10 or 11, The Last of Us Part II Remastered on this PC, about 10 GB of free disk space (more if you use Game view on many maps). Python and .NET are inside the folder. Nothing else to install.</p>
+<ol>
+<li>Extract the whole zip to a short path, for example <b>C:\LevelEditor</b>. Not in Program Files. Not in the game folder.</li>
+<li>Run <b>Start Editor.bat</b>. Always use this file, not the exe.</li>
+<li>If Windows shows a blue window: <b>More info</b>, then <b>Run anyway</b>.</li>
+<li>The editor finds your game. If it cannot, it asks for the game folder.</li>
+</ol>
+<p class="note">The editor only reads the game. It changes nothing in the game folder.</p>
+<p><b>Updating from the older package?</b> Extract the new one to a new folder. First send us the work you did in the old one, then copy your <b>maps-edit\(map)\(map).pak</b> over if you are not done with it.</p>
+
+<h2 id="open">2. Open a map</h2>
+<ol>
+<li>Press <kbd>Ctrl</kbd> <kbd>O</kbd>. Choose a map in the <b>MP</b> tab.</li>
+<li>The first time, the editor copies that map out of your game. This takes a few seconds to a few minutes. Wait for the status text to finish. The map then appears by itself.</li>
+<li>The next time, it opens straight away.</li>
+</ol>
+<p>The <b>SP</b> tab opens parts of the campaign. Use them to look around and to cut houses, cars and other things out as prefabs (see 8). A campaign part is not a multiplayer map, so it is not sent into the game.</p>
+<p>Bookstore and Plaza cannot be opened. They use files from Part I.</p>
+
+<h2 id="move">3. Move around</h2>
+<table>
+<tr><td>Fly</td><td>Hold the <b>right mouse button</b> + <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, <kbd>Q</kbd> down, <kbd>E</kbd> up. <kbd>Shift</kbd> = faster. Wheel = speed.</td></tr>
+<tr><td>Turn around a point</td><td><kbd>Alt</kbd> + left drag</td></tr>
+<tr><td>Slide the view</td><td>Middle drag</td></tr>
+<tr><td>Go to the selected thing</td><td><kbd>F</kbd></td></tr>
+<tr><td>Select</td><td>Left click. <kbd>Ctrl</kbd> + click adds. Click the same spot again for the thing behind. Drag on empty space = box.</td></tr>
+<tr><td>Move / rotate / scale</td><td><kbd>W</kbd> / <kbd>E</kbd> / <kbd>R</kbd>. Hold <kbd>Ctrl</kbd> while dragging to snap.</td></tr>
+<tr><td>Put on the floor</td><td><kbd>End</kbd></td></tr>
+<tr><td>Undo</td><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td></tr>
+</table>
+
+<h2 id="windows">4. The windows</h2>
+<ul>
+<li><b>Hierarchy</b> (left): everything in the map. The eye hides, the lock stops clicks. <kbd>Ctrl</kbd> <kbd>F</kbd> searches.</li>
+<li><b>Scene</b> (middle): the map.</li>
+<li><b>Inspector</b> (right): the settings of the selected thing.</li>
+<li><b>Project</b> (bottom): your folders, prefabs and materials, and the models you can place. Drag one into the scene.</li>
+<li><b>Console</b> (bottom): messages.</li>
+</ul>
+<p>Lost a window? <b>Window &gt; Layouts &gt; Default</b>.</p>
+
+<h2 id="see">5. See it like in the game</h2>
+<p>The draw mode menu is at the top of the Scene. It has <b>Shaded</b>, <b>Wireframe</b>, <b>Textured</b> and <b>Game (real shaders)</b>.</p>
+<p><b>Game (real shaders)</b> draws the map with the game's own materials, lights, fog and colours. It is live: move something and you see it there. The first time on a map it reads the map. This takes from under a minute to several minutes. Later it takes seconds.</p>
+<p class="note">Game view needs a lot of disk space per map (folder <b>editor\gvcache</b>). You can delete that folder at any time. The editor makes it again.</p>
+
+<h2 id="markers">6. Boxes, spawns and loot</h2>
+<ol>
+<li>Open the <b>Map</b> menu &gt; <b>Place (click in the scene)</b>, or use the buttons of the Map kit panel.</li>
+<li>Choose what to place: supply box, satchel, health kit, loot spot, item spot, respawn, intro spawn, safe, vehicle.</li>
+<li>Click in the scene. <kbd>Esc</kbd> stops.</li>
+</ol>
+<ul>
+<li>Coloured rings and lines show distances that are too short.</li>
+<li><kbd>Shift</kbd> <kbd>W</kbd> puts a supply box against the closest wall.</li>
+<li><b>Map &gt; Snap ALL boxes, kits, satchels and item spots</b> puts them all on the ground.</li>
+<li><b>Map &gt; SP reference markers</b> shows where the campaign has its own pickups.</li>
+</ul>
+
+<h2 id="props">7. Props and prefabs</h2>
+<ul>
+<li><b>Place a model:</b> search it in the Project, drag it into the scene. The badge says whether it has collision.</li>
+<li><b>Copy something of the level:</b> select it, <kbd>Ctrl</kbd> <kbd>D</kbd>. You get a copy you can move. The editor tells you if the copy has no collision.</li>
+<li><b>Prefab of things you placed:</b> select them, <b>Create &gt; Prefab from Selection</b>.</li>
+<li><b>Prefab of the level itself</b> (a house, a car, a wall): use the Prefab editor, next.</li>
+</ul>
+
+<h2 id="prefab">8. Prefab editor</h2>
+<p>Takes anything out of the level, with its materials and collision, and makes it something you can place again. Also in another map. The keys are the same as in Blender.</p>
+<p><b>Open it:</b> Map &gt; <b>Prefab editor</b>, the Prefab button on the toolbar, or <b>Save as Prefab...</b> in the Inspector or the right-click menu.</p>
+<h3>Step 1: choose objects</h3>
+<ul>
+<li>Click an object. <kbd>Shift</kbd> + click adds one or takes it out. Drag to choose several.</li>
+<li><b>Only the prefab</b> (<kbd>/</kbd>) hides the rest of the level.</li>
+<li><b>Add loose parts</b>: some houses keep their trim and rubble in one big shared mesh. This adds the pieces that belong to your object.</li>
+</ul>
+<h3>Step 2: cut away what does not belong (if you want)</h3>
+<table>
+<tr><td><kbd>Tab</kbd></td><td>Objects / edit mode</td></tr>
+<tr><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td>Pick points / edges / faces (triangles)</td></tr>
+<tr><td><kbd>B</kbd>, <kbd>W</kbd>, <kbd>C</kbd></td><td>Box, lasso (W switches), brush (size <kbd>[</kbd> <kbd>]</kbd>)</td></tr>
+<tr><td><kbd>Shift</kbd> / <kbd>Ctrl</kbd> while dragging</td><td>Add / take away</td></tr>
+<tr><td><kbd>L</kbd> or double-click</td><td>The whole joined part under the mouse</td></tr>
+<tr><td><kbd>Ctrl</kbd> <kbd>L</kbd></td><td>Everything joined to the pick</td></tr>
+<tr><td><kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>-</kbd></td><td>Bigger / smaller pick</td></tr>
+<tr><td><kbd>Shift</kbd> <kbd>G</kbd></td><td>Similar: same material, same object, flat area, same direction</td></tr>
+<tr><td><kbd>Alt</kbd> <kbd>Z</kbd></td><td>X-ray: also pick what is behind</td></tr>
+<tr><td><kbd>A</kbd> / <kbd>Alt</kbd> <kbd>A</kbd> / <kbd>Ctrl</kbd> <kbd>I</kbd></td><td>All / none / invert</td></tr>
+<tr><td><kbd>X</kbd> or <kbd>Delete</kbd></td><td>Cut off what is picked</td></tr>
+<tr><td><kbd>K</kbd></td><td>Keep only what is picked</td></tr>
+<tr><td><kbd>H</kbd> / <kbd>Alt</kbd> <kbd>H</kbd></td><td>Hide / show again (hidden parts stay in the prefab)</td></tr>
+<tr><td><kbd>Ctrl</kbd> <kbd>Z</kbd></td><td>Undo</td></tr>
+</table>
+<h3>Step 3: save</h3>
+<ul>
+<li>Type a name. Choose a folder.</li>
+<li><b>Hangs on</b>: the point you hold when you place it. Bottom middle is right for most things.</li>
+<li><b>Collision</b>: <b>Exact shape</b> is right for most things.</li>
+<li>Press <kbd>Enter</kbd>. Cutting it out takes about 2 minutes. You can keep working.</li>
+<li>Then drag it from the Project into any map.</li>
+</ul>
+<p>To change it later: <b>Saved prefabs of this map &gt; Open</b>.</p>
+
+<h2 id="geo">9. Change the level itself</h2>
+<table>
+<tr><td><b>Geometry edit</b> <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>G</kbd></td><td>Remove parts of the level. Move, rotate, flatten.</td></tr>
+<tr><td><b>Collision edit</b> <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>L</kbd></td><td>Move, delete or add collision. Turn on the Collision button to see it.</td></tr>
+<tr><td><b>Climb edges</b> <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>E</kbd></td><td><kbd>Alt</kbd> + click points along the edge. <kbd>Enter</kbd> twice = done. <kbd>F</kbd> flips the side.</td></tr>
+<tr><td><b>Blender / Max / C4D</b></td><td>DCC menu: export a mesh, change it, import it again.</td></tr>
+</table>
+<p>When you remove something, remove its collision too. Otherwise players hit a wall they cannot see.</p>
+
+<h2 id="light">10. Bake Light</h2>
+<p>A house from another map brings its old light with it. <b>Bake Light</b> on the Scene toolbar gives it the light of its new place, and shades the ground under it. You see the result in Game view. Baking uses the graphics card fully. Do it when you are done placing.</p>
+
+<h2 id="check">11. Map check</h2>
+<p><kbd>Ctrl</kbd> <kbd>K</kbd> opens Search. <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>K</kbd> (or Map &gt; Map check) lists problems: things too close, in the air, inside a wall, missing spawns. Click a line to go there. Fix the red ones before you send.</p>
+
+<h2 id="send">12. Save and send your work</h2>
+<ol>
+<li>Press <kbd>Ctrl</kbd> <kbd>S</kbd>.</li>
+<li>Close the editor. Run <b>Pack My Work.bat</b>. It makes one zip in the folder <b>My Work</b> with only what you changed.</li>
+<li>Send that zip in <b>#level-design</b>. Write which map and what you changed.</li>
+</ol>
+<p class="note">Your changes reach the game after the team imports them. Never send the folders <b>geometry</b> or <b>gvcache</b>. They hold files from the game.</p>
+
+<h2 id="keys">13. Keys</h2>
+<p>The whole list is in the editor: <b>Help &gt; Keyboard Shortcuts</b>.</p>
+
+<h2 id="trouble">14. When something goes wrong</h2>
+<ul>
+<li><b>The map is empty:</b> close the editor, delete <b>maps-edit\(map)\geometry</b>, start again.</li>
+<li><b>Game view stays black or stops:</b> choose Textured, close the editor, delete <b>editor\gvcache\(map)</b>, start again.</li>
+<li><b>The editor closed by itself:</b> your last autosave is in <b>editor\autosave</b>.</li>
+<li><b>It still does not work:</b> send us the newest file in <b>editor\logs</b>, and write what you did before it happened.</li>
+</ul>
+<p>Credits: see NOTICE.txt.</p>
+</main></body></html>

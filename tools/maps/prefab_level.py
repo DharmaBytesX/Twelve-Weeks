@@ -78,6 +78,8 @@ if MAIN != le.MAIN and not os.environ.get("T2R_LEVEL_EDIT_DIR"):
 DATA = os.path.join(HERE, "data", "level-prefabs")
 OUT = os.path.join(MAIN, "re", "maps", "level-prefab-cache")
 PAK68 = os.path.join(MAIN, "re", "modfs", "pak68.txt")
+if not os.path.exists(PAK68) and os.environ.get("T2R_GAME_MAIN"):      # a copy without the checkout: the game's own list
+    PAK68 = os.path.join(os.environ["T2R_GAME_MAIN"], "pak68.txt")
 PREFIX = "t2r-pf-"
 MERGED_SKIP = ("terrain", "-veg", "ivy", "grass", "foliage")   # world-space merged meshes NOT taken into a prefab (ground, vegetation)
 
