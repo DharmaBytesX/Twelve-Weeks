@@ -12,10 +12,15 @@
 #include "engine/flag.hpp"
 #include "engine/lobby.hpp"
 #include "engine/widget.hpp"
+#include "engine/locale.hpp"
+#include "net/online/clan-state.hpp"
+#include "net/online/net-session.hpp"
+#include "net/match/match.hpp"
 #include "log.hpp"
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 
 namespace net::ui::sbteam {
 
@@ -23,6 +28,7 @@ namespace net::ui::sbteam {
 
         struct Owned {
             bool active = false;    // this page has resolvable team-name pivots
+            char name[2][64]{};     // last faction name written per block (sbt_live g_sbtname)
         } g;
 
         // ext SbTick: the local player's roster entry carries the team bit.
@@ -83,7 +89,35 @@ namespace net::ui::sbteam {
                     want ? 1 : 0, want ? "team 1" : "team 0", moved);
         }
 
+        int MusicFactionImpl()
+        {
+            const int side = net::clan::Get().fac;   // ext clan_side_now: 1 WLF, 2 Seraphites
+            if (side) return side == 1 ? 0 : 1;
+            int me = net::session::MySlot();
+            if (me < 0) me = engine::lobby::LocalSlot();
+            const int team = net::match::Get().TeamOf(me);
+            return team == 1 ? 0 : 1;                 // team 1 WLF pool -> 0, else 1 (Seraphites)
+        }
+
+        void RewriteFactionNames(int our)
+        {
+            if (our != 0 && our != 1) return;
+            const int fac = MusicFactionImpl();
+            for (int tm = 0; tm < 2; ++tm) {
+                const int f = (tm == our) ? fac : (fac == 0 ? 1 : 0);   // enemy block = the other faction
+                const char* want = engine::locale::Tr(f ? "SERAPHITES" : "WLF");
+                if (std::strcmp(g.name[tm], want) == 0) continue;      // written only when differs (no settext loop)
+                std::snprintf(g.name[tm], sizeof g.name[tm], "%s", want);
+                char rel[96];
+                std::snprintf(rel, sizeof rel, "anim-group.scoreboard.team%d_name", tm);
+                const uint64_t w = engine::widget::Page(rel);
+                if (w) engine::widget::SetText(w, want);
+            }
+        }
+
     } // namespace
+
+    int MusicFaction() { return MusicFactionImpl(); }
 
     void Tick(uint64_t now)
     {
@@ -96,10 +130,12 @@ namespace net::ui::sbteam {
         // Opt-out and an unknown local team both put the template blocks back.
         const bool target = known && !engine::flag::Present("t2r-no-sbteam.txt") && want;
         PlaceBlocks(target);
+        if (known && !engine::flag::Present("t2r-no-sbteam.txt"))
+            RewriteFactionNames(want ? 1 : 0);     // ext sbt_live faction rewrite via music_faction(); our=swap
     }
 
     bool Active() { return g.active && !boot::ExtLoaded(); }
 
-    void Reset() { g.active = false; }
+    void Reset() { g.active = false; g.name[0][0] = 0; g.name[1][0] = 0; }
 
 } // namespace net::ui::sbteam

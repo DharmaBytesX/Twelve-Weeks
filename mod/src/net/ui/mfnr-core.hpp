@@ -356,9 +356,11 @@ namespace net::ui::mfnr::core {
         if (!name || !name[0] || !local || !local[0]) return false;
         const size_t a = std::strlen(name), b = std::strlen(local);
         if (a == b) return EqualsFold(name, local);
-        if (a <= b + 1 || (name[a - b - 1] != ' ' && name[a - b - 1] != ']'))
-            return false;
-        return EqualsFold(name + (a - b), local);
+        // build-202: `_stricmp(nm+a-b,ln)`; "[TAG] name" / "[TAG]name" only -- a text that
+        // just ENDS in our name after a space (e.g. chat "someone: THE <name>") is not ours.
+        if (a <= b + 1 || !EqualsFold(name + (a - b), local)) return false;
+        if (name[a - b - 1] == ']') return name[0] == '[';
+        return name[a - b - 1] == ' ' && a > b + 2 && name[a - b - 2] == ']' && name[0] == '[';
     }
 
     [[nodiscard]] inline int VoteOf(const Vote& m, int slot, bool me) noexcept

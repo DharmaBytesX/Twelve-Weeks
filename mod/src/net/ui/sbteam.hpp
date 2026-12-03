@@ -17,4 +17,9 @@ namespace net::ui::sbteam {
     bool Active();   // team-name pivots resolved on the current page
     void Reset();
 
+    // ext music_faction(): the LOCAL player's faction. Returns 0 WLF, 1 Seraphites.
+    // clan side (net::clan::Get().fac 1 WLF / 2 Seraphites) when known, else our roster
+    // team (team 1 WLF pool -> 0, else 1). Ported for the sbt_live faction-name rewrite.
+    int MusicFaction();
+
 }

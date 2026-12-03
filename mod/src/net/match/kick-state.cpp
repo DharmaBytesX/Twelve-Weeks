@@ -58,8 +58,9 @@ namespace net::match::kick {
         h.isKick = &IsKick;
         h.kickShownAt = &ShownAt;
         net::notice::SetHooks(h);
-        // kickSet is deliberately left null: kicknote.c (the MP-menu box) is not
-        // ported yet, so the kick keeps its server toast.
+        // kickSet is supplied by net::ui::kick_note::InstallNoticeHooks() (kicknote.c
+        // ported; SetHooks merges, so this does not clear it). The kick opens the
+        // to1/kick-notice box on the MP menu; a no-page build falls back to toast.
     }
 
     void Reset()

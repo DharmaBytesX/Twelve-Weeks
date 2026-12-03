@@ -5,7 +5,8 @@
 
 #include "notify.hpp"
 
-#include "log.hpp"          // TO1_LOG must precede engine/script.hpp (it uses it in a template)
+#include "log.hpp"
+#include "boot.hpp"          // TO1_LOG must precede engine/script.hpp (it uses it in a template)
 #include "engine/draw.hpp"
 #include "engine/flag.hpp"
 #include "engine/frame.hpp"
@@ -96,6 +97,8 @@ namespace net::notify {
         Item         g_q[kQN];
         int          g_qn = 0;
         std::mutex   g_lock;            // the ext's spinlock (Push may come off-thread)
+        uint64_t   g_overMenuUntil = 0;   // ext g_ntf_over_menu_until
+        int        g_urgent = 0;          // ext g_ntf_urgent
 
         // ---- widgets + live state ---------------------------------------------
         uint64_t g_w[4] = {};           // t2rNtL, t2rNtM, t2rNtR, t2rNtIc
@@ -204,10 +207,12 @@ namespace net::notify {
         {
             if (!text || !text[0])
                 return false;
+            if (boot::ExtLoaded()) return false;   // legacy ext owns styled notifications while loaded
             if (engine::flag::Present("t2r-old-notify.txt", 120))
                 return false;
             // in the match HUD every kind; on the menu pages server notices only
-            if (net::gui2::InMatch() ? !g_ok : kind != NTF_SERVER)
+            const uint64_t now0 = GetTickCount64();
+            if (net::gui2::InMatch() ? !(g_ok || now0 < g_overMenuUntil) : kind != NTF_SERVER)
                 return false;
             if (kind < 0 || kind >= NTF_N)
                 kind = KindOf(text);
@@ -229,6 +234,15 @@ namespace net::notify {
                     while (at < g_qn && g_q[at].banner)
                         at++;
                     memmove(g_q + at + 1, g_q + at, sizeof g_q[0] * static_cast<size_t>(g_qn - at));
+                }
+                else if (g_urgent) {        // urgent: after banners + urgent, before plain toasts
+                    at = 0;
+                    while (at < g_qn && (g_q[at].banner || g_q[at].kind == NTF_LAST))
+                        at++;
+                    memmove(g_q + at + 1, g_q + at, sizeof g_q[0] * static_cast<size_t>(g_qn - at));
+                    if (g_ntf.st && !g_ntf.banner && !g_ntf.menu && g_ntf.kind != NTF_SERVER
+                        && g_ntf.kind != NTF_LAST && g_ntf.until > now0)
+                        g_ntf.until = now0;   // the plain toast on screen fades out now
                 }
                 g_qn++;
                 Item* q = &g_q[at];
@@ -532,6 +546,20 @@ namespace net::notify {
         return Push2(NTF_INFO, text, secs, 1);
     }
 
+    bool PushOverMenu(const char* text, float secs)
+    {
+        g_overMenuUntil = GetTickCount64() + static_cast<uint64_t>(secs * 1000.0f) + 1000;
+        return Push(NTF_SERVER, text, secs);
+    }
+
+    bool NtfAlert(int kind, const char* text, float secs)
+    {
+        g_urgent = 1;
+        const bool r = Push2(kind, text, secs, 0);
+        g_urgent = 0;
+        return r;
+    }
+
     void Cancel(const char* text)
     {
         if (!text)
@@ -561,8 +589,9 @@ namespace net::notify {
 
     void Tick()
     {
+        if (boot::ExtLoaded()) return;   // legacy ext owns styled notifications while loaded
         const uint64_t now = GetTickCount64();
-        const bool hud = net::gui2::InMatch();
+        const bool hud = net::gui2::InMatch() && !(GetTickCount64() < g_overMenuUntil && net::gui2::PauseMenuOpen());
 
         if (!hud && g_ok) {
             g_ok = false;

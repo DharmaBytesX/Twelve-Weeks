@@ -21,9 +21,12 @@ namespace net::ui::sbteam::core {
         "name", "tag", "rl", "tot_downs", "tot_executions", "tot_revives",
         "tot_deaths", "tot_parts"
     };
+    // build-202 reference SBT_ROW[]: + voice speaker icons (vcIcon/vcIconL1..L3/vcIconLM;
+    // voice.c) + report-player icons (rpIcon/rpIconH). Unknown leaves are skipped.
     inline constexpr const char* const kRowParts[] = {
         "bg", "name", "parts", "downs", "executions", "deaths", "revives",
-        "ping", "input", "rkIcon", "rkNum", "me", "tag"
+        "ping", "input", "rkIcon", "rkNum", "me", "tag",
+        "vcIcon", "vcIconL1", "vcIconL2", "vcIconL3", "vcIconLM", "rpIcon", "rpIconH"
     };
 
     // ext: lo[0x1d + i*0x32 + 0x31] & 1

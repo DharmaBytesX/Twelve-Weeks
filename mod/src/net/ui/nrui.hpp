@@ -42,6 +42,8 @@ namespace net::ui::nrui {
     // ---- boxed prompts ---------------------------------------------------------
     // Writes pb0..pb(n-1) right-to-left from NR_R1 (at most kNPrompt).
     void Prompts(const Prompt* items, int n);
+    // ext nr_prompt_hover_fx (every frame after Prompts): hover outline + pbNHv
+    void PromptHoverFx();
     // Declaration index of the prompt under the mouse, -1 for none / pad mode.
     int  PromptHover();
 

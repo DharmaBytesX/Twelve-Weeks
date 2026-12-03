@@ -19,8 +19,8 @@
 // An admin team move ("TEAMS: ..." / "DRUŻYNY: ...") carries the same text shape
 // and stamps this too, as in the ext: requeue steps aside so the move's rejoin can
 // run. That rejoin (ext g_moveMs / move_rejoin_tick) is still owned by the ext.
-// The kicknote box (ext kicknote.c / KnSet) is also unported: notice::Hooks::kickSet
-// stays null and the kick keeps its toast.
+// The kicknote box (ext kicknote.c / KnSet) is ported in net/ui/kick-note.*;
+// net::ui::kick_note::InstallNoticeHooks() installs notice::Hooks::kickSet.
 //
 // There is no dedicated t2r-*.txt file for this in the ext; it is shared
 // infrastructure, gated at its consumers by t2r-no-notice.txt / t2r-no-requeue.txt.

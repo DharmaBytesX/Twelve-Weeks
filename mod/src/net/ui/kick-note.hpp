@@ -10,6 +10,7 @@
 namespace net::ui::kick_note {
 
     bool Set(const char* text);      // notice::Hooks::kickSet; true = the box took the line
+    bool Note(const char* title, const char* msg); // ext kn_note: one box at a time; true = box has it
     void Tick(uint64_t now);         // once per frame, after notice::Tick
     bool Busy();                     // due / pushed / up (ext KnBusy)
     bool ClickHit();                 // ext KnClickHit: click-gate seam

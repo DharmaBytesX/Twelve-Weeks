@@ -288,10 +288,11 @@ namespace net::ui::customize {
             return CZ_TAB_ORDER[i < 0 ? i + CZ_NCAT : i];
         }
 
+        bool ShowTier();
         int RowsIn(int cat)
         {
             return Listed(g.p, g.fac, Sex(g.fac), cat,
-                          IsKellie(), StoryMasksShown());
+                          IsKellie(), StoryMasksShown(), ShowTier());
         }
 
         int Rows() { return RowsIn(g.cat); }
@@ -302,19 +303,19 @@ namespace net::ui::customize {
         int RowKey(int cat)
         {
             return R2K(g.p, g.fac, Sex(g.fac), cat, g.foc[cat],
-                       IsKellie(), StoryMasksShown());
+                       IsKellie(), StoryMasksShown(), ShowTier());
         }
 
         int KeyRow(int cat, int k)
         {
             return K2R(g.p, g.fac, Sex(g.fac), cat, k,
-                       IsKellie(), StoryMasksShown());
+                       IsKellie(), StoryMasksShown(), ShowTier());
         }
 
         bool RowFiltered(int cat, int k)
         {
             return RowOut(g.p, g.fac, Sex(g.fac), cat, k,
-                          IsKellie(), StoryMasksShown());
+                          IsKellie(), StoryMasksShown(), ShowTier());
         }
 
         int EqRow(int cat)
@@ -870,6 +871,7 @@ namespace net::ui::customize {
 
     } // namespace
 
+    bool ShowTier();
     bool StoryMasksShown()
     {
 #if defined(TO1_RELEASE)
@@ -877,6 +879,12 @@ namespace net::ui::customize {
 #else
         return engine::flag::Present("t2r-cz-story-masks.txt");
 #endif
+    }
+
+    // reference cz_tier_hidden `show`: t2r-cz-show-tier.txt lists tier>1 items
+    bool ShowTier()
+    {
+        return engine::flag::Present("t2r-cz-show-tier.txt");
     }
 
     bool IsKellie()

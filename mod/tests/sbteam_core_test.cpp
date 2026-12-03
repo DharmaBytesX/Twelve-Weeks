@@ -59,8 +59,8 @@ namespace {
     void LeafTests()
     {
         Check(sizeof(kBlockParts) / sizeof(*kBlockParts) == 8 &&
-              sizeof(kRowParts) / sizeof(*kRowParts) == 13 && kRows == 4,
-              "the ext's block / row leaf sets and row count are preserved");
+              sizeof(kRowParts) / sizeof(*kRowParts) == 20 && kRows == 4,
+              "the ext's block / row leaf sets + build-202 SBT_ROW and row count are preserved");
     }
 
 } // namespace

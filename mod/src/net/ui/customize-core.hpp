@@ -282,77 +282,97 @@ inline int cz_story_mask_fallback(cz_profile_t* p)
 // One row of a category list the CUSTOMIZE page actually draws. `owner` is the
 // hidden-row account (KELLIE); the native port has no such privileged account.
 // `storyMasks` is the dev opt-in sidecar (release builds always pass false).
-[[nodiscard]] inline bool Unlisted(const cz_item_t* it, bool owner,
-                                    bool storyMasks) noexcept
+// reference cz_tier_hidden: an item that cannot be worn in a match (tier > 1) is not listed
+// at all. `showTier` = t2r-cz-show-tier.txt next to the exe (cached by the owner; pure core
+// takes it as an arg). tier<=1 or showTier -> listed.
+[[nodiscard]] inline bool CzTierHidden(const cz_item_t* it, bool showTier) noexcept
 {
-    return !it || (it->hid != 0 && !owner) || (StoryMask(it) && !storyMasks);
+    return it && it->tier > 1 && !showTier;
 }
-inline int cz_unlisted(const cz_item_t* it, int owner, int storyMasks)
+inline int cz_tier_hidden(const cz_item_t* it, int showTier)
 {
-    return Unlisted(it, owner != 0, storyMasks != 0) ? 1 : 0;
+    return CzTierHidden(it, showTier != 0) ? 1 : 0;
+}
+
+[[nodiscard]] inline bool Unlisted(const cz_item_t* it, bool owner,
+                                    bool storyMasks, bool tierHidden = false) noexcept
+{
+    return !it || (it->hid != 0 && !owner) || (StoryMask(it) && !storyMasks) || tierHidden;
+}
+// reference cz_story_mask_off: story mask not offered. `storyMasks` = cz_story_masks_shown.
+inline int cz_story_mask_off(const cz_item_t* it, int storyMasks)
+{
+    return (cz_story_mask(it) && !storyMasks) ? 1 : 0;
+}
+
+// reference cz_unlisted(it): hidden || cz_story_mask_off || cz_tier_hidden.
+// `showTier` = t2r-cz-show-tier.txt (cz_tier_hidden's cached `show`); `storyMasks`=cz_story_masks_shown.
+inline int cz_unlisted(const cz_item_t* it, int owner, int storyMasks, int showTier)
+{
+    return Unlisted(it, owner != 0, storyMasks != 0, CzTierHidden(it, showTier != 0)) ? 1 : 0;
 }
 
 // UNLOCKED ONLY: keep the worn item listed so the grid never loses its check;
 // SEX is never filtered. Locked rows are hidden, hidden/story rows stay hidden.
 [[nodiscard]] inline bool RowOut(const Profile& p, int fac, int sex, int cat,
-                                 int k, bool owner, bool storyMasks) noexcept
+                                 int k, bool owner, bool storyMasks, bool showTier = false) noexcept
 {
     const cz_item_t* it = Item(fac, sex, cat, k);
-    if (Unlisted(it, owner, storyMasks)) return true;
+    if (Unlisted(it, owner, storyMasks, CzTierHidden(it, showTier))) return true;
     if (!kUonlyEnabled || (p.flags & kFlagUonly) == 0 || cat == CZ_SEX) return false;
     const int worn = p.it[fac][sex < CZ_NSEX ? sex : 0][cat];
     if (k == worn) return false;
     return !Unlocked(p, it);
 }
 inline int cz_row_out(const cz_profile_t* p, int fac, int sex, int cat, int k,
-                      int owner, int storyMasks)
+                      int owner, int storyMasks, int showTier)
 {
-    return p && RowOut(*p, fac, sex, cat, k, owner != 0, storyMasks != 0) ? 1 : 0;
+    return p && RowOut(*p, fac, sex, cat, k, owner != 0, storyMasks != 0, showTier != 0) ? 1 : 0;
 }
 
 [[nodiscard]] inline int Listed(const Profile& p, int fac, int sex, int cat,
-                                 bool owner, bool storyMasks) noexcept
+                                 bool owner, bool storyMasks, bool showTier = false) noexcept
 {
     int n = 0;
     for (int k = 0; k < Count(fac, sex, cat); ++k)
-        n += !RowOut(p, fac, sex, cat, k, owner, storyMasks);
+        n += !RowOut(p, fac, sex, cat, k, owner, storyMasks, showTier);
     return n;
 }
 inline int cz_listed(const cz_profile_t* p, int fac, int sex, int cat,
-                     int owner, int storyMasks)
+                     int owner, int storyMasks, int showTier)
 {
-    return p ? Listed(*p, fac, sex, cat, owner != 0, storyMasks != 0) : 0;
+    return p ? Listed(*p, fac, sex, cat, owner != 0, storyMasks != 0, showTier != 0) : 0;
 }
 
 // Page row position -> table index (and back). Unlisted indexes map to row 0 so
 // a saved look that is no longer shown still has a safe focus / check slot.
 [[nodiscard]] inline int R2K(const Profile& p, int fac, int sex, int cat, int r,
-                             bool owner, bool storyMasks) noexcept
+                             bool owner, bool storyMasks, bool showTier = false) noexcept
 {
     if (r < 0) return -1;
     for (int k = 0; k < Count(fac, sex, cat); ++k)
-        if (!RowOut(p, fac, sex, cat, k, owner, storyMasks) && r-- == 0) return k;
+        if (!RowOut(p, fac, sex, cat, k, owner, storyMasks, showTier) && r-- == 0) return k;
     return -1;
 }
 inline int cz_r2k(const cz_profile_t* p, int fac, int sex, int cat, int r,
-                  int owner, int storyMasks)
+                  int owner, int storyMasks, int showTier)
 {
-    return p ? R2K(*p, fac, sex, cat, r, owner != 0, storyMasks != 0) : -1;
+    return p ? R2K(*p, fac, sex, cat, r, owner != 0, storyMasks != 0, showTier != 0) : -1;
 }
 
 [[nodiscard]] inline int K2R(const Profile& p, int fac, int sex, int cat, int k,
-                             bool owner, bool storyMasks) noexcept
+                             bool owner, bool storyMasks, bool showTier = false) noexcept
 {
     int r = 0;
     const int n = Count(fac, sex, cat);
     for (int i = 0; i < n && i < k; ++i)
-        r += !RowOut(p, fac, sex, cat, i, owner, storyMasks);
-    return k >= 0 && k < n && !RowOut(p, fac, sex, cat, k, owner, storyMasks) ? r : 0;
+        r += !RowOut(p, fac, sex, cat, i, owner, storyMasks, showTier);
+    return k >= 0 && k < n && !RowOut(p, fac, sex, cat, k, owner, storyMasks, showTier) ? r : 0;
 }
 inline int cz_k2r(const cz_profile_t* p, int fac, int sex, int cat, int k,
-                  int owner, int storyMasks)
+                  int owner, int storyMasks, int showTier)
 {
-    return p ? K2R(*p, fac, sex, cat, k, owner != 0, storyMasks != 0) : 0;
+    return p ? K2R(*p, fac, sex, cat, k, owner != 0, storyMasks != 0, showTier != 0) : 0;
 }
 
 [[nodiscard]] inline int Equipped(const Profile& p, int fac, int sex, int cat) noexcept

@@ -176,6 +176,10 @@ namespace net::ui::kick_note {
         if (!text || core::IsMove(text)) return false;
         if (boot::ExtLoaded()) return false;   // legacy ext owns this page while loaded
         if (!g.page) g.page = engine::widget::PageId("kick-notice");
+        if (!g.page) {                          // older gui2-widgets.pak without the page: toast
+            TO1_LOG("kick note: no to1/kick-notice page (older gui2-widgets.pak) - toast\n");
+            return false;
+        }
 
         const uint64_t now = GetTickCount64();
         if (core::Duplicate(g.text, text, g.setAt, now))
@@ -194,6 +198,25 @@ namespace net::ui::kick_note {
         g.pushes = 0;
         if (g.st != State::Up) g.st = State::Due;
         TO1_LOG("kick note: \"%.120s\" -> due (substate %d)\n", text,
+            static_cast<int>(engine::lobby::Substate()));
+        return true;
+    }
+
+    bool Note(const char* title, const char* msg)
+    {
+        if (!title) return false;
+        if (boot::ExtLoaded()) return false;   // legacy ext owns this page while loaded
+        if (!g.page) g.page = engine::widget::PageId("kick-notice");
+        if (!g.page) return false;             // no page in this build: toast as before
+        if (Busy()) return true;               // one box at a time; a kick keeps its place
+        std::snprintf(g.text, sizeof g.text, "%s", title);
+        std::snprintf(g.msg, sizeof g.msg, "%s", msg ? msg : "");
+        g.title = title;
+        g.setAt = GetTickCount64();
+        g.pushedAt = 0;
+        g.pushes = 0;
+        g.st = State::Due;
+        TO1_LOG("kick note: note \"%s\" -> due (substate %d)\n", title,
             static_cast<int>(engine::lobby::Substate()));
         return true;
     }

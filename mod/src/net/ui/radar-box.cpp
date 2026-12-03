@@ -56,11 +56,20 @@ namespace net::ui::radar_box {
 
         bool Disabled()
         {
-            return boot::ExtLoaded() ||
+            bool base = boot::ExtLoaded() ||
                    engine::flag::Present("t2r-old-radar-box.txt") ||
-                   engine::lobby::Substate() < 6 || !net::gui2::InMatch();
+                   engine::lobby::Substate() != 6 || !net::gui2::InMatch();   // ext match_substate() != 6
+#ifndef TO1_RADAR_BOX_WIDGETS
+            base = true;   // no generated t2rRbx pak: native dots stay
+#endif
+            return base;
         }
 
+        // The `t2rRbx*` pooled crate / floor-arrow / rim-arc widgets are physically
+        // out-of-tree generated GUI pak content (reference radar_box_widgets.py). Without
+        // `TO1_RADAR_BOX_WIDGETS` there are no such widgets; `Lookup` fails and the native
+        // radar dots stay. The pure placement / floor / arc logic stays in radar-box-core.hpp.
+#ifdef TO1_RADAR_BOX_WIDGETS
         void Name(char* out, size_t cap, char kind, int i)
         {
             std::snprintf(out, cap, "t2rRbx%c%d", kind, i);
@@ -80,6 +89,11 @@ namespace net::ui::radar_box {
                 if (!Lookup(onPage, 0, i, g.crate[i])) return false;
             return true;
         }
+#else
+        void Name(char*, size_t, char, int) {}
+        bool Lookup(bool, char, int, uint64_t& w) { w = 0; return false; }
+        bool LookupAll(bool) { return false; }
+#endif
 
         void Resolve(uint64_t now)
         {

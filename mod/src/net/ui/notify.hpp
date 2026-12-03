@@ -37,6 +37,14 @@ namespace net::notify {
     bool Push(int kind, const char* text, float secs);
     bool Banner(const char* text, float secs);
 
+    // ext ntf_push_over_menu: a server toast shown while a menu is over the HUD
+    // (until secs + 1 s), drawn with the menu-page widgets. Ported build-202 g_ntf_over_menu_until.
+    bool PushOverMenu(const char* text, float secs);
+
+    // ext ntf_alert: an urgent toast queued ahead of plain toasts (after banners); a plain
+    // on-screen toast is cut to fade-out so this shows within ~0.3 s.
+    bool NtfAlert(int kind, const char* text, float secs);
+
     // Drop a notification by its text: still queued -> removed; showing -> fades out now.
     void Cancel(const char* text);
 

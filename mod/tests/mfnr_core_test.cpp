@@ -223,8 +223,10 @@ int main()
     }
 
     {
-        Check(IsMe("ELLIE", "ellie") && IsMe("[TAG] ELLIE", "Ellie") && IsMe("S ELLIE", "Ellie"),
-              "own name matches case-insensitively, with a tag or separator");
+        Check(IsMe("ELLIE", "ellie") && IsMe("[TAG] ELLIE", "Ellie") && IsMe("[TAG]ELLIE", "Ellie"),
+              "own name matches case-insensitively, with a [TAG] prefix");
+        Check(!IsMe("S ELLIE", "Ellie") && !IsMe("TAG] ELLIE", "Ellie") && !IsMe("someone: THE ELLIE", "Ellie"),
+              "build-202: only [TAG] name / [TAG]name, not a plain separator or trailing chat text");
         Check(!IsMe("JOEL", "Ellie") && !IsMe("XELLIE", "Ellie") && !IsMe("", "Ellie"),
               "a different name or extra characters are another player");
     }

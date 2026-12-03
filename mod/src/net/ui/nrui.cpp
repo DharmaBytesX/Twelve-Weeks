@@ -136,6 +136,8 @@ namespace net::ui::nrui {
 
         core::PromptBox g_boxes[core::kNPrompt];
         int             g_nbox = 0;
+        uint8_t  g_pbOn[core::kNPrompt]{};   // ext g_nr_pb_on
+        int      g_pbHv = -1;                // ext g_nr_pb_hv
 
         struct XTab {
             const char* label = nullptr;
@@ -252,6 +254,40 @@ namespace net::ui::nrui {
 
     // ---------------------------------------------------------------- prompts
 
+    // ext nr_pb_edge_a: hovered + available = full white; else 70 / 30.
+    float PbEdgeA(int k) noexcept
+    {
+        const bool on = k >= 0 && k < core::kNPrompt && g_pbOn[k];
+        return k == g_pbHv && on ? 1.0f : on ? 70.0f / 255.0f : 30.0f / 255.0f;
+    }
+
+    void PbPaint(int k)
+    {
+        if (k < 0 || k >= g_nbox) return;
+        static const char* const S4[4] = {"T", "B", "L", "R"};
+        char p[128];
+        for (int s = 0; s < 4; ++s) {
+            std::snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%d%s", k, k, S4[s]);
+            Alpha(p, PbEdgeA(k));
+        }
+        std::snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dHv", k, k);
+        Vis(p, k == g_pbHv && k < core::kNPrompt && g_pbOn[k]);   // hover fill; absent data safe
+    }
+
+    int PromptHover();
+    // ext nr_prompt_hover_fx (every frame): available box under mouse full white + pbNHv; leaving restores.
+    void PromptHoverFx()
+    {
+        if (!engine::widget::Page("anim-group.pbar")) { g_pbHv = -1; return; }
+        const int h = PromptHover();
+        const int k = h >= 0 ? g_nbox - 1 - h : -1;
+        if (k == g_pbHv) return;
+        const int old = g_pbHv;
+        g_pbHv = k;
+        PbPaint(old);
+        PbPaint(k);
+    }
+
     void Prompts(const Prompt* items, int n)
     {
         if (n > core::kNPrompt) n = core::kNPrompt;
@@ -273,12 +309,15 @@ namespace net::ui::nrui {
             g_boxes[k] = b;
             Vis(p, true);
             Piv(p, b.x0, core::kPromptY - core::kPromptH / 2.0f);
+            g_pbOn[k] = q.on ? 1 : 0;                       // ext g_nr_pb_on
             for (int s = 0; s < 4; ++s) {
                 std::snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%d%s", k, k, S4[s]);
-                Alpha(p, b.alpha);
+                Alpha(p, PbEdgeA(k));                       // ext nr_pb_edge_a
                 if (s < 2) Scale(p, b.tot / core::kPromptBoxW0, 1.0f);
                 if (s == 3) Piv(p, b.tot - core::kHair, 0.0f);
             }
+            std::snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dHv", k, k);  // hover fill (absent data safe)
+            Vis(p, k == g_pbHv && q.on);
             std::snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dKg", k, k);
             Vis(p, key.glyph);
             if (key.glyph) {
@@ -305,7 +344,7 @@ namespace net::ui::nrui {
             }
             std::snprintf(p, sizeof p, "anim-group.pbar.pb%d.pb%dTx", k, k);
             char lb[128];
-            std::snprintf(lb, sizeof lb, q.on ? "%s" : "<font color=\"#585858\">%s</font>",
+            std::snprintf(lb, sizeof lb, q.on ? "%s" : "<font color=\"t2-white-medium-alpha\">%s</font>",
                           q.label ? q.label : "");
             Txt(p, lb);
             Piv(p, b.labelX, core::kPromptH / 2.0f);
@@ -373,6 +412,7 @@ namespace net::ui::nrui {
     {
         const float dt = g_lastTick ? static_cast<float>(now - g_lastTick) : 16.0f;
         g_lastTick = now;
+        PromptHoverFx();   // ext nr_prompt_hover_fx every frame
         if (!g_moving) return;
         const float k = core::GlideStep(dt);
         bool moving = false;
