@@ -2096,6 +2096,10 @@ static void sk_movement(void) {
     float mxs_lo = 1.0f, mxs = mxs_factor(&mxs_lo); static float mxs_prev = 1.0f; int mxs_quiet = mxs != 1.0f || mxs_prev != 1.0f; mxs_prev = mxs;
     if (mxs != 1.0f) { float k = mxs_lo < 1.0f ? (1.0f - mxs) / (1.0f - mxs_lo) : 0.0f; spr *= mxs * (1.0f - 0.435f * k); cro *= mxs; run *= mxs; }      // slowdown.h: -10 % on top of the perk factors (they stay relative)
     int refresh = !(g_frame % 30) && (spr != 1.0f || cro != 1.0f || run != 1.0f);     // winmm's latch / a level reload may undo them
+    // Each native call is an override that lasts ONE frame (exe+0xca2090 -> exe+0x1551c90: the field is back at 1.0 on the next frame; the story scripts
+    // call it every frame). Setting it on change and every 30 frames moved nothing: crouch 1.80 m/s with x0.5, x1.0 and x2.0. Agility's crouch / walk are
+    // set on every frame now (crouch II 1.80 -> 2.14 m/s, walk 3.10 -> 3.42). The x0.90 slowdown and the melee exchange factor keep the old refresh.
+    int agi = ag && mxs == 1.0f && !agi_old();
     int idle = !(g_frame % 600);
     // (a recording and a report: the crawl speed itself was fixed but the prone anims were still far too fast): the speed curves
     // below carry Agility's ground speed (stock full stick = 0.80 m/s = the curve top, so the curve looks like the limit). The x1.19 rate patch
@@ -2112,12 +2116,12 @@ static void sk_movement(void) {
         if (spr != s_spr && !mxs_quiet) xlog("skills: Marathon Runner %d: sprint speed x%.2f", skl(SK_MARATHON), spr);
         s_spr = g_sk_mv[0] = spr;
     }
-    if (cro != s_cro || refresh || idle) {
+    if (cro != s_cro || refresh || idle || (agi && cro > 1.0f)) {
         sk_move_set("player-set-motion-match-crouch-speed-multiplier/f", cro);
         if (cro != s_cro && !mxs_quiet) xlog("skills: Agility %d: crouch speed x%.2f", skl(SK_AGILITY), cro);
         s_cro = g_sk_mv[1] = cro;
     }
-    if (run != s_run || refresh || idle) {
+    if (run != s_run || refresh || idle || (agi && run > 1.0f)) {
         sk_move_set("player-set-motion-match-run-speed-multiplier/f", run);
         if (run != s_run && !mxs_quiet) xlog("skills: Agility %d: walk speed x%.2f", skl(SK_AGILITY), run);
         s_run = g_sk_mv[2] = run;
