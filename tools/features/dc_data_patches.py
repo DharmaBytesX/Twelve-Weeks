@@ -3156,7 +3156,7 @@ def drop_level_actors(path, drops=SP_CONST_KIT_DROPS, keep_level="starlight-mp-t
 # the game ended before the ext was loaded). group -> (keywords counted together, the engine's cap, the build's limit).
 LEVEL_CAPS = {
     "modules": (("symbol", "module"), 512, 490),
-    "actors": (("actor", "cutscene"), 512, 500),
+    "actors": (("actor", "cutscene"), 768, 740),        # 512 in the stock game: needs the winmm with actor-slots.cpp
     "sound banks": (("sound-bank", "ir-pack"), 256, 250),
     "particle modules": (("particle-module",), 128, 124),
     "caches": (("cache",), 128, 124),

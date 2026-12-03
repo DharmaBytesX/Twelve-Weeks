@@ -22,7 +22,7 @@ ROOT = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, os.path.join(TOOLS, "models"))
 sys.path.insert(0, os.path.join(TOOLS, "models", "portrait_cast"))
-GEO_SLOTS = 5000
+GEO_SLOTS = 8072          # 5000 in the stock game: needs the winmm with geo-slots.cpp; the stock game crashes past 5000
 CACHE = os.path.join(TOOLS, "local", "build-cache", "geo-count.json")
 
 
@@ -139,7 +139,7 @@ def resident(stage, levels):
     return sum(paks.values()), g
 
 
-GEO_LIMIT = 4600          # the build stops above this for the worst resident set (the engine's table: GEO_SLOTS)
+GEO_LIMIT = 7600          # the build stops above this for the worst resident set (the engine's table: GEO_SLOTS)
 MP_LEVEL = "starlight-mp-test"
 
 
