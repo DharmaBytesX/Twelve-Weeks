@@ -23,6 +23,7 @@ floor 0.3 m behind the camera: the task really spawns a player there. In game th
 camera itself (feature_menu_cam: a log showed the game's menu camera elsewhere than the
 spawner), so these spawner poses matter less than t2r-ext's MS_POSE (keep both the same).
 """
+import json
 import math
 import os
 import re
@@ -228,6 +229,64 @@ def seen_from_everywhere(pak):
         assert bin(w.bitset_at(at)).count("1") == v.nbytes * 8, (pak, "not seen from", at)
 
 
+def boxes_follow(pak, prefab):
+    """A level's draw calls are found through box trees (one per pass: 28 byte nodes = box, u32 = count << 16 | first item, or the second child of an
+    inner node whose first child is the next node; u16 items = submeshes). A move changes the object's matrix and not these boxes, so the engine
+    looked for the bench at its old place and never drew it. The leaves that held the kept pieces get the pieces' new box,
+    their parents too; every other node gets an empty spot far below."""
+    maps = os.environ.get("T2R_MAPS_TOOLS")
+    if maps and maps not in sys.path:
+        sys.path.insert(0, maps)
+    import numpy as np
+    import prefab_level
+    le, ndpak = prefab_level.le, prefab_level.ndpak
+    meta = json.load(open(os.path.join(prefab_level.OUT, prefab, "prefab.json")))
+    kept = {int(x, 16) for x in meta["kept"]}
+
+    def boxes(f):
+        return {i.pak_off: (np.array(i.wlo, float), np.array(i.whi, float)) for i in le.find_instances(ndpak.Pak(f)) if i.pak_off in kept}
+
+    old, new = boxes(os.path.join(prefab_level.OUT, prefab, meta["level_name"] + ".pak")), boxes(pak)
+    assert set(old) == set(new) == kept, (pak, len(old), len(new), len(kept))
+    lo = np.min([b[0] for b in new.values()], 0) - 0.05
+    hi = np.max([b[1] for b in new.values()], 0) + 0.05
+    p = ndpak.Pak(pak)
+    v = le.VisInfo(p)
+    d = bytearray(p.d)
+    done = []
+    for a in sorted(v.vfix):
+        if a + 8 not in v.vfix or a + 16 in v.vfix:
+            continue
+        n, k, z = struct.unpack_from("<HHI", d, a + 16)
+        nd, it = v.ptr(a), v.ptr(a + 8)
+        if n < 3 or k < 2 or z or nd + 28 * n > len(d) or it + 2 * k > len(d):
+            continue
+        node = [struct.unpack_from("<6fI", d, nd + 28 * i) for i in range(n)]
+        end = 0
+        for first, cnt in sorted((x[6] & 0xFFFF, x[6] >> 16) for x in node if x[6] >> 16):
+            end = end + cnt if first == end else -1 << 30
+        if end != k:                                        # not a tree: its leaves must cover the items once
+            continue
+
+        def mark(i):
+            x = node[i]
+            if x[6] >> 16:
+                hit = any((np.array(x[:3]) < o[1]).all() and (np.array(x[3:6]) > o[0]).all() for o in old.values())
+            else:
+                assert i + 1 < n and i < x[6] < n, (pak, "bad tree", hex(a))
+                hit = mark(i + 1) | mark(x[6])
+            if hit:
+                struct.pack_into("<6f", d, nd + 28 * i, *lo, *hi)
+            else:
+                struct.pack_into("<6f", d, nd + 28 * i, 0.0, -9001.0, 0.0, 1.0, -9000.0, 1.0)
+            return hit
+
+        done.append(mark(0))
+    assert done and any(done), (pak, "no box tree holds the bench", done)
+    open(pak, "wb").write(d)
+    return len(done), sum(done)
+
+
 def bench_levels(stage, paths, order, scenes):
     """the workbenches that are cut out of a level (bench_places.py): one more level per scene. Returns scenes with it. Made by the level editor's
     bench_models.py (T2R_BENCH_TOOLS = its folder, else <T2R_ROOT>/tools/local/SceneEditor/sdk; it needs T2R_MAPS_TOOLS, prefab_level.py's)"""
@@ -253,6 +312,7 @@ def bench_levels(stage, paths, order, scenes):
         if r.returncode or not os.path.exists(pak) or "level-name " + lvl not in blk:
             raise SystemExit("bench level %s: %s\n%s" % (name, r.stdout[-400:], r.stderr[-800:]))
         seen_from_everywhere(pak)
+        boxes_follow(pak, name)
         lines = open(reg, encoding="latin1").read().rstrip("\n").split("\n")
         if "level-name " + lvl not in lines:
             open(reg, "w", encoding="latin1", newline="\n").write("\n".join(lines + blk) + "\n")
