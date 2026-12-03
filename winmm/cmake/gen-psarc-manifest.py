@@ -55,6 +55,13 @@ MODE_INDEX_SAMPLED = 1
 MODE_FULL = 2
 
 
+# Archives of the game that the (Steam) reference install does not have: (path, size, full-hash fingerprint).
+# epic.psarc = the Epic Games twin of steam.psarc: the same texture dictionary, only its name and the MD5 of that name differ.
+OTHER_STORES = (
+    ("epic.psarc", 475, 0xAA9628D2E4A733A4),
+)
+
+
 def fingerprint(path, key, full_max):
     """(size, hash, mode) -- see the MODE_* constants and psarc-verify.cpp.
 
@@ -124,6 +131,10 @@ def main():
                 full = os.path.join(root, name)
                 rel = os.path.relpath(full, data_dir).replace("\\", "/").lower()
                 rows.append((rel,) + fingerprint(full, key, full_max))
+        have = {r[0] for r in rows}
+        # only next to a real reference: without one the list stays empty and nothing is checked
+        if rows:
+            rows += [(rel, size, digest, MODE_FULL) for rel, size, digest in OTHER_STORES if rel not in have]
         rows.sort()
 
     counts = [sum(1 for r in rows if r[3] == m) for m in (0, 1, 2)]
