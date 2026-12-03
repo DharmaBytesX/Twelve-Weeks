@@ -123,12 +123,16 @@ public partial class MainWindow
 		_benchLevelFirst = true;
 		_benchLevel = null;
 		_benchChecked = _benchSig = "";
+		while (BenchTakeMoves())   // it was moved while the placer was closed
+		{
+		}
 		BenchPlaceMarkers(null);
 		if (_overlay != null)
 		{
 			_overlay.Surface.StageDraw = DrawStage;
 		}
-		BenchGoTo();
+		_benchSpots = null;
+		_benchSpotAt = -1;
 		if (!_viewport.GameViewOn)
 		{
 			ToggleGameView();
@@ -164,6 +168,8 @@ public partial class MainWindow
 	{
 		if (_bench == null)
 		{
+			_benchMark.Clear();
+			_benchAt.Clear();
 			return;
 		}
 		SetBenchPicture(false);
@@ -186,6 +192,8 @@ public partial class MainWindow
 			(Vector3 gp, Quaternion gq) = p.GunPose(_benchGun, _benchFlip);
 			u = p.U(_benchGun);
 			yield return (BenchPrefix + "-gun", _benchGun.Art, gp, gq);
+			(Vector3 ce, Vector3 cf, float _) = p.Camera(_benchGun, 0f);
+			yield return (BenchPrefix + "-camera", "", ce, MenuStage.FromYawPitch(MathF.Atan2(cf.X, cf.Z) / BenchPlaces.Rad, MathF.Asin(Math.Clamp(-cf.Y, -1f, 1f)) / BenchPlaces.Rad));
 		}
 		for (int i = 0; i < 3; i++)
 		{
@@ -218,13 +226,13 @@ public partial class MainWindow
 			if (!have)
 			{
 				s = new Spawner { SpawnerName = name, ProcessType = T2RProcessTypes.None, ArtGroup = art, AutoSpawn = true, Position = pos, RotationEuler = EulerMath.QuaternionToEulerDegrees(q), SourceRotationQuaternion = q };
-				if (name.Contains("lamp", StringComparison.Ordinal))
+				if (art.Length == 0 && name != BenchPrefix)
 				{
 					s.Scale = new Vector3(0.12f);
 				}
 				_benchMark[name] = s;
 				_document.AddSpawner(s, recordUndo: false);
-				if (_benchPicture && name.Contains("lamp", StringComparison.Ordinal))
+				if (_benchPicture && art.Length == 0 && name != BenchPrefix)
 				{
 					BenchHide(s);
 				}
@@ -270,9 +278,22 @@ public partial class MainWindow
 			}
 			else if (name == BenchPrefix + "-gun")
 			{
-				if (_benchGun != null)
+				if (_benchGun != null && _benchAllGuns && !turned)
 				{
 					p.Spot += p.Local(p.Pos + d);
+				}
+				else if (_benchGun != null)
+				{
+					_benchAllGuns = false;   // (only one gun can be turned)
+					p.SetGunPose(_benchGun, _benchFlip, s.Position, q);
+				}
+			}
+			else if (name == BenchPrefix + "-camera")
+			{
+				if (_benchGun != null)
+				{
+					_benchAllGuns = false;
+					p.SetCamera(_benchGun, s.Position, Vector3.Transform(Vector3.UnitZ, q));
 				}
 			}
 			else
@@ -370,7 +391,7 @@ public partial class MainWindow
 		{
 			BenchPlaceMarkers(null);   // one was deleted: it comes back
 		}
-		if (_benchPicture)
+		if (_benchPicture && _benchPlay == null)
 		{
 			BenchCamera();
 		}
@@ -457,14 +478,15 @@ public partial class MainWindow
 		{
 			return;
 		}
+		BenchPlayStop();
 		_benchPicture = on;
 		SceneOverlayPanel.PlayerPicture = on;
 		if (on)
 		{
 			_document.Select(null);
-			foreach (Spawner s in _document.Spawners.Where(s => s.SpawnerName.StartsWith("cz-", StringComparison.Ordinal) || (IsBenchMarker(s) && s.SpawnerName.Contains("lamp", StringComparison.Ordinal))).ToList())
+			foreach (Spawner s in _document.Spawners.Where(s => (s.SpawnerName.StartsWith("cz-", StringComparison.Ordinal) && !s.SpawnerName.StartsWith("cz-model", StringComparison.Ordinal)) || (IsBenchMarker(s) && s.ArtGroup.Length == 0)).ToList())
 			{
-				BenchHide(s);   // the page hides the two models; markers are not in the game
+				BenchHide(s);   // markers are not in the game
 			}
 			BenchCamera();
 		}
@@ -484,6 +506,152 @@ public partial class MainWindow
 			_overlay.Surface.Invalidate();
 		}
 		RefreshBenchPanel();
+	}
+
+	// ------------------------------------------------------------------ the bench while the placer is closed
+
+	private double _benchIdleWait;
+
+	/// <summary>A menu scene always shows its bench and a gun on it, as the file says; only the placer moves them.</summary>
+	private void BenchIdle()
+	{
+		string sc = BenchScene(_sceneKey), dir = BenchFolder;
+		string? f = BenchFile();
+		if (_bench != null || _viewport == null || sc.Length == 0 || f == null || dir.Length == 0)
+		{
+			return;
+		}
+		try
+		{
+			if (_benchGuns.Count == 0)
+			{
+				_benchGuns = BenchPlaces.LoadGuns(dir);
+				_benchModels = BenchPlaces.LoadModels(dir);
+			}
+			if (!BenchPlaces.Load(f).Scenes.TryGetValue(sc, out BenchPlaces.Place? p))
+			{
+				return;
+			}
+			_benchGun ??= _benchGuns.FirstOrDefault(g => g.Weapon.StartsWith("rifle", StringComparison.Ordinal)) ?? _benchGuns.FirstOrDefault();
+			_benchModel = string.Equals(p.Actor, "t2r-hub-workbench", StringComparison.OrdinalIgnoreCase) ? new BenchPlaces.Model { Actor = p.Actor, Art = BenchPlaces.BenchArt, Label = "No Return workbench" } : BenchModelOf(p.Actor);
+			_bench = p;
+			RunWithTicksSuspended(() => BenchPlaceMarkers(null));
+			foreach (Spawner s in _benchMark.Where(k => k.Key != BenchPrefix && k.Key != BenchPrefix + "-gun").Select(k => k.Value).ToList())
+			{
+				_document.RemoveSpawner(s, recordUndo: false);
+				_benchMark.Remove(s.SpawnerName);
+				_benchAt.Remove(s.SpawnerName);
+			}
+		}
+		catch (Exception ex)
+		{
+			Log.Warn("workbench: " + ex.Message);
+		}
+		finally
+		{
+			_bench = null;
+		}
+		_stageGuidesDirty = true;
+	}
+
+	/// <summary>A click on the bench or its gun opens the placer (once the button is up).</summary>
+	private void BenchIdleTick()
+	{
+		if (_benchWin != null || _viewport == null || _stagePreview || _viewport.IsDragging || _document.Selected is not Spawner s || !IsBenchMarker(s) || System.Windows.Input.Mouse.LeftButton == System.Windows.Input.MouseButtonState.Pressed)
+		{
+			_benchIdleWait = 0;
+			return;
+		}
+		if (++_benchIdleWait >= 2)
+		{
+			_benchIdleWait = 0;
+			_benchStay = true;
+			ShowBench();
+		}
+	}
+
+	private bool _benchStay;
+
+	// ------------------------------------------------------------------ the glide between the character camera and the bench
+
+	/// <summary>Seconds; the weapon page uses the same.</summary>
+	private const double BenchGlide = 0.9;
+
+	private System.Diagnostics.Stopwatch? _benchPlay;
+	private bool _benchPlayBack;
+	private EventHandler? _benchPlayTick;
+
+	private (Vector3 Pos, Vector3 Fwd, float Fov)? BenchStageView()
+	{
+		Spawner? c = StageFind(MenuStage.CameraName);
+		return c == null || _stage == null ? null : (c.Position, MenuStage.Forward(c.EffectiveRotationQuaternion), _stage.Fov);
+	}
+
+	private void BenchPlay(bool back)
+	{
+		if (_bench == null || _benchGun == null || _viewport == null || BenchStageView() == null)
+		{
+			NoticeKit("The character camera (cz-camera) is not in this scene.");
+			return;
+		}
+		SetBenchPicture(true);
+		BenchPlayStop();
+		_benchPlayBack = back;
+		_benchPlay = System.Diagnostics.Stopwatch.StartNew();
+		_benchPlayTick = (_, _) => BenchPlayStep();
+		System.Windows.Media.CompositionTarget.Rendering += _benchPlayTick;
+		BenchPlayStep();
+	}
+
+	private void BenchPlayStop()
+	{
+		if (_benchPlayTick != null)
+		{
+			System.Windows.Media.CompositionTarget.Rendering -= _benchPlayTick;
+		}
+		_benchPlayTick = null;
+		_benchPlay = null;
+	}
+
+	/// <summary>Where the camera is, t 0 = the characters, 1 = the gun.</summary>
+	internal static (Vector3 Pos, Vector3 Fwd, float Fov) BenchGlideAt((Vector3 Pos, Vector3 Fwd, float Fov) a, (Vector3 Pos, Vector3 Fwd, float Fov) b, float t)
+	{
+		t = t * t * (3f - 2f * t);
+		float ya = MathF.Atan2(a.Fwd.X, a.Fwd.Z), pa = MathF.Asin(Math.Clamp(a.Fwd.Y, -1f, 1f)), yb = MathF.Atan2(b.Fwd.X, b.Fwd.Z), pb = MathF.Asin(Math.Clamp(b.Fwd.Y, -1f, 1f));
+		float y = ya + MathF.IEEERemainder(yb - ya, MathF.PI * 2f) * t, p = pa + (pb - pa) * t;
+		return (Vector3.Lerp(a.Pos, b.Pos, t), new Vector3(MathF.Sin(y) * MathF.Cos(p), MathF.Sin(p), MathF.Cos(y) * MathF.Cos(p)), a.Fov + (b.Fov - a.Fov) * t);
+	}
+
+	private void BenchPlayStep()
+	{
+		if (_benchPlay == null || _bench == null || _benchGun == null || _viewport == null || BenchStageView() is not { } a)
+		{
+			BenchPlayStop();
+			return;
+		}
+		float t = (float)(_benchPlay.Elapsed.TotalSeconds / BenchGlide);
+		if (t >= 1f)
+		{
+			bool back = _benchPlayBack;
+			if (!back || t >= 1.8f)   // (back: the character view stays a moment)
+			{
+				BenchPlayStop();
+				if (back)
+				{
+					SetBenchPicture(false);
+				}
+				else
+				{
+					BenchCamera();
+				}
+				_overlay?.Surface.Invalidate();
+				return;
+			}
+			t = 1f;
+		}
+		(Vector3 e, Vector3 f, float fov) = BenchGlideAt(a, _bench.Camera(_benchGun, _benchZoom), _benchPlayBack ? 1f - t : t);
+		_viewport.SetStageCamera(e, f, MenuStage.GameVerticalFov(fov, false));
+		_overlay?.Surface.Invalidate();
 	}
 
 	private void BenchCamera()
@@ -552,6 +720,137 @@ public partial class MainWindow
 			p.Pos += at - p.World(BenchMiddle);
 		});
 		BenchDrop();
+	}
+
+	/// <summary>The gun and camera numbers are for every gun / for the shown gun alone.</summary>
+	private bool _benchAllGuns;
+
+	private void BenchGun(Action<BenchPlaces.Place, BenchPlaces.Own> a)
+	{
+		if (_benchGun != null)
+		{
+			BenchEdit(p => a(p, p.OwnFor(_benchGun)));
+		}
+	}
+
+	private void BenchGunView(Action<BenchPlaces.View> a)
+	{
+		if (_benchGun != null)
+		{
+			BenchEdit(p =>
+			{
+				BenchPlaces.View v = p.ViewOf(_benchGun);
+				a(v);
+				p.OwnFor(_benchGun).Cam = v;
+			});
+		}
+	}
+
+	/// <summary>The shown gun's camera stands where the view is.</summary>
+	private void BenchMyView()
+	{
+		if (_bench == null || _benchGun == null || _viewport == null)
+		{
+			return;
+		}
+		SetBenchPicture(false);
+		(Vector3 e, Vector3 f) = _viewport.CameraController.ViewPose();
+		_benchAllGuns = false;
+		BenchEdit(p => p.SetCamera(_benchGun, e, f));
+		SetBenchPicture(true);
+	}
+
+	/// <summary>The shown gun gets the same place, turn and camera in the other menu scene.</summary>
+	private void BenchGunToOther()
+	{
+		if (_bench == null || _benchGun == null || _benchDoc == null)
+		{
+			return;
+		}
+		foreach (BenchPlaces.Place p in _benchDoc.Scenes.Values.Where(p => p != _bench))
+		{
+			p.Guns.Remove(_benchGun.Id);
+			if (_bench.OwnOf(_benchGun) is BenchPlaces.Own o)
+			{
+				p.Guns[_benchGun.Id] = o.Copy();
+			}
+		}
+		NoticeKit(_benchGun + ": the same in the other menu now. Save writes both.");
+	}
+
+	private List<BenchSpots.Spot>? _benchSpots;
+	private int _benchSpotAt = -1;
+	private bool _benchSpotBusy;
+
+	/// <summary>The next free place in the scene, the nearest to the characters first.</summary>
+	private void BenchFindSpot()
+	{
+		if (_bench == null || _viewport == null || _benchSpotBusy)
+		{
+			return;
+		}
+		SetBenchPicture(false);
+		if (_benchSpots != null)
+		{
+			BenchNextSpot();
+			return;
+		}
+		List<Vector3> feet = _document.Spawners.Where(s => s.SpawnerName is MenuStage.Model0 or MenuStage.Model1).OrderBy(s => s.SpawnerName, StringComparer.Ordinal).Select(s => s.Position).ToList();
+		if (_benchLevel == null || feet.Count == 0)
+		{
+			NoticeKit(_benchLevel == null ? "The level is still loading." : "No characters in this scene.");
+			return;
+		}
+		_benchSpotBusy = true;
+		NoticeKit("Looking for a free place near the characters...");
+		BenchPlaces.Place p = _bench.Copy();
+		BenchPlaces.Model? model = _benchModel;
+		string game = _settings.GameDirectoryMain ?? "";
+		BenchCheck c = new BenchCheck { Level = _benchLevel, LevelNames = _benchLevelNames };
+		List<BenchPlaces.Gun> guns = _benchGuns.Where(g => !g.Bow).OrderBy(g => g.Len).ToList();
+		guns = guns.Count > 1 ? new List<BenchPlaces.Gun> { guns[0], guns[^1] } : guns;
+		Task.Run(() =>
+		{
+			List<BenchSpots.Spot> f = new List<BenchSpots.Spot>();
+			try
+			{
+				BenchCheck.Mesh bm = model == null || p.Actor.Length == 0 ? new BenchCheck.Mesh() : BenchCheck.Mesh.From(ViewportHost.LoadArtMeshes(model.Art, game));
+				f = BenchSpots.Find(c, p, bm, guns.Select(g => (g, BenchCheck.Mesh.From(ViewportHost.LoadArtMeshes(g.Art, game)))).ToList(), feet, 12, () => !ReferenceEquals(c.Level, _benchLevel));
+			}
+			catch (Exception ex)
+			{
+				Log.Warn("workbench placer: free places: " + ex.Message);
+			}
+			Dispatcher.BeginInvoke(new Action(() =>
+			{
+				_benchSpotBusy = false;
+				if (_bench == null || _bench.Scene != p.Scene || !ReferenceEquals(c.Level, _benchLevel))
+				{
+					return;
+				}
+				Log.Info($"workbench placer: {f.Count} free places: " + string.Join(" | ", f.Select(s => $"{s.Pos.X:0.00} {s.Pos.Y:0.00} {s.Pos.Z:0.00} turn {s.Yaw:0} {(s.Wall ? "wall" : "free")} {s.Far:0.0} m")));
+				_benchSpots = f;
+				BenchNextSpot();
+			}));
+		});
+	}
+
+	private void BenchNextSpot()
+	{
+		if (_benchSpots == null || _benchSpots.Count == 0)
+		{
+			NoticeKit("No free place found. Look at a floor and press \"Put it where I look\".");
+			return;
+		}
+		_benchSpotAt = (_benchSpotAt + 1) % _benchSpots.Count;
+		BenchSpots.Spot s = _benchSpots[_benchSpotAt];
+		BenchEdit(p =>
+		{
+			p.Pos = s.Pos;
+			p.Yaw = BenchWrap(s.Yaw);
+		});
+		BenchGoTo();
+		NoticeKit($"Place {_benchSpotAt + 1} of {_benchSpots.Count}. Not saved yet.");
 	}
 
 	/// <summary>Down (or up) to the floor under the bench.</summary>
@@ -667,6 +966,8 @@ public partial class MainWindow
 			Dispatcher.BeginInvoke(new Action(() =>
 			{
 				_benchLevel = t;
+				_benchSpots = null;
+				_benchSpotAt = -1;
 				_benchLevelNames = names;
 				_benchLevelCount = count;
 				_benchLevelRunning = false;
@@ -674,8 +975,16 @@ public partial class MainWindow
 				if (_benchLevelFirst)
 				{
 					_benchLevelFirst = false;
-					BenchGoTo();   // (the map has come to rest: its own view is set when it opens)
+					if (_bench != null && BenchSpots.Gap(t, _bench, BenchMiddle, 2f) < 0f)
+					{
+						BenchFindSpot();   // it stands in empty space: the view stays in the scene and the bench comes into it
+					}
+					else if (!_benchStay)
+					{
+						BenchGoTo();   // (the map has come to rest: its own view is set when it opens)
+					}
 				}
+				_benchStay = false;
 				Log.Info($"workbench placer: {t.Count:N0} level triangles ready");
 			}));
 		});
@@ -701,6 +1010,7 @@ public partial class MainWindow
 		BenchPlaces.Place p = _bench.Copy();
 		BenchPlaces.Gun g = _benchGun;
 		int flip = _benchFlip;
+		var stageView = BenchStageView();
 		BenchCheck.Mesh bm = _benchMesh.GetValueOrDefault(_benchModel?.Art ?? "") ?? new BenchCheck.Mesh();
 		Task.Run(() =>
 		{
@@ -711,6 +1021,21 @@ public partial class MainWindow
 				BenchCheck c = BenchChecker(p);
 				f.AddRange(c.CheckBench(p, bm));
 				f.AddRange(c.CheckGun(p, g, gm, flip, out box));
+				if (stageView is { } from)
+				{
+					Vector3 at = from.Pos;
+					for (int i = 1; i <= 24; i++)
+					{
+						Vector3 to = BenchGlideAt(from, p.Camera(g, 0f), i / 24f).Pos, d = to - at;
+						(float T, Vector3 _, int Tag) h = d.Length() < 1e-4f ? (-1f, default, -1) : _benchLevel!.Ray(at, d / d.Length(), d.Length());
+						if (h.T >= 0f && h.T < d.Length())
+						{
+							f.Add(new BenchCheck.Finding(true, $"The glide from the character camera goes through {(h.Tag >= 0 && h.Tag < c.LevelNames.Count ? c.LevelNames[h.Tag] : "the level")}."));
+							break;
+						}
+						at = to;
+					}
+				}
 				float e = c.Empty(p, g);
 				if (e > 0.02f)
 				{
@@ -796,6 +1121,8 @@ public partial class MainWindow
 		{
 			return;
 		}
+		_benchSpots = null;   // (another size)
+		_benchSpotAt = -1;
 		void Put()
 		{
 			if (_bench == null || !_benchMesh.TryGetValue(m.Art, out BenchCheck.Mesh? mesh))

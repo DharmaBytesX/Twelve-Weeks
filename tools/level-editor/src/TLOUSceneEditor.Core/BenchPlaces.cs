@@ -30,8 +30,54 @@ public sealed class BenchPlaces
 		public Lamp Copy() => (Lamp)MemberwiseClone();
 	}
 
+	/// <summary>The camera of one gun: degrees, metres; At = what it looks at, from the gun's middle (bench frame).</summary>
+	public sealed class View
+	{
+		public float Pitch, Yaw, Fov, Dist, Side;
+		public Vector3 At;
+	}
+
+	/// <summary>What one gun has of its own: how far it is moved and turned (bench frame, degrees: y, then x, then z; [0] first side, [1] flipped) and its camera.</summary>
+	public sealed class Own
+	{
+		public readonly Vector3[] Move = new Vector3[2], Turn = new Vector3[2];
+		public View? Cam;
+
+		public bool Empty => Cam == null && Move.All(v => v == Vector3.Zero) && Turn.All(v => v == Vector3.Zero);
+
+		public Own Copy()
+		{
+			Own o = new Own { Cam = Cam == null ? null : new View { Pitch = Cam.Pitch, Yaw = Cam.Yaw, Fov = Cam.Fov, Dist = Cam.Dist, Side = Cam.Side, At = Cam.At } };
+			Move.CopyTo(o.Move, 0);
+			Turn.CopyTo(o.Turn, 0);
+			return o;
+		}
+	}
+
+	private static Quaternion Euler(Vector3 d) => Quaternion.CreateFromAxisAngle(Vector3.UnitY, d.Y * Rad) * Quaternion.CreateFromAxisAngle(Vector3.UnitX, d.X * Rad) * Quaternion.CreateFromAxisAngle(Vector3.UnitZ, d.Z * Rad);
+
+	private static Vector3 Degrees(Quaternion q)
+	{
+		Vector3 x = Vector3.Transform(Vector3.UnitX, q), y = Vector3.Transform(Vector3.UnitY, q), z = Vector3.Transform(Vector3.UnitZ, q);
+		return new Vector3(MathF.Asin(Math.Clamp(-z.Y, -1f, 1f)), MathF.Atan2(z.X, z.Z), MathF.Atan2(x.Y, y.Y)) / Rad;
+	}
+
 	public sealed class Place
 	{
+		/// <summary>weapon/model -> what that gun has of its own.</summary>
+		public SortedDictionary<string, Own> Guns = new SortedDictionary<string, Own>(StringComparer.Ordinal);
+
+		public Own? OwnOf(Gun g) => Guns.GetValueOrDefault(g.Id);
+
+		public Own OwnFor(Gun g)
+		{
+			if (!Guns.TryGetValue(g.Id, out Own? o))
+			{
+				Guns[g.Id] = o = new Own();
+			}
+			return o;
+		}
+
 		public string Scene = "";
 		public Vector3 Pos;
 		public float Yaw;
@@ -50,6 +96,7 @@ public sealed class BenchPlaces
 		{
 			Place p = (Place)MemberwiseClone();
 			p.Lamps = Lamps.Select(l => l.Copy()).ToArray();
+			p.Guns = new SortedDictionary<string, Own>(Guns.ToDictionary(k => k.Key, k => k.Value.Copy()), StringComparer.Ordinal);
 			return p;
 		}
 
@@ -104,7 +151,52 @@ public sealed class BenchPlaces
 			}
 			float h = (c > 0f ? g.Half * c : -g.Half2 * c) + g.Hy * s + 0.01f * s + 0.15f * u * s;
 			float dz = g.Bow ? 0f : 0.32f * g.Len * s;
-			return (GunMid(u, h, dz) - Vector3.Transform(new Vector3(0f, g.Yc, g.Zc), q), q);
+			Vector3 mid = GunMid(u, h, dz);
+			if (OwnOf(g) is Own o)
+			{
+				Quaternion b = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Yaw * Rad);
+				q = b * Euler(Vector3.Lerp(o.Turn[0], o.Turn[1], flip)) * Quaternion.Conjugate(b) * q;
+				mid += Vector3.Transform(Vector3.Lerp(o.Move[0], o.Move[1], flip), b);
+			}
+			return (mid - Vector3.Transform(new Vector3(0f, g.Yc, g.Zc), q), q);
+		}
+
+		/// <summary>This gun alone, on this side, gets this place and turn of its model.</summary>
+		public void SetGunPose(Gun g, int flip, Vector3 pos, Quaternion q)
+		{
+			Own o = OwnFor(g);
+			o.Move[flip] = o.Turn[flip] = Vector3.Zero;
+			Vector3 c = new Vector3(0f, g.Yc, g.Zc);
+			(Vector3 p0, Quaternion q0) = GunPose(g, flip);
+			Quaternion b = Quaternion.CreateFromAxisAngle(Vector3.UnitY, Yaw * Rad), back = Quaternion.Conjugate(b);
+			o.Turn[flip] = Degrees(Quaternion.Normalize(back * q * Quaternion.Conjugate(q0) * b));
+			o.Move[flip] = Vector3.Transform(pos + Vector3.Transform(c, q) - p0 - Vector3.Transform(c, q0), back);
+		}
+
+		/// <summary>The camera numbers of a gun: its own, else what every gun has.</summary>
+		public View ViewOf(Gun g)
+		{
+			if (OwnOf(g)?.Cam is View v)
+			{
+				return new View { Pitch = v.Pitch, Yaw = v.Yaw, Fov = v.Fov, Dist = v.Dist, Side = v.Side, At = v.At };
+			}
+			(float d, float th) = Dist(g.Len);
+			return new View { Pitch = Pitch, Fov = 2f * MathF.Atan(th) / Rad, Dist = d * Scale, Side = Side };
+		}
+
+		/// <summary>This gun alone gets a camera that stands here and looks there; its picture width stays.</summary>
+		public void SetCamera(Gun g, Vector3 pos, Vector3 fwd)
+		{
+			View v = ViewOf(g);
+			fwd = Vector3.Normalize(fwd);
+			v.Pitch = Math.Clamp(MathF.Asin(Math.Clamp(-fwd.Y, -1f, 1f)) / Rad, -89f, 89f);
+			v.Yaw = MathF.IEEERemainder(MathF.Atan2(-fwd.X, -fwd.Z) / Rad - Yaw, 360f);
+			Vector3 mid = GunMid(U(g), 0.02f, 0f);
+			v.Dist = MathF.Max(0.15f, Vector3.Dot(mid - pos, fwd));
+			v.At = default;
+			OwnFor(g).Cam = v;
+			Vector3 off = pos - Camera(g, 0f).Pos;
+			v.At = Vector3.Transform(off, Quaternion.CreateFromAxisAngle(Vector3.UnitY, -Yaw * Rad));
 		}
 
 		/// <summary>The page's camera for a gun: place, direction, field of view across (degrees). zoom 0..1.</summary>
@@ -112,8 +204,16 @@ public sealed class BenchPlaces
 		{
 			(float d, float th) = Dist(g.Len);
 			Vector3 mid = GunMid(FarPart(d), 0.02f, 0f);
-			d *= Scale * MathF.Pow(1f - 0.38f, zoom);
-			float p = Pitch * Rad, y = Yaw * Rad, side = Side * th * d;
+			d *= Scale;
+			float p = Pitch * Rad, y = Yaw * Rad, sd = Side;
+			if (OwnOf(g)?.Cam is View v)
+			{
+				(d, th, p, sd) = (v.Dist, MathF.Tan(v.Fov * 0.5f * Rad), v.Pitch * Rad, v.Side);
+				mid += World(v.At) - Pos;
+				y += v.Yaw * Rad;
+			}
+			d *= MathF.Pow(1f - 0.38f, zoom);
+			float side = sd * th * d;
 			Vector3 pos = mid + new Vector3(MathF.Sin(y) * d * MathF.Cos(p) - MathF.Cos(y) * side, d * MathF.Sin(p), MathF.Cos(y) * d * MathF.Cos(p) + MathF.Sin(y) * side);
 			Vector3 fwd = new Vector3(-MathF.Sin(y) * MathF.Cos(p), -MathF.Sin(p), -MathF.Cos(y) * MathF.Cos(p));
 			return (pos, fwd, 2f * MathF.Atan(th) / Rad);
@@ -128,6 +228,9 @@ public sealed class BenchPlaces
 		public string Weapon = "", WeaponName = "", Key = "", Label = "", Art = "", Inner = "", Card = "", Pak = "";
 		public float Yc, Zc, Len, Half, Half2, Hy;
 		public int Flags;
+
+		/// <summary>The gun's name in the file.</summary>
+		public string Id => Weapon + "/" + Key;
 
 		public bool Bow => (Flags & 2) != 0;
 
@@ -389,6 +492,18 @@ public sealed class BenchPlaces
 				Scene = p.Name, Pos = V3(be["pos"]), Yaw = (float)be["yaw"]!, Actor = (string?)be["actor"] ?? "", Turn = (float?)be["turn"] ?? 0f, Offset = be["offset"] != null ? V3(be["offset"]) : default, Spot = V3(g["spot"]), Long = V3(g["long"]),
 				Pitch = (float)c["pitch"]!, Fov = (float)c["fov"]!, Near = (float)c["near"]!, Far = (float)c["far"]!, Scale = (float)c["scale"]!, Side = (float)c["side"]!, Move = V3(l["move"]), Gain = (float)l["gain"]!
 			};
+			foreach (JToken o in s["guns"] as JArray ?? new JArray())
+			{
+				Own w = q.Guns[(string)o["gun"]!] = new Own();
+				w.Move[0] = o["move"] != null ? V3(o["move"]) : default;
+				w.Turn[0] = o["turn"] != null ? V3(o["turn"]) : default;
+				w.Move[1] = o["move2"] != null ? V3(o["move2"]) : default;
+				w.Turn[1] = o["turn2"] != null ? V3(o["turn2"]) : default;
+				if (o["camera"] is JToken cm)
+				{
+					w.Cam = new View { Pitch = (float)cm["pitch"]!, Yaw = (float)cm["yaw"]!, Fov = (float)cm["fov"]!, Dist = (float)cm["dist"]!, Side = (float)cm["side"]!, At = V3(cm["at"]) };
+				}
+			}
 			JArray la = (JArray)s["lamps"]!;
 			for (int i = 0; i < 3; i++)
 			{
@@ -429,6 +544,31 @@ public sealed class BenchPlaces
 		}
 		s["lamps_long"]!["move"] = A(p.Move);
 		s["lamps_long"]!["gain"] = p.Gain;
+		JArray own = new JArray();
+		foreach ((string id, Own o) in p.Guns.Where(x => !x.Value.Empty))
+		{
+			JObject j = new JObject { ["gun"] = id };
+			foreach (var (name, v) in new[] { ("move", o.Move[0]), ("turn", o.Turn[0]), ("move2", o.Move[1]), ("turn2", o.Turn[1]) })
+			{
+				if (v != Vector3.Zero)
+				{
+					j[name] = A(v);
+				}
+			}
+			if (o.Cam != null)
+			{
+				j["camera"] = new JObject { ["pitch"] = o.Cam.Pitch, ["yaw"] = o.Cam.Yaw, ["fov"] = o.Cam.Fov, ["dist"] = o.Cam.Dist, ["side"] = o.Cam.Side, ["at"] = A(o.Cam.At) };
+			}
+			own.Add(j);
+		}
+		if (own.Count > 0)
+		{
+			s["guns"] = own;
+		}
+		else
+		{
+			((JObject)s).Remove("guns");
+		}
 	}
 
 	private static string Inline(JToken t) => t switch
@@ -497,6 +637,17 @@ public sealed class BenchPlaces
 			o.Add($"lamp {sc} {i} {F(l.Pos.X, l.Pos.Y, l.Pos.Z, l.Aim.X, l.Aim.Y, l.Aim.Z, l.Color.X, l.Color.Y, l.Color.Z, l.Intensity, l.Cone, l.Shadow ? 1f : 0f)}");
 		}
 		o.Add($"long {sc} {F(p.Move.X, p.Move.Y, p.Move.Z, p.Gain)}");
+		foreach ((string id, Own w) in p.Guns.Where(x => !x.Value.Empty))
+		{
+			if (w.Move.Concat(w.Turn).Any(v => v != Vector3.Zero))
+			{
+				o.Add($"gpos {sc} {id} {F(w.Move[0].X, w.Move[0].Y, w.Move[0].Z, w.Turn[0].X, w.Turn[0].Y, w.Turn[0].Z, w.Move[1].X, w.Move[1].Y, w.Move[1].Z, w.Turn[1].X, w.Turn[1].Y, w.Turn[1].Z)}");
+			}
+			if (w.Cam != null)
+			{
+				o.Add($"gcam {sc} {id} {F(w.Cam.Pitch, w.Cam.Yaw, w.Cam.Fov, w.Cam.Dist, w.Cam.Side, w.Cam.At.X, w.Cam.At.Y, w.Cam.At.Z)}");
+			}
+		}
 		return o;
 	}
 

@@ -31,6 +31,7 @@ public partial class MainWindow
 		int fails = 0, step = 0, wait = 0, model = 0, hold = 0;
 		bool started = false;
 		string text0 = "";
+		List<BenchSpots.Spot> spots = new List<BenchSpots.Spot>();
 		Vector3 was = default, gunWas = default, lampWas = default;
 		void Check(bool ok, string what)
 		{
@@ -93,6 +94,7 @@ public partial class MainWindow
 				{
 				case 0:
 					text0 = File.ReadAllText(file);
+					Check(_document.Spawners.Count(IsBenchMarker) == 2, "the bench is in the scene before the placer opens");
 					ShowBench();
 					Check(_benchWin != null && _bench != null, "the placer opens on " + _sceneKey + ": " + _bench?.Scene);
 					Check(_benchGuns.Count >= 30, $"guns: {_benchGuns.Count}");
@@ -109,10 +111,35 @@ public partial class MainWindow
 					}
 					break;
 				case 2:
+					if (_benchSpotBusy && ++wait < 100)
+					{
+						break;
+					}
+					wait = 0;
+					Check(BenchSpots.Gap(_benchLevel!, _bench!, BenchMiddle, 2f) >= 0f, $"it opens inside the scene ({_benchSpots?.Count ?? 0} free places)");
+					if (_benchSpots == null)
+					{
+						BenchFindSpot();
+						step = 102;
+						break;
+					}
+					step = 102;
+					break;
+				case 102:
+					if (_benchSpotBusy || !Settled())
+					{
+						if (++wait < 100)
+						{
+							break;
+						}
+					}
+					spots = _benchSpots ?? spots;
+					Check(spots.Count >= 3, $"free places: {spots.Count}");
+					step = 2;
 					Shot("scene");
 					Picture(_benchWin, "panel");
 					Findings("first gun " + _benchGun);
-					Check(_benchMark.Count == 8, $"things in the scene: {_benchMark.Count}");
+					Check(_benchMark.Count == 9, $"things in the scene: {_benchMark.Count}");
 					step++;
 					break;
 				case 3:
@@ -169,6 +196,37 @@ public partial class MainWindow
 					step++;
 					break;
 				case 17:
+				{
+					// one gun: place, turn, camera; the others stay
+					BenchPlaces.Gun a = _benchGun!, other = _benchGuns.First(x => x.Id != a.Id);
+					(Vector3 op, Quaternion _) = _bench!.GunPose(other, 0);
+					Vector3 oc = _bench.Camera(other, 0f).Pos;
+					Spawner gs = _benchMark[BenchPrefix + "-gun"];
+					gs.Position += new Vector3(0.02f, 0.01f, 0f);
+					_document.NotifyChanged(gs);
+					Spawner cs = _benchMark[BenchPrefix + "-camera"];
+					Check(BenchTakeMoves(), "the handle moves one gun");
+					Check((_bench.GunPose(a, _benchFlip).Pos - gs.Position).Length() < 1e-3f, "it lies where the handle is");
+					cs.Position += new Vector3(0f, 0.3f, 0f);
+					_document.NotifyChanged(cs);
+					Check(BenchTakeMoves(), "the handle moves its camera");
+					Check((_bench.Camera(a, 0f).Pos - cs.Position).Length() < 1e-3f, "its camera stands where the handle is");
+					Check((_bench.GunPose(other, 0).Pos - op).Length() < 1e-5f && (_bench.Camera(other, 0f).Pos - oc).Length() < 1e-5f, "the other guns stay");
+					BenchPlaceMarkers(null);
+					BenchPlay(false);
+					Check(_benchPlay != null && _viewport.StageCameraActive, "the glide runs");
+					step = 117;
+					break;
+				}
+				case 117:
+					Check(_benchPlay == null && _benchPicture, "the glide ends at the gun");
+					Shot("owncamera");
+					_bench!.Guns.Clear();
+					BenchPlaceMarkers(null);
+					step = 118;
+					break;
+				case 118:
+					step = 17;
 					_benchLampsOn = true;
 					SetBenchPicture(false);
 					BenchCheckAll();
@@ -221,7 +279,7 @@ public partial class MainWindow
 					break;
 				}
 				case 22:
-					Check(_document.Spawners.Count(IsBenchMarker) == 8, "a deleted lamp comes back");
+					Check(_document.Spawners.Count(IsBenchMarker) == 9, "a deleted lamp comes back");
 					BenchDrop();
 					rep.Add($"     floor: {_bench!.Pos.Y:0.000} (file {_benchSaved!.Pos.Y:0.000})");
 					BenchSave();
@@ -250,6 +308,11 @@ public partial class MainWindow
 						break;
 					}
 					BenchSet(BenchScenes0(text0, _bench!.Scene));
+					if (spots.Count > 0)
+					{
+						_bench!.Pos = spots[model % spots.Count].Pos;
+						_bench.Yaw = spots[model % spots.Count].Yaw;
+					}
 					BenchUse(_benchModels[model]);
 					BenchGoTo();
 					wait = 0;
@@ -284,7 +347,7 @@ public partial class MainWindow
 					break;
 				default:
 					t.Stop();
-					Check(!_document.Spawners.Any(IsBenchMarker) && _bench == null, "closing it leaves nothing in the scene");
+					Check(_document.Spawners.Count(IsBenchMarker) == 2 && _bench == null, "closing it leaves the bench and the gun in the scene: " + _document.Spawners.Count(IsBenchMarker));
 					End();
 					break;
 				}

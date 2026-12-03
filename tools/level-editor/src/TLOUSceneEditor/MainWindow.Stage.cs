@@ -101,6 +101,7 @@ public partial class MainWindow
 		{
 			_overlay.Surface.StageDraw = DrawStage;
 		}
+		BenchIdle();
 		NoticeKit($"CUSTOMIZE stage {_sceneKey}: move the models / lights / camera (W / E), select one for its Inspector panel; P = camera preview with the page; Stage > Save + export.");
 	}
 
@@ -219,6 +220,7 @@ public partial class MainWindow
 			BenchTick();
 			return;
 		}
+		BenchIdleTick();
 		if (_stageGuidesDirty && (DateTime.Now - _stageGuideAt).TotalMilliseconds > (_viewport.IsDragging ? 90 : 0))
 		{
 			_stageGuidesDirty = false;

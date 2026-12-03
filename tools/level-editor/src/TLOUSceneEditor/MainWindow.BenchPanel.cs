@@ -144,6 +144,7 @@ public partial class MainWindow
 			_benchAllStop?.Cancel();
 			BenchLeaveScene();
 			_benchDoc = null;
+			BenchIdle();   // the bench itself stays in the scene
 		};
 		_benchWin.Show();
 	}
@@ -173,7 +174,7 @@ public partial class MainWindow
 			two.Children.Add(b);
 		}
 		return BCard("", new Border { Background = BRes("Field"), BorderBrush = BRes("Edge"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Height = 34, Child = two },
-			new TextBlock { Text = "Click the bench, the gun or a lamp. W moves it, E turns it.", Foreground = BRes("Dim"), FontSize = 12, Margin = new Thickness(2, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
+			new TextBlock { Text = "Click the bench, the gun or a lamp. W moves it, E turns it. The camera too.", Foreground = BRes("Dim"), FontSize = 12, Margin = new Thickness(2, 8, 0, 0), TextWrapping = TextWrapping.Wrap });
 	}
 
 	private Border BenchModelCard()
@@ -187,7 +188,7 @@ public partial class MainWindow
 		TextBlock name = BText("", false, 13.5), where = BText("", true, 12);
 		col.Children.Add(name);
 		col.Children.Add(where);
-		col.Children.Add(BEven(BBtn("Choose", BenchPick, "Every workbench of the game, and every other table.", "Main"), BBtn("None", BenchNone, "Only the guns: they lie on a table the scene already has.")));
+		col.Children.Add(BEven(BBtn("Choose", BenchPick, "Every workbench of the game, and every other table."), BBtn("None", BenchNone, "Only the guns: they lie on a table the scene already has.")));
 		Grid.SetColumn(col, 1);
 		row.Children.Add(col);
 		_benchRefresh.Add(() =>
@@ -199,6 +200,7 @@ public partial class MainWindow
 			BenchModelPic(pic, _bench == null || none ? null : _benchModel);
 		});
 		return BCard("Workbench", row,
+			BEven(BBtn("Find a free place", BenchFindSpot, "Puts the bench on a free floor near the characters, its back to a wall. Press again for the next one.", "Main")),
 			BEven(BBtn("Put it where I look", BenchHere, "The bench stands on what the middle of the view points at, its front to you."), BBtn("Down to the floor", BenchDrop)),
 			BEven(BBtn("-90\u00B0", () => BenchTurnBy(-90f), "Turn"), BBtn("-5\u00B0", () => BenchTurnBy(-5f), "Turn"), BBtn("+5\u00B0", () => BenchTurnBy(5f), "Turn"), BBtn("+90\u00B0", () => BenchTurnBy(90f), "Turn"), BBtn("Go to it", BenchGoTo)),
 			BenchNums("Place", () => _bench?.Pos ?? default, v => BenchEdit(p => p.Pos = v), "x, height, z"),
@@ -243,13 +245,49 @@ public partial class MainWindow
 		pick.Children.Add(prev);
 		pick.Children.Add(next);
 		pick.Children.Add(gun);
-		return BCard("Gun", pick, card, BEven(flip),
-			BenchNums("Spot of a pistol", () => _bench?.Spot ?? default, v => BenchEdit(p => p.Spot = v), "On the table: along it, height, towards the player."),
-			BenchNums("Longest gun, shift", () => _bench?.Long ?? default, v => BenchEdit(p => p.Long = v), "A long gun lies this much further."));
+		BenchPlaces.Own? Own() => _benchGun != null ? _bench?.OwnOf(_benchGun) : null;
+		StackPanel one = new StackPanel(), all = new StackPanel();
+		one.Children.Add(BenchNums("Move", () => Own()?.Move[_benchFlip] ?? default, v => BenchGun((_, o) => o.Move[_benchFlip] = v), "Metres: along the bench, up, towards the player. Only this gun, only this side."));
+		one.Children.Add(BenchNums("Turn", () => Own()?.Turn[_benchFlip] ?? default, v => BenchGun((_, o) => o.Turn[_benchFlip] = v), "Degrees: tips it towards the player, spins it on the table, tips it sideways."));
+		one.Children.Add(BEven(BBtn("Copy to its other side", () => BenchGun((_, o) => (o.Move[_benchFlip ^ 1], o.Turn[_benchFlip ^ 1]) = (o.Move[_benchFlip], o.Turn[_benchFlip])), "Move and turn."),
+			BBtn("Copy to other menu", BenchGunToOther, "This gun's place, turn and camera.")));
+		one.Children.Add(BEven(BBtn("Reset this gun", () => BenchGun((p, _) => p.Guns.Remove(_benchGun!.Id)), "Back to what every gun has: place, turn and camera.")));
+		_benchRefresh.Add(() => (one.Visibility, all.Visibility) = (_benchAllGuns ? Visibility.Collapsed : Visibility.Visible, _benchAllGuns ? Visibility.Visible : Visibility.Collapsed));
+		all.Children.Add(BenchNums("Spot of a pistol", () => _bench?.Spot ?? default, v => BenchEdit(p => p.Spot = v), "On the table: along it, height, towards the player."));
+		all.Children.Add(BenchNums("Longest gun, shift", () => _bench?.Long ?? default, v => BenchEdit(p => p.Long = v), "A long gun lies this much further."));
+		return BCard("Gun", pick, card, BEven(flip), BenchWho("bench-who-gun"), one, all);
+	}
+
+	/// <summary>This gun | All guns.</summary>
+	private Border BenchWho(string group)
+	{
+		UniformGrid two = new UniformGrid { Rows = 1 };
+		foreach (var (text, all) in new[] { ("This gun only", false), ("All guns", true) })
+		{
+			RadioButton b = new RadioButton { Style = SdkViewerStyle.Get("Seg"), GroupName = group, Content = text, Focusable = false };
+			b.Click += (_, _) =>
+			{
+				_benchAllGuns = all;
+				RefreshBenchPanel();
+			};
+			_benchRefresh.Add(() => b.IsChecked = _benchAllGuns == all);
+			two.Children.Add(b);
+		}
+		return new Border { Background = BRes("Field"), BorderBrush = BRes("Edge"), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Height = 32, Margin = new Thickness(0, 10, 0, 2), Child = two };
 	}
 
 	private Border BenchCameraCard()
 	{
+		BenchPlaces.View View() => _bench != null && _benchGun != null ? _bench.ViewOf(_benchGun) : new BenchPlaces.View();
+		StackPanel one = new StackPanel(), all = new StackPanel();
+		one.Children.Add(BEven(BBtn("Use my view", BenchMyView, "Fly to a view you like, then press this: the player sees this gun like that."), BBtn("Reset its camera", () => BenchGun((_, o) => o.Cam = null), "Back to the camera every gun has.")));
+		one.Children.Add(BLine("Looks down", "degrees", BenchBox(() => View().Pitch, v => BenchGunView(c => c.Pitch = Math.Clamp(v, -89f, 89f)), "0.0")));
+		one.Children.Add(BLine("From the side", "degrees: 0 = from the front", BenchBox(() => View().Yaw, v => BenchGunView(c => c.Yaw = BenchWrap(v)), "0.0")));
+		one.Children.Add(BLine("Distance", "metres", BenchBox(() => View().Dist, v => BenchGunView(c => c.Dist = Math.Clamp(v, 0.15f, 10f)))));
+		one.Children.Add(BLine("View across", "degrees", BenchBox(() => View().Fov, v => BenchGunView(c => c.Fov = Math.Clamp(v, 6f, 119f)), "0.0")));
+		one.Children.Add(BLine("Gun to the right", "So the list on the left does not cover it.", BenchBox(() => View().Side, v => BenchGunView(c => c.Side = v))));
+		one.Children.Add(BenchNums("Looks at, move", () => View().At, v => BenchGunView(c => c.At = v), "Metres: along the bench, up, towards the player."));
+		_benchRefresh.Add(() => (one.Visibility, all.Visibility) = (_benchAllGuns ? Visibility.Collapsed : Visibility.Visible, _benchAllGuns ? Visibility.Visible : Visibility.Collapsed));
 		CheckBox pic = new CheckBox { Content = "Show the player's picture (P)", Focusable = false, Margin = new Thickness(0, 6, 0, 0) };
 		pic.Click += (_, _) => SetBenchPicture(pic.IsChecked == true);
 		_benchRefresh.Add(() => pic.IsChecked = _benchPicture);
@@ -261,12 +299,12 @@ public partial class MainWindow
 		};
 		Slider zoom = new Slider { Minimum = 0, Maximum = 1, Value = _benchZoom };
 		zoom.ValueChanged += (_, _) => _benchZoom = (float)zoom.Value;
-		return BCard("Player's camera", pic, ui, BLine("Zoom", "", zoom),
-			BLine("Looks down", "degrees", BenchBox(() => _bench?.Pitch ?? 0f, v => BenchEdit(p => p.Pitch = Math.Clamp(v, 1f, 89f)), "0.0")),
-			BLine("View across", "degrees", BenchBox(() => _bench?.Fov ?? 0f, v => BenchEdit(p => p.Fov = Math.Clamp(v, 6f, 119f)), "0.0")),
-			BLine("Nearest, farthest", "metres from the gun: zoomed in, the longest gun", BenchBox(() => _bench?.Near ?? 0f, v => BenchEdit(p => p.Near = Math.Clamp(v, 0.21f, p.Far - 0.01f))), BenchBox(() => _bench?.Far ?? 0f, v => BenchEdit(p => p.Far = MathF.Max(v, p.Near + 0.01f)))),
-			BLine("Distance times", "", BenchBox(() => _bench?.Scale ?? 0f, v => BenchEdit(p => p.Scale = MathF.Max(v, 0.11f)))),
-			BLine("Gun to the right", "So the list on the left does not cover it.", BenchBox(() => _bench?.Side ?? 0f, v => BenchEdit(p => p.Side = v))));
+		all.Children.Add(BLine("Looks down", "degrees", BenchBox(() => _bench?.Pitch ?? 0f, v => BenchEdit(p => p.Pitch = Math.Clamp(v, 1f, 89f)), "0.0")));
+		all.Children.Add(BLine("View across", "degrees", BenchBox(() => _bench?.Fov ?? 0f, v => BenchEdit(p => p.Fov = Math.Clamp(v, 6f, 119f)), "0.0")));
+		all.Children.Add(BLine("Nearest, farthest", "metres from the gun: zoomed in, the longest gun", BenchBox(() => _bench?.Near ?? 0f, v => BenchEdit(p => p.Near = Math.Clamp(v, 0.21f, p.Far - 0.01f))), BenchBox(() => _bench?.Far ?? 0f, v => BenchEdit(p => p.Far = MathF.Max(v, p.Near + 0.01f)))));
+		all.Children.Add(BLine("Distance times", "", BenchBox(() => _bench?.Scale ?? 0f, v => BenchEdit(p => p.Scale = MathF.Max(v, 0.11f)))));
+		all.Children.Add(BLine("Gun to the right", "So the list on the left does not cover it.", BenchBox(() => _bench?.Side ?? 0f, v => BenchEdit(p => p.Side = v))));
+		return BCard("Player's camera", BEven(BBtn("Play the move in", () => BenchPlay(false), "The glide from the character camera to this gun.", "Main"), BBtn("And back", () => BenchPlay(true), "The glide back to the character camera.")), pic, ui, BLine("Zoom", "", zoom), BenchWho("bench-who-cam"), one, all);
 	}
 
 	private Border BenchLampCard()
@@ -712,7 +750,7 @@ public partial class MainWindow
 			dc.DrawText(ft, new Point(fr.X + x * k, fr.Y + cy * k - ft.Height / 2));
 		}
 		dc.PushClip(new RectangleGeometry(new Rect(fr.X, fr.Y, fr.W, fr.H)));
-		if (_benchUi)
+		if (_benchUi && _benchPlay == null)
 		{
 			dc.DrawRectangle(BenchLeft, null, R(0, 0, 1800, 2160));   // the page's soft black
 			dc.DrawRectangle(BenchRight, null, R(2950, 0, 890, 2160));
@@ -784,7 +822,7 @@ public partial class MainWindow
 		var surf = _overlay!.Surface;
 		foreach ((string name, Spawner s) in _benchMark)
 		{
-			string t = name == BenchPrefix ? "WORKBENCH" : name.EndsWith("-gun", StringComparison.Ordinal) ? _benchGun?.Label ?? "GUN" : name.EndsWith("-aim", StringComparison.Ordinal) ? "lamp " + name[BenchPrefix.Length + 6] + " lights this" : "LAMP " + name[BenchPrefix.Length + 6];
+			string t = name == BenchPrefix ? "WORKBENCH" : name.EndsWith("-gun", StringComparison.Ordinal) ? _benchGun?.Label ?? "GUN" : name.EndsWith("-camera", StringComparison.Ordinal) ? "CAMERA" : name.EndsWith("-aim", StringComparison.Ordinal) ? "lamp " + name[BenchPrefix.Length + 6] + " lights this" : "LAMP " + name[BenchPrefix.Length + 6];
 			if (!_viewport!.IsSpawnerHidden(s) && _viewport.WorldToView(s.Position + new Vector3(0f, 0.06f, 0f), out Point p))
 			{
 				FormattedText ft = surf.Txt(t, 10, t.StartsWith("lamp", StringComparison.Ordinal) ? StageDim : StageText);
