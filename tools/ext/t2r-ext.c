@@ -59183,6 +59183,7 @@ static void ls_enable(int on) {
     ((void (*)(void *, uint64_t))(exe + LS_WRAP))(exe + LS_INST, (uint64_t)on);
     g_ls_self = 0;
 }
+static const char *cl13_ms_icon(int id);        // (clan13.c, included further down: the running mission's icon)
 static void mf_loading_fill(int map, int tip) {
     char b[96];
     snprintf(b, sizeof b, "streaming/menus/to1/map-pvp-%s.png", mf_map_img(map));
@@ -59217,6 +59218,8 @@ static void mf_loading_fill(int map, int tip) {
         ls_text("t2r.loading.ldMis1", b);
         snprintf(b, sizeof b, "Day %d/3", 3 - mt.ml + 1);
         ls_text("t2r.loading.ldMis2", b);
+        ls_image("t2r.loading.ldMisIcon", cl13_ms_icon(i));      // the mission's icon left of the two lines (as the clan page's MISSIONS tab)
+        w_visible(ls_w("t2r.loading.ldMisIcon"), 1);
         int es = lc.ok ? ev_win_start(lc.day) : -1, ek = es >= 0 ? ev_kind_at(es) : 0;
         for (int k = 0; k < 3; k++) {
             char p[64], q[64];
@@ -59235,6 +59238,7 @@ static void mf_loading_fill(int map, int tip) {
         // "Next event: Week 1: Day 6" ran through the divider (PL) and the tier icons stayed with no tiers: a short relative line
         // (clan days = matches), the icons hidden
         ls_text("t2r.loading.ldMis1", "No mission running");
+        w_visible(ls_w("t2r.loading.ldMisIcon"), 0);
         int dd = nx >= 0 ? nx - lc.day : -1;
         if (dd == 1) snprintf(b, sizeof b, "Next event tomorrow");
         else if (dd > 1) snprintf(b, sizeof b, "Next event in %d days", dd);

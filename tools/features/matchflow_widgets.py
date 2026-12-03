@@ -292,6 +292,10 @@ def build_loading(b, parent):
     b.line("ldMisLine1", ld, 255, 940, 1165, 940, 0xFFFFFFFF, 130, 2.0)
     b.text("ldMis1", ld, b.tl(450, 960, 800, 80), "", 42, TEXT, tracking=2)   # The placeholder showed when the ext had not filled it yet - empty until filled
     b.text("ldMis2", ld, b.tl(450, 1040, 800, 80), "", 42, TEXT, tracking=2)
+    # the running mission's icon in the space left of the two lines (between the rules 940 / 1135, x 255 .. 450): the same icon as the clan page's
+    # MISSIONS tab (clan13.c cl13_ms_icon: a skill badge, or the weapon's own icon); the ext sets it and shows it only while a mission runs
+    b.image("ldMisIcon", ld, b.ctr(350, 1038, 156, 156), "streaming/t2r/icons/skill-damage-marker.png", 0xFFFFFFFF, 255,
+            scaleMode="StretchAspect", alignH=1, alignV=1, visible=0)
     b.line("ldMisLine2", ld, 255, 1135, 1165, 1135, 0xFFFFFFFF, 130, 2.0)
     for k in range(TIER_ROWS):
         y = 1170 + k * 86

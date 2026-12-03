@@ -731,7 +731,7 @@ static const char *cl13_ms_icon(int id) {
     case 2: case 7: return "streaming/t2r/icons/skill-executioner.png";
     case 3: return "streaming/t2r/icons/skill-reviver.png";
     case 4: return "streaming/t2r/icons/skill-sharpshooter.png";
-    case 5: return "streaming/t2r/icons/c13-binoculars.png";
+    case 5: return "streaming/t2r/icons/skill-awareness.png";                       // mark enemies: the binoculars skill badge (was the launcher's flat c13 binoculars)
     case 6: return "streaming/t2r/icons/skill-firstaid.png";
     case 8: return "streaming/t2r/icons/c13-molotov.png";
     case 9: return "streaming/t2r/icons/c13-pipebomb.png";
