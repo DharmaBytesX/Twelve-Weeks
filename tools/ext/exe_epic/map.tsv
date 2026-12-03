@@ -279,11 +279,13 @@ f7f2b0	f7ff10	high	1	code-vote; GAP insn equal
 1155360	1155fc0	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 1156da0	1157a00	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 1160970	11615d0	high	1	code-vote; GAP insn equal
+11619f0	1162650	high	1	code-exact 160 bytes (relative operands masked), one match in each exe
 1161f20	1162b80	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 11621c4	1162e24	high	1	code-func-end (exact); GAP insn equal
 11633d0	1164030	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 1163aa0	1164700	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 11641a0	1164e00	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
+1164a00	1165660	high	1	code-exact 160 bytes (relative operands masked), one match in each exe
 1166b00	1167760	high	1	code-vote; GAP insn equal
 1168060	1168cc0	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 116830f	1168f6f	high	1	code-call+off; PROVEN same function body, independent alignment agrees
@@ -486,6 +488,7 @@ f7f2b0	f7ff10	high	1	code-vote; GAP insn equal
 17b67c0	17b6fd0	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 1958120	1958cd0	high	1	code-vote; GAP insn equal
 199f0c0	19a7fb0	high	1	code-exact+off; NO-ALIGN insn equal
+1a51e10	1a529c0	high	1	code-exact 160 bytes (relative operands masked), one match in each exe
 1a83e20	1a849d0	high	1	code-call-start; CHANGED-FUNC (aligned 1a849d0, body differs) insn equal
 1a8bcb0	1a8c860	high	1	code-exact+off; PROVEN same function body, independent alignment agrees
 1a8fa70	1a90620	high	1	code-exact+off; PROVEN same function body, independent alignment agrees

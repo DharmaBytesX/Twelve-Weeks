@@ -279,11 +279,13 @@ f7f2b0	f8e200	high	1	via tlou-ii-l.exe f8d5a0: code-vote; direct map agrees
 1155360	1166690	high	1	via tlou-ii-l.exe 1165a30: code-exact+off; direct map agrees
 1156da0	11680f0	high	1	via tlou-ii-l.exe 1167490: code-exact+off; direct map agrees
 1160970	1171d20	high	1	via tlou-ii-l.exe 11710c0: code-vote; direct map agrees
+11619f0	1172dc0	high	1	code-exact 160 bytes (relative operands masked), one match in each exe
 1161f20	11732f0	high	1	via tlou-ii-l.exe 1172690: code-exact+off; direct map agrees
 11621c4	1173594	high	1	via tlou-ii-l.exe 1172934: code-func-end (exact); direct map agrees
 11633d0	11747f0	high	1	via tlou-ii-l.exe 1173b90: code-exact+off; direct map agrees
 1163aa0	1174ec0	high	1	via tlou-ii-l.exe 1174260: code-exact+off; direct map agrees
 11641a0	11755c0	high	1	via tlou-ii-l.exe 1174960: code-exact+off; direct map agrees
+1164a00	1175e20	high	1	code-exact 160 bytes (relative operands masked), one match in each exe
 1166b00	1177f20	high	1	via tlou-ii-l.exe 11772c0: code-vote; direct map agrees
 1168060	1179480	high	1	via tlou-ii-l.exe 1178820: code-exact+off; direct map agrees
 116830f	117972f	high	1	via tlou-ii-l.exe 1178acf: code-call+off; direct map agrees
@@ -486,6 +488,7 @@ f7f2b0	f8e200	high	1	via tlou-ii-l.exe f8d5a0: code-vote; direct map agrees
 17b67c0	17d36e0	high	1	via tlou-ii-l.exe 17d2f30: code-exact+off; direct map agrees
 1958120	1978c20	high	1	via tlou-ii-l.exe 1978070: code-vote; direct map agrees
 199f0c0	19c7ec0	high	1	via tlou-ii-l.exe 19bf020: code-exact+off; direct map agrees
+1a51e10	1a72810	high	1	code-exact 160 bytes (relative operands masked), one match in each exe
 1a83e20	1aa4f20	high	1	via tlou-ii-l.exe 1aa4370: code-call-start; direct map agrees
 1a8bcb0	1aacec0	high	1	via tlou-ii-l.exe 1aac310: code-exact+off; direct map agrees
 1a8fa70	1ab0c80	high	1	via tlou-ii-l.exe 1ab00d0: code-exact+off; direct map agrees
