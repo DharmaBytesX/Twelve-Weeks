@@ -492,12 +492,20 @@ const PREP_STATE = { new: ["NEW", "warn"], investigating: ["INVESTIGATING", "rs-
 function prepLabel(r) { const [t, c] = PREP_STATE[r.state || "new"]; return `<span class="${c}">${t}</span>`; }
 function prepReasons(r) { return (r.reasons || []).map(x => `<span class="pill ${x === "abuse" ? "warn" : "bad"}">${esc(x)}</span>`).join(" "); }
 function plink(id, name) { return id ? `<a href="#player/${esc(id)}">${esc(name || "?")}</a>` : esc(name || "?"); }
+// the reported player's name as it was when the report came in, then the name the same Steam account has now
+function prepName(r) { return r.targetName || r.targetDisplay || "?"; }
+function prepNow(r) {
+  const bare = s => String(s || "").replace(/^\[[^\]]*\] /, "").trim().toLowerCase();
+  let h = r.targetName && r.targetDisplay && bare(r.targetName) !== bare(r.targetDisplay) ? ` <span class="faint">now ${esc(r.targetDisplay)}</span>` : "";
+  if (r.installNowId) h += ` <span class="warn" title="The same install plays on another Steam account now">same install now plays as ${plink(r.installNowId, r.installNowName)}</span>`;
+  return h;
+}
 function prepTable(list, short) {
   let h = `<div class="tbl" style="--cols:64px 130px ${short ? "" : "150px "}150px 170px 1fr ${short ? "120px" : "210px"}"><div class="tr th"><span>CODE</span><span>RECEIVED</span>${short ? "" : "<span>REPORTED</span>"}<span>BY</span><span>REASON</span><span>TEXT</span><span>STATE</span></div>`;
   for (const r of list) {
     h += `<div class="tr click" data-go="preport/${esc(r.id)}"><span>${esc(r.code)}</span><span class="dim">${esc(when(r.ts))}</span>` +
-      (short ? "" : `<span>${plink(r.targetId, r.targetDisplay || r.targetName)}</span>`) + `<span class="dim">${plink(r.reporterId, r.reporterName)}</span>` +
-      `<span>${prepReasons(r)}</span><span class="dim">${esc(r.text || "")}</span><span class="rstate">${short ? "" : prepChecks(r) + " "}${prepLabel(r)}</span></div>`;
+      (short ? "" : `<span>${plink(r.targetId, prepName(r))}${prepNow(r)}</span>`) + `<span class="dim">${plink(r.reporterId, r.reporterName)}</span>` +
+      `<span>${prepReasons(r)}</span><span class="dim">${r.sameInstall ? `<span class="warn" title="Another Steam account of the same install was reported">reported as ${plink(r.targetId, prepName(r))}, same install</span> ` : ""}${esc(r.text || "")}</span><span class="rstate">${short ? "" : prepChecks(r) + " "}${prepLabel(r)}</span></div>`;
   }
   return h + "</div>";
 }
@@ -526,9 +534,9 @@ function noticeBtn(id, name) { return id ? `<button class="btn sm" data-pnotice=
 function viewPreport(r) {
   const back = '<button class="back" data-go="reports/players">&lt; PLAYER REPORTS</button>';
   if (!r.ok) return back + `<div class="empty">${esc(r.error || "no such report")}</div>`;
-  const tname = r.targetDisplay || r.targetName;
+  const tname = prepName(r);
   let h = back + `<div class="match" style="margin-top:10px"><div class="mh"><b>${esc(r.code)} · ${esc(tname)}</b><span class="rstate">${prepLabel(r)} ${prepChecks(r)}</span></div>`;
-  h += '<div class="kvs" style="margin:0">' + kv("RECEIVED", esc(when(r.ts)) + ` <span class="faint">${esc(ago(r.ts))}</span>`) + kv("REPORTED PLAYER", plink(r.targetId, tname) + (r.targetSid ? ` <span class="faint">${esc(r.targetSid)}</span>` : "")) +
+  h += '<div class="kvs" style="margin:0">' + kv("RECEIVED", esc(when(r.ts)) + ` <span class="faint">${esc(ago(r.ts))}</span>`) + kv("REPORTED PLAYER", plink(r.targetId, tname) + (r.targetSid ? ` <span class="faint">${esc(r.targetSid)}</span>` : "") + prepNow(r)) +
     kv("REPORTED BY", plink(r.reporterId, r.reporterName)) + kv("REASON", prepReasons(r)) + kv("MATCH", r.mid ? `<a href="#match/${esc(r.mid)}">${esc(r.mid)}</a>` : "-") +
     kv("ANTI-CHEAT CASE", r.case ? `#${esc(r.case.id)} ${esc(r.case.status || "")}${r.case.decision ? " · " + esc(r.case.decision) : ""} <span class="faint">score ${r.targetScore != null ? Math.round(r.targetScore * 10) / 10 : "-"}</span>` : "-") + "</div>";
   h += `<div class="row-in" style="margin-top:10px;gap:8px;display:flex;flex-wrap:wrap">${r.targetId ? muteBtn(r.targetId, tname, !!r.mute) + " " + banBtn(r.targetId, tname, !!r.ban) + " " + noticeBtn(r.targetId, tname) + ` <button class="btn sm" data-go="chat/${esc(r.targetId)}">THEIR CHAT</button>` : ""}` +
@@ -553,7 +561,7 @@ function viewPreport(r) {
   } else if (r.mid) h += `<div class="sec"><h3>THE MATCH</h3><div class="empty">MATCH ${esc(r.mid)} IS NOT IN THE RETAINED SERVER LOGS OR THE CHAT LOG ANY MORE</div></div>`;
   const ro = r.roster || [];
   if (ro.length && !(m && m.players && m.players.length)) h += `<div class="sec"><h3>PLAYERS IN THAT MATCH (${ro.length}) <span class="faint">(the server's roster)</span></h3>` +
-    ro.map(p => `<span class="pill">${esc(p.slot)}</span> ${plink(p.playerId, p.display || p.name)}${p.name === r.targetName ? ' <span class="bad">REPORTED</span>' : ""}`).join(" &nbsp; ") + "</div>";
+    ro.map(p => `<span class="pill">${esc(p.slot)}</span> ${plink(p.playerId, p.display || p.name)}${p.reported ? ' <span class="bad">REPORTED</span>' : ""}`).join(" &nbsp; ") + "</div>";
   const tc = r.targetChat || [];
   h += `<div class="sec"><h3>RECENT CHAT OF THE REPORTED PLAYER (${tc.length}) <span class="faint">(all channels, newest first)</span></h3>` +
     (tc.length ? '<div class="mchat">' + tc.map(l => `<div class="ml"><span class="dim">${esc(when(l.ts))}</span> <span class="pill ch-${esc(l.kind)}">${esc(CHAT_KIND[l.kind] || l.kind)}</span> <span class="chatline">${esc(l.text)}</span></div>`).join("") + "</div>" : '<div class="empty">NO CHAT LINES</div>') + "</div>";

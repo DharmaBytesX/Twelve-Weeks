@@ -233,6 +233,15 @@ impl Groups {
     pub fn by_token(&self, tok: &str) -> Option<&Group> {
         self.by_tok.get(tok).map(|&i| &self.list[i])
     }
+
+    /// The person a saved record is about: the Steam account it was saved with. `inst` (who uses that install now) counts only when
+    /// the record has no Steam id, or the install still has none: an install can move to another Steam account or name later.
+    pub fn reported<'a>(&'a self, inst: Option<&'a Group>, steamid: i64) -> Option<&'a Group> {
+        if steamid <= 0 {
+            return inst;
+        }
+        self.list.iter().find(|g| g.steamid == steamid).or_else(|| inst.filter(|g| g.steamid == 0))
+    }
 }
 
 impl Group {
@@ -1248,7 +1257,7 @@ impl Admin {
             Value::Null
         };
         let earliest = self.log.as_ref().and_then(|l| l.lock().earliest());
-        let against = self.preports_named(crate::private::preports_against(&self.ac_db(), g.tokens(), g.steamid), &pg);
+        let against = self.preports_about(&self.ac_db(), g, &pg);
         Ok(json!({"ok": true, "sanctions": self.sanctions(g), "playerReports": against, "id": pid, "name": g.display, "tag": g.tag, "aliases": g.names.iter().collect::<Vec<_>>(), "steamid": g.steamid,
                   "installs": g.ntokens, "matches": g.matches, "wins": g.wins, "losses": g.losses, "draws": g.draws, "kills": g.kills, "deaths": g.deaths,
                   "avgParts": avg, "lastSeen": g.last_seen, "version": g.version, "platform": g.platform, "clan": g.clan, "morale": morale,
@@ -2117,8 +2126,8 @@ impl Admin {
                 let id = r.get("id").and_then(Value::as_i64).unwrap_or(0).to_string();
                 let rep = r.get("reporter").and_then(Value::as_str).and_then(|t| pg.by_token(t));
                 let tsid = r.get("targetSid").and_then(Value::as_i64).unwrap_or(0);
-                let tgt = r.get("target").and_then(Value::as_str).and_then(|t| pg.by_token(t));
-                let tgt = tgt.or_else(|| if tsid != 0 { pg.list.iter().find(|g| g.steamid == tsid) } else { None });
+                let inst = r.get("target").and_then(Value::as_str).and_then(|t| pg.by_token(t));
+                let tgt = pg.reported(inst, tsid);
                 let state = match st.get(&id).and_then(Value::as_str) {
                     Some("investigating") => "investigating",
                     Some("fixed") => "fixed",
@@ -2131,6 +2140,10 @@ impl Admin {
                     if let Some(g) = tgt {
                         o.insert("targetDisplay".into(), json!(g.display));
                     }
+                    if let Some(g) = inst.filter(|g| tgt.map(|t| t.id != g.id).unwrap_or(true)) {
+                        o.insert("installNowId".into(), json!(g.id));
+                        o.insert("installNowName".into(), json!(g.display));
+                    }
                     o.insert("state".into(), json!(state));
                     o.remove("reporter");
                     o.remove("target");
@@ -2138,6 +2151,18 @@ impl Admin {
                 r
             })
             .collect()
+    }
+
+    /// The reports against one person. The rows about another Steam account of the same install are marked (sameInstall).
+    fn preports_about(&self, db: &Path, g: &Group, pg: &Groups) -> Vec<Value> {
+        let mut rows = self.preports_named(crate::private::preports_against(db, g.tokens(), g.steamid), pg);
+        for r in rows.iter_mut() {
+            let other = r.get("targetId").and_then(Value::as_str) != Some(g.id.as_str());
+            if let Some(o) = r.as_object_mut().filter(|_| other) {
+                o.insert("sameInstall".into(), json!(true));
+            }
+        }
+        rows
     }
 
     /// How many player reports are still NEW (for the top bar dot; counted at most every 20 s).
@@ -2174,14 +2199,14 @@ impl Admin {
         let tgt_tok = raw.get("target").and_then(Value::as_str).unwrap_or("").to_string();
         let tsid = raw.get("targetSid").and_then(Value::as_i64).unwrap_or(0);
         let mut r = self.preports_named(vec![raw], &pg).pop().unwrap_or(Value::Null);
-        let tgt = pg.by_token(&tgt_tok).or_else(|| if tsid != 0 { pg.list.iter().find(|g| g.steamid == tsid) } else { None });
+        let tgt = pg.reported(pg.by_token(&tgt_tok), tsid);
         let mid = r.get("mid").and_then(Value::as_str).unwrap_or("").to_string();
         let m = self.match_detail(&mid).ok().filter(|v| v.get("ok").map(py::truthy).unwrap_or(false));
         let (chat, sanctions, others) = match tgt {
             Some(g) => (
                 self.chat("", "", &g.id, 0, 60).ok().and_then(|v| v.get("lines").cloned()).unwrap_or(json!([])),
                 self.sanctions(g),
-                self.preports_named(crate::private::preports_against(&db, g.tokens(), g.steamid), &pg),
+                self.preports_about(&db, g, &pg),
             ),
             None => (json!([]), Value::Null, Vec::new()),
         };
@@ -2196,7 +2221,9 @@ impl Admin {
             if let Some(Value::Array(ro)) = o.get_mut("roster") {
                 for p in ro.iter_mut() {
                     if let Some(po) = p.as_object_mut() {
-                        let g = po.get("token").and_then(Value::as_str).and_then(|t| pg.by_token(t));
+                        let tok = po.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+                        let g = pg.reported(pg.by_token(&tok), po.get("steamid").and_then(Value::as_i64).unwrap_or(0));
+                        po.insert("reported".into(), json!(!tok.is_empty() && tok == tgt_tok));
                         po.insert("playerId".into(), json!(g.map(|g| g.id.clone())));
                         po.insert("display".into(), json!(g.map(|g| g.display.clone())));
                         po.remove("token");
@@ -2924,13 +2951,19 @@ impl Admin {
                 by_pid.insert(py::to_str(&p["pid"]), p.get("playerId").filter(|v| py::truthy(v)).map(py::to_str));
             }
         }
+        let roster = crate::private::match_roster(&self.ac_db(), mid);
         let group_of = |name: &str, pid: Option<&str>| -> Option<&Group> {
             if let Some(gid) = pid.and_then(|p| by_pid.get(p)).and_then(|g| g.as_deref()) {
                 if let Some(g) = pg.get(gid) {
                     return Some(g);
                 }
             }
+            // the server's saved player list of that match knows the account (names can be changed or taken by somebody else later)
             let n = name.to_lowercase();
+            let mut same = roster.iter().filter(|r| r.name.to_lowercase() == n);
+            if let Some(r) = same.next() {
+                return if same.next().is_none() { pg.reported(pg.by_token(&r.token), r.steamid) } else { None };
+            }
             pg.list.iter().find(|g| g.alias.contains(&n))
         };
         let muted = self.muted_keys();
