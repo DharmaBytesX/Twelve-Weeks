@@ -11,7 +11,7 @@ Designer guide (how to use it): ask the team for the link.
 | Path | What |
 |---|---|
 | `src/` | C# / WPF source (.NET 9, x64). `TLOUSceneEditor.csproj` compiles `TLOUSceneEditor*/**/*.cs` |
-| `sdk/` | Offline Python helpers: `material_index.py` (material id -> pak index), `layer_blend.py` (layered material rules from the game's shaders), `sdk_info.py` / `sdk_compose.py` (Asset Viewer data) |
+| `sdk/` | Offline Python helpers: `material_index.py` (material id -> pak index), `layer_blend.py` (layered material rules from the game's shaders), `sdk_info.py` / `sdk_compose.py` (Asset Viewer data), `sp_campaign.py` (campaign chapters and parts + MP map list for Open Map), `map_previews.py` (Open Map pictures) |
 | `phys_dump.py`, `prop_col_dump.py` | Collision caches the editor reads (`levelcache/collision/*.t2col`) |
 
 Related tools elsewhere in the repo: `tools/maps/editor_open.py`, `editor_positions.py`, `editor_apply.py`
@@ -33,3 +33,11 @@ scripts and is not stored in git.
 
 Set `T2R_EDITOR_QUIET=1` and one of `T2R_EDITOR_SELFTEST=ui|design|dcc|dccui|sdk|project` (see `App.cs`), plus
 `T2R_EDITOR_OPENMAP=<map pak>` where the test needs a map. Results go to `logs/`.
+
+## Open Map
+
+Two tabs. **MP** lists the multiplayer maps. **SP** lists the campaign: pick a chapter, then a part, and the
+editor loads the same levels the game loads for that part, read from your own game files. Every part has its
+own edit folder, so campaign edits never touch an MP map. The tabs need `sp-campaign.json`, `mp-maps.json` and
+`map-previews/` in `resources/` (made by `sdk/sp_campaign.py` and `sdk/map_previews.py`; set `T2R_TOOLS`,
+`T2R_GAME_MAIN` and `T2R_PAKS_INDEX` first).
