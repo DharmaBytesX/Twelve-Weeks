@@ -13,7 +13,12 @@ A baked house is placement records in a level pak + its triangles in a -phys pak
      "records": ["0x623270", ...],                            # optional: more placements; default = every placement wholly inside the
                                                               #   main record's world box grown by "margin" (doors, windows, shelves)
      "margin": 0.3,                                           # m
-     "pivot": [x, y, z]}                                      # optional: default = bottom centre of the main record's world box
+     "pivot": [x, y, z],                                      # optional: default = bottom centre of the main record's world box
+     "collision": "shape",                                    # with "items": shape (default) = collision that lies on the kept faces | box | none
+     "items": [                                               # optional (the Scene Editor's Prefab editor): exactly these objects and faces
+       {"record": "0x..",                                     #   placement or draw entry offset; null = a world mesh, found by its submeshes
+        "shown": ["0x<submesh record>", ...],                 #   the submeshes the editor showed (LOD 0, no shadow proxies)
+        "cut": {"0x<submesh record>": [[first, end), ...]}}]} #   faces taken out of those submeshes (index order of the pak)
 
   python prefab_level.py show <name>              # the resolved records, box, pivot and the collision kept (nothing written)
   python prefab_level.py place <name> x y z [yaw] [--out DIR]   # one moved copy t2r-pf-<name>-1 (test; the map build calls place())
@@ -108,6 +113,12 @@ def phys_level(s, game=None):
 
 
 def resolve(s, game=None, log=print):
+    if s.get("items"):
+        return resolve_items(s, game, log)
+    return resolve_record(s, game, log)
+
+
+def resolve_record(s, game=None, log=print):
     """-> dict: render pak path, phys pak path, instances, main instance, kept / hidden offsets, world box, pivot"""
     src = le.fetch(s["level"], os.path.join(le.CACHE, "src"), game, ("",))[""]
     pl = phys_level(s, game)
@@ -149,6 +160,188 @@ def resolve(s, game=None, log=print):
         s["name"], s["level"], main_off, main.names[0][0] if main.names else "?", len(keep), len(hide), pl))
     return {"render": src, "phys": phys, "phys_level": pl, "pak": p, "insts": insts, "main": main, "keep": sorted(keep),
             "hide": hide, "merged": [(o, by[o].names[0][0]) for o in merged if by[o].names], "box": [float(x) for x in list(lo) + list(hi)], "pivot": [float(x) for x in piv]}
+
+
+LOD_OR_PROXY = re.compile(r"_LOD(Shape)?[1-9]|shadow", re.I)      # submeshes that are not drawn up close
+
+
+def _world(T, M):
+    return (np.concatenate([T, np.ones(T.shape[:2] + (1,))], 2) @ M)[:, :, :3]
+
+
+def _ranges(rr, n):
+    out = np.zeros(n, bool)
+    for a, b in rr:
+        out[max(0, int(a)):int(b)] = True
+    return out
+
+
+def samples(W, step=0.15):
+    """points on triangles W (n, 3, 3), at most about `step` m apart (at least the centroid)  -> (m, 3)"""
+    if not len(W):
+        return np.zeros((0, 3))
+    e = np.max(np.stack([np.linalg.norm(W[:, i] - W[:, (i + 1) % 3], axis=1) for i in range(3)], 1), 1)
+    k = np.clip(np.ceil(e / step), 1, 64).astype(int)
+    out = []
+    for n in np.unique(k):
+        g = [((i + 1 / 3.0) / n, (j + 1 / 3.0) / n) for i in range(n) for j in range(n - i)]
+        b = np.array([(1 - u - v, u, v) for u, v in g])
+        out.append(np.einsum("kc,ncd->nkd", b, W[k == n]).reshape(-1, 3))
+    return np.concatenate(out)
+
+
+class NearKept:
+    """is a triangle part of the kept faces? the nearest visible surface of most of its points must be a kept one"""
+
+    def __init__(self, kept, other):
+        from scipy.spatial import cKDTree
+        a, b = samples(kept), samples(other)
+        self.n = len(a)
+        self.t = cKDTree(np.concatenate([a, b])) if len(a) + len(b) else None
+
+    def of(self, W, reach):
+        """bool per triangle of W"""
+        if self.t is None or not len(W) or not self.n:
+            return np.zeros(len(W), bool)
+        b = np.array([(1 / 3, 1 / 3, 1 / 3), (.8, .1, .1), (.1, .8, .1), (.1, .1, .8), (.45, .45, .1), (.1, .45, .45), (.45, .1, .45)])
+        P = np.einsum("kc,ncd->nkd", b, W).reshape(-1, 3)
+        d, i = self.t.query(P, distance_upper_bound=reach + 0.15, workers=2)
+        ok = (np.isfinite(d) & (i < self.n)).reshape(-1, len(b))
+        return ok.sum(1) * 2 >= len(b)
+
+
+def resolve_items(s, game=None, log=print):
+    """resolve() for a spec with "items": the objects and faces picked in the Scene Editor"""
+    src = le.fetch(s["level"], os.path.join(le.CACHE, "src"), game, ("",))[""]
+    pl = phys_level(s, game)
+    phys = le.fetch(pl, os.path.join(le.CACHE, "src"), game, ("-phys",))["-phys"]
+    p = ndpak.Pak(src)
+    insts = le.find_instances(p)
+    var = le._variants(p)
+    by = {it.pak_off: it for it in insts}
+    sub_at = {sm["offset"]: i for i, sm in enumerate(p.submeshes)}
+    owner = {}
+    for it in insts:
+        for _n, ids in it.names:
+            for i in ids:
+                owner.setdefault(i, []).append(it)
+    keep, entries, parts, warn = set(), {}, [], []
+    for x in s["items"]:
+        shown = [sub_at.get(_off(o)) for o in x.get("shown") or []]
+        if None in shown:
+            raise SystemExit("prefab %s: a mesh of %s is not in %s: the game file changed, save the prefab again" % (s["name"], x.get("asset", "an object"), s["level"]))
+        cut = {sub_at[_off(o)]: rr for o, rr in (x.get("cut") or {}).items()}
+        if all(i in cut and _ranges(cut[i], p.submeshes[i]["icount"] // 3).all() for i in shown):
+            continue                                            # every face cut off: the object is not in the prefab
+        it = ent = None
+        if x.get("record"):
+            o = _off(x["record"])
+            it = by.get(o) or var.get(o)
+            if it is None:
+                h = le.entry_of(p, insts + list(var.values()), o)
+                if h is None:
+                    raise SystemExit("prefab %s: no object at %#x in %s" % (s["name"], o, s["level"]))
+                it = h[0]
+                ent = le.entry_instance(p, h[0], h[1], h[2])
+                entries.setdefault(it.pak_off, (h[2], set()))[1].add(h[1])
+        else:
+            own = [q for i in shown for q in owner.get(i, [])]
+            if not own:
+                raise SystemExit("prefab %s: %s has no record in %s" % (s["name"], x.get("asset", "a world mesh"), s["level"]))
+            it = max(own, key=lambda q: sum(q is w for w in own))
+        keep.add(it.pak_off)
+        by.setdefault(it.pak_off, it)
+        parts.append((it, (ent or it).M, shown, cut))
+    # the faces that stay: a mesh that several kept objects share keeps a face when one of them keeps it
+    stay, whole = {}, {}
+    for it, M, shown, cut in parts:
+        for i in shown:
+            n = len(le.submesh_tris(p, i))
+            k = ~_ranges(cut.get(i, []), n)
+            if i in stay and (stay[i] != k).any():
+                warn.append(p.submeshes[i]["name"].split("|")[0].split("/")[-1])
+            stay[i] = stay[i] | k if i in stay else k
+    for w in sorted(set(warn)):
+        log("  note: %s is in the prefab more than once with different cuts; both copies keep the faces of both" % w)
+    kept, other = [], []
+    for it, M, shown, cut in parts:
+        for i in shown:
+            W = _world(le.submesh_tris(p, i), M)
+            kept.append(W[stay[i]])
+            other.append(W[~stay[i]])
+    K = np.concatenate(kept) if kept else np.zeros((0, 3, 3))
+    if not len(K):
+        raise SystemExit("prefab %s: no faces are left in it" % s["name"])
+    m = float(s.get("margin", 0.3))
+    lo, hi = K.reshape(-1, 3).min(0) - m, K.reshape(-1, 3).max(0) + m
+    # every other surface near the prefab: what lies on those does not belong to it
+    for it in insts:
+        if it.pak_off in keep or it.wlo is None or (it.whi < lo - 1).any() or (it.wlo > hi + 1).any():
+            continue
+        for _n, ids in it.names:
+            for i in ids:
+                if LOD_OR_PROXY.search(p.submeshes[i]["name"]):
+                    continue
+                W = _world(le.submesh_tris(p, i), it.M)
+                if len(W):
+                    c = W.mean(1)
+                    other.append(W[((c >= lo - 1) & (c <= hi + 1)).all(1)])
+    O = np.concatenate(other) if other else np.zeros((0, 3, 3))
+    near = NearKept(K, O)
+    # submeshes that are not drawn up close follow the faces: far LODs and shadow proxies of the kept objects ...
+    cuts = {}
+    for it, M, shown, cut in parts:
+        ids = sorted({i for _n, g in it.names for i in g} | set(shown))
+        if all(stay[i].all() for i in shown):
+            continue
+        for i in ids:
+            if i in stay:
+                continue
+            W = _world(le.submesh_tris(p, i), M)
+            k = near.of(W, 1.0)
+            whole[i] = whole[i] | k if i in whole else k
+    for i, k in list(stay.items()) + list(whole.items()):
+        if not k.all():
+            cuts[i] = np.nonzero(~k)[0]
+    # ... and the level's merged shadow casters (one identity record for the whole level): only the faces that lie on the prefab
+    merged = []
+    for it in insts:
+        if it.loc is not None or it.pak_off in keep or not it.names or not np.allclose(it.M, np.eye(4)):
+            continue
+        if not any("shadow" in n.lower() for n, _ in it.names) or any(k in n for n, _ in it.names for k in MERGED_SKIP):
+            continue
+        got = 0
+        todo = {}
+        for _n, ids in it.names:
+            for i in ids:
+                W = le.submesh_tris(p, i)
+                k = np.zeros(len(W), bool)
+                if len(W):
+                    c = W.mean(1)
+                    inb = np.nonzero(((c >= lo) & (c <= hi)).all(1))[0]
+                    k[inb] = near.of(W[inb], 0.6)
+                got += int(k.sum())
+                todo[i] = np.nonzero(~k)[0]
+        if got:
+            keep.add(it.pak_off)
+            merged.append((it.pak_off, it.names[0][0]))
+            cuts.update(todo)
+    hide = sorted({it.pak_off for it in list(insts) + list(var.values()) if it.loc is None and it.pak_off not in keep})
+    hide_e = []
+    for o, (n, got) in entries.items():
+        a = p.ptr(by[o].pak_off + 0x90)
+        if len(got) < n:
+            hide_e += [a + k * le.ENTRY_STRIDE for k in range(n) if k not in got]
+    main = max(parts, key=lambda q: sum(int(stay[i].sum()) for i in q[2]))[0]
+    if s.get("record"):
+        o = _off(s["record"])
+        main = by.get(o) or next((q[0] for q in parts if q[0].pak_off == o), main)
+    piv = s.get("pivot") or [float((lo[0] + hi[0]) / 2), float(lo[1] + m), float((lo[2] + hi[2]) / 2)]
+    log("prefab %s: %s, %d objects, %d faces kept, %d cut off, %d other objects hidden; collision from %s-phys" % (
+        s["name"], s["level"], len(parts), len(K), sum(int((~stay[i]).sum()) for i in stay), len(hide), pl))
+    return {"render": src, "phys": phys, "phys_level": pl, "pak": p, "insts": insts, "main": main, "keep": sorted(keep), "hide": hide,
+            "hide_entries": hide_e, "merged": merged, "cuts": cuts, "near": near, "box": [float(v) for v in list(lo) + list(hi)],
+            "pivot": [float(v) for v in piv], "faces": int(len(K))}
 
 
 def _pieces(T):
@@ -206,9 +399,20 @@ def stray_pieces(r, log=print):
 def collision_keep(r, margin, log=print):
     """{phys item index: (all keys, kept keys)} = triangles wholly inside the main record's oriented box grown by margin (floors included)"""
     out = {}
+    mode = r.get("collision")
+    lo, hi = np.array(r["box"][:3]), np.array(r["box"][3:])
     for k, it in enumerate(le.phys_items(r["phys"])[1]):
         ka, T, _tg = le.hc.triangles(it.mesh)
         if len(T) == 0:
+            continue
+        if mode:                                          # a spec with "items"
+            sel = np.zeros(len(T), bool)
+            if mode == "box":
+                sel = ((T.min(1) >= lo) & (T.max(1) <= hi)).all(1)
+            elif mode == "shape":
+                inb = np.nonzero(((T.max(1) >= lo) & (T.min(1) <= hi)).all(1))[0]
+                sel[inb] = r["near"].of(T[inb], 0.6)
+            out[k] = (np.asarray(ka, np.int64), np.asarray(ka, np.int64)[sel])
             continue
         kk, _ = le._tri_sel_obb(it.mesh, [r["main"]], margin, None, keep_floor=False)
         out[k] = (np.asarray(ka, np.int64), np.asarray(kk, np.int64))
@@ -253,7 +457,7 @@ def edits(s, r, keepc):
            "render": {"offsets": ["%#x" % o for o in r["hide"]]}, "collision": False}
     keys = {}
     for k, (allk, kk) in keepc.items():
-        kk = np.union1d(kk, np.intersect1d(kk ^ 1, allk))   # whole primitives: a quad with one half inside keeps both (plan_edits drops whole prims)
+        kk = np.union1d(kk, np.intersect1d(kk ^ 1, allk))       # whole primitives: a quad with one half inside keeps both (plan_edits drops whole prims)
         drop = np.setdiff1d(allk, kk)
         if len(drop):
             keys[str(k)] = [int(x) for x in drop]
@@ -262,6 +466,12 @@ def edits(s, r, keepc):
     big = [-4000.0, -1000.0, -4000.0, 4000.0, 1000.0, 4000.0]
     e_v = {"name": "prefab %s: visibility opened" % s["name"], "level": lvl, "action": "vis_open", "tolerant": True,
            "box": big, "outside": big, "grid": 400.0, "render": False, "collision": False}
+    if "cuts" in r:                                        # spec with "items": exact faces (extract cuts them), nothing is cut by boxes
+        out = [e_r, e_v]
+        if r["hide_entries"]:
+            out.append({"name": "prefab %s: other copies of its objects" % s["name"], "level": lvl, "box": r["box"], "action": "remove",
+                        "tolerant": True, "render": {"offsets": ["%#x" % o for o in r["hide_entries"]]}, "collision": False})
+        return out, [e_c]
     # kept merged meshes: every triangle whose centre lies outside the box is cut (six slabs around it, world_cut "centroid")
     lo, hi, B = r["box"][:3], r["box"][3:], 1e4
     slabs = [[-B, -B, -B, lo[0], B, B], [hi[0], -B, -B, B, B, B], [-B, -B, -B, B, B, lo[2]], [-B, -B, hi[2], B, B, B],
@@ -315,7 +525,10 @@ def extract(name, out=None, game=None, log=print):
     s = load(name)
     lvl = level_name(s["name"])
     r = resolve(s, game, log)
-    r["stray"] = stray_pieces(r, log)
+    if "cuts" in r:
+        r["collision"] = s.get("collision") or "shape"
+    else:
+        r["stray"] = stray_pieces(r, log)
     keepc = collision_keep(r, float(s.get("margin", 0.3)), log)
     out = out or os.path.join(OUT, s["name"])
     os.makedirs(out, exist_ok=True)
@@ -332,6 +545,9 @@ def extract(name, out=None, game=None, log=print):
         pm = le.plan_edits(rend_edits[2:], r["pak"], None)
         log("  merged meshes cut to the object: %d triangles outside it" % sum(len(v) for pl in pm for v in pl["cut"].values()))
         plans += pm
+    if r.get("cuts"):
+        plans.append({"edit": {"name": "prefab faces", "action": "remove", "tolerant": True, "render": {}, "collision": False}, "render": [],
+                      "collision": {}, "pivot": None, "cut": r["cuts"]})
     le.apply_plans(plans, open(r["render"], "rb").read(), None, out_r, None, log, r["pak"])
     # collision: the phys level's -phys pak, only the triangles inside the box
     le.SPECK_IN_PLACE = True        # emptied sections keep one triangle each: shrunk to a 2 cm speck where it is (no wall needed nearby)
@@ -345,7 +561,7 @@ def extract(name, out=None, game=None, log=print):
         phys_ok = True
     blk = block_lines(s, lvl, phys_ok)
     meta = dict(s, level_name=lvl, phys_level=r["phys_level"], kept=["%#x" % o for o in r["keep"]], hidden=len(r["hide"]),
-                box=r["box"], pivot=r["pivot"], collision_kept=int(sum(len(v[1]) for v in keepc.values())),
+                box=r["box"], pivot=r["pivot"], hidden_entries=["%#x" % o for o in r.get("hide_entries") or []], collision_kept=int(sum(len(v[1]) for v in keepc.values())),
                 pak68=blk, files=[os.path.basename(out_r), os.path.basename(out_p)], featuredb=featuredb_of(s, r, log))
     json.dump(meta, open(os.path.join(out, "prefab.json"), "w", encoding="utf-8"), indent=1)
     log("prefab %s -> %s (%s, %s)" % (s["name"], out, os.path.basename(out_r), os.path.basename(out_p)))

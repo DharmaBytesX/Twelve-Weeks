@@ -72,6 +72,10 @@ public partial class MainWindow
 		{
 			return;
 		}
+		if (on && _pxMode)
+		{
+			_pxWin?.Close();
+		}
 		if (on)
 		{
 			if (_viewport == null)

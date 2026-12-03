@@ -967,7 +967,7 @@ public sealed class InspectorUnity
 			ReadMove();
 			MapAction?.Invoke("levelspec-move", it);
 		};
-		Button prefab = new Button { Content = "Save as Prefab", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(0, 0, 4, 2), IsEnabled = it.RecordOffset >= 0, ToolTip = "Saves this object (with its attached parts) as a prefab: an extra level holding only it, which maps place through sp_maps.json \"level_prefabs\" (tools/maps/prefab_level.py)." };
+		Button prefab = new Button { Content = "Save as Prefab...", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(0, 0, 4, 2), ToolTip = "Opens the Prefab editor with this object: add or take out objects, cut parts off, save. Then drag it from the Project into any map." };
 		prefab.Click += (_, _) => MapAction?.Invoke("prefab-save", it);
 		Button reset = new Button { Content = "Reset Preview", Padding = new Thickness(8, 1, 8, 1), Margin = new Thickness(0, 0, 4, 2) };
 		reset.Click += (_, _) =>

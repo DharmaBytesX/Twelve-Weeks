@@ -1284,12 +1284,12 @@ public partial class MainWindow
 			return;
 		}
 		_rmbWasDown = false;
-		if (!_rmbMoved && over && (DateTime.UtcNow - _rmbDownTime).TotalMilliseconds <= 450 && (_colMode || _geoMode) && !_stagePreview)
+		if (!_rmbMoved && over && (DateTime.UtcNow - _rmbDownTime).TotalMilliseconds <= 450 && (_colMode || _geoMode || _pxMode) && !_stagePreview)
 		{
 			ShowModeContextMenu(_rmbDownAt);   // design tools: the mode's actions (MainWindow.DesignTools.cs)
 			return;
 		}
-		if (_rmbMoved || !over || (DateTime.UtcNow - _rmbDownTime).TotalMilliseconds > 450 || _colMode || _geoMode || _edgeMode || _stagePreview || _armed != null)
+		if (_rmbMoved || !over || (DateTime.UtcNow - _rmbDownTime).TotalMilliseconds > 450 || _colMode || _geoMode || _edgeMode || _pxMode || _stagePreview || _armed != null)
 		{
 			return;
 		}

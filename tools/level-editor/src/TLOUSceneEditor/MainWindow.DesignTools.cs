@@ -18,7 +18,7 @@ namespace TLOUSceneEditor;
 /// </summary>
 public partial class MainWindow
 {
-	private Button? _geoModeBtn, _colModeBtn;
+	private Button? _geoModeBtn, _colModeBtn, _pxModeBtn;
 
 	/// <summary>Called from BuildToolsOverlay: a separator and the two mode buttons under Hand / Move / Rotate / Scale.</summary>
 	private void AddModeButtons(StackPanel strip)
@@ -35,6 +35,7 @@ public partial class MainWindow
 		}
 		_geoModeBtn = M("", "Geometry edit (Ctrl+Shift+G): select level triangles, remove, move vertices, detach, snow", () => { if (_geoMode) { _geoWin?.Close(); } else { SetGeoMode(true); } });
 		_colModeBtn = M("", "Collision edit (Ctrl+Shift+L): select collision triangles, move, flatten, delete, add boxes", () => SetColMode(!_colMode));
+		_pxModeBtn = M("", "Prefab editor: choose objects, cut parts off like in Blender's Edit mode, save", () => { if (_pxMode) { _pxWin?.Close(); } else { PxOpen(_viewport?.SelectedMapItem); } });
 	}
 
 	private void UpdateModeButtons()
@@ -43,6 +44,7 @@ public partial class MainWindow
 		{
 			SetActive(_geoModeBtn, _geoMode);
 			SetActive(_colModeBtn, _colMode);
+			SetActive(_pxModeBtn, _pxMode);
 		}
 		catch
 		{
@@ -52,6 +54,10 @@ public partial class MainWindow
 	/// <summary>Mode keys, before the shortcut registry (so Del / L / Enter mean the mode's action while a mode is on).</summary>
 	private bool DesignKeyDown(KeyEventArgs e)
 	{
+		if (_pxMode && PxKeyDown(e))
+		{
+			return true;
+		}
 		ModifierKeys mods = Keyboard.Modifiers;
 		bool ctrl = mods.HasFlag(ModifierKeys.Control);
 		bool shift = mods.HasFlag(ModifierKeys.Shift);
@@ -244,7 +250,7 @@ public partial class MainWindow
 		}
 		try
 		{
-			string mode = _geoMode ? "Geometry edit" : _colMode ? "Collision edit" : "";
+			string mode = _geoMode ? "Geometry edit" : _colMode ? "Collision edit" : _pxMode ? "Prefab editor" : "";
 			if (mode.Length > 0)
 			{
 				if (_lastModeAction is { } last && last.Geo == _geoMode)
@@ -259,6 +265,7 @@ public partial class MainWindow
 			}
 			Hit("Tool", _geoMode ? "Leave Geometry edit" : "Geometry edit", "Ctrl+Shift+G", () => { if (_geoMode) { _geoWin?.Close(); } else { SetGeoMode(true); } });
 			Hit("Tool", _colMode ? "Leave Collision edit" : "Collision edit", "Ctrl+Shift+L", () => SetColMode(!_colMode));
+			Hit("Tool", _pxMode ? "Leave Prefab editor" : "Prefab editor (choose objects, cut, save)", "", () => { if (_pxMode) { _pxWin?.Close(); } else { PxOpen(_viewport?.SelectedMapItem); } });
 			Hit("Overlay", _measureMode ? "Measure off" : "Measure (two points: distance, height, slope)", "M", () => SetMeasureMode(!_measureMode));
 			Hit("Overlay", (_mannequinOn ? "Hide" : "Show") + " player mannequin + height ruler", "", ToggleMannequin);
 			Hit("Overlay", (_sightOn ? "Hide" : "Show") + " intro spawn sightlines", "", ToggleSightlines);
@@ -283,6 +290,11 @@ public partial class MainWindow
 	private ContextMenu BuildModeContextMenu()
 	{
 		ContextMenu m = new ContextMenu { PlacementTarget = SceneView, Placement = PlacementMode.MousePoint };
+		if (_pxMode)
+		{
+			PxFillMenu(m);
+			return m;
+		}
 		void Head(string t) => m.Items.Add(new MenuItem { Header = t, IsEnabled = false, FontWeight = FontWeights.Bold });
 		void Add(string header, string gesture, Action a)
 		{

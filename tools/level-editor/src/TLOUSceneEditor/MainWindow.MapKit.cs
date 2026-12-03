@@ -1166,6 +1166,7 @@ public partial class MainWindow
 		map.Items.Add(Item("Climb edge tool (Alt+click points, Enter next, Enter twice done)", "Ctrl+Shift+E", () => SetEdgeMode(!_edgeMode)));
 		map.Items.Add(Item("Geometry edit mode (remove parts of the level)", "Ctrl+Shift+G", () => SetGeoMode(!_geoMode)));
 		map.Items.Add(Item("Collision edit mode (move / delete / add collision)", "Ctrl+Shift+L", () => SetColMode(!_colMode)));
+		map.Items.Add(Item("Prefab editor (choose objects, cut parts off, save)", "", () => { if (_pxMode) { _pxWin?.Close(); } else { PxOpen(_viewport?.SelectedMapItem); } }));
 		map.Items.Add(Item("Map check...", "Ctrl+K", OpenMapCheck));
 		StyleChecks(map);
 		menu.Items.Add(map);

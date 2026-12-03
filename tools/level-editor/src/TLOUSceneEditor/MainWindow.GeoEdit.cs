@@ -61,6 +61,10 @@ public partial class MainWindow
 
 	private void SetGeoMode(bool on)
 	{
+		if (on && _pxMode)
+		{
+			_pxWin?.Close();
+		}
 		_geoMode = on;
 		Dispatcher.BeginInvoke((Action)UpdateModeButtons);
 		if (on)

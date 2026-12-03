@@ -1730,7 +1730,7 @@ public sealed class HierarchyPanel : DockPanel
 				AddItem(m, cls.Path == LevelObjectPath.ActorWithCollision ? $"Duplicate as Prop With Collision ({cls.Actor!.Name})" : "Duplicate (no collision actor: see Inspector)", "Ctrl+D", () => CommandRequested?.Invoke("convertprop"), cls.Path == LevelObjectPath.ActorWithCollision);
 				AddItem(m, "Copy Name", "", () => TrySetClipboard(it.Name));
 				AddItem(m, "Copy level_edit Spec (remove)", "", () => CommandRequested?.Invoke("levelspec-remove"), it.RecordOffset >= 0);
-				AddItem(m, "Save as Prefab...", "", () => CommandRequested?.Invoke("prefab-save"), it.RecordOffset >= 0);
+				AddItem(m, "Save as Prefab...", "", () => CommandRequested?.Invoke("prefab-save"));
 				m.Items.Add(new Separator());
 			}
 			if (row.Kind == HierKind.Spawner)

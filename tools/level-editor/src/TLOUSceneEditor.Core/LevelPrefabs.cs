@@ -54,12 +54,17 @@ public static class LevelPrefabs
 		JArray p = (JArray)j["pivot"]!;
 		Vector3 pivot = new Vector3((float)p[0], (float)p[1], (float)p[2]);
 		(Vector3 Lo, Vector3 Hi)? box = j["box"] is JArray { Count: 6 } bx ? (new Vector3((float)bx[0], (float)bx[1], (float)bx[2]), new Vector3((float)bx[3], (float)bx[4], (float)bx[5])) : null;
+		HashSet<long> hidden = new HashSet<long>((j["hidden_entries"] as JArray ?? new JArray()).Select(t => Hex((string?)t)));
 		PackageContent? c = PackageReader.ParsePackage(File.ReadAllBytes(PakPath(name)));
 		foreach (MeshGroupData g in c?.MeshGroups ?? new List<MeshGroupData>())
 		{
 			if (!kept.Contains(g.PlacementOffset) && !kept.Contains(g.RecordOffset))
 			{
 				continue;
+			}
+			if (hidden.Contains(g.RecordOffset))
+			{
+				continue;   // a part of a kept object that was not chosen
 			}
 			if (MapKit.IsProxyGeometry(g.Name, g.AssetPath))
 			{
@@ -87,7 +92,7 @@ public static class LevelPrefabs
 		}
 		if (box == null)
 		{
-			return new MeshData { Name = m.Name, SourcePath = m.SourcePath, Vertices = v, Indices = m.Indices, UVs = m.UVs, Material = m.Material, MaterialId = m.MaterialId, Streams = m.Streams };
+			return new MeshData { Name = m.Name, SourcePath = m.SourcePath, Vertices = v, Indices = Alive(m.Indices), UVs = m.UVs, Material = m.Material, MaterialId = m.MaterialId, Streams = m.Streams };
 		}
 		Vector3 lo = box.Value.Lo - pivot, hi = box.Value.Hi - pivot;
 		Dictionary<int, int> map = new Dictionary<int, int>();
@@ -138,6 +143,22 @@ public static class LevelPrefabs
 			}
 		}
 		return r.Indices.Count > 0 ? r : null;
+	}
+
+	/// <summary>Triangles that are still there (the extract turns cut ones into points).</summary>
+	private static List<int> Alive(List<int> ix)
+	{
+		List<int> r = new List<int>(ix.Count);
+		for (int i = 0; i + 2 < ix.Count; i += 3)
+		{
+			if (ix[i] != ix[i + 1] && ix[i + 1] != ix[i + 2] && ix[i] != ix[i + 2])
+			{
+				r.Add(ix[i]);
+				r.Add(ix[i + 1]);
+				r.Add(ix[i + 2]);
+			}
+		}
+		return r.Count == ix.Count ? ix : r;
 	}
 
 	private static long Hex(string? s)

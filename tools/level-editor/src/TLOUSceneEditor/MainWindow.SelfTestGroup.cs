@@ -123,6 +123,10 @@ public partial class MainWindow
 		{
 			return;
 		}
+		if (MaybeRunPrefabEditTest())   // T2R_EDITOR_SELFTEST=prefabedit (MainWindow.PrefabEditTest.cs)
+		{
+			return;
+		}
 		if (MaybeRunBakeLightTest())   // T2R_EDITOR_SELFTEST=bakelight (MainWindow.BakeLightTest.cs)
 		{
 			return;

@@ -117,6 +117,10 @@ public partial class MainWindow
 		{
 			return;
 		}
+		if (on && _pxMode)
+		{
+			_pxWin?.Close();
+		}
 		Dispatcher.BeginInvoke((Action)UpdateModeButtons);
 		if (on)
 		{

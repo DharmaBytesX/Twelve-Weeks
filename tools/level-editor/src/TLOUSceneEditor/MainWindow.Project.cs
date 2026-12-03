@@ -353,7 +353,7 @@ public partial class MainWindow
 		{
 			if (objects == null && _viewport?.SelectedMapItem is MapItem it)
 			{
-				SaveLevelPrefab(it);
+				PxOpen(it);
 				return;
 			}
 			NoticeKit("Select the object(s) for the prefab first.");

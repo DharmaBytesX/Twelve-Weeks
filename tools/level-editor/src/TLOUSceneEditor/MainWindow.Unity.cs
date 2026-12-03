@@ -974,6 +974,10 @@ public partial class MainWindow
 		{
 			return;
 		}
+		if (PxMouseDown(p, e))
+		{
+			return;
+		}
 		if (_geoMode && !Keyboard.Modifiers.HasFlag(ModifierKeys.Alt) && !_viewport.DetachActive)
 		{
 			_geoTrack = true;
@@ -1056,6 +1060,10 @@ public partial class MainWindow
 
 	private void Scene_PreviewMouseMove(object sender, MouseEventArgs e)
 	{
+		if (_pxMode && _viewport != null && PxMouseMove(e.GetPosition(SceneView), e))
+		{
+			return;
+		}
 		if (_yawDrag != null)
 		{
 			if (e.LeftButton == MouseButtonState.Pressed)
@@ -1147,6 +1155,10 @@ public partial class MainWindow
 			YawDragMove(e.GetPosition(SceneView));
 			YawDragEnd();
 			e.Handled = true;
+			return;
+		}
+		if (_pxMode && PxMouseUp(e.GetPosition(SceneView), e))
+		{
 			return;
 		}
 		if (_colTrack)
@@ -1669,7 +1681,7 @@ public partial class MainWindow
 			WriteBakedEdit(it, remove: true);
 			break;
 		case "prefab-save":
-			SaveLevelPrefab(it);   // MainWindow.LevelPrefab.cs
+			PxOpen(it);   // MainWindow.PrefabEdit.cs
 			break;
 		}
 	}
