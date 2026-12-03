@@ -74583,12 +74583,21 @@ static void hang_watch_tick(void) {
 // SizeOfImage 9a68000); the T2R_EXE_L build (tools/ext/exe_l_build.py) is for tlou-ii-l.exe, the same game built without AVX2 / BMI2
 // (687dfaa4 / 9aa0000), which Steam starts on CPUs without AVX2. On any other exe the ext does nothing at all (one boot note), so a
 // mismatched winmm / ext / exe set never patches code it was not made for.
+// Epic ships both exes with the Steam stamps and another SizeOfImage (T2R_EXE_EPIC), so the size is part of the check.
 #ifdef T2R_EXE_L
 #define EXT_EXE_STAMP 0x687dfaa4u
+#ifdef T2R_EXE_EPIC
+#define EXT_EXE_IMAGE 0x9aa1000u
+#else
 #define EXT_EXE_IMAGE 0x9aa0000u
+#endif
 #else
 #define EXT_EXE_STAMP 0x687df976u
+#ifdef T2R_EXE_EPIC
+#define EXT_EXE_IMAGE 0x9a6a000u
+#else
 #define EXT_EXE_IMAGE 0x9a68000u
+#endif
 #endif
 static int ext_exe_ok(void) {
     static int ok = -1;

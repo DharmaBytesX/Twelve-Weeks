@@ -226,7 +226,11 @@ static int padinj_install(void) {
     FILE *f = exe_side_open("t2r-no-pad-inject.txt", "r"); if (f) { fclose(f); g_padi.off = 1; xlog("padinj: OFF (t2r-no-pad-inject.txt) - presses use the native wrapper only"); return 0; }
     uint8_t *exe = (uint8_t *)GetModuleHandleW(NULL); g_padi.exe = exe;
     static const uint32_t usites[] = {0x39c30b, 0x39c496, 0x39c65c, 0x39c6b9, 0x139bd4b}, rsites[] = {0x158eb5a, 0x158f607};
+    #ifdef T2R_EXE_L
+    static const uint8_t upro[11] = {0x40, 0x53, 0x41, 0x55, 0x48, 0x81, 0xec, 0x78, 0x01, 0x00, 0x00};   // tlou-ii-l.exe: 16 bytes more stack
+    #else
     static const uint8_t upro[11] = {0x40, 0x53, 0x41, 0x55, 0x48, 0x81, 0xec, 0x68, 0x01, 0x00, 0x00};
+    #endif
     static const uint8_t rpro[12] = {0x48, 0x89, 0x5c, 0x24, 0x18, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x55};
     if (memcmp(exe + PADINJ_UPD_RVA, upro, sizeof upro) || memcmp(exe + PADINJ_RD_RVA, rpro, sizeof rpro)) {
         xlog("padinj: Joypad::Update / command reader prologue differs (exe is not 1.6.10721?) - not installed, presses use the native wrapper only");

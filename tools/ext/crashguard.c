@@ -46,7 +46,7 @@ static const uint8_t cg_sig_cbody[] = {0x48,0x8b,0x81,0xb0,0x01,0x00,0x00, 0xc3,
 static const uint8_t cg_sig_legflag[] = {0x48,0x8b,0x81,0x98,0x08,0x00,0x00, 0x48,0x85,0xc0, 0x74,0x0c, 0x48,0x8b,0x80,0x40,0x01,0x00,0x00, 0x0f,0xb6,0x40,0x44, 0xc3, 0xc3};
 static const uint8_t cg_sig_lyrreloc[] = {0x41,0x8b,0xcf, 0x4c,0x8b,0xce, 0x48,0xc1,0xe1,0x09, 0x4c,0x8b,0xc5, 0x48,0x03,0x8b,0x48,0x06,0x00,0x00, 0x49,0x8b,0xd6,
                                           0x48,0x8b,0x01, 0xff,0x50,0x50, 0x41,0xff,0xc7};
-static const uint8_t cg_sig_photo[] = {0xe8,0xb0,0xeb,0x80,0x00, 0xcc, 0x48,0x85,0xdb, 0x74,0x04, 0x33,0xc9, 0xff,0xd3};
+static const uint8_t cg_sig_photo[] = {0xcc, 0x48,0x85,0xdb, 0x74,0x04, 0x33,0xc9, 0xff,0xd3};      // from the int3 (the call before it has another offset in every exe)
 static const uint8_t cg_sig_lyrlist[] = {0x49,0x8b,0xe8, 0x33,0xdb, 0x48,0x8b,0xf2, 0x48,0x8b,0xf9, 0x39,0x99,0x40,0x06,0x00,0x00, 0x76,0x2b};
 static const uint8_t cg_sig_ctlbit[] = {0x39,0x88,0x94,0x00,0x00,0x00, 0x75,0x09, 0x4c,0x8b,0xf0, 0x90, 0xc6,0x40,0x32,0x01, 0x90,
                                         0x49,0x8b,0xae,0xa8,0x04,0x00,0x00};
@@ -74,11 +74,22 @@ static const uint8_t cg_sig_vread[] = {0x48,0x8b,0x4d,0x08, 0x48,0x85,0xc9, 0x0f
 // removes the puppet NPC's path request (npc+0x74f8) before it moves the puppet, then sets the handle to -1. The handle there was stale (the request
 // already gone). Seen in the frame of a respawn grant. A failed lookup means there is nothing to remove, so both
 // faults resume at the function's own exit (exe+1ce23fe: the manager lock released, epilogue). The signature starts at exe+1ce237e.
+#ifdef T2R_EXE_L
+// tlou-ii-l.exe 1d066de: the bitmap read is mov rdx + shr rdx, cl (no shrx in the no-AVX2 build), so every offset after it moves
+static const uint8_t cg_sig_pathrm[] = {0x48,0x0f,0xbf,0x06, 0x33,0xdb, 0x66,0x83,0xf8,0xff, 0x74,0x41, 0x4c,0x8b,0xc0, 0x48,0x8b,0xd0, 0x48,0xc1,0xea,0x06,
+                                        0x48,0x8b,0x47,0x20, 0x41,0x0f,0xb6,0xc8, 0x80,0xe1,0x3f, 0x48,0x8b,0x14,0xd0, 0x48,0xd3,0xea};
+#define CG_PATHRM_READ 0x21           // mov rdx, [rax + rdx * 8]
+#define CG_PATHRM_LOCKCALL 0x60
+#define CG_PATHRM_LOCKRET 0x65          // 1d06743
+#define CG_PATHRM_EXIT 0x83             // 1d06761
+#else
 static const uint8_t cg_sig_pathrm[] = {0x48,0x0f,0xbf,0x06, 0x33,0xdb, 0x66,0x83,0xf8,0xff, 0x74,0x3e, 0x4c,0x8b,0xc0, 0x48,0x8b,0xd0, 0x48,0xc1,0xea,0x06,
                                         0x48,0x8b,0x47,0x20, 0x49,0x8b,0xc8, 0x83,0xe1,0x3f, 0xc4,0xe2,0xf3,0xf7,0x04,0xd0};
+#define CG_PATHRM_READ 0x20           // shrx rax, [rax + rdx * 8], rcx
 #define CG_PATHRM_LOCKCALL 0x5d       // call <lock routine> (e8 rel32) with rcx = request + 0x10
 #define CG_PATHRM_LOCKRET 0x62        // its return address (exe+1ce23e0)
 #define CG_PATHRM_EXIT 0x80           // test rdi, rdi: manager lock released, return (exe+1ce23fe)
+#endif
 #define CG_LOCK_READ 0x31             // lock routine: mov rax, [rbx] (exe+1247001)
 // Havok bounds of a broken leaf block. UpdateVolatileTree (exe+24df056) reads a leaf block's entry count from the
 // block's first dword (exe+24df78e, a third reader of the blocks the hk leaf guard covers at 24df28b / 24e11de) and calls this leaf function
@@ -122,7 +133,7 @@ static const cg_site g_cg_sites[CG_N] = {
      "anim layer lookup of a missing object: taken as the empty result (was exe+16017df, after a layer list skip)"},
     {"layer reloc", 0x16043b2, cg_sig_lyrreloc, sizeof cg_sig_lyrreloc, {{0x17, 0}, {0x1a, 0}}, 2, CG_SKIP, 0x1d, 0x1d, 0,
      "anim layer relocate of a layer with a null / garbage vtable skipped (was exe+16043cc, 2 players)"},
-    {"photo assert", 0xa2062b, cg_sig_photo, sizeof cg_sig_photo, {{5, 0}}, 1, CG_INT3, 0, 0, 0,
+    {"photo assert", 0xa20630, cg_sig_photo, sizeof cg_sig_photo, {{0, 0}}, 1, CG_INT3, 0, 0, 0,
      "PhotoModeManager::ClosePhotomodeFromPopup assert m_inExitPopUp stepped over (was exe+a20630, Photo Mode opened from the friends page)"},
 #ifdef T2R_EXE_L
 #define CG_CTLBIT_RESUME 0xf0         // tlou-ii-l.exe 1d20bbb: lea rax, [rdi-1] (no blsr in the no-AVX2 build)
@@ -155,7 +166,7 @@ static const cg_site g_cg_sites[CG_N] = {
     {"vcall valid read", 0x129f80d, cg_sig_vread, sizeof cg_sig_vread, {{0xd, 0}, {0x10, 0}}, 2, CG_SKIPZ, 0x13, 0, 0,
      "validity check of a freed object (vtable 0 / -1) reads false, list walk goes on (was exe+129f81d, LCSF / KZCX / UYDP)"},
     // ---- ----
-    {"path remove", 0x1ce237e, cg_sig_pathrm, sizeof cg_sig_pathrm, {{0x20, 0}}, 1, CG_SKIP, CG_PATHRM_EXIT, 0, 0,
+    {"path remove", 0x1ce237e, cg_sig_pathrm, sizeof cg_sig_pathrm, {{CG_PATHRM_READ, 0}}, 1, CG_SKIP, CG_PATHRM_EXIT, 0, 0,
      "PathfindManager::RemoveRequest of a stale handle (garbage index): nothing removed, manager lock released (was exe+1ce239e, puppet re-place)"},
     {"hk leaf bounds", 0x2938920, cg_sig_hkaabb, sizeof cg_sig_hkaabb, {{0x23, 0}, {0x28, 0}}, 2, CG_SKIP, 0x43, 0, 0,
      "Havok bounds of a broken leaf block (huge entry count): bounds of the entries read so far, walk stopped (was exe+2938943)"},

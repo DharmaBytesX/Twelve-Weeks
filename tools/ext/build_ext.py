@@ -115,21 +115,23 @@ def main():
     ap.add_argument("--jobs", type=int, default=int(os.environ.get("T2R_LTO_JOBS", "8")))
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--src", default="t2r-ext.c")
-    ap.add_argument("--exe", default=os.environ.get("T2R_EXE", "steam"), choices=("steam", "l"),
-                    help="game exe the DLL is for: steam = tlou-ii.exe (default), l = tlou-ii-l.exe (no AVX2; exe_l_build.py rewrites the addresses)")
+    ap.add_argument("--exe", default=os.environ.get("T2R_EXE", "steam"), choices=("steam", "l", "epic", "epicl"),
+                    help="game exe the DLL is for: steam = tlou-ii.exe (default), l = tlou-ii-l.exe (no AVX2), epic / epicl = the Epic builds of both (exe_l_build.py rewrites the addresses)")
     a = ap.parse_args()
     rc = check_built_headers(a.src)
     if rc:
         return rc
     cwd = HERE
-    if a.exe == "l":
+    exeflags = []
+    if a.exe != "steam":
         import exe_l_build
-        cwd = exe_l_build.transform(src=HERE)        # tools/.ext-l: this tree with every exe address moved to tlou-ii-l.exe
-        print("build_ext: exe tlou-ii-l.exe (T2R_EXE_L, source " + cwd + ")")
+        cwd = exe_l_build.transform(src=HERE, exe=a.exe)        # tools/.ext-<exe>: this tree with every exe address moved to that exe
+        _, exename, exeflags = exe_l_build.EXES[a.exe]
+        print("build_ext: exe %s (%s, source %s)" % (exename, " ".join(exeflags), cwd))
     bindir = find_bindir()
     gcc = os.path.join(bindir, "gcc.exe")
     env = dict(os.environ, PATH=bindir + os.pathsep + os.environ["PATH"])
-    flags = BASE + MODES[a.mode] + (["-DT2R_EXE_L=1", "-iquote", HERE] if a.exe == "l" else [])
+    flags = BASE + MODES[a.mode] + (exeflags + ["-iquote", HERE] if exeflags else [])
     slots = int(os.environ.get("T2R_SLOTS", "8") or "8")        # the winmm's slot count N (tools/features/slots8.py, re/winmm-nslots.md); 8 = the default compile, unchanged
     if slots != 8:
         flags += [f"-DT2R_MAX_PEERS={slots}"]                   # the ext's per-slot arrays / loops hold N slots (the DLL's own N is read from its descriptor at run time)
