@@ -23,7 +23,9 @@ Drawn from the map's own settings: auto exposure, colour table, bloom, vignette,
 Everything the editor places is drawn live as well (`live.h`, `overlay.hlsl`): objects and level prefabs with
 the game's shaders (`export_map.py models` reads each model once into `gvcache/models`), markers, lines,
 collision and edited level meshes as the editor draws them.
+Imported models, objects with a Project material and pieces cut out of an object are lit like the rest (`lit.h`):
+imports use the light points around them, Project materials keep the game's normals and baked light.
+Not used from imports: normal maps, texture transforms and direct sun.
 
 Not drawn yet: runtime lights, live sun shadows on surfaces, lens dirt, wind.
 Left out on purpose: lens distortion and chromatic aberration, so that handles line up with the picture.
-Objects that are placed in the editor but not in the map's paks do not show in this mode.

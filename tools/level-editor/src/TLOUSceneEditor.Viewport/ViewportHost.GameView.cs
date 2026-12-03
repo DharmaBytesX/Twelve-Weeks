@@ -197,7 +197,15 @@ public sealed partial class ViewportHost
 				continue;
 			}
 			string art = MapKit.PreviewArt(s);
-			if (!kv.Value.UsesArtGroupMesh || _stagePosed.ContainsKey(s) || _spawnerMat.ContainsKey(s) || filtered || string.IsNullOrEmpty(art) || MapKit.Classify(s) is SpotKind.Respawn or SpotKind.Intro0 or SpotKind.Intro1)   // spawn points keep their team colour
+			if (!filtered && !_stagePosed.ContainsKey(s) && _spawnerMat.TryGetValue(s, out ProjectMaterial? pm))
+			{
+				if (SyncObjectMaterial(g, s, kv.Value, pm, art))
+				{
+					_liveSkip.Add(kv.Value.Instance);
+				}
+				continue;
+			}
+			if (!kv.Value.UsesArtGroupMesh || _stagePosed.ContainsKey(s) || filtered || string.IsNullOrEmpty(art) || MapKit.Classify(s) is SpotKind.Respawn or SpotKind.Intro0 or SpotKind.Intro1)   // spawn points keep their team colour
 			{
 				continue;
 			}
@@ -212,6 +220,9 @@ public sealed partial class ViewportHost
 			(List<Vector3> V, List<int> I) e = _liveEdits.TryGetValue(item, out Dictionary<MeshData, (List<Vector3> V, List<int> I)>? d) && d.TryGetValue(m, out (List<Vector3> V, List<int> I) q) ? q : (m.Vertices, m.Indices);
 			g.Edit(item, m, e.V, e.I);
 		}
+		SyncItemMaterials(g);
+		SyncDcc(g);
+		SyncPieces(g);
 		List<(Mirror.CpuMesh, uint, int, Matrix4x4)>? list = null;
 		if (_liveTick++ % 3 == 0)
 		{

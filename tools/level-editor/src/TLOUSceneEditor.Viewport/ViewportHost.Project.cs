@@ -77,6 +77,7 @@ public sealed partial class ViewportHost
 	{
 		_spawnerMat.Clear();
 		_itemMat.Clear();
+		_itemLit.Clear();
 	}
 
 	/// <summary>Draw mode changed / level meshes were rebuilt.</summary>

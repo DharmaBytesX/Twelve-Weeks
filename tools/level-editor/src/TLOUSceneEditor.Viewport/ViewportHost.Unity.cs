@@ -1826,6 +1826,7 @@ public sealed partial class ViewportHost
 		_gizmo.AddSelectable(inst);
 		_detachInst = inst;
 		_detachPivot = pivot;
+		_livePieces[inst] = (item, mesh, tris.ToArray(), pivot);
 		_gizmo.Select(inst);
 		return true;
 	}
@@ -1872,6 +1873,7 @@ public sealed partial class ViewportHost
 		{
 			try
 			{
+				_livePieces.Remove(_detachInst.Value);
 				_gizmo.RemoveSelectable(_detachInst.Value);
 				_scene.Remove(_detachInst.Value);
 				_detachInst.Value.Dispose();
@@ -1900,12 +1902,14 @@ public sealed partial class ViewportHost
 		inst.SetTransform(new Transform(new Vect(p.X, p.Y, p.Z), new Quaternion(g.Rotation[0], g.Rotation[1], g.Rotation[2], g.Rotation[3]), new Vect(1, 1, 1)));
 		_scene.Add(inst);
 		_detachedStatic[g] = inst;
+		_livePieces[inst] = (item, mesh, g.Tris.ToArray(), pivot);
 	}
 
 	public void HideDetachedStatic(GeoEditEntry g)
 	{
 		if (_detachedStatic.Remove(g, out ModelInstance inst))
 		{
+			_livePieces.Remove(inst);
 			try
 			{
 				_scene.Remove(inst);

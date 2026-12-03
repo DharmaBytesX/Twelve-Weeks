@@ -57,6 +57,7 @@ public sealed partial class ViewportHost
 		{
 			return;
 		}
+		_dccArt.AddRange(r.Parts.Where(p => p.Role == DccNames.Role.Art && p.Art.Length > 0));
 		foreach (DccImportResult.Part p in r.Parts)
 		{
 			if (p.Verts.Count < 3 || p.Idx.Count < 3)
@@ -85,6 +86,7 @@ public sealed partial class ViewportHost
 				Matrix4x4 id = Matrix4x4.Identity;
 				inst.PlaceAt(in id);
 				_dccInst.Add(inst);
+				_dccPart[inst] = p;
 				if (_dccVisible)
 				{
 					_scene.Add(inst);
@@ -121,6 +123,9 @@ public sealed partial class ViewportHost
 			i.Dispose();
 		}
 		_dccInst.Clear();
+		_dccPart.Clear();
+		_dccArt.Clear();
+		_dccLit.Clear();
 		foreach (Mesh m in _dccMeshes)
 		{
 			m.Dispose();

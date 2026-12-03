@@ -643,6 +643,15 @@ public static class DccExport
 
 public sealed class DccImportResult
 {
+	public sealed class Sub
+	{
+		public int Start, Count;
+		public Vector4 Color = Vector4.One;
+		public DccTexture? Tex;
+		public float Rough = 0.9f, Metal;
+		public bool Cut;
+	}
+
 	public sealed class Part
 	{
 		public string Name = "";
@@ -652,6 +661,9 @@ public sealed class DccImportResult
 		public List<Vector3> Verts = new List<Vector3>();
 		public List<int> Idx = new List<int>();
 		public Vector4 Color = new Vector4(0.6f, 0.6f, 0.6f, 1f);
+		/// <summary>Texture coordinate of every vertex; the runs of Idx with one material.</summary>
+		public List<Vector2> Uvs = new List<Vector2>();
+		public List<Sub> Subs = new List<Sub>();
 		public Matrix4x4 World = Matrix4x4.Identity;
 		public JObject? Extras;
 		public Vector3 Min, Max;
@@ -714,7 +726,7 @@ public static class DccImport
 		{
 			Stopwatch sw = Stopwatch.StartNew();
 			float s = DccFbx.FbxToGlb(path, tmp);
-			DccImportResult r = Read(tmp);
+			DccImportResult r = Read(tmp, System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)));
 			r.Path = path;
 			r.Notes.Add($"FBX read through assimp, unit scale {s:0.####} (file units -> metres)");
 			r.Seconds = sw.Elapsed.TotalSeconds;
@@ -727,10 +739,11 @@ public static class DccImport
 	}
 
 	/// <summary>Parent-role inheritance: a mesh under a node named like "walls_col" is collision too (DCC groups / nulls / layers).</summary>
-	public static DccImportResult Read(string path)
+	public static DccImportResult Read(string path, string? searchDir = null)
 	{
 		Stopwatch sw = Stopwatch.StartNew();
-		GltfDoc d = GltfDoc.Load(path);
+		GltfDoc d = GltfDoc.Load(path, searchDir);
+		DccTexture[] tex = d.Images.Select(i => new DccTexture(i.Name, i.Png, d.Images.Count)).ToArray();
 		DccImportResult r = new DccImportResult { Path = path, Generator = d.Generator };
 		r.MapKey = (string?)d.SceneExtras?["t2r"]?["map"] ?? "";
 		Matrix4x4[] world = d.WorldMatrices();
@@ -810,9 +823,12 @@ public static class DccImport
 				for (int v = 0; v + 2 < p.Pos.Length; v += 3)
 				{
 					part.Verts.Add(Vector3.Transform(new Vector3(p.Pos[v], p.Pos[v + 1], p.Pos[v + 2]), w));
+					int t = v / 3 * 2;
+					part.Uvs.Add(p.Uv != null && t + 1 < p.Uv.Length ? new Vector2(p.Uv[t], p.Uv[t + 1]) : Vector2.Zero);
 				}
 				// a mirrored node (negative determinant) flips the winding
 				bool flip = w.GetDeterminant() < 0;
+				DccImportResult.Sub sub = new DccImportResult.Sub { Start = part.Idx.Count };
 				for (int k = 0; k + 2 < p.Idx.Length; k += 3)
 				{
 					part.Idx.Add(b + p.Idx[k]);
@@ -821,8 +837,15 @@ public static class DccImport
 				}
 				if (p.Material >= 0 && p.Material < d.Materials.Count)
 				{
-					part.Color = d.Materials[p.Material].BaseColor;
+					GltfDoc.Mat gmat = d.Materials[p.Material];
+					part.Color = sub.Color = gmat.BaseColor;
+					sub.Rough = gmat.Rough;
+					sub.Metal = gmat.Metal;
+					sub.Cut = gmat.AlphaMode != "OPAQUE";
+					sub.Tex = gmat.Image >= 0 && gmat.Image < tex.Length && tex[gmat.Image].HasData && p.Uv != null ? tex[gmat.Image] : null;
 				}
+				sub.Count = part.Idx.Count - sub.Start;
+				part.Subs.Add(sub);
 			}
 			if (part.Verts.Count == 0)
 			{

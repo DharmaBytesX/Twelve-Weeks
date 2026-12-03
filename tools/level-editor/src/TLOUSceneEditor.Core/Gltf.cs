@@ -66,6 +66,7 @@ public sealed class GltfDoc
 		/// <summary>"OPAQUE", "MASK" or "BLEND".</summary>
 		public string AlphaMode = "OPAQUE";
 		public bool DoubleSided;
+		public float Rough = 1f, Metal = 1f;
 	}
 
 	public sealed class Image
@@ -420,7 +421,8 @@ public sealed class GltfDoc
 
 	// ------------------------------------------------------------------ reader
 
-	public static GltfDoc Load(string path)
+	/// <summary>searchDir: where pictures named by file only are looked for as well (the folder of the FBX a temporary glb was made from).</summary>
+	public static GltfDoc Load(string path, string? searchDir = null)
 	{
 		byte[] file = File.ReadAllBytes(path);
 		string dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
@@ -522,12 +524,52 @@ public sealed class GltfDoc
 		}
 
 		GltfDoc d = new GltfDoc();
+		foreach (JToken ji in root["images"] as JArray ?? new JArray())
+		{
+			Image im = new Image { Name = (string?)ji["name"] ?? (string?)ji["uri"] ?? "" };
+			try
+			{
+				string? uri = (string?)ji["uri"];
+				if (ji["bufferView"] != null)
+				{
+					JObject v = (JObject)views[(int)ji["bufferView"]!];
+					im.Png = buffers[(int?)v["buffer"] ?? 0].AsSpan((int?)v["byteOffset"] ?? 0, (int)v["byteLength"]!).ToArray();
+				}
+				else if (uri != null && uri.StartsWith("data:", StringComparison.Ordinal))
+				{
+					im.Png = Convert.FromBase64String(uri.Substring(uri.IndexOf(',') + 1));
+				}
+				else if (uri != null)
+				{
+					string u = Uri.UnescapeDataString(uri), leaf = Path.GetFileName(u.Replace('\\', '/'));
+					foreach (string f in new[] { dir, searchDir }.Where(x => x != null).SelectMany(x => new[] { Path.Combine(x!, u), Path.Combine(x!, leaf), Path.Combine(x!, "textures", leaf) }))
+					{
+						if (File.Exists(f))
+						{
+							im.Png = File.ReadAllBytes(f);
+							break;
+						}
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				Log.Warn($"picture '{im.Name}': {ex.Message}");
+			}
+			d.Images.Add(im);
+		}
 		foreach (JToken jm in root["materials"] as JArray ?? new JArray())
 		{
 			Mat m = new Mat { Name = (string?)jm["name"] ?? "" };
 			if (jm["pbrMetallicRoughness"]?["baseColorFactor"] is JArray bc && bc.Count == 4)
 			{
 				m.BaseColor = new Vector4((float)bc[0], (float)bc[1], (float)bc[2], (float)bc[3]);
+			}
+			m.Rough = (float?)jm["pbrMetallicRoughness"]?["roughnessFactor"] ?? 1f;
+			m.Metal = jm["pbrMetallicRoughness"]?["metallicRoughnessTexture"] != null ? 0f : (float?)jm["pbrMetallicRoughness"]?["metallicFactor"] ?? 1f;
+			if ((int?)jm["pbrMetallicRoughness"]?["baseColorTexture"]?["index"] is int ti && root["textures"] is JArray texs && ti >= 0 && ti < texs.Count)
+			{
+				m.Image = (int?)texs[ti]["source"] ?? (int?)texs[ti]["extensions"]?["EXT_texture_webp"]?["source"] ?? -1;
 			}
 			m.AlphaMode = (string?)jm["alphaMode"] ?? "OPAQUE";
 			m.DoubleSided = (bool?)jm["doubleSided"] ?? false;

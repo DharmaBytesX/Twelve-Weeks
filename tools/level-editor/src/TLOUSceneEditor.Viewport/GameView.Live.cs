@@ -14,7 +14,7 @@ namespace TLOUSceneEditor.Viewport;
 /// Messages go through a second shared block; live.h reads them.</summary>
 public sealed partial class GameView
 {
-	private const int LiveSize = 64 << 20, LiveHead = 4096, MaxCopies = 8192;
+	private const int LiveSize = 64 << 20, LiveHead = 4096, MaxCopies = 8192 - MaxLit;
 
 	private sealed class Model
 	{
@@ -74,6 +74,7 @@ public sealed partial class GameView
 	internal bool BeginLive()
 	{
 		_want.Clear();
+		_lit.Clear();
 		return Ready && _live != null && !_closed && _live.ReadUInt32(0) == _live.ReadUInt32(4);
 	}
 
@@ -164,6 +165,7 @@ public sealed partial class GameView
 	/// <summary>Sends everything that changed since the last call.</summary>
 	internal void EndLive(List<(Mirror.CpuMesh Mesh, uint Rgba, int Style, Matrix4x4 World)>? meshes)
 	{
+		EndLit();
 		// copies of models
 		List<(int Slot, int Src, Matrix4x4 M)> ch = new List<(int, int, Matrix4x4)>();
 		HashSet<(object, int)> live = new HashSet<(object, int)>();

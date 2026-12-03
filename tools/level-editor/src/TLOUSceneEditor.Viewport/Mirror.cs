@@ -18,6 +18,24 @@ internal static class Mirror
 		public int Id;
 		public float[] Verts = Array.Empty<float>();   // position, normal
 		public int[] Idx = Array.Empty<int>();
+		public float[]? Uv;
+		public GameView.LitMesh? Lit;
+
+		public GameView.LitMesh ToLit()
+		{
+			int n = Verts.Length / 6;
+			float[] v = new float[n * 8];
+			for (int i = 0; i < n; i++)
+			{
+				Array.Copy(Verts, 6 * i, v, 8 * i, 6);
+				if (Uv != null)
+				{
+					v[8 * i + 6] = Uv[2 * i];
+					v[8 * i + 7] = Uv[2 * i + 1];
+				}
+			}
+			return new GameView.LitMesh(v, Idx);
+		}
 		public bool Short;                             // made again all the time (drag previews)
 		public long Seen;
 	}
@@ -32,11 +50,13 @@ internal static class Mirror
 
 	internal static Mesh Keep(Mesh mesh, ReadOnlySpan<MeshVertex> v, ReadOnlySpan<VertexTriangle> t, string name = "")
 	{
-		float[] f = new float[v.Length * 6];
+		float[] f = new float[v.Length * 6], uv = new float[v.Length * 2];
 		for (int i = 0; i < v.Length; i++)
 		{
 			Location p = v[i].Location;
 			Vector3 n = Vector3.Transform(Vector3.UnitZ, v[i].TangentRotation);
+			uv[2 * i] = v[i].TextureCoords.X;
+			uv[2 * i + 1] = v[i].TextureCoords.Y;
 			f[6 * i] = p.X;
 			f[6 * i + 1] = p.Y;
 			f[6 * i + 2] = p.Z;
@@ -52,7 +72,9 @@ internal static class Mirror
 			x[3 * i + 2] = t[i].IndexC;
 		}
 		Normals(f, x);
-		return Put(mesh, f, x, name);
+		Put(mesh, f, x, name);
+		Meshes[mesh].Uv = uv;
+		return mesh;
 	}
 
 	private static Mesh Put(Mesh mesh, float[] f, int[] x, string name)

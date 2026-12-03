@@ -1,6 +1,6 @@
 // Everything the editor adds while the game view runs: models drawn with the game's shaders (packs + copies of their pieces),
 // and the editor's own marker meshes and lines, drawn over the finished picture with a depth test.
-static u32 ngadd;
+#define NPC 512      /* cut-out pieces of level meshes: the last template slots */
 static void upd(ID3D12Resource*r,u64 off,const void*p,u64 n){if(!n)return;u8*m;ID3D12Resource*u=buf(n+16,2,(void**)&m,0);memcpy(m,p,n);ID3D12GraphicsCommandList_CopyBufferRegion(ul,r,off,u,0,n);flush();ID3D12Resource_Release(u);}
 static void objup(void){upd(OBR,0,OB,16ull*nd);}
 // geometry memory that is still free: grows in steps (the old contents are copied on the card)
@@ -8,7 +8,7 @@ static u64 gadd(const void*p,u64 n){u64 at=(gn+255)&~255ull;if(at+n+1024>gcap){u
 static void orders(void){nA=nG=nC=0;for(u32 i=0;i<nd;i++){if(i>=nd0&&i<cl0){i=cl0-1;continue;}if(!dr[i].ic)continue;M*m=&mt[dr[i].m];if(m->ps){if(m->gl)ordG[nG++]=i;else ordA[nA++]=i;}if(md[dr[i].m].ps)ordC[nC++]=i;}qsort(ordA,nA,4,cmpA);qsort(ordC,nC,4,cmpC);}
 // a model folder (export_map.py, model mode): its pieces become templates nd0+first ..
 static int pack(const char*dir,u32*first,u32*count){
- char fn[600];SIZE_T n;sprintf(fn,"%s/draws.bin",dir);u8*db=rd(fn,&n);if(!db||n<8)return 0;u32 k=((u32*)db)[0],m2=((u32*)db)[1];if(n<8+sizeof(DRW)*(u64)k||nd0+ntp+k>cl0||nm+m2>nmc){logf_("model %s: no room (%u pieces, %u materials)\n",dir,k,m2);free(db);return 0;}
+ char fn[600];SIZE_T n;sprintf(fn,"%s/draws.bin",dir);u8*db=rd(fn,&n);if(!db||n<8)return 0;u32 k=((u32*)db)[0],m2=((u32*)db)[1];if(n<8+sizeof(DRW)*(u64)k||nd0+ntp+k>cl0-NPC||nm+m2>nmc){logf_("model %s: no room (%u pieces, %u materials)\n",dir,k,m2);free(db);return 0;}
  sprintf(fn,"%s/geo.bin",dir);u8*geo=rd(fn,&n);if(!geo){free(db);return 0;}u64 base=gadd(geo,n);free(geo);
  char*q=_strdup(dir);for(u32 i=0;i<m2;i++){mdir[nm+i]=q;mloc[nm+i]=i;}sprintf(fn,"%s/arr.txt",dir);u32 k0=nm;materials(nm,nm+m2,fn);
  for(u32 i=k0;i<k0+m2;i++){for(int j=0;j<64;j++)if(mt[i].tx[j])loadtex(mt[i].tx[j]);matcb(i);}flush();upuse=0;for(int j=0;j<NAMB;j++)((float*)(cm+5*CBS+256*j))[0]=j?AMB_[j]:1;
@@ -61,18 +61,22 @@ static void drawover(ID3D12GraphicsCommandList*cl,double*Q,u32 fx){
   D3D12_VERTEX_BUFFER_VIEW vb={va(v->r),24*v->nv,24};D3D12_INDEX_BUFFER_VIEW ib={va(v->r)+24ull*v->nv,4*v->ni,DXGI_FORMAT_R32_UINT};ID3D12GraphicsCommandList_IASetVertexBuffers(cl,0,1,&vb);ID3D12GraphicsCommandList_IASetIndexBuffer(cl,&ib);ID3D12GraphicsCommandList_DrawIndexedInstanced(cl,v->ni,1,0,0,0);}
  if(nln){if(lncap[fx]<nln){if(lnr[fx])ID3D12Resource_Release(lnr[fx]);lncap[fx]=nln+256;lnr[fx]=buf(32ull*lncap[fx],2,(void**)&lnm[fx],0);}memcpy(lnm[fx],lns,32ull*nln);ID3D12GraphicsCommandList_SetGraphicsRoot32BitConstants(cl,0,36,&K,0);ID3D12GraphicsCommandList_SetGraphicsRootShaderResourceView(cl,1,va(lnr[fx]));ID3D12GraphicsCommandList_SetPipelineState(cl,olp[0]);ID3D12GraphicsCommandList_DrawInstanced(cl,6,nln,0,0);}
  bar(cl,fin,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);}
+#include "lit.h"
 // ---- messages: {op, bytes, data}; returns bit 0 something changed, bit 1 the real scene changed
 static u32 live(void){
  u8*p=lv->d,*e=p+lv->len;u32 r=0,ord=0;
  while(p+8<=e){u32 op=((u32*)p)[0],n=((u32*)p)[1];u32*q=(u32*)(p+8);if(p+8+n>e)break;p+=8+((n+3)&~3u);r|=1;
   if(op==1){u32 id=q[0];if(id<256){u32 f=0,k=0;int ok=pack((char*)(q+1),&f,&k);lv->pk[id].first=f;lv->pk[id].count=k;MemoryBarrier();lv->pk[id].state=ok?2:3;}}
-  else if(op==2){for(u32 i=0;i<q[0];i++){u32*c=q+1+14*i;ord|=clone(c[0],c[1],(float*)(c+2));}r|=2;}
+  else if(op==2){for(u32 i=0;i<q[0];i++){u32*c=q+1+14*i;if(c[1]!=~0u&&c[1]>>31)c[1]=cl0-1-(c[1]&0xffff);ord|=clone(c[0],c[1],(float*)(c+2));}r|=2;}
   else if(op==3){u32 id=q[0];if(id<8192){OVM*v=&ovm[id];if(v->r){ID3D12Resource_Release(v->r);v->r=0;}v->nv=q[1];v->ni=q[2];u64 sz=24ull*v->nv+4ull*v->ni;u8*m;if(sz&&sz+12<=n){v->r=buf(sz,2,(void**)&m,0);memcpy(m,q+3,sz);}}}
   else if(op==4){u32 id=q[0];if(id<8192&&ovm[id].r){ID3D12Resource_Release(ovm[id].r);ovm[id].r=0;}}
   else if(op==5){nov=q[0];ovi=realloc(ovi,64ull*nov+64);memcpy(ovi,q+1,64ull*nov);}
   else if(op==6){nln=q[0];lns=realloc(lns,32ull*nln+32);memcpy(lns,q+1,32ull*nln);}
   else if(op==7){u32 id=q[0],nv=q[1],ni=q[2];float*b=(float*)(q+3);if(id<nd0&&nv&&ni){float*v4=malloc(16ull*nv);for(u32 i=0;i<nv;i++){memcpy(v4+4*i,b+4+3*i,12);v4[4*i+3]=1;}u64 at=gadd(v4,16ull*nv);free(v4);u32*w=(u32*)dr[id].tab;memset(w,0,48);w[0]=(u32)(at>>4);w[3]=nv;upd(TB,960ull*id,w,48);dr[id].ib=(u32)gadd(b+4+3*nv,2ull*ni);dr[id].ic=ni;memcpy(OB0[id],b,16);if(OB[id][3]>-1e8f)memcpy(OB[id],b,16);ord=1;r|=2;}}
-  else if(op==8){u32 k0=q[0];(void)k0;}}
+  else if(op==8){u32 pid=q[0],s=q[1],ni=q[2],t=cl0-1-pid;if(pid<NPC&&s<nd0){dr[t].ic=0;OB[t][3]=-1e9f;if(ni&&12+2ull*ni<=n){u32 at=(u32)gadd(q+3,2ull*ni);dr[t]=dr[s];dr[t].ib=at;dr[t].ic=ni;tbi[t]=s;MD_[t]=MD_[s];tsh[t]=tsh[s];memcpy(OB0[t],OB0[s],16);}}}
+  else if(op==9)litmesh(q[0],q[1],q[2],q+3,n-12);
+  else if(op==10){if(12+4ull*q[1]*q[2]<=n)littex(q[0],q[1],q[2],(u8*)(q+3));}
+  else if(op==11){if(4+sizeof(LTI)*(u64)q[0]<=n){litset(q[0],q+1);r|=2;}}}
  if(r&2)objup();if(ord)orders();chk();return r;}
 // -shot test: GVPACK = "folder|x,y,z,yaw;..."
 static void livetest(void){char*t=getenv("GVPACK");if(!t)return;t=_strdup(t);u32 sl=0;for(char*a=strtok(t,";");a;a=strtok(0,";")){char*b=strchr(a,'|');if(!b)continue;*b++=0;float x=0,y=0,z=0,w=0;sscanf(b,"%f,%f,%f,%f",&x,&y,&z,&w);u32 f,k;if(!pack(a,&f,&k)){logf_("no model %s\n",a);continue;}float c=cosf(w*.01745329f),s=sinf(w*.01745329f);

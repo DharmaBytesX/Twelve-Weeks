@@ -167,6 +167,35 @@ public partial class MainWindow
 					step++;
 					break;
 				case 14:
+					PlaceImports(eye, Vector3.Normalize(look - eye), Check);
+					wait = 0;
+					step++;
+					break;
+				case 15:
+					if (GameView.ModelsWaiting == 0 || ++wait > 12)
+					{
+						step++;
+					}
+					break;
+				case 16:
+					Check(g!.LiveLit >= 5, $"imported and re-coloured surfaces: {g.LiveLit}");
+					Check(g.LivePieces == 1, $"cut-out pieces: {g.LivePieces}");
+					rep.Add($"     {g.FrameMs:F1} ms per frame, {g.LiveSyncMs:F2} ms to collect");
+					Log.Info("gameview test: shot lit1");
+					step++;
+					break;
+				case 17:
+					_viewport.SetDccPreview(null);
+					_viewport.EndDetach();
+					_viewport.ClearProjectMaterials();
+					step++;
+					break;
+				case 18:
+					Check(g!.LiveLit == 0 && g.LivePieces == 0, $"all gone again: {g.LiveLit}, {g.LivePieces}");
+					Log.Info("gameview test: shot lit2");
+					step++;
+					break;
+				case 19:
 					ToggleGameView();
 					Check(!_viewport.GameViewOn, "the game view stops");
 					Log.Info("gameview test: shot off");
@@ -196,6 +225,79 @@ public partial class MainWindow
 			}
 		};
 		return true;
+	}
+
+	/// <summary>An imported file (textured box, plain ball, a game model by name), Project materials on a level object and on a barrel, a piece cut out of a level mesh.</summary>
+	private void PlaceImports(Vector3 eye, Vector3 dir, Action<bool, string> check)
+	{
+		Vector3 f = Vector3.Normalize(new Vector3(dir.X, 0f, dir.Z)), r = Vector3.Normalize(Vector3.Cross(f, Vector3.UnitY));
+		float floor = eye.Y + float.Parse(Environment.GetEnvironmentVariable("T2R_EDITOR_GVFLOOR") ?? "-1.6", CultureInfo.InvariantCulture);
+		Vector3 At(float ahead, float side) => new Vector3(eye.X, floor, eye.Z) + f * ahead + r * side;
+		byte[] px = new byte[64 * 64 * 4];
+		for (int i = 0; i < 64 * 64; i++)
+		{
+			bool on = ((i % 64) / 8 + i / 64 / 8) % 2 == 0;
+			px[4 * i] = (byte)(on ? 190 : 70);
+			px[4 * i + 1] = (byte)(i / 64 * 2 + 40);
+			px[4 * i + 2] = (byte)(on ? 60 : 120);
+			px[4 * i + 3] = 255;
+		}
+		GltfDoc d = new GltfDoc();
+		d.Images.Add(new GltfDoc.Image { Name = "checks", Png = PngWriter.Encode(px, 64, 64) });
+		d.Materials.Add(new GltfDoc.Mat { Name = "checks", Image = 0 });
+		d.Materials.Add(new GltfDoc.Mat { Name = "red", BaseColor = new Vector4(0.5f, 0.03f, 0.03f, 1f) });
+		GltfDoc.Prim Box(int mat)
+		{
+			List<float> p = new List<float>(), uv = new List<float>();
+			List<int> x = new List<int>();
+			for (int a = 0; a < 3; a++)
+			{
+				foreach (float s in new[] { -0.5f, 0.5f })
+				{
+					int o = p.Count / 3;
+					for (int k = 0; k < 4; k++)
+					{
+						float[] q = new float[3];
+						q[a] = s;
+						q[(a + 1) % 3] = (k & 1) - 0.5f;
+						q[(a + 2) % 3] = (k >> 1) - 0.5f;
+						p.AddRange(new[] { q[0], q[1] + 0.5f, q[2] });
+						uv.AddRange(new[] { (float)(k & 1), 1f - (k >> 1) });
+					}
+					x.AddRange(s > 0 ? new[] { o, o + 1, o + 2, o + 1, o + 3, o + 2 } : new[] { o, o + 2, o + 1, o + 1, o + 2, o + 3 });
+				}
+			}
+			return new GltfDoc.Prim { Pos = p.ToArray(), Uv = uv.ToArray(), Idx = x.ToArray(), Material = mat };
+		}
+		foreach (int mat in new[] { 0, 1, -1 })
+		{
+			GltfDoc.Mesh m = new GltfDoc.Mesh { Name = "box" + mat };
+			m.Prims.Add(Box(mat));
+			d.Meshes.Add(m);
+			d.AddNode(new GltfDoc.Node { Name = "box" + mat, Mesh = d.Meshes.Count - 1, T = At(4.5f, mat == 0 ? -1.4f : mat == 1 ? 0f : 1.4f) });
+		}
+		d.AddNode(new GltfDoc.Node { Name = "art_barrel-wood-hvk", T = At(4.5f, 2.6f) });
+		string glb = Path.Combine(ProjectStore.Root, "gv-import.glb");
+		d.Save(glb);
+		DccImportResult res = Core.DccImport.Read(glb);
+		check(res.Parts.Count(q => q.Subs.Any(s => s.Tex != null)) == 1, "the imported file keeps its picture: " + res);
+		_viewport!.SetDccPreview(res);
+		// a Project material (with a picture) on a placed barrel and on a level object in view
+		ViewportHost.ProjectMaterial pm = new ViewportHost.ProjectMaterial { Id = "gvtest", Pixels = px, Width = 64, Height = 64, FlatRgb = 0x805050 };
+		Spawner b = SpawnerPresets.SimpleObject(At(3.2f, 2.2f), _ => _document.GenerateSpawnerName("gv-test-1"));
+		b.ArtGroup = "barrel-wood-hvk";
+		RunWithTicksSuspended(() => _document.AddSpawners(new[] { b }));
+		_viewport.SetProjectMaterial(b, pm);
+		List<MapItem> near = _viewport.MapItems.Where(i => i.PlacementOffset > 0 && !i.Hidden && i.Meshes.Any(m => m.UVs != null) && Vector3.Dot(Vector3.Normalize(i.Center - eye), dir) > 0.8f && (i.Center - eye).Length() < 40f && i.Size.Length() is > 2f and < 16f).OrderBy(i => (i.Center - eye).Length()).ToList();
+		check(near.Count > 1, "level objects for the test: " + string.Join(", ", near.Take(4).Select(i => i.Name)));
+		if (near.Count > 1)
+		{
+			_viewport.SetProjectMaterial(near[0], pm);
+			MapItem cut = near[1];
+			MeshData cm = cut.Meshes.OrderByDescending(m => m.Indices.Count).First();
+			check(_viewport.BeginDetach(cut, cm, Enumerable.Range(0, cm.Indices.Count / 3).ToArray(), cut.Center), "a piece is cut out of " + cut.Name);
+			_viewport.SetDetachState(new Vector3(0f, 2f, 0f), Quaternion.CreateFromYawPitchRoll(0.5f, 0f, 0f));
+		}
 	}
 
 	/// <summary>One of everything that can be placed, in rows in front of the camera.</summary>
