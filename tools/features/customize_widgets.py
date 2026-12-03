@@ -162,7 +162,7 @@ WP_BAR_X0, WP_CELL, WP_GAP, WP_NSLOT = 420, 150, 24, 5      # = CZW_BAR_*: the b
 WP_PIC_H = 84
 WP_L_X, WP_R_X = 390, WP_BAR_X0 + WP_NSLOT * (WP_CELL + WP_GAP) - WP_GAP + 30    # < and >: more guns that way
 SOFT = ICONS + "cz-soft.png"         # customize_icons.soft: black that fades over 1/5 of its width and 2/5 of its height on each side
-# both modes: the dim left side (one picture, so it has no strips) and a little black behind the switch and the prompts (user 12-03)
+# both modes: the dim left side (one picture, so it has no strips) and a little black behind the switch and the prompts
 FADES = {"bgLeft": (-2560, -9000, 4600, 20000, 150), "bgSwitch": (2400, -54, 1700, 440, 120), "bgPrompts": (1080, 1782, 3000, 440, 120)}
 
 

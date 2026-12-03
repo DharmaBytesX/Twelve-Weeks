@@ -87,8 +87,8 @@ def _drop_parts(data, pat):
 
 
 def _m24_cover(data):
-    """The M24's magazine cover is painted like the stock, a pale strip across its metal floor plate that reads as a part sticking through
-    (user 12-03). Its texture coordinates move onto the plate's own metal, in every LOD (same file size)."""
+    """The M24's magazine cover is painted like the stock, a pale strip across its metal floor plate that reads as a part sticking through.
+    Its texture coordinates move onto the plate's own metal, in every LOD (same file size)."""
     p, out, n = _load(data), bytearray(data), 0
     for sm in p.submeshes:
         pos = p.positions(sm)

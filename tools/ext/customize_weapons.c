@@ -88,7 +88,7 @@ static float czw_vis(uint64_t now) {
     return f;
 }
 // near (the camera glides) the page stays up: only the cards and the names go away for a moment and come back as the other side's, and the
-// faction marks on the floor wait for the characters (user 12-03: "the ui briefly disappears when transitioning")
+// faction marks on the floor wait for the characters
 #define CZW_PART_OUT 125
 #define CZW_LOGO_B (110.0f / 255.0f)         // the back mark's own strength (customize_widgets BACK_A)
 static void czw_parts(uint64_t now, float marks) {
