@@ -18,7 +18,7 @@ const { isGameDir, exeBuild, gameStore, chooseGameExe, STEAM_APP_ID, EXE_BUILDS 
 const { setDllTarget, verifyWinmm } = require('./dll');
 const { resolveServer, probeServer } = require('./server');
 const { startRelay, LINK_URL } = require('./wslink');
-const { installMod, syncFeatureFlags, modCurrent, missingModFiles, writeToken, listFiles } = require('./install');
+const { installMod, clientHasVariant, syncFeatureFlags, modCurrent, missingModFiles, writeToken, listFiles } = require('./install');
 const { psGameProcs, gameProcDetails, killProc, killSteamHelpers, spTopUp } = require('./processes');
 const { quarantineForeignFiles } = require('./quarantine');
 const {
@@ -935,7 +935,7 @@ async function play(opts) {
     done: 0,
     total: 0,
   });
-  const qr = quarantineForeignFiles(cfg.game_dir, log, { skipCheck: opts.skipCheck });
+  const qr = quarantineForeignFiles(cfg.game_dir, log, { skipCheck: opts.skipCheck, epicClient: clientHasVariant(clientDir, 'epic') });
   if (qr && qr.moved && qr.moved.length) {
     // the label stays up long enough to be read: this only happens when something was moved
     progress({

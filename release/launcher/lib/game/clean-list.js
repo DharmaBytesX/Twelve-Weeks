@@ -112,6 +112,12 @@ const ARCHIVES = new Map([
   ['3cba53dbeb6bcd96', 94295010], // (name unknown)
 ]);
 
+// Epic Games installs have epic.psarc where Steam has steam.psarc (same content, other name). Keyed like ARCHIVES, with the whole file's
+// SHA-256. Only the winmm.dll of a client with Epic files knows this archive; an older one takes it for a foreign file (quarantine.js scan).
+const EPIC_ARCHIVES = new Map([
+  ['c798ed49cc4d78b1', 'a5d80ef4eaf0a7a04d01c968e925ce5e4577bf72d8a671e1a9adbc6670200ea0'], // epic.psarc, 475 B
+]);
+
 const ROOT_DLLS = [
   'cchromaeditorlibrary.dll',
   'cchromaeditorlibrary64.dll',
@@ -140,4 +146,4 @@ const ROOT_DLLS = [
   'eossdk-win64-shipping.dll',
 ];
 
-module.exports = { ARCHIVES, ROOT_DLLS };
+module.exports = { ARCHIVES, EPIC_ARCHIVES, ROOT_DLLS };

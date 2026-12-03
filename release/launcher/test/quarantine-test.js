@@ -52,6 +52,35 @@ const clean = () => {
 const logs = [];
 const log = (m) => logs.push(m);
 
+// Epic's archive: the real file is not in the repository, so the test puts its own content's hash into the list
+T('epic.psarc stays only with a client that has Epic files, and only unchanged', () => {
+  const { EPIC_ARCHIVES } = require('../lib/game/clean-list');
+  const key = q.pathHash('epic.psarc');
+  const real = EPIC_ARCHIVES.get(key);
+  assert.ok(/^[0-9a-f]{64}$/.test(real) && EPIC_ARCHIVES.size === 1);
+  EPIC_ARCHIVES.set(key, require('crypto').createHash('sha256').update('epic').digest('hex'));
+  try {
+    const E = 'build/pc/main/epic.psarc';
+    const run = (data, o, rel = E) => {
+      const gd = clean();
+      put(gd, rel, data);
+      const r = q.quarantineForeignFiles(gd, log, o);
+      return [r.moved, has(gd, rel), has(gd, 'twelve-weeks-moved/' + rel)];
+    };
+    assert.deepStrictEqual(run('epic', { epicClient: true }), [[], true, false]);
+    assert.deepStrictEqual(run('epic', {}), [[E], false, true]); // an older client: its winmm.dll does not know the file
+    assert.deepStrictEqual(run('epiC', { epicClient: true }), [[E], false, true]);
+    assert.deepStrictEqual(run('epic+', { epicClient: true }), [[E], false, true]);
+    assert.deepStrictEqual(run('', { epicClient: true }), [[E], false, true]);
+    const X = 'build/pc/main/tts1/epic.psarc'; // the right content in another place
+    assert.deepStrictEqual(run('epic', { epicClient: true }, X), [[X], false, true]);
+    const M = 'build/pc/main/mod.psarc';
+    assert.deepStrictEqual(run('epic', { epicClient: true }, M), [[M], false, true]);
+  } finally {
+    EPIC_ARCHIVES.set(key, real);
+  }
+});
+
 T('hash key matches the winmm manifest (known archives found by name)', () => {
   assert.strictEqual(q.pathHash('bin.psarc'), '90ad66a5fb67b1a7');
   assert.ok(SHD > 0 && TTS_HR > 0);

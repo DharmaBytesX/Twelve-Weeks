@@ -23,7 +23,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { ARCHIVES, ROOT_DLLS } = require('./clean-list');
+const crypto = require('crypto');
+const { ARCHIVES, EPIC_ARCHIVES, ROOT_DLLS } = require('./clean-list');
 const { loaderOwner } = require('../spmode');
 
 const MOVED_DIR = 'twelve-weeks-moved';
@@ -78,6 +79,20 @@ function pathHash(rel) {
   let h = 0xcbf29ce484222325n;
   for (const b of Buffer.from(rel, 'utf8')) h = ((h ^ BigInt(b)) * 0x100000001b3n) & MASK;
   return h.toString(16).padStart(16, '0');
+}
+
+/**
+ * SHA-256 of a small file ('' = unreadable or over 1 MB).
+ * @param {string} file
+ * @returns {string}
+ */
+function sha256(file) {
+  try {
+    if (fs.statSync(file).size > 1 << 20) return '';
+    return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -152,9 +167,10 @@ function isReShade(file) {
 /**
  * Find what does not belong in the game folder.
  * @param {string} gameDir
+ * @param {{epicClient?: boolean}} [o] epicClient: the client has files for the Epic exes, so its winmm.dll knows Epic's own archive
  * @returns {{move: string[], badSize: {rel: string, size: number, want: number}[], reshade: string[]}} paths relative to gameDir, forward slashes
  */
-function scan(gameDir) {
+function scan(gameDir, o = {}) {
   const move = [];
   const reshade = [];
   const badSize = [];
@@ -164,7 +180,8 @@ function scan(gameDir) {
     const want = ARCHIVES.get(pathHash(rel.toLowerCase()));
     const full = `build/pc/main/${rel}`;
     if (want === undefined) {
-      move.push(full);
+      const sha = o.epicClient && EPIC_ARCHIVES.get(pathHash(rel.toLowerCase()));
+      if (!sha || sha256(path.join(data, rel)) !== sha) move.push(full);
       continue;
     }
     let size = -1;
@@ -212,11 +229,11 @@ function destFor(gameDir, rel) {
  * archive has another size), unless opts.skipCheck.
  * @param {string} gameDir
  * @param {Function} log
- * @param {object} [opts] { skipCheck }
+ * @param {object} [opts] { skipCheck, epicClient }
  * @returns {{moved: string[], badSize: object[]}}
  */
 function quarantineForeignFiles(gameDir, log, opts = {}) {
-  const { move, badSize, reshade } = scan(gameDir);
+  const { move, badSize, reshade } = scan(gameDir, opts);
   const moved = [];
   const failed = [];
   for (const rel of move) {
