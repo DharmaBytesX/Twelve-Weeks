@@ -1089,6 +1089,34 @@ Honest gate (same as §12): no cutover, no `t2r-*.txt` toggle flipped in-repo, n
 renumbered. The four module surfaces above are now native but untested in-game; the remaining
 ext work (team-move rejoin, netsmooth's winmm / fixed-VA hooks, GUI pak widgets) stays ext-owned.
 
+**Native-owner bridges (2026-11-25 batch `gunlimit` / `helpcall` / `interrogation` /
+`interrogation_hud` / `intwarp`).** Four new `net/` owners, each with a pure `*-core.hpp` and a
+standalone C++17 test, all yielding to `t2r-ext.dll` (`boot::ExtLoaded()`), all untested in-game:
+`net/gunlimit/gunlimit.*` (`gunlimit-core.hpp`; daemon `kGunlimitReq 0xDE`/`kGunlimitRep 0xDF`
+`[u16 len][op][64B token][u16 mask]`; `net::ui::gearup13` seams `LoadoutLimitMask` /
+`IntendedLimitMask` / `FirstAllowedLoadout` / `ApplyGunlimitSwitch` / `LoadoutName`;
+`net::gunlimit::PickRefused`; `gunlimit::Tick` in `tick::Session` before `net::requeue::Tick`;
+reset in `ResetRuntime`; `t2r-no-gunlimit.txt`); `net/helpcall/helpcall.*` (`helpcall-core.hpp`;
+`NEVT_HELPCALL 0x9D` `[u8 kind][u8 downed slot]`; dispatch `case NEVT_HELPCALL`; `helpcall::Tick`;
+reset; `t2r-no-help-call.txt`; `BP_VER=1`); `net/interrogation/interrogation.*`
+(`interrogation-core.hpp` + `lockbox-data.hpp` `LOCKBOXES[25][2]`; daemon `kInterrogatReq 0xDC` /
+`kInterrogatRep 0xDD` `[64B token][u8 sub][u16 seq][u8 arg]` len 68; `NEVT_INTERROGATE 0x60`
+`[u8 victim][u8 state 1–5][u8 killer/team]`; dispatch `case NEVT_INTERROGATE`; `interrogation::Tick`;
+reset; `kDenyParts 50`/`kUnlockParts 30`/`kLbParts 250`; `kInterrogate`/`kIntShiv` via
+`net::anim::paired::Get`+`gameplay::melee2013::ByMove`; `t2r-no-interrogation.txt`);
+`net/interrogation_hud/*` (`interrogation-hud-core.hpp`, pure, test; widget bridge guarded + text
+fallback, `t2rIntHud`/`t2rIntMk0`/`t2rIntMk1`/`t2rIntPr`, `t2rIntRn` optional; `kSegs 5`/`kPips 3`/
+`kRn 24`/`kRp 24`/`kRing 72`); `net/intwarp/*` (`intwarp-core.hpp`, exact transliteration,
+`ExtraTotal=1632.256809 ms`, test; bridge off without a real animation-slowed signal; `intvox.cpp`
+`in.warped` wiring point). Daemon pins preserved (`NEVT_INTERROGATE=0x60`, `NEVT_HELPCALL=0x9D`,
+`kInterrogatReq=0xDC`, `kInterrogatRep=0xDD`, `kGunlimitReq=0xDE`, `kGunlimitRep=0xDF`); no ext
+wire opcode renumbered. Five standalone tests print `*_CORE_TEST_OK`. Honest gaps (no native
+seam): lockbox props / safe-dial pose / SP clips, `world_prompt`, lockbox spin + stage-sting PCM,
+`NTF_LB*` stage icons (use `NTF_WARN`+`Banner`), scoreBanner mode label, lobby lives/clock writes,
+winmm match-end `0x180062B00`, `ach_note`, `cz_career_safe`, helpcall mark-button latch
+`0x18013A7D0` + `Mark()` consumer + voice lines, intwarp animation-speed signal + `iw_tick` clock
+pull, gunlimit spawn-kit hook; `Mark()` exposed no consumer; `Mark()`/world-marker inert.
+
 ---
 
 ## Sequencing

@@ -238,7 +238,13 @@ enum NetEventType : uint8_t {
     // weapon icon for its kill / down row (net/ui/kill-feed-icons.cpp).
     NEVT_KFWEAPON    = 0x94,
     NEVT_MEX         = 0x9C,   // ext MSG_MEX: melee exchange window
+    // ext MSG_HELPCALL 0x9D (tools/ext/helpcall.c): [u8 kind 1 ping / 2 help][u8 downed slot].
+    // Pinned to the ext's own byte for cutover interop. Handled by net/helpcall/*.
+    NEVT_HELPCALL    = 0x9D,   // HelpCallEvent
     NEVT_MV3         = 0x9E,   // ext MSG_MV3: melee-v3 bubble / inputs / hash
+    // ext MSG_INTERROGATE 0x60 (tools/ext/interrogation.c): [u8 victim slot][u8 1 start / 2 done / 3 stopped / 4 dial tick / 5 unlock interrupted][u8 killer/team].
+    // Pinned to the ext's own byte for cutover interop. Handled by net/interrogation/*.
+    NEVT_INTERROGATE = 0x60,   // InterrogateEvent
 
     // ext MSG_WEATHER 0xAC (tools/ext/weather.c): the host's current blizzard strength.
     // Pinned to the ext's exact byte for cutover interop. See WeatherEvent for the
@@ -326,6 +332,11 @@ enum class NetDaemonOp : uint8_t {
     kClanStateRead  = 0xE0,   // [64B token] -> kClanStateReply
     kClanStateReply = 0xE1,   // "fac=1 st=1 day=3 ..." (parsed by clan-state.hpp)
     kClanReport     = 0xE2,   // [64B token][u32 seq][u32 parts][u8 flags][u8 n][n x (u8 label,u16 count)]
+    // REPORT PLAYER (tools/ext/report.c, build 202): [64B token]->0xD7 match list, [64B token][1][bits][slot][8B mid][u16 len][text]->0xD5.
+    kReportListReq  = 0xD6,   // [64B token] -> kReportListRep
+    kReportListRep  = 0xD7,   // "n=..\nm|<mid>|<age>\np|<mid>|<slot>|<steamid>|<name>.."
+    kReportReq      = 0xD4,   // [64B token][u8 1][u8 bits][u8 slot][8B mid][u16 len][text] -> kReportRep
+    kReportRep      = 0xD5,   // "ok=1 code=R12" / "ok=0 err=.."
     kClanChooseSide = 0xE4,   // [64B token][u8 side+1][u8 caps=0x01] -> kClanStateReply
     // Build-191 map vote (tools/daemon.py T2R_MAP_VOTE / tools/ext/mfnr.c).
     // Both requests answer with the same 0xEB state text; the option byte is
@@ -351,6 +362,14 @@ enum class NetDaemonOp : uint8_t {
     kRankTable      = 0xBF,   // request and reply are the same byte
     kFriendsRequest = 0xD8,
     kFriendsReply   = 0xD9,
+    // Per-team gun limit (tools/ext/gunlimit.c, op 0xDE / 0xDF): [64B token][u16 mask] ->
+    // "on=.. team=.. mask=.. deny=.. full=.. pend=..".
+    kGunlimitReq   = 0xDE,   // [64B token][u16 intended limit mask] -> kGunlimitRep
+    kGunlimitRep   = 0xDF,   // key=value reply, parsed by net/gunlimit/gunlimit-core.hpp
+    // Interrogation mode (tools/ext/interrogation.c, op 0xDC / 0xDD): [64B token][u8 sub][u16 seq][u8 arg] ->
+    // key=value reply.
+    kInterrogatReq = 0xDC,   // [64B token][u8 sub][u16 seq][u8 arg] -> kInterrogatRep
+    kInterrogatRep = 0xDD,   // key=value reply, parsed by net/interrogation/interrogation-core.hpp
     kJipClockReport = 0xE3,
     kJipClockReply  = 0xE5,
 };

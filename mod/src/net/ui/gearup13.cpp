@@ -24,6 +24,8 @@
 #include "engine/text-input.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/social/clanperk.hpp"
+#include "net/gunlimit/gunlimit.hpp"
+#include "net/gunlimit/gunlimit-core.hpp"
 #include "net/ui/denynote.hpp"
 #include "net/ui/notify.hpp"
 #include "net/ui/nrui.hpp"
@@ -33,6 +35,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +50,7 @@ namespace {
 
 using namespace core;
 namespace nrcore = net::ui::nrui::core;
+namespace glcore = net::gunlimit::core;
 
 // ---------------------------------------------------------------------------
 // 2013 skill data (tools/ext/skills.c). The table is data, not a rule: the
@@ -488,7 +493,7 @@ static bool SetName(int slot, const char* name, const char* why)
     NamesSave();
     return true;
 }
-static const char* LoadoutName(int idx, char* out, size_t cap)
+static const char* LoadoutNameText(int idx, char* out, size_t cap)
 {
     const int slot = SlotOfIndex(idx);
     if (slot >= 0) {
@@ -1028,9 +1033,13 @@ static bool LjImport()
     const LauncherActivePick pick = LauncherActiveFromJson(doc, g_store.n, kClassCount);
     if (pick.valid) {
         const int want = pick.custom ? IndexOfSlot(pick.index) : kCustom + pick.index;
-        // No native equivalent of ext gl_pick_refused() (the team-gun limit):
-        // an otherwise valid pick still takes the same pending-spawn path.
-        g_store.active = want;
+        if (net::gunlimit::PickRefused(want)) {
+            // the daemon refused this pick: keep the current loadout; PickRefused
+            // already raised the buzz + notice.
+            TO1_LOG("gearup13: launcher pick %d refused by the gun limit\n", want);
+        } else {
+            g_store.active = want;
+        }
     } else ++fixed;
     StoreSave();
     if (inMatch) {
@@ -1822,6 +1831,9 @@ static void SelectLoadout(int idx, bool edit)
 {
     StoreLoad();
     if (SlotOfIndex(idx) < 0 && ClassOfIndex(idx) < 0) return;
+    // Refuse before touching the saved / active state: a refused pick changes nothing
+    // (PickRefused is a no-op unless a live daemon answer makes the limit active).
+    if (net::gunlimit::PickRefused(idx)) return;
     uint64_t s4 = 0;
     const Loadout& l = SavedLoadout(idx, s4);
     g_store.active = idx;
@@ -1833,7 +1845,7 @@ static void SelectLoadout(int idx, bool edit)
         WriteLobby(copy, true);
         Sfx("sfx-select");
         char b[64], msg[128];
-        LoadoutName(idx, b, sizeof b);
+        LoadoutNameText(idx, b, sizeof b);
         std::snprintf(msg, sizeof msg, "%s equipped - you'll spawn with it next life", b);
         net::notify::Push(net::notify::NTF_LOADOUT, msg, 3.0f);
         TO1_LOG("gearup13: pending mid-match loadout %d\n", idx);
@@ -1911,6 +1923,23 @@ static void PromptsName()
     nrui::Prompts(p, 3);
 }
 
+// Drop the <font ...> tags the gunlimit detail prefix carries (ext gu_nofont),
+// leaving plain text for the row description.
+static void StripTags(const char* in, char* out, size_t cap) noexcept
+{
+    if (!out || cap == 0) return;
+    out[0] = 0;
+    if (!in) return;
+    size_t o = 0;
+    bool tag = false;
+    for (const char* p = in; *p && o + 1 < cap; ++p) {
+        if (*p == '<') { tag = true; continue; }
+        if (tag) { if (*p == '>') tag = false; continue; }
+        out[o++] = *p;
+    }
+    out[o] = 0;
+}
+
 static void DrawNameBox(uint64_t now)
 {
     Vis("anim-group.nb", g.nameOn);
@@ -1939,7 +1968,7 @@ static void DrawList(uint64_t now)
         const int idx = PosIndex(pos, g_store.n);
         const bool cr = pos == g_store.n;
         const bool foc = pos == g.lst;
-        const bool blocked = !cr && idx >= 0 && SlotOfIndex(idx) >= 0 && g_store.n >= kCustomMax;
+        const bool blocked = !cr && idx >= 0 && net::gunlimit::RowBlocked(idx);
         char b[96];
         std::snprintf(base, sizeof base, "anim-group.lst.lsRow%d.lsName%d", w, w);
         if (cr) {
@@ -1950,7 +1979,7 @@ static void DrawList(uint64_t now)
             Txt(base, tag);
         } else {
             char nm[64];
-            LoadoutName(idx, nm, sizeof nm);
+            LoadoutNameText(idx, nm, sizeof nm);
             Fit(base, nm, 640.0f, 33.0f, !foc);
             std::snprintf(base, sizeof base, "anim-group.lst.lsRow%d.lsTag%d", w, w);
             std::snprintf(b, sizeof b, "%s", blocked ? "<font color=\"#F0F0F0\">TOO MANY</font>"
@@ -2018,9 +2047,19 @@ static void DrawList(uint64_t now)
                 ? "New loadouts are made in GEAR UP from the menu."
                 : "Make a new custom loadout. SELECT to name it, then choose its gear.");
     } else if (pvIdx >= 0) {
-        LoadoutName(pvIdx, nm, sizeof nm);
+        LoadoutNameText(pvIdx, nm, sizeof nm);
         const int c = ClassOfIndex(pvIdx);
         std::snprintf(desc, sizeof desc, "%s", c >= 0 ? kClasses[c].desc : "Your own loadout. SELECT to change its gear.");
+        if (shown && net::gunlimit::RowBlocked(pvIdx)) {
+            // ext gl_detail_prefix: the dimmed row's description starts with the
+            // tag-stripped "Too many of <GUN> on team." (gu_nofont).
+            const char* gun = glcore::NameOf(net::ui::gearup13::LoadoutLimitMask(pvIdx));
+            char pref[128], stripped[128], combined[512];
+            std::snprintf(pref, sizeof pref, glcore::DetailPrefix(), gun ? gun : "?");
+            StripTags(pref, stripped, sizeof stripped);
+            std::snprintf(combined, sizeof combined, "%s%s", stripped, desc);
+            std::snprintf(desc, sizeof desc, "%s", combined);
+        }
     } else {
         nm[0] = 0; desc[0] = 0;
     }
@@ -2353,7 +2392,7 @@ static void ListInput(uint64_t now, bool click)
             const int idx = PosIndex(g.lst, g_store.n);
             if (SlotOfIndex(idx) >= 0 && postmatch::Lo() == postmatch::LoState::List) {
                 char def[64];
-                LoadoutName(idx, def, sizeof def);
+                LoadoutNameText(idx, def, sizeof def);
                 NameBegin(2, SlotOfIndex(idx), def);
             }
             return;
@@ -2374,7 +2413,7 @@ static void ListInput(uint64_t now, bool click)
         const int idx = PosIndex(g.lst, g_store.n);
         if (SlotOfIndex(idx) >= 0 && postmatch::Lo() == postmatch::LoState::List) {
             char def[64];
-            LoadoutName(idx, def, sizeof def);
+            LoadoutNameText(idx, def, sizeof def);
             NameBegin(2, SlotOfIndex(idx), def);
         }
         return;
@@ -2396,7 +2435,7 @@ static void ListInput(uint64_t now, bool click)
             const int idx = PosIndex(g.lst, g_store.n);
             if (SlotOfIndex(idx) >= 0 && postmatch::Lo() == postmatch::LoState::List) {
                 char def[64];
-                LoadoutName(idx, def, sizeof def);
+                LoadoutNameText(idx, def, sizeof def);
                 NameBegin(2, SlotOfIndex(idx), def);
             }
         }
@@ -2416,7 +2455,7 @@ static void EditInput(uint64_t now, bool click)
         && (engine::menu_input::CommandEdge(SID("menu-next"), g.hNext)
             || engine::text_input::Edge('E') || (click && g.promptAct == 5))) {
         char def[64];
-        LoadoutName(g_store.active, def, sizeof def);
+        LoadoutNameText(g_store.active, def, sizeof def);
         NameBegin(0, SlotOfIndex(g_store.active), def);
         g.clickFrame = static_cast<int>(Frame());
         return;
@@ -2539,6 +2578,94 @@ static void ViewSlide(uint64_t now)
 }
 
 } // namespace
+
+// ---- gunlimit seam definitions (declared in gearup13.hpp; gunlimit.cpp calls them) ----
+
+namespace {
+
+uint32_t LimitMaskOfLoadout(const Loadout& l) noexcept
+{
+    const std::array<const char*, 3> ids = {
+        Row(0, l.w[0]).sid,
+        Row(1, l.w[1]).sid,
+        Row(2, l.w[2]).sid,
+    };
+    return glcore::MaskOf(ids.data(), static_cast<int>(ids.size()));
+}
+
+Loadout LoadoutAt(int idx, uint64_t& s4) noexcept
+{
+    StoreLoad();
+    Loadout l = SavedLoadout(idx, s4);
+    l.s4 = s4;
+    return l;
+}
+
+} // namespace
+
+uint32_t LoadoutLimitMask(int idx) noexcept
+{
+    uint64_t s4 = 0;
+    return LimitMaskOfLoadout(LoadoutAt(idx, s4));
+}
+
+uint32_t IntendedLimitMask() noexcept
+{
+    if (g_pending) {
+        uint64_t s4 = 0;
+        return LimitMaskOfLoadout(LoadoutAt(g_pending - 1, s4));
+    }
+    StoreLoad();
+    return LimitMaskOfLoadout(Current());
+}
+
+int FirstAllowedLoadout(uint32_t blocked) noexcept
+{
+    StoreLoad();
+    auto allowed = [&](int r) noexcept {
+        if (SlotOfIndex(r) < 0 && ClassOfIndex(r) < 0) return false;
+        uint64_t s4 = 0;
+        const Loadout l = LoadoutAt(r, s4);
+        return l.w[0] != kEmptyRow && ValidLoadout(l)
+            && (LimitMaskOfLoadout(l) & blocked) == 0;
+    };
+    // ext gl_fallback order: preset classes first, then custom slots.
+    for (int r = kCustom; r < kFirstExtra; ++r)
+        if (allowed(r)) return r;
+    for (int r = 0; r < kCustom; ++r)
+        if (allowed(r)) return r;
+    for (int r = kFirstExtra; r < kFirstExtra + (g_store.n - kCustom); ++r)
+        if (allowed(r)) return r;
+    return -1;
+}
+
+void ApplyGunlimitSwitch(int idx) noexcept
+{
+    if (SlotOfIndex(idx) < 0 && ClassOfIndex(idx) < 0) return;
+    uint64_t s4 = 0;
+    const Loadout l = LoadoutAt(idx, s4);
+    g_store.active = idx;
+    g_s4Current = s4;
+    Loadout copy = l;
+    copy.s4 = s4;
+    // ext gl_switch: before the first spawn the lobby object is written at once;
+    // once in the game the pick waits for the next life like any mid-match pick.
+    if (net::match::liveness::Live() || postmatch::Lo() == postmatch::LoState::Match) {
+        g_pending = idx + 1;
+        SnapTake();
+        TO1_LOG("gearup13: gunlimit switch to loadout %d pending for next life\n", idx);
+    } else {
+        g_pending = 0;
+        WriteLobby(copy, true);
+        TO1_LOG("gearup13: gunlimit switch to loadout %d applied now (pre-match)\n", idx);
+    }
+    StoreSave();
+}
+
+const char* LoadoutName(int idx, char* out, size_t cap) noexcept
+{
+    return LoadoutNameText(idx, out, cap);
+}
 
 bool Enabled()
 {
@@ -2682,7 +2809,7 @@ void Tick(uint64_t now)
     char head[96];
     const postmatch::LoState lo = postmatch::Lo();
     if (g.view == 1) {
-        LoadoutName(g_store.active, head, sizeof head);
+        LoadoutNameText(g_store.active, head, sizeof head);
     } else if (lo == postmatch::LoState::Choose) {
         const int code = engine::lobby::FlowCode();
         int left = code >= 100 ? code - 100 : (code >= 0 ? code : 0);

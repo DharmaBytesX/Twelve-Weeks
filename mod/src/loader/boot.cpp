@@ -88,6 +88,10 @@
 #include "net/match/explosives2013.hpp"
 #include "net/match/flame2013.hpp"
 #include "net/match/flashlight.hpp"
+#include "net/gunlimit/gunlimit.hpp"
+#include "net/helpcall/helpcall.hpp"
+#include "net/interrogation/interrogation.hpp"
+#include "net/report/report.hpp"
 #include "net/gift/gift.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/social/friends13.hpp"
@@ -418,6 +422,7 @@ namespace boot {
 			menu::sendoff::Tick(now);  // menu send-off: shared horn t=0, birds, fades and clips
 			menu::titlebg::Tick(now);  // title background: Hillcrest camera, FOV and boot cover
 			net::ui::nrui::Tick(now); // shared No Return frame glides (after page writers)
+			net::interrogation::Tick(now);       // 2013 Interrogation mode (0xDC/0xDD); before requeue + bloodbuild
 			net::requeue::Tick();     // post-match requeue 0xBC poll / WAITING FOR PLAYERS label
 			net::anim::paired::hold::Tick(); // limp / deferred clear / held lethal hp at the pair's end
 			net::match::exec_gore::Tick();  // gun-exec shot wound / pool producer (before bloodbuild drains them)
@@ -436,6 +441,9 @@ namespace boot {
 			net::match::explosives2013::Tick();  // 0x93 blast judging + molotov fire fields
 			net::match::flame2013::Tick();       // 0x90 flame state / cone damage ticks
 			net::match::flashlight::Tick();      // opt-in 0xAB aim sync / puppet lights
+			net::gunlimit::Tick(now);            // per-team gun limit (0xDE/0xDF daemon)
+			net::helpcall::Tick();               // downed-teammate ping / call (0x9D)
+			net::report::Tick(now);              // REPORT PLAYER (0xD6/0xD7 + 0xD4/0xD5)
 		}
 
 		static void Late()

@@ -22,6 +22,12 @@
 #include "scopeglint.hpp"
 #include "notify.hpp"
 #include "glass.hpp"
+#include "gunlimit/gunlimit.hpp"
+#include "helpcall/helpcall.hpp"
+#include "interrogation/interrogation.hpp"
+#include "interrogation_hud/interrogation-hud.hpp"
+#include "intwarp/intwarp.hpp"
+#include "report/report.hpp"
 #include "afk.hpp"
 #include "net-direct.hpp"
 #include "jip-report.hpp"
@@ -1778,6 +1784,7 @@ namespace net::replication {
                 net::ui::prompt_producer::Tick(hudNow);  // native Show() feeds (dodge window, supply box)
                 net::ui::prompt_anim::Draw(hudNow);      // self-drawn key prompts (no winmm hook)
                 net::notify::Draw();   // styled notification text (the widgets are driven by notify::Tick)
+                net::interrogation_hud::Draw();  // 2013 Interrogation HUD (widgets + text fallback)
                 net::afk::Draw();      // anti-AFK warning (ported from tools/ext/afk.c)
             }
         }
@@ -2423,6 +2430,21 @@ namespace net::replication {
             break;
         }
 
+        // ext MSG_INTERROGATE 0x60: [u8 victim][u8 state][u8 killer/team] -- the
+        // 2013 Interrogation peer wire (start / done / stopped / dial tick /
+        // unlock interrupted). Native owner yields to t2r-ext.dll.
+        case NEVT_INTERROGATE: {
+            net::interrogation::OnEvent(senderSlot, data, size);
+            break;
+        }
+
+        // ext NEVT_HELPCALL 0x9D: [u8 kind 1 ping / 2 help][u8 downed slot] --
+        // the downed-teammate ping / call feature. Native owner yields to ext.
+        case NEVT_HELPCALL: {
+            net::helpcall::OnEvent(senderSlot, data, size);
+            break;
+        }
+
         default:
             break;
         }
@@ -2498,6 +2520,12 @@ namespace net::replication {
             net::match::explosives2013::Reset();  // blast queue / molotov fire fields
             net::match::flame2013::Reset();       // own flame / peer flames / hit clocks
             net::match::flashlight::Reset();      // local toggle / peers / puppets / patch latch
+            net::gunlimit::Reset();               // gun limit: limits, daemon state, held notice
+            net::helpcall::Reset();               // helpcall: marks, cooldowns, button latch
+            net::interrogation::Reset();          // interrogation: reply latch, event queue, run latch
+            net::interrogation_hud::Reset();      // interrogation HUD widget cache
+            net::intwarp::Reset();                // intwarp: no session state
+            net::report::Reset();                 // REPORT PLAYER box + worker intent
             net::gift::Reset();
             net::match::skill_sync::Reset();
             net::netsmooth::bridge::ResetAll();

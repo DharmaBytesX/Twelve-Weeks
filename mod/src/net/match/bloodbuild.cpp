@@ -31,6 +31,7 @@
 #include "net-common.hpp"
 #include "net-player.hpp"
 #include "paired.hpp"
+#include "net/interrogation/interrogation.hpp"
 #include "player-status.hpp"
 
 #include <windows.h>
@@ -1071,17 +1072,14 @@ namespace net::match::bloodbuild {
                 && MhfxClass(weapon, nullptr, nullptr) == kMhfxBlade;
         }
 
-        // ext IntLive(): !g_noInt && g_int.ok && g_int.on && MatchSubstate() == 6. g_int.on
-        // comes from the server's 0xDD mode answer; the mod has no port of that query (nor
-        // an interrogation mode state), so this stays an explicit honest gate. Treating it
-        // as "off" is the ext's own old-server answer (interrogation.c: g_int.ok = 1,
-        // g_int.on = 0 after 3 unanswered 0xDD asks). Only a 0xDD port may flip this.
-        constexpr bool kIntModeAnswerPorted = false;
+        // ext IntLive(): !g_noInt && g_int.ok && g_int.on && MatchSubstate() == 6. The
+        // server's 0xDD mode answer is now ported: net::interrogation::Active() reads the
+        // native 0xDC/0xDD owner (`g_int.ok && g_int.on`, not opted out, substate 6), with
+        // its own old-server fallback to Supply Raid after 3 unanswered asks. Falls back to
+        // the in-match gate when no native interrogation owner state exists.
         bool IntLive()
         {
-            if (!kIntModeAnswerPorted)
-                return false;                    // Supply Raid / no interrogation mode
-            return engine::lobby::InMatch();     // the remaining ext gate
+            return net::interrogation::Active();   // ext: !g_noInt && g_int.ok && g_int.on && substate==6
         }
 
         bool MeleeBladeKills(uint64_t weapon)

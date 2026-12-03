@@ -78,10 +78,11 @@ namespace net::notify {
             "streaming/t2r/icons/notify-blade.png",     // BLADE
             "streaming/t2r/icons/notify-bomb.png",      // BOMB
             "streaming/t2r/icons/notify-supply.png",    // SUPPLY
+            "streaming/t2r/icons/notify-warn.png",      // LAST (reference NTF_LAST; no dedicated icon asset -> warn)
         };
         const char* const kKindNames[NTF_N] = {
             "info", "heal", "revive", "warn", "server", "loadout",
-            "covert", "move", "craft", "blade", "bomb", "supply",
+            "covert", "move", "craft", "blade", "bomb", "supply", "last",
         };
 
         // ---- queue -------------------------------------------------------------
@@ -515,6 +516,9 @@ namespace net::notify {
             return NTF_CRAFT;
         if (Has(t, "can't") || Has(t, "cannot"))
             return NTF_MOVE;
+        // build-202 reference notify.c: lms.c's other end-stat / last-man-standing.
+        if (Has(t, "One vs One!") || Has(t, "Sudden Death") || Has(t, "Last enemy left"))
+            return NTF_LAST;
         return NTF_INFO;
     }
 

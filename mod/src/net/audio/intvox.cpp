@@ -16,6 +16,7 @@
 #include "engine/script.hpp"
 #include "gameplay/melee2013.hpp"
 #include "net/anim/paired.hpp"
+#include "net/intwarp/intwarp.hpp"
 #include "net/match/bloodbuild.hpp"
 #include "net/match/net-player.hpp"
 #include "net/protocol/net-protocol.hpp"
@@ -332,7 +333,7 @@ namespace net::audio::intvox {
             in.impactMs = 2267.0;
             in.swingMs = 4300.0;
             in.smashMs = 5000.0;
-            in.warped = false;                 // the native move is not slowed
+            in.warped = net::intwarp::Warped();   // off unless a real animation-slowed signal exists (none native yet)
             in.fist = fist;
             in.uid = ps.uid;
             in.pair = pair;

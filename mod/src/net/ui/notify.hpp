@@ -25,6 +25,7 @@ namespace net::notify {
     enum NtfKind : int {
         NTF_INFO, NTF_HEAL, NTF_REVIVE, NTF_WARN, NTF_SERVER, NTF_LOADOUT,
         NTF_COVERT, NTF_MOVE, NTF_CRAFT, NTF_BLADE, NTF_BOMB, NTF_SUPPLY,
+        NTF_LAST,   // build-202 reference notify.c: lms.c's other end-stat / final banner
         NTF_N
     };
 

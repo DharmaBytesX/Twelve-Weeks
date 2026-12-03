@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 // Native owner of tools/ext/gearup13.c: the 2013 GEAR UP page -- one tick-driven
@@ -40,5 +41,31 @@ namespace net::ui::gearup13 {
     // skill sync and the Crafter consumer.
     void LocalSkillRows(uint8_t id[4], uint8_t lv[4]) noexcept;
     int  LocalSkillLevel(int id) noexcept;
+
+    // ---- gunlimit seams (net/gunlimit/gunlimit.cpp calls these; no header cycle -
+    // gearup13.hpp does not include gunlimit.hpp and vice versa) ----------------
+
+    // The limit mask of loadout idx: bit i set when any of its 3 weapon rows
+    // (Row(ws,row).sid for ws 0=large,1=small,2=purch) carries a gun from the
+    // gunlimit table. 0 when it carries none.
+    uint32_t LoadoutLimitMask(int idx) noexcept;
+
+    // The limit mask of the loadout the player intends to spawn with: the
+    // pending pick (g_pending) when one exists, else the lobby object's.
+    uint32_t IntendedLimitMask() noexcept;
+
+    // First candidate loadout (preset classes then created custom slots) whose
+    // limit mask does not intersect `blocked` and that is a valid loadout;
+    // -1 when none.
+    int FirstAllowedLoadout(uint32_t blocked) noexcept;
+
+    // Apply a mid-match gunlimit switch to loadout `idx`: pending + SnapTake()
+    // + WriteLobby(copy,true). Never calls SelectLoadout() (no recursion back
+    // through PickRefused). No-op outside a live match or for a bad index.
+    void ApplyGunlimitSwitch(int idx) noexcept;
+
+    // Public wrapper of the static LoadoutNameText below (the name the page
+    // draws for loadout idx).
+    const char* LoadoutName(int idx, char* out, size_t cap) noexcept;
 
 } // namespace net::ui::gearup13
