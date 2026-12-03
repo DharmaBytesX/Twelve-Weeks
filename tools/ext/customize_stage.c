@@ -916,6 +916,10 @@ static void czw_bench_cam(float *pose);
 static void czw_bench_tick(const float *fp, uint64_t now);
 static void czw_bench_hide(const float *fp);
 static void czw_bench_lights(void);
+static int czw_near(const float *cam);
+static float czw_mix(void);
+static void czw_glide(float s, float *pose);
+static void czw_mix_lights(float m);
 static void czs_off(const char *why, int fade) {
     if (!CZS.on) return;
     czw_bench_drop();
@@ -1291,8 +1295,11 @@ static void czs_tick(int page_up, int edit_fac) {
         if (g_czs_t_fov > 1.0f) pose[5] = g_czs_t_fov;
         pose[4] += g_czs_t_pitch; pose[3] += g_czs_t_yaw;
     }
-    const int bench = czw_bench_on();
+    // near: the bench stands by the characters all the time and the camera glides between the two
+    const int near_b = czw_near(cam), bench = czw_bench_on() && !near_b;
+    const float mix = czw_mix();
     if (bench) czw_bench_cam(pose);
+    else if (mix > 0.0f) czw_glide(mix, pose);
     memcpy(g_cz_cam, pose, sizeof pose);
     g_cz_cam_on = 1;
     // an outfit edit: respawn that faction's model in its new look (same place)
@@ -1382,7 +1389,16 @@ static void czs_tick(int page_up, int edit_fac) {
         czw_bench_lights();
         return;
     }
-    czw_bench_hide(fp);
+    if (near_b) czw_bench_tick(fp, now); else czw_bench_hide(fp);
+    // at the bench or on the way: the models stand as they are
+    if (mix > 0.0f && !CZS.swap_t0) {
+        CZS.drag = 0;
+        czs_place(&CZS.m[CZS.front], fp, ry[0] + (CZS.user_yaw + CZS.z_my) * 3.14159265f / 180.0f);
+        czs_place(&CZS.m[!CZS.front], bp, ry[1]);
+        if (mix < 1.0f) czs_lights(sc, cam, yaw, fp, bp);
+        czw_mix_lights(mix);
+        return;
+    }
     // the exchange: CZ.fac changed (SWITCH FACTION / a click on the back model or its logo)
     if (edit_fac != CZS.front && !CZS.swap_t0) {
         CZS.swap_t0 = now; CZS_LOG("swap to %s (%d ms, dir %d, mode %d)", CZ_FAC_NAME[edit_fac], CZS.swap_ms, CZS.swap_dir, CZS.swap_mode);

@@ -3,8 +3,10 @@
 // CHALLENGES) is customize.c's: a gun is a category of it. Included by customize.c after customize_stage.c (uses CZ, CZS and the stage's
 // camera and lights).
 //
-// The way in and back: TAB, pad View, or a click on the other name in the switch. The screen goes black, the page and the stage change under
-// the black, then it lifts (czw_vis drives the page's alpha: Gui2 draws over the fade).
+// The way in and back: TAB, pad View, or a click on the other name in the switch. A bench that stands near the characters (czw_near) is in the
+// scene all the time, so are they: the page fades away, the camera glides over in CZW_GLIDE_S (czw_glide), the page comes back as the other side.
+// A bench far from them: the screen goes black, the page and the stage change under the black, then it lifts (czw_vis drives the page's alpha:
+// Gui2 draws over the fade), and the models wait out of sight.
 // The stage: the two character models wait CZS_HIDE_Y over their places, the No Return workbench (t2r-hub-workbench) stands at its place of
 // the menu scene (bench_places.json, written by hand or by the level editor's placer -> bench_places.h), the focused model of the gun lies
 // on it, the menu camera looks down at it and the three photo-mode lights shine on it. F / pad X = FLIP WEAPON: it turns over to its other
@@ -33,6 +35,8 @@ static int apply_bundle_proc(uint64_t pid, const char *bundle, uint64_t *ret);  
 #define CZW_BAR_GAP 24.0f
 #define CZW_RAD 0.01745329f
 #define CZW_NOBJ (GM_NGUN_C * GM_NMODEL)
+#define CZW_GLIDE_S 0.9f                     // the camera's way between the characters and the bench (= the level editor's preview)
+#define CZW_NEAR_M 12.0f                     // how far a bench can be from the characters' camera for it
 #define CZW_HOLD_MS 450                      // black between the cut and the fade in (a first visit loads the bench's textures)
 
 // where the bench stands in a menu scene (bench_places.py has the units): everything but the bench's own place is in the bench's frame
@@ -43,6 +47,10 @@ typedef struct { float pos[3], yaw, off[3], turn; char actor[40]; float spot[3],
 static czw_place_t g_czw_place[3];               // by menu scene: 1 WLF, 2 Seraphites
 static struct {
     int bench;                                   // the stage shows the bench
+    int made, glide;                             // this visit: the place files are read; 1 = the bench is near: it stays, the camera glides
+    int stay;                                    // the near bench has its gun
+    float mix; double mix_s;                     // 0 = the camera is at the characters .. 1 = at the bench (even steps), when it last moved
+    float turn; int turn_ok;                     // the turn between the two (degrees): its way round is chosen when the camera leaves the characters
     int h_tab, go;                               // the switch key's state; go: 1 to WEAPONS, -1 back (under the fade out)
     uint64_t t_go, show_at;                      // when the fade out began / when the page may fade in
     uint64_t b_obj, g_obj[CZW_NOBJ], g_part[CZW_NOBJ];      // per model: the object, when it gets its long barrel (0 = no / done)
@@ -54,7 +62,7 @@ static struct {
     int pv_k; uint64_t pv_at;                    // the focused model that is not shown yet, and since when it has the focus
     int ccat;                                    // the outfit category the page goes back to
     int flip; double flip_s; float flip_sent;    // FLIP WEAPON: 1 = on its other side, when the turn began (0 = none runs)
-    float light, drop_h; int off, proc;
+    float light, drop_h; int off, proc, cut;     // cut: never glide
     char b_actor[40];                            // the bench object's actor
     float cd, cz; double cam_s;                  // the camera's eased distance (by the gun's length) / zoom, and when it last moved
     float cv[8];                                 // the rest of it, eased: distance, tan of half its view, pitch, yaw off the bench's, side, at x y z
@@ -66,6 +74,9 @@ static const gm_model_t *czw_m(void) { return &GM_GUN[CZWS.gun].m[CZWS.model]; }
 static const czw_place_t *czw_pl(void);
 static int czw_enabled(void) { static int off = -1; if (off < 0) { FILE *f = exe_side_open("t2r-no-customize-weapons.txt", "r"); off = f != NULL; if (f) fclose(f); } return !off; }
 static int czw_going(void) { return CZWS.go != 0; }
+static void czw_read_file(void);
+static void czw_places_load(int first);
+static void czw_show(int g, int m);
 // how much of the page is drawn through a switch: 1 = all
 static float czw_vis(uint64_t now) {
     if (CZWS.go) { float f = 1.0f - (float)(now - CZWS.t_go) / 160.0f; return f < 0.0f ? 0.0f : f; }
@@ -99,26 +110,25 @@ static void czw_go(int dir, const char *why) {
     if (CZWS.go || !czw_enabled() || (CZS.on && (!CZS.cam_ready || CZS.swap_t0))) return;      // (an exchange on the stage, or it is still opening)
     CZWS.go = dir; CZWS.t_go = GetTickCount64();
     ui_sfx("sfx-select");
-    fade_to_black(0.16f, 0.10f + CZW_HOLD_MS / 1000.0f, 0.35f);
-    xlog("customize: switching to %s (%s)", dir > 0 ? "WEAPONS" : "CHARACTER", why);
+    if (CZWS.glide) { g_cz_zoom = 0; g_cz_zoom_u = 1.0f; if (dir > 0 && CZWS.mix <= 0.0f) CZWS.cd = 0; }
+    else fade_to_black(0.16f, 0.10f + CZW_HOLD_MS / 1000.0f, 0.35f);
+    xlog("customize: switching to %s (%s)%s", dir > 0 ? "WEAPONS" : "CHARACTER", why, CZWS.glide ? ": the camera glides" : "");
 }
-static void czw_read_file(void);
-static void czw_places_load(int first);
-static void czw_show(int g, int m);
 static void czw_go_tick(uint64_t now) {
     if (!CZWS.go || now - CZWS.t_go < 190) return;
     if (top_page() == cz_page_id() && CZ.up && !CZ.quiet && !CZ.closing) {
         g_cz_zoom = 0; g_cz_zoom_u = 1.0f;
         if (CZWS.go > 0 && !cz_wp()) {
-            CZWS.bench = 1; CZWS.shown = -1; CZWS.cd = 0; CZWS.ccat = CZ.cat;
+            CZWS.bench = 1; CZWS.ccat = CZ.cat;
             CZ.cat = CZ_NCAT + CZWS.gun;
-            czw_read_file(); czw_places_load(1); czw_show(CZWS.gun, cz_equipped(CZ.cat));
+            czw_read_file(); czw_places_load(1);
+            if (!CZWS.glide) { CZWS.shown = -1; CZWS.cd = 0; czw_show(CZWS.gun, cz_equipped(CZ.cat)); }       // (near: it lies there)
         } else if (CZWS.go < 0 && cz_wp()) { CZWS.bench = 0; CZ.cat = CZWS.ccat; }
         CZ.foc[CZ.cat] = cz_eq_row(CZ.cat); CZ.off[CZ.cat] = 0; CZ.key = 0;
         cz_keep_visible();
         xlog("customize: %s", cz_wp() ? "WEAPONS" : "CHARACTER");
     }
-    CZWS.show_at = now + CZW_HOLD_MS;
+    CZWS.show_at = CZWS.glide ? CZWS.t_go + (uint64_t)(CZW_GLIDE_S * 1000.0f) - 200 : now + CZW_HOLD_MS;
     CZWS.go = 0;
 }
 
@@ -134,6 +144,7 @@ static void czw_read_file(void) {
         else if (n >= 2 && !strcmp(k, "drop") && a >= 0.0f && a < 1.0f) CZWS.drop_h = a;
         else if (n >= 2 && !strcmp(k, "proc")) CZWS.proc = a > 0.5f;
         else if (n >= 2 && !strcmp(k, "off")) CZWS.off = a > 0.5f;
+        else if (n >= 2 && !strcmp(k, "glide")) CZWS.cut = a < 0.5f;
     }
     fclose(f);
 }
@@ -353,7 +364,7 @@ static void czw_bench_cam(float *pose) {
     if (dt > 0.1f) dt = 0.1f;
     if (CZWS.cd <= 0.0f) { CZWS.cd = d; CZWS.cz = 0; memcpy(C, V, sizeof V); }               // the view opens: there at once
     const float e = 1.0f - expf(-dt / 0.16f);
-    CZWS.cd += (d - CZWS.cd) * e; CZWS.cz += ((g_cz_zoom ? g_cz_zoom_u : 0.0f) - CZWS.cz) * e;
+    CZWS.cd += (d - CZWS.cd) * e; CZWS.cz += ((g_cz_zoom && cz_wp() ? g_cz_zoom_u : 0.0f) - CZWS.cz) * e;
     for (int i = 0; i < 8; i++) C[i] += (i == 3 ? remainderf(V[i] - C[i], 360.0f) : V[i] - C[i]) * e;       // (the yaw the short way round)
     czw_gun_mid(czw_far(CZWS.cd), 0.02f, 0, mid);
     const float sb = sinf(P->yaw), cb = cosf(P->yaw), yaw = P->yaw + C[3] * CZW_RAD;
@@ -366,6 +377,45 @@ static void czw_bench_cam(float *pose) {
     pose[3] = yaw / CZW_RAD + 180.0f;
     pose[3] = remainderf(pose[3], 360.0f);
     pose[4] = C[2]; pose[5] = 2.0f * atanf(th) / CZW_RAD;
+}
+// every frame of the stage, before the camera: is the bench near the characters (cam = their camera), how far is the camera on its way
+static int czw_near(const float *cam) {
+    if (!czw_enabled()) return CZWS.glide = 0;
+    if (!CZWS.made) { CZWS.made = 1; czw_read_file(); czw_places_load(1); } else czw_places_load(0);
+    const czw_place_t *P = czw_pl();
+    const float x = P->pos[0] - cam[0], y = P->pos[1] - cam[1], z = P->pos[2] - cam[2];
+    const int on = P->ok && !CZWS.off && !CZWS.cut && x * x + z * z < CZW_NEAR_M * CZW_NEAR_M && fabsf(y) < 5.0f;
+    if (on != CZWS.glide) {
+        CZWS.glide = on;
+        xlog("customize: bench: %.1f m from the characters' camera: %s", sqrtf(x * x + y * y + z * z), on ? "it stays, the camera glides" : "out of the scene, black between");
+    }
+    if (on && !CZWS.stay) { CZWS.stay = 1; if (!CZWS.bench) czw_show(CZWS.gun, cz_equipped(CZ_NCAT + CZWS.gun)); }
+    if (!on) CZWS.stay = 0;
+    return on;
+}
+static float czw_mix(void) {                     // 0 = the characters .. 1 = the bench
+    const int to = CZWS.go ? CZWS.go > 0 : CZWS.bench;
+    const double s = czw_now_s();
+    float dt = (float)(s - CZWS.mix_s);
+    CZWS.mix_s = s;
+    if (!CZWS.glide) CZWS.mix = (float)CZWS.bench;
+    else {
+        if (dt > 0.1f) dt = 0.1f;
+        const float st = dt / CZW_GLIDE_S, r = (float)to - CZWS.mix;
+        CZWS.mix = fabsf(r) <= st ? (float)to : CZWS.mix + (r > 0.0f ? st : -st);
+    }
+    if (CZWS.mix <= 0.0f) CZWS.turn_ok = 0;
+    return CZWS.mix * CZWS.mix * (3.0f - 2.0f * CZWS.mix);
+}
+// pose = the characters' camera -> the camera s of the way to the bench: a straight line, the shorter turn
+static void czw_glide(float s, float *pose) {
+    float b[6];
+    czw_bench_cam(b);
+    // (nearly a half turn: were the shorter way asked for every frame, a small change of either end could turn it round on the way)
+    const float w = b[3] - pose[3];
+    CZWS.turn = CZWS.turn_ok ? CZWS.turn + remainderf(w - CZWS.turn, 360.0f) : remainderf(w, 360.0f);
+    CZWS.turn_ok = 1;
+    for (int i = 0; i < 6; i++) pose[i] += (i == 3 ? CZWS.turn : b[i] - pose[i]) * s;
 }
 // the fall of a chosen gun: its height over the table t seconds after it was let go (fall, two bounces, rest). *over: it lies still
 #define CZW_DROP_G 6.0f                      // softer than real, so that the fall can be seen
@@ -541,6 +591,7 @@ static void czw_bench_drop(void) {
     memset(CZWS.g_rest, 0, sizeof CZWS.g_rest);
     CZWS.b_obj = 0; memset(CZWS.g_obj, 0, sizeof CZWS.g_obj); memset(CZWS.g_bad, 0, sizeof CZWS.g_bad); CZWS.b_bad = 0;
     CZWS.bench = 0; CZWS.shown = -1; CZWS.drop_gun = -1; CZWS.flip = 0; CZWS.flip_s = 0; CZWS.cd = 0;
+    CZWS.mix = 0; CZWS.glide = CZWS.stay = CZWS.made = 0;
 }
 // the bench's three lamps in the three photo-mode slots (bench_places.json; first values = the story workbench's rt-workbench-c-1 / -a-1 / -b-1 of
 // light level workbench-lights-a; its 4th, char-bounce, is for the character's face). For a long gun they go up and open (lamps_long).
@@ -570,8 +621,30 @@ static void czw_bench_lights(void) {
     }
 }
 
+// the lamps on the way: the slots hold the characters' lights; each goes over to the bench's lamp of its slot (one that is off there or here
+// only gets brighter or darker in its place)
+static void czw_mix_lights(float m) {
+    if (m <= 0.0f) return;
+    uint8_t *s = czs_pm_slots(), A[3 * 0x70];
+    if (!s) return;
+    memcpy(A, s, sizeof A);
+    czw_bench_lights();
+    if (m >= 1.0f || !CZS.lights) return;
+    for (int i = 0; i < 3; i++) {
+        uint8_t *a = A + i * 0x70, *b = s + i * 0x70;
+        const int ao = *(uint32_t *)a != 0, bo = *(uint32_t *)b != 0;
+        const float ka = ao ? *(float *)(a + 0x40) : 0.0f, kb = bo ? *(float *)(b + 0x40) : 0.0f;
+        if (ao && bo) {
+            static const uint8_t off[] = {0x10, 0x14, 0x18, 0x20, 0x24, 0x28, 0x30, 0x34, 0x38, 0x48, 0x4c, 0x50};
+            for (unsigned n = 0; n < sizeof off; n++) { float *p = (float *)(b + off[n]); const float v = *(float *)(a + off[n]); *p = v + (*p - v) * m; }
+            if (m < 0.5f) *(uint32_t *)(b + 0x54) = *(uint32_t *)(a + 0x54);
+        } else if (ao) memcpy(b, a, 0x70);
+        *(float *)(b + 0x40) = ka + (kb - ka) * m;
+    }
+}
+
 // ------------------------------------------------------------------ the guns of the tab bar (customize.c fills and scans the rest of the page)
-static void czw_reset(void) { CZWS.bench = 0; CZWS.go = 0; CZWS.h_tab = 1; }       // a visit begins
+static void czw_reset(void) { CZWS.bench = 0; CZWS.go = 0; CZWS.mix = 0; CZWS.made = 0; CZWS.h_tab = 1; }       // a visit begins
 // the first gun the bar shows: the chosen one in the middle, except near the ends
 static int czw_off(void) { const int o = cz_gun(CZ.cat) - CZW_NSLOT / 2, hi = CZW_NGUN - CZW_NSLOT; return o < 0 || hi < 0 ? 0 : o > hi ? hi : o; }
 static int czw_more(int dir) { return dir < 0 ? czw_off() > 0 : czw_off() + CZW_NSLOT < CZW_NGUN; }
