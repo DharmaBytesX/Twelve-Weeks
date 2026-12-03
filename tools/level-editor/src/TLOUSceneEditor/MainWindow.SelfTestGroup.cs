@@ -115,7 +115,7 @@ public partial class MainWindow
 		{
 			return;
 		}
-		if (MaybeRunGameViewTest())   // T2R_EDITOR_SELFTEST=gameview (MainWindow.GameViewTest.cs)
+		if (MaybeRunGameViewTest() || MaybeRunStageGameTest())   // T2R_EDITOR_SELFTEST=gameview (MainWindow.GameViewTest.cs)
 		{
 			return;
 		}

@@ -236,6 +236,14 @@ public sealed partial class ViewportHost
 				continue;
 			}
 			string art = MapKit.PreviewArt(s);
+			if (!filtered && _stagePose.TryGetValue(s, out (StagePoses.Skin Skin, StagePoses.Anim? Anim, int Frame) pose))
+			{
+				if (!string.IsNullOrEmpty(s.ArtGroup) && g.PlacePosed(s, s.SpawnerName ?? "", s.ArtGroup, kv.Value.Instance.Transform.ToMatrix(), pose.Skin, pose.Anim, pose.Frame))
+				{
+					_liveSkip.Add(kv.Value.Instance);
+				}
+				continue;
+			}
 			if (!filtered && !_stagePosed.ContainsKey(s) && _spawnerMat.TryGetValue(s, out ProjectMaterial? pm))
 			{
 				if (SyncObjectMaterial(g, s, kv.Value, pm, art))

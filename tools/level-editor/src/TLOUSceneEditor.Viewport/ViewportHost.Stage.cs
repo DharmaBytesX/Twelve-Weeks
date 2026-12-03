@@ -56,10 +56,13 @@ public sealed partial class ViewportHost
 
 	private MeshVertex[] _stageVerts = Array.Empty<MeshVertex>();
 
+	/// <summary>Skin, clip and frame of every posed body: the Game view poses the real model with them.</summary>
+	private readonly Dictionary<Spawner, (StagePoses.Skin Skin, StagePoses.Anim? Anim, int Frame)> _stagePose = new Dictionary<Spawner, (StagePoses.Skin, StagePoses.Anim?, int)>();
+
 	public bool IsPosed(Spawner s) => _stagePosed.ContainsKey(s);
 
 	/// <summary>Uploads the posed vertices `pos` (skin.VCount, model space: feet at the origin, facing +Z) as the marker's mesh; the marker transform places it.</summary>
-	public bool SetPosedMesh(Spawner s, StagePoses.Skin skin, Vector3[] pos)
+	public bool SetPosedMesh(Spawner s, StagePoses.Skin skin, Vector3[] pos, StagePoses.Anim? anim = null, int frame = -1)
 	{
 		if (!_markers.TryGetValue(s, out MarkerEntry e) || pos.Length < skin.VCount)
 		{
@@ -120,6 +123,7 @@ public sealed partial class ViewportHost
 			DisposeStageMesh(old);
 		}
 		_stagePosed[s] = mesh;
+		_stagePose[s] = (skin, anim, frame);
 		ApplyMarkerTransform(s, e);
 		PaintMarker(s, e.Instance, MarkerColor(s));   // the posed body replaces the textured parts
 		return true;
@@ -128,6 +132,7 @@ public sealed partial class ViewportHost
 	/// <summary>Back to the marker's own art / placeholder.</summary>
 	public void ClearPosedMesh(Spawner s)
 	{
+		_stagePose.Remove(s);
 		if (!_stagePosed.Remove(s, out Mesh old))
 		{
 			return;

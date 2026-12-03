@@ -278,7 +278,7 @@ public partial class MainWindow
 			Vector3[] buf = _poseBuf[k] != null && _poseBuf[k]!.Length >= skin.VCount ? _poseBuf[k]! : (_poseBuf[k] = new Vector3[skin.VCount]);
 			StagePoses.Pose(skin, anim, frame, buf);
 			bool wasPosed = _viewport.IsPosed(m);
-			if (_viewport.SetPosedMesh(m, skin, buf))
+			if (_viewport.SetPosedMesh(m, skin, buf, anim, frame))
 			{
 				_poseShown[k] = key;
 				if (!wasPosed)

@@ -79,9 +79,15 @@ static u32 live(void){
   else if(op==9)litmesh(q[0],q[1],q[2],q+3,n-12);
   else if(op==10){if(12+4ull*q[1]*q[2]<=n)littex(q[0],q[1],q[2],(u8*)(q+3));}
   else if(op==11){if(4+sizeof(LTI)*(u64)q[0]<=n){litset(q[0],q+1);r|=2;}}
+  // posed characters: new points, normals, tangents of template pieces (one upload for all of them)
+  else if(op==13){u8*m;ID3D12Resource*u=buf(n+16,2,(void**)&m,0);memcpy(m,q,n);u64 a=4;for(u32 i=0;i<q[0]&&a+24<=n;i++){u32*h=(u32*)((u8*)q+a),id=h[0],nv=h[1];a+=24;if(a+48ull*nv>n)break;
+   if(id>=nd0&&id<nd0+ntp&&nv){for(int k=0;k<3;k++){u32*w=(u32*)(dr[id].tab+48*(k?4+k:0));if(!w[1]&&(w[3]&0x7fffff)==nv)ID3D12GraphicsCommandList_CopyBufferRegion(ul,GB,16ull*w[0],u,a+16ull*nv*k,16ull*nv);}
+    memcpy(OB0[id],h+2,16);for(u32 j=cl0;j<nd;j++)if(dr[j].ic&&tbi[j]==id){memcpy(OB0[j],h+2,16);moved(j,(float*)(imm+192ull*j));}}
+   a+=48ull*nv;}flush();ID3D12Resource_Release(u);r|=2;}
   else if(op==12){if(q[0]<=NLL&&4+128ull*q[0]<=n){livelamps(q[0],(float*)(q+1));r|=4;}}}
  if(r&2)objup();if(ord)orders();chk();return r;}
 // -shot test: GVPACK = "folder|x,y,z,yaw;..."
 static void livetest(void){char*t=getenv("GVPACK");if(!t)return;t=_strdup(t);u32 sl=0;for(char*a=strtok(t,";");a;a=strtok(0,";")){char*b=strchr(a,'|');if(!b)continue;*b++=0;float x=0,y=0,z=0,w=0;sscanf(b,"%f,%f,%f,%f",&x,&y,&z,&w);u32 f,k;if(!pack(a,&f,&k)){logf_("no model %s\n",a);continue;}float c=cosf(w*.01745329f),s=sinf(w*.01745329f);
   for(u32 i=f;i<f+k;i++){float*b0=dr[i].mat,m[12],X[12]={c,0,s,x,0,1,0,y,-s,0,c,z};for(int r=0;r<3;r++)for(int j=0;j<4;j++)m[4*r+j]=X[4*r]*b0[j]+X[4*r+1]*b0[4+j]+X[4*r+2]*b0[8+j]+(j==3?X[4*r+3]:0);clone(sl++,i,m);}}
+ char*mf=getenv("GVMSG");if(mf){SIZE_T n;u8*d=rd(mf,&n);if(d){lv=calloc(1,sizeof*lv+n+64);lv->len=(u32)n;memcpy(lv->d,d,n);live();free((void*)lv);lv=0;free(d);}}
  objup();orders();}

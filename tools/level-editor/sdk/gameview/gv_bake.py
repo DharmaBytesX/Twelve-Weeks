@@ -4,7 +4,7 @@ import sys,os,glob,subprocess,struct,pickle,hashlib,numpy as np
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import gvpaths as GP
 m,C=sys.argv[1:3]; C=C if os.path.isabs(C) else os.path.join(GP.CACHE,C); G=(m if os.path.isabs(m) else GP.REPO+'maps-edit/%s/geometry/'%m).replace('\\','/').rstrip('/')+'/'
 C=C.replace('\\','/').rstrip('/'); MD=C+'/map'; os.makedirs(MD,exist_ok=True)
-VER='gv15'; MAPVER='gv16'      # MAPVER: the slow export; VER: everything after it
+VER='gv17'; MAPVER='gv16'      # MAPVER: the slow export; VER: everything after it
 def say(p,t): print('P %d %s'%(p,t),flush=True)
 key=hashlib.md5((MAPVER+repr([(os.path.basename(f),os.path.getsize(f),int(os.path.getmtime(f))) for f in sorted(glob.glob(G+'*.pak'))])).encode()).hexdigest()
 def full(n): return key+(VER if n=='all' else '')
@@ -83,9 +83,11 @@ KEYS=['lighting:sun-light:rgbi-r','lighting:sun-light:rgbi-g','lighting:sun-ligh
 NK=160; assert len(KEYS)<=NK; LUTK=rs.Q.fnv('lut:lut-texture-params:lut-texture-file')      # key 143 = colour table number (0 = none)
 import io; from PIL import Image
 import editor_geometry as EG; lutname={}; ar=EG.open_files(os.path.join(EG.MAIN,'core.psarc'))
-for n in ar[1]:
+import json
+order={('lut0/'+x).lower():i for i,x in enumerate(json.loads(EG.extract(*ar,'lut0/files.json').decode('utf-8-sig'))['files'])}
+for n in sorted((x for x in ar[1] if str(x).startswith('lut0/')),key=lambda x:order.get(str(x).lower(),1<<30)):      # some tables share a name (a test copy in levels/): the first in the game's own list is the real one
     b=str(n)
-    if b.startswith('lut0/'):
+    if b.endswith((".png",".dds")):
         for t in (os.path.basename(b),os.path.splitext(os.path.basename(b))[0]): lutname.setdefault(rs.Q.fnv(t),n)
 luts=[]; lutid={}
 def lut(sid):

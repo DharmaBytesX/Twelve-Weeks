@@ -75,21 +75,23 @@ public sealed partial class GameView
 	{
 		_want.Clear();
 		_lit.Clear();
+		LivePosed = 0;
 		return Ready && _live != null && !_closed && _live.ReadUInt32(0) == _live.ReadUInt32(4);
 	}
 
 	/// <summary>An object with a model: true = it is drawn with the game's shaders (or will be in a moment and has no other picture).</summary>
-	internal bool Place(object key, string art, Matrix4x4 world)
+	internal bool Place(object key, string art, Matrix4x4 world, string? own = null)
 	{
-		string? baked = BakedFolder(art, world);
-		if (!_models.TryGetValue(baked ?? art, out Model? m))
+		string? baked = own != null ? null : BakedFolder(art, world);
+		string id = baked ?? (own != null ? art + "|" + own : art);   // own = a copy of the model for one object only
+		if (!_models.TryGetValue(id, out Model? m))
 		{
 			GameViewModels.State s = baked != null ? GameViewModels.State.Ready : GameViewModels.Ask(art);
 			if (s == GameViewModels.State.Reading)
 			{
 				return false;
 			}
-			_models[baked ?? art] = m = new Model { Failed = s == GameViewModels.State.Failed || _nextModel >= 256 };
+			_models[id] = m = new Model { Failed = s == GameViewModels.State.Failed || _nextModel >= 256 };
 			if (!m.Failed)
 			{
 				m.Id = _nextModel++;
