@@ -49449,7 +49449,6 @@ static void cz_open_check(void);              // customize.c
 static uint64_t cz_page_id(void);
 static int cz_click_hit(void);
 static uint64_t czc_page_id(void);              // customize_challenges.c
-static uint64_t czw_page_id(void);              // customize_weapons.c
 static void cz_career_match(int won, int map_idx, const int *cnt, int n, int streak, int deaths);   // customize.c unlock progress: a match is over
 static void cz_career_safe(void);                                  // ... our team cracked the enemy safe (Interrogation)
 static int cl13_click_hit(void);
@@ -60129,7 +60128,7 @@ static void ui_click_gate_tick(void) {
         hit = 0;                                 // friends13.c: a click on the FRIENDS strip under the lobby box opens the page - the focused menu button must not fire with it
     } else if (achui_on() && top == achui_page_id()) {
         hit = achui_click_hit();                 // achieve_ui.c: the cells, the tabs and BACK under the cursor
-    } else if (top == cz_page_id() || top == czc_page_id() || top == czw_page_id()) {
+    } else if (top == cz_page_id() || top == czc_page_id()) {
         hit = cz_click_hit();                    // (customize.c routes the CHALLENGES page to customize_challenges.c)
     } else if (top == PAGE_CL13) {
         hit = cl13_click_hit();                  // clan13.c: the member / journal / raid rows, the tabs and the prompts under the cursor

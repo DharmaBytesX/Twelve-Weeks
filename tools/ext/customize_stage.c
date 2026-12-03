@@ -912,10 +912,10 @@ static void czs_retire(czs_model_t *m, const char *why) {
 static void czs_lights_off(void);
 static int czw_bench_on(void);                          // customize_weapons.c: the workbench view
 static void czw_bench_drop(void);
-static void czw_bench_cam(const float *fp, float yaw, float *pose);
-static void czw_bench_tick(const float *fp, float yaw, uint64_t now);
+static void czw_bench_cam(float *pose);
+static void czw_bench_tick(const float *fp, uint64_t now);
 static void czw_bench_hide(const float *fp);
-static void czw_bench_lights(const float *fp, float yaw);
+static void czw_bench_lights(void);
 static void czs_off(const char *why, int fade) {
     if (!CZS.on) return;
     czw_bench_drop();
@@ -1292,7 +1292,7 @@ static void czs_tick(int page_up, int edit_fac) {
         pose[4] += g_czs_t_pitch; pose[3] += g_czs_t_yaw;
     }
     const int bench = czw_bench_on();
-    if (bench) czw_bench_cam(fp, czs_face(fp, cam), pose);
+    if (bench) czw_bench_cam(pose);
     memcpy(g_cz_cam, pose, sizeof pose);
     g_cz_cam_on = 1;
     // an outfit edit: respawn that faction's model in its new look (same place)
@@ -1378,8 +1378,8 @@ static void czs_tick(int page_up, int edit_fac) {
         czs_place(&CZS.m[CZS.front], h, ry[0]);
         h[0] = bp[0]; h[1] = bp[1] + CZS_HIDE_Y; h[2] = bp[2];
         czs_place(&CZS.m[!CZS.front], h, ry[1]);
-        czw_bench_tick(fp, czs_face(fp, cam), now);
-        czw_bench_lights(fp, czs_face(fp, cam));
+        czw_bench_tick(fp, now);
+        czw_bench_lights();
         return;
     }
     czw_bench_hide(fp);

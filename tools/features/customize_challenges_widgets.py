@@ -3,7 +3,7 @@
 thats both vertical and horizontal not just horizontal, but in the same spirit").
 
 Page = the shared No Return frame (nr_style.frame, ui-redesign-1117: breadcrumb CUSTOMIZE | CHALLENGES, dimmed blurred scene, boxed
-prompts) with the Q / E strip WLF / SERAPHITES, then:
+prompts) with the Q / E strip WLF / SERAPHITES / WEAPONS (the guns' models, customize_challenges.c), then:
   rows    one per category that has unlocks (HEADWEAR, TORSO, LOWER, BACKPACK, FACE, MELEE STYLE): a grey caps header with N | M and a
           hairline (nr_style.section), a line of square-ish tiles (the item's own picture: colour when unlocked, the dark greyscale
           copy + a padlock while locked) with a thin progress bar under each. ROWS rows x COLS tiles on screen; the rows scroll up /
@@ -37,6 +37,7 @@ PAGE = "customize-challenges"
 ICONS = "streaming/t2r/icons/"
 FACS = ("wlf", "scar")
 FAC_TAB = ("WLF", "SERAPHITES")
+TABS = FAC_TAB + ("WEAPONS",)                  # the page's tabs (customize_challenges.c CZC_TAB)
 ROW_CATS = ("hat", "torso", "lower", "backpack", "face", "melee", "mask")          # = customize_items.CATS without SEX (the ext's row order)
 ROW_LABEL = {"hat": "HEADWEAR", "torso": "TORSO", "lower": "LOWER", "backpack": "BACKPACK", "face": "FACE", "melee": "MELEE STYLE", "mask": "MASK"}
 
@@ -67,7 +68,7 @@ def build_page(main):
     anim = copy.deepcopy(anim0); anim.update(guid=t2guid.guid(), parent=root["guid"])
     b.items += [root, anim]
     a = anim["guid"]
-    nr.frame(b, a, "CUSTOMIZE", "CHALLENGES", tabs_labels=list(FAC_TAB), active_tab=0, prompts=4)
+    nr.frame(b, a, "CUSTOMIZE", "CHALLENGES", tabs_labels=list(TABS), active_tab=0, prompts=4)
     b.text("chTot", a, nr.lm(nr.R1 - 1400, nr.TAB_Y - 36, 1400, 72, right=1), "COMPLETED 0 | 0", nr.pt(24), nr.GREY, align=2, tracking=3)
     rows = b.group("rows", a, b.tl(0, 0, 3840, 2160))["guid"]
     for r in range(ROWS):
@@ -183,7 +184,7 @@ def demo(page, fac="wlf", sex="m", foc=(0, 0), row0=0, offs=None, prog=None, see
     w = copy.deepcopy(page)
     by = {i["name"]: i for i in w["items"]}
     nr.demo_header(by, "CUSTOMIZE", "CHALLENGES")
-    nr.demo_tabs(by, list(FAC_TAB), FACS.index(fac))
+    nr.demo_tabs(by, list(TABS), FACS.index(fac))
     nr.demo_chips(by)
     R = rows_of(CI, fac, sex)
     tot = sum(len(its) for _, its in R)
@@ -266,7 +267,7 @@ def demo(page, fac="wlf", sex="m", foc=(0, 0), row0=0, offs=None, prog=None, see
         by[n + "Tx"]["visible"] = by[n + "Bg"]["visible"] = int(on)
     by["dState"]["text"] = "LOCKED" if lk else "UNLOCKED"
     eq = not lk
-    nr.demo_prompts(by, [("Q E", "SWITCH FACTION", True, "menu:prev"), ("", "EQUIP", eq, "menu:select"),
+    nr.demo_prompts(by, [("Q E", "SWITCH TAB", True, "menu:prev"), ("", "EQUIP", eq, "menu:select"),
                          ("", "BACK", True, "menu:back")])
     return w
 

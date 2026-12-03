@@ -1,0 +1,75 @@
+"""Where the workbench of CUSTOMIZE | WEAPONS stands in each menu scene: bench_places.json -> tools/ext/bench_places.h (read by
+tools/ext/customize_weapons.c). The json is written by hand or by the level editor's workbench placer.
+
+    python tools/features/bench_places.py            writes the header
+    python tools/features/bench_places.py --check    compares it with the one on disk
+    python tools/features/bench_places.py --lines    prints the lines (t2r-bench-places.txt next to the exe = a live test in dev builds)
+
+Frames: bench.pos = the bench model's origin in the level (metres, Y up), bench.yaw = degrees about +Y, 0 = the bench's front (+z) faces
+world +Z. Everything else is in the bench's frame: x along the bench, y up, z towards the player."""
+import json
+import os
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC = os.path.join(HERE, "bench_places.json")
+OUT = os.path.join(os.path.dirname(HERE), "ext", "bench_places.h")
+SCENES = {"wlf": 1, "ser": 2}               # = menu_scenes.py name -> side
+
+
+def _num(v, n, what):
+    assert isinstance(v, list) and len(v) == n and all(isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < 1e5 for x in v), \
+        "%s: %d numbers expected, not %r" % (what, n, v)
+    return " ".join("%.3f" % x for x in v)
+
+
+def lines(d):
+    assert d.get("format") == 1, "format 1 expected"
+    out = []
+    assert set(d["scenes"]) <= set(SCENES), "unknown scene in %s" % sorted(d["scenes"])
+    for name, sc in SCENES.items():
+        if name not in d["scenes"]:
+            continue
+        s = d["scenes"][name]
+        want = {"bench": {"pos", "yaw", "actor"}, "gun": {"spot", "long"}, "camera": {"pitch", "fov", "near", "far", "scale", "side"},
+                "lamps_long": {"move", "gain"}}
+        assert set(s) == set(want) | {"lamps"}, "%s: keys %s" % (name, sorted(s))
+        for k, v in want.items():
+            assert set(s[k]) == v, "%s.%s: keys %s" % (name, k, sorted(s[k]))
+        b, g, c = s["bench"], s["gun"], s["camera"]
+        assert not b["actor"] or (len(b["actor"]) < 40 and " " not in b["actor"]), "%s: actor %r" % (name, b["actor"])
+        out.append("bench %d %s %s" % (sc, _num(b["pos"] + [b["yaw"]], 4, name + ".bench"), b["actor"] or "-"))
+        out.append("gun %d %s" % (sc, _num(g["spot"] + g["long"], 6, name + ".gun")))
+        cam = [c[k] for k in ("pitch", "fov", "near", "far", "scale", "side")]
+        _num(cam, 6, name + ".camera")
+        assert 0 < cam[0] < 90 and 5 < cam[1] < 120 and 0.2 < cam[2] < cam[3] and cam[4] > 0.1, "%s.camera: %s" % (name, cam)
+        out.append("cam %d %s" % (sc, _num(cam, 6, name + ".camera")))
+        assert len(s["lamps"]) == 3, "%s: three lamps expected" % name
+        for i, l in enumerate(s["lamps"]):
+            assert set(l) == {"pos", "aim", "color", "intensity", "cone", "shadow"}, "%s lamp %d: keys %s" % (name, i, sorted(l))
+            out.append("lamp %d %d %s" % (sc, i, _num(l["pos"] + l["aim"] + l["color"] + [l["intensity"], l["cone"], int(bool(l["shadow"]))], 12, "%s lamp %d" % (name, i))))
+        out.append("long %d %s" % (sc, _num(s["lamps_long"]["move"] + [s["lamps_long"]["gain"]], 4, name + ".lamps_long")))
+    return out
+
+
+def header(d):
+    return ("// written by tools/features/bench_places.py from bench_places.json. Do not edit by hand.\n"
+            "static const char CZW_PLACES[] =" + chr(10) + chr(10).join('    "%s%sn"' % (l, chr(92)) for l in lines(d)) + ";" + chr(10))
+
+
+def main():
+    d = json.load(open(SRC, encoding="utf-8"))
+    if "--lines" in sys.argv:
+        print("\n".join(lines(d)))
+        return 0
+    new = header(d)
+    if "--check" in sys.argv:
+        same = os.path.exists(OUT) and open(OUT, encoding="utf-8").read() == new
+        print("bench places: " + ("same" if same else "DIFFERENT"))
+        return 0 if same else 1
+    open(OUT, "w", encoding="utf-8", newline="\n").write(new)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
