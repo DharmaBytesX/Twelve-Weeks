@@ -201,8 +201,8 @@ namespace engine::verify {
 
 		if (index == kManifestCount) {
 			// The engine speculatively mounts archives that need not exist --
-			// 'epic.psarc' beside 'steam.psarc', 'mp-common.psarc' beside
-			// 'sp-common.psarc'. Those mounts fail on their own and contribute no
+			// the other store's archive ('epic.psarc' / 'steam.psarc'), 'mp-common.psarc'
+			// beside 'sp-common.psarc'. Those mounts fail on their own and contribute no
 			// bytes, so they are not a tamper vector. An unknown archive that IS
 			// present is one somebody dropped in, and that is what we flag.
 			if (!Exists(wide.c_str())) return true;
