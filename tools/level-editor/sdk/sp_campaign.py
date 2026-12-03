@@ -17,7 +17,7 @@ from dcfile import DcFile, fnv                        # noqa: E402
 from dsar_list import open_files, extract             # noqa: E402
 import sp_levels as S                                 # noqa: E402
 
-MAIN = os.environ.get("T2R_GAME_MAIN", r"C:\Games\The Last of Us Part II Remastered\build\pc\main")
+MAIN = os.environ.get("T2R_GAME_MAIN", "")
 DC = os.path.join(S.GAMEBIN, "dc1")
 IDX = os.environ.get("T2R_PAKS_INDEX", "")
 
