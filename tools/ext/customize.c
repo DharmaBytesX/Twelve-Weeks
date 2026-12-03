@@ -80,6 +80,7 @@ static int cz_enabled(void) {
 #include "cz_seal.h"            // optional module, not in the public tree
 #else
 static void cz_seal_hex(const char *msg, size_t n, const char *tok, char hex[65]) { (void)msg; (void)n; (void)tok; memset(hex, '0', 64); hex[64] = 0; }
+static int g_cz_reseal; static int cz_is_kellie(void); static void cz_drop_progress(char *buf) { (void)buf; }
 static int cz_seal_check(char *buf, const char **why, const char *fname) { (void)buf; (void)fname; *why = "no seal in this build"; return 1; }
 static const char *cz_seal_acct(char *b) { (void)b; return NULL; }
 static const char *cz_seal_key_now(const char *tok, int have_tok, char *acct) { (void)tok; (void)have_tok; (void)acct; return NULL; }
