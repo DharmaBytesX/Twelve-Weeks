@@ -1305,7 +1305,9 @@ fade:
         const uint64_t t0 = g_cz_show_at > CZ.enter_ms && g_cz_show_at - CZ.enter_ms < 3000 ? g_cz_show_at : CZ.enter_ms;
         float f = now <= t0 ? 0.0f : (float)(now - t0) / (t0 == CZ.enter_ms ? 220.0f : 320.0f);
         if (f > 1.0f) f = 1.0f;
-        f *= czw_vis(now);
+        const float vis = czw_vis(now);
+        if (!CZWS.glide) f *= vis;                   // (near: the page stays up, czw_parts)
+        czw_parts(now, vis);
         static int lq = -1; int q = (int)(f * 24.0f + 0.5f);
         if (now - CZ.enter_ms < 40) lq = -1;
         if (q != lq) { lq = q; w_alpha(ui_w("anim-group"), (float)q / 24.0f); }

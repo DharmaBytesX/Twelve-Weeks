@@ -40,7 +40,7 @@ PAKS = {
     "shotgun-pump-stock": dict(pak="shotgun-pump-stock", archive="world-game-start.psarc", remap=PUMP_RIG),
     "shotgun-dbl-barrel-scar": dict(pak="shotgun-dbl-barrel-scar", remap=DBL_RIG),
     "shotgun-baserri-over-under": dict(plain=1),
-    "rifle-bolt-m24": dict(plain=1),
+    "rifle-bolt-m24": dict(pak="rifle-bolt-m24", cover=1),
     "bow-lev": dict(plain=1),
 }
 MAGS = ["rifle-remington-81-mag", "rifle-mini-14-mag"]        # the magazine in the hand while reloading (plain sp-common actors)
@@ -86,6 +86,47 @@ def _drop_parts(data, pat):
     return bytes(out), n
 
 
+def _m24_cover(data):
+    """The M24's magazine cover is painted like the stock, a pale strip across its metal floor plate that reads as a part sticking through
+    (user 12-03). Its texture coordinates move onto the plate's own metal, in every LOD (same file size)."""
+    p, out, n = _load(data), bytearray(data), 0
+    for sm in p.submeshes:
+        pos = p.positions(sm)
+        st = [s for s in sm["streams"] if s["type"] == 65]
+        if pos is None or not st:
+            continue
+        st, idx, par = st[0], p.indices(sm), list(range(len(pos)))
+
+        def root(a):
+            while par[a] != a:
+                par[a] = par[par[a]]
+                a = par[a]
+            return a
+        for t in range(0, len(idx), 3):
+            for k in (1, 2):
+                par[root(idx[t])] = root(idx[t + k])
+        shells = {}
+        for v in range(len(pos)):
+            shells.setdefault(root(v), []).append(v)
+        bits, stride = st["bits"], sum(st["bits"])
+        for vs in shells.values():
+            if not all(0.1035 < pos[v][2] < 0.2075 and 0.0215 < pos[v][1] < 0.0345 and abs(pos[v][0]) < 0.0185 for v in vs):
+                continue
+            for v in vs:
+                uv = (0.7535 - (pos[v][1] - 0.022) / 0.012 * 0.006, 0.505 + (pos[v][2] - 0.105) / 0.101 * 0.2)
+                bo = st["buf"] * 8 + v * stride
+                for c in range(2):
+                    b = bits[c]
+                    raw = max(0, min((1 << b) - 1, round((uv[c] - st["off"][c]) / st["scale"][c])))
+                    at, sh = bo >> 3, bo & 7
+                    w = int.from_bytes(out[at:at + 8], "little")
+                    out[at:at + 8] = (w & ~(((1 << b) - 1) << sh) | raw << sh).to_bytes(8, "little")
+                    bo += b
+                n += 1
+    assert n, "no magazine cover found"
+    return bytes(out), n
+
+
 def build_one(actor, source=None):
     """-> (pak file name, bytes, what was done) of a shipped model; source = the game's pak when it is already read"""
     import rebind
@@ -103,6 +144,9 @@ def build_one(actor, source=None):
     if s.get("drop"):
         data, n = _drop_parts(data, s["drop"])
         done.append("%d triangles removed" % n)
+    if s.get("cover"):
+        data, n = _m24_cover(data)
+        done.append("magazine cover repainted, %d vertices" % n)
     if s.get("remap"):
         buf = bytearray(data)
         moved = rebind.remap_joints(buf, _load(data), s["remap"])

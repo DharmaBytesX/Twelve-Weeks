@@ -161,12 +161,9 @@ def req_demo(by, title, desc, n, N, unlocked):
 WP_BAR_X0, WP_CELL, WP_GAP, WP_NSLOT = 420, 150, 24, 5      # = CZW_BAR_*: the bar shows this many of the guns
 WP_PIC_H = 84
 WP_L_X, WP_R_X = 390, WP_BAR_X0 + WP_NSLOT * (WP_CELL + WP_GAP) - WP_GAP + 30    # < and >: more guns that way
-WP_FADE = "streaming/t2r/clan/menu-shade.png"
-# soft black for a lit table behind the list, the bar, the switch and the prompts: the main menu's feathered shade, stretched so that one
-# feather is on the screen (strips of rects would show as bands). Its own edges fade over 1/4 of its width and 1/8 of its height
-WP_FADES = {"bgLeft0": (-2300, -2500, 4100, 7000, 255), "bgLeft1": (-2300, -2500, 4100, 7000, 255), "bgLeft2": (-2300, -2500, 4100, 7000, 255),
-            "bgRight": (2950, -2500, 4600, 7000, 190), "bgLow": (-2500, 1560, 9000, 4200, 230), "bgTop": (-2500, -3790, 9000, 4200, 200),
-            "bgSwitch": (900, -1250, 5400, 1800, 255), "bgPrompts": (1150, 1620, 5200, 2400, 255)}
+SOFT = ICONS + "cz-soft.png"         # customize_icons.soft: black that fades over 1/5 of its width and 2/5 of its height on each side
+# both modes: the dim left side (one picture, so it has no strips) and a little black behind the switch and the prompts (user 12-03)
+FADES = {"bgLeft": (-2560, -9000, 4600, 20000, 150), "bgSwitch": (2400, -54, 1700, 440, 120), "bgPrompts": (1080, 1782, 3000, 440, 120)}
 
 
 def wp_guns():
@@ -231,16 +228,10 @@ def build_page(main):
     anim = copy.deepcopy(anim0); anim.update(guid=t2guid.guid(), parent=root["guid"])
     b.items += [root, anim]
     a = anim["guid"]
-    # the left shade: the stock page dims the whole scene; here the right half shows the live models, so the shade fades out
-    # towards them in steps (no hard edge)
-    bg = b.group("bgChar", a, b.tl(0, 0, 3840, 2160))["guid"]
-    b.rect("bgLeft", bg, b.tl(-1920, -1080, 1920 + 1300, 2160 * 2), 0xFF000000, 150)
-    for k in range(8):
-        b.rect(f"bgFade{k}", bg, b.tl(1300 + k * 60, -1080, 60, 2160 * 2), 0xFF000000, int(150 * (1 - (k + 1) / 9)))
-    # ... and the WEAPONS mode's own (the bench is lit)
-    wf = b.group("wpFade", a, b.tl(0, 0, 3840, 2160), visible=0)["guid"]
-    for n, (x, y, gw, gh, al) in WP_FADES.items():
-        b.image(n, wf, b.tl(x, y, gw, gh), WP_FADE, 0xFFFFFFFF, al)
+    # the left shade: the stock page dims the whole scene; here the right half shows the live models (the bench), so it fades out
+    bg = b.group("bg", a, b.tl(0, 0, 3840, 2160))["guid"]
+    for n, (x, y, gw, gh, al) in FADES.items():
+        b.image(n, bg, b.tl(x, y, gw, gh), SOFT, 0xFFFFFFFF, al)
     # ------------------------------------------------------------ header: CUSTOMIZE | <category> + rule
     b.text("title", a, tlm(HEAD_X, HEAD_CY - 45, 440, 90), "CUSTOMIZE", HEAD_PT, PREV, tracking=2)
     b.rect("titleDiv", a, b.tl(HEAD_DIV_X - 1, HEAD_CY - 25, 2, 50), WHITE, LINE_A * 2)
@@ -499,7 +490,6 @@ def demo_weapons(page, gun=0, foc=0, eq=0, zoomed=False):
     w = copy.deepcopy(page)
     by = {i["name"]: i for i in w["items"]}
     models = guns[gun][3]
-    by["bgChar"]["visible"], by["wpFade"]["visible"] = 0, 1
     for i in range(len(CATS)):
         by[f"tabIc{i}"]["visible"] = 0
     off = wp_window(gun, len(guns))
@@ -565,6 +555,24 @@ def stage_bg(fac, out_png):
     return out_png
 
 
+def shaded(im):
+    """the page's black areas over a 1920 x 1080 picture (the preview draws no picture that starts off the screen)"""
+    import customize_icons
+    from PIL import Image
+    soft = customize_icons.soft()
+    for x, y, gw, gh, al in FADES.values():
+        part = soft.transform((1920, 1080), Image.AFFINE, (2 * soft.width / gw, 0, -x * soft.width / gw, 0, 2 * soft.height / gh, -y * soft.height / gh), Image.BILINEAR)
+        part.putalpha(part.getchannel("A").point(lambda v, al=al: v * al // 255))
+        im.alpha_composite(part)
+    return im
+
+
+def soft_off(w):
+    for i in w["items"]:
+        if i["name"] in FADES:
+            i["visible"] = 0
+
+
 def preview(wdir, out_dir):
     import sys
     import tempfile
@@ -572,6 +580,7 @@ def preview(wdir, out_dir):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models"))
     import real_icons
     import customize_icons
+    from PIL import Image
     main = json.load(open(os.path.join(wdir, "to1", "main-menu.widget.json"), encoding="utf-8"))
     page = build_page(main)
     os.makedirs(out_dir, exist_ok=True)
@@ -599,24 +608,18 @@ def preview(wdir, out_dir):
     out = []
     for name, kw in views:
         tmp = os.path.join(tempfile.gettempdir(), f"t2r-customize-{name}.widget.json")
-        json.dump(demo(page, **kw), open(tmp, "w", encoding="utf-8"))
+        w = demo(page, **kw)
+        soft_off(w)
+        json.dump(w, open(tmp, "w", encoding="utf-8"))
         bg = stage_bg(kw["fac"], os.path.join(tempfile.gettempdir(), f"cz-bg-{kw['fac']}.png"))
+        shaded(Image.open(os.environ.get("T2R_CZ_STAGE_BG") or bg).convert("RGBA").resize((1920, 1080))).convert("RGB").save(bg)
         out.append(widget_preview.render(tmp, os.path.join(out_dir, f"customize-{name}.png"), bg=bg))
-    from PIL import Image
-    shade = real_icons.mod("menu-shade.png")        # (the preview draws no picture that starts off the screen: the fades go into the backdrop)
     back = os.environ.get("T2R_CZ_BENCH_BG")         # a picture of the bench (the game draws it there)
     for name, kw in (("weapons-9mm", dict(gun=0, foc=1)), ("weapons-enforcer", dict(gun=2, foc=1)), ("weapons-pump", dict(gun=10, foc=2, eq=2))):
         w = demo_weapons(page, **kw)
         im = Image.open(back).convert("RGBA").resize((1920, 1080)) if back else Image.new("RGBA", (1920, 1080), (74, 64, 54, 255))
-        for i in w["items"]:
-            if i["name"] in WP_FADES:
-                i["visible"] = 0
-        for x, y, gw, gh, al in WP_FADES.values():
-            if shade is not None:
-                part = shade.convert("RGBA").transform((1920, 1080), Image.AFFINE, (2 * shade.width / gw, 0, -x * shade.width / gw,
-                                                                                    0, 2 * shade.height / gh, -y * shade.height / gh), Image.BILINEAR)
-                part.putalpha(part.getchannel("A").point(lambda v, al=al: v * al // 255))
-                im.alpha_composite(part)
+        im = shaded(im)
+        soft_off(w)
         bg = os.path.join(tempfile.gettempdir(), "cz-weapons-bg.png")
         im.convert("RGB").save(bg)
         tmp = os.path.join(tempfile.gettempdir(), f"t2r-customize-{name}.widget.json")

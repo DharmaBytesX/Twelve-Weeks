@@ -1,10 +1,10 @@
 // customize_weapons.c - the WEAPONS mode of CUSTOMIZE: the workbench view, the guns of the tab bar, the CHARACTER | WEAPONS switch.
-// Widgets: tools/features/customize_widgets.py (the CUSTOMIZE page: tabGn*, wpFade, sw). The page itself (grid, hover, EQUIP, prompts,
+// Widgets: tools/features/customize_widgets.py (the CUSTOMIZE page: tabGn*, sw). The page itself (grid, hover, EQUIP, prompts,
 // CHALLENGES) is customize.c's: a gun is a category of it. Included by customize.c after customize_stage.c (uses CZ, CZS and the stage's
 // camera and lights).
 //
 // The way in and back: TAB, pad View, or a click on the other name in the switch. A bench that stands near the characters (czw_near) is in the
-// scene all the time, so are they: the page fades away, the camera glides over in CZW_GLIDE_S (czw_glide), the page comes back as the other side.
+// scene all the time, so are they: the camera glides over in CZW_GLIDE_S (czw_glide) while the page stays up and its cards become the other side's (czw_parts).
 // A bench far from them: the screen goes black, the page and the stage change under the black, then it lifts (czw_vis drives the page's alpha:
 // Gui2 draws over the fade), and the models wait out of sight.
 // The stage: the two character models wait CZS_HIDE_Y over their places, the No Return workbench (t2r-hub-workbench) stands at its place of
@@ -52,7 +52,7 @@ static struct {
     float mix; double mix_s;                     // 0 = the camera is at the characters .. 1 = at the bench (even steps), when it last moved
     float turn; int turn_ok;                     // the turn between the two (degrees): its way round is chosen when the camera leaves the characters
     int h_tab, go;                               // the switch key's state; go: 1 to WEAPONS, -1 back (under the fade out)
-    uint64_t t_go, show_at;                      // when the fade out began / when the page may fade in
+    uint64_t t_go, t_sw, show_at;                      // when the fade out began / when the page may fade in
     uint64_t b_obj, g_obj[CZW_NOBJ], g_part[CZW_NOBJ];      // per model: the object, when it gets its long barrel (0 = no / done)
     uint64_t g_rest[CZW_NOBJ];                   // a revolver: when its rest clip is played (0 = no / done)
     uint8_t g_bad[CZW_NOBJ], g_tries[CZW_NOBJ], b_bad;
@@ -62,6 +62,7 @@ static struct {
     int pv_k; uint64_t pv_at;                    // the focused model that is not shown yet, and since when it has the focus
     int ccat;                                    // the outfit category the page goes back to
     int flip; double flip_s; float flip_sent;    // FLIP WEAPON: 1 = on its other side, when the turn began (0 = none runs)
+    float lk;                                    // the lamps' strength for this model (gun_models.h lamp), eased
     float light, drop_h; int off, proc, cut;     // cut: never glide
     char b_actor[40];                            // the bench object's actor
     float cd, cz; double cam_s;                  // the camera's eased distance (by the gun's length) / zoom, and when it last moved
@@ -85,6 +86,26 @@ static float czw_vis(uint64_t now) {
     float f = (float)(now - CZWS.show_at) / 300.0f;
     if (f >= 1.0f) { CZWS.show_at = 0; return 1.0f; }
     return f;
+}
+// near (the camera glides) the page stays up: only the cards and the names go away for a moment and come back as the other side's, and the
+// faction marks on the floor wait for the characters (user 12-03: "the ui briefly disappears when transitioning")
+#define CZW_PART_OUT 125
+#define CZW_LOGO_B (110.0f / 255.0f)         // the back mark's own strength (customize_widgets BACK_A)
+static void czw_parts(uint64_t now, float marks) {
+    static int lp = -1, lm = -1;
+    float f = 1.0f;
+    if (!CZWS.glide) marks = 1.0f;
+    else if (CZWS.go) f = 1.0f - (float)(now - CZWS.t_go) / (float)CZW_PART_OUT;
+    else if (CZWS.t_sw) f = (float)(now - CZWS.t_sw) / 180.0f;
+    const int p = (int)((f < 0.0f ? 0.0f : f > 1.0f ? 1.0f : f) * 24.0f + 0.5f), m = (int)(marks * 24.0f + 0.5f);
+    if (now - CZ.enter_ms < 40) lp = lm = -1;
+    if (p != lp) { lp = p; w_alpha(ui_w("anim-group.grid"), (float)p / 24.0f); w_alpha(ui_w("anim-group.secName"), (float)p / 24.0f); w_alpha(ui_w("anim-group.titleSub"), (float)p / 24.0f); }
+    if (m != lm) {
+        static const char *const W[] = {"logoF", "chkF", "chkB", "mdlName", "logoB"};
+        char b[40];
+        lm = m;
+        for (int i = 0; i < 5; i++) { snprintf(b, sizeof b, "anim-group.%s", W[i]); w_alpha(ui_w(b), (float)m / 24.0f * (i == 4 ? CZW_LOGO_B : 1.0f)); }
+    }
 }
 // the switch's mouse areas: the OTHER name is the button
 static int czw_switch_over(void) { return czw_enabled() && ui_mouse_over(cz_wp() ? "anim-group.sw.swCHit" : "anim-group.sw.swWHit", 1); }
@@ -115,7 +136,7 @@ static void czw_go(int dir, const char *why) {
     xlog("customize: switching to %s (%s)%s", dir > 0 ? "WEAPONS" : "CHARACTER", why, CZWS.glide ? ": the camera glides" : "");
 }
 static void czw_go_tick(uint64_t now) {
-    if (!CZWS.go || now - CZWS.t_go < 190) return;
+    if (!CZWS.go || now - CZWS.t_go < (CZWS.glide ? CZW_PART_OUT : 190)) return;
     if (top_page() == cz_page_id() && CZ.up && !CZ.quiet && !CZ.closing) {
         g_cz_zoom = 0; g_cz_zoom_u = 1.0f;
         if (CZWS.go > 0 && !cz_wp()) {
@@ -129,7 +150,7 @@ static void czw_go_tick(uint64_t now) {
         xlog("customize: %s", cz_wp() ? "WEAPONS" : "CHARACTER");
     }
     CZWS.show_at = CZWS.glide ? CZWS.t_go + (uint64_t)(CZW_GLIDE_S * 1000.0f) - 200 : now + CZW_HOLD_MS;
-    CZWS.go = 0;
+    CZWS.go = 0; CZWS.t_sw = now;
 }
 
 // ------------------------------------------------------------------ the bench on the stage (called by czs_tick)
@@ -363,7 +384,9 @@ static void czw_bench_cam(float *pose) {
     CZWS.cam_s = s;
     if (dt > 0.1f) dt = 0.1f;
     if (CZWS.cd <= 0.0f) { CZWS.cd = d; CZWS.cz = 0; memcpy(C, V, sizeof V); }               // the view opens: there at once
-    const float e = 1.0f - expf(-dt / 0.16f);
+    const float e = 1.0f - expf(-dt / 0.16f), lk = czw_m()->lamp > 0.0f ? czw_m()->lamp : 1.0f;
+    if (CZWS.lk <= 0.0f) CZWS.lk = lk;
+    CZWS.lk += (lk - CZWS.lk) * (1.0f - expf(-dt / 0.25f));
     CZWS.cd += (d - CZWS.cd) * e; CZWS.cz += ((g_cz_zoom && cz_wp() ? g_cz_zoom_u : 0.0f) - CZWS.cz) * e;
     for (int i = 0; i < 8; i++) C[i] += (i == 3 ? remainderf(V[i] - C[i], 360.0f) : V[i] - C[i]) * e;       // (the yaw the short way round)
     czw_gun_mid(czw_far(CZWS.cd), 0.02f, 0, mid);
@@ -604,7 +627,7 @@ static void czw_bench_lights(void) {
     const czw_place_t *P = czw_pl();
     const float u = CZWS.cd > 0.0f ? czw_far(CZWS.cd) : 0.0f, *m = P->lmove;
     for (int i = 0; i < 3; i++) {
-        const float *L = P->lamp[i], k = L[9] * CZWS.light;             // position, aim, colour, strength, cone, shadow
+        const float *L = P->lamp[i], k = L[9] * CZWS.light * (CZWS.lk > 0.0f ? CZWS.lk : 1.0f);             // position, aim, colour, strength, cone, shadow
         uint8_t *q = s + i * 0x70;
         memset(q, 0, 0x70);
         float *pos = (float *)(q + 0x10), *tgt = (float *)(q + 0x20), *col = (float *)(q + 0x30);
@@ -656,11 +679,10 @@ static int czw_bar_at(float cx, float cy) {
     }
     return -1;
 }
-// the mode's own widgets, on and off (from cz_fill): the guns, < and >, the soft black for a lit table
+// the mode's own widgets, on and off (from cz_fill): the guns, < and >
 static void czw_bar_fill(void) {
     const int wp = cz_wp();
     char p[64];
-    ui_visible("anim-group.bgChar", !wp); ui_visible("anim-group.wpFade", wp);
     for (int i = 0; i < CZW_NSLOT; i++) {
         const int g = czw_off() + i, on = wp && g < CZW_NGUN;
         snprintf(p, sizeof p, "anim-group.tabs.tabGn%d", i);

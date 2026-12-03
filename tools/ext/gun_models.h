@@ -23,8 +23,9 @@
 // a model's own frame: z forward (muzzle), y up, x thin. yc / zc = its middle, len = its length, half / half2 = how far it reaches to
 // +x / -x (it lies on the +x side, flipped on the other), hy = half its height, for a bow half its depth z (LOD 0 meshes without the parts the
 // gun hides). my / mz = metres its muzzle is above / before the standard model's. mag = the magazine prop in the hand
-// while reloading when it is not the standard model's
-typedef struct { const char *key, *label, *actor; float yc, zc, len, half, half2, hy, my, mz; const char *mag; uint8_t flags; } gm_model_t;
+// while reloading when it is not the standard model's. lamp = the bench lamps' strength for a light coloured model (0 = 1): the lamps are made for
+// dark guns, and pale wood or paint burns out under them (measured: mean brightness of the non-metal base colour, standard long guns 0.02 to 0.08)
+typedef struct { const char *key, *label, *actor; float yc, zc, len, half, half2, hy, my, mz; const char *mag; uint8_t flags; float lamp; } gm_model_t;
 typedef struct { const char *weapon, *name, *icon; int n; gm_model_t m[GM_NMODEL]; } gm_gun_t;
 
 #define GM_IC "streaming/t2r/icons/"
@@ -45,7 +46,7 @@ static const gm_gun_t GM_GUN[] = {
     {"rifle-m14-semi", "SEMI-AUTO RIFLE", GM_IC "m14.png", 4, {
         {"standard", "STANDARD", "rifle-m14-dark", 0.021f, 0.233f, 1.051f, 0.026f, 0.028f, 0.100f, 0, 0, NULL, 0},
         {"model-81", "MODEL 81", "rifle-remington-81", 0.006f, 0.199f, 0.964f, 0.025f, 0.028f, 0.091f, 0.004f, -0.078f, "rifle-remington-81-mag", 0},
-        {"mini-14", "MINI-14", "rifle-mini-14-wood", 0.025f, 0.207f, 1.004f, 0.027f, 0.028f, 0.102f, 0.030f, -0.051f, "rifle-mini-14-mag", 0},
+        {"mini-14", "MINI-14", "rifle-mini-14-wood", 0.025f, 0.207f, 1.004f, 0.027f, 0.028f, 0.102f, 0.030f, -0.051f, "rifle-mini-14-mag", 0, 0.55f},
         {"marksman", "MARKSMAN", "t2r-m14-no-scope", 0.021f, 0.233f, 1.051f, 0.030f, 0.030f, 0.100f, 0, 0, NULL, 0}}},
     {"rifle-mpx5", "FULL-AUTO RIFLE", GM_HUD "rifle-mpx5/mpx5.png", 1, {
         {"standard", "STANDARD", "rifle-mpx5", -0.002f, 0.197f, 0.632f, 0.034f, 0.035f, 0.151f, 0, 0, NULL, 0}}},
@@ -55,10 +56,10 @@ static const gm_gun_t GM_GUN[] = {
         {"standard", "STANDARD", "rifle-remington-bolt", 0.047f, 0.243f, 1.092f, 0.049f, 0.031f, 0.129f, 0, 0, NULL, 0}}},
     {"rifle-frontier", "FRONTIER RIFLE", GM_IC "frontier.png", 2, {
         {"standard", "STANDARD", "rifle-marlin-lever", 0.000f, 0.217f, 1.036f, 0.026f, 0.023f, 0.103f, 0, 0, NULL, 0},
-        {"long", "LONG BARREL", "rifle-winchester-lever", 0.002f, 0.319f, 1.201f, 0.026f, 0.023f, 0.101f, 0.011f, 0.185f, NULL, 0}}},
+        {"long", "LONG BARREL", "rifle-winchester-lever", 0.002f, 0.319f, 1.201f, 0.026f, 0.023f, 0.101f, 0.011f, 0.185f, NULL, 0, 0.65f}}},
     {"rifle-vintage", "VINTAGE RIFLE", GM_IC "vintage-rifle.png", 2, {
         {"standard", "STANDARD", "rifle-bolt-scar", 0.031f, 0.229f, 1.030f, 0.025f, 0.020f, 0.117f, 0, 0, NULL, 0},
-        {"m24", "M24", "rifle-bolt-m24", 0.030f, 0.249f, 1.082f, 0.026f, 0.026f, 0.111f, 0.003f, 0.047f, NULL, 0}}},
+        {"m24", "M24", "rifle-bolt-m24", 0.030f, 0.249f, 1.082f, 0.026f, 0.026f, 0.111f, 0.003f, 0.047f, NULL, 0, 0.5f}}},
     {"shotgun-tactical", "TACTICAL SHOTGUN", GM_IC "tac-shotgun.png", 2, {
         {"standard", "STANDARD", "shotgun-pump-stock-black", 0.029f, 0.229f, 0.907f, 0.024f, 0.023f, 0.103f, 0, 0, NULL, 0},
         {"old", "FULL STOCK", "t2r-shotgun-tactical-old", 0.003f, 0.198f, 0.967f, 0.028f, 0.023f, 0.082f, 0, 0, NULL, 0}}},
@@ -71,8 +72,8 @@ static const gm_gun_t GM_GUN[] = {
         {"scar", "SERAPHITE", "shotgun-dbl-barrel-scar", 0.001f, 0.226f, 1.028f, 0.030f, 0.030f, 0.088f, 0, 0.201f, NULL, 0},
         {"over-under", "OVER-UNDER", "shotgun-baserri-over-under", 0.005f, 0.223f, 0.968f, 0.028f, 0.025f, 0.085f, -0.007f, 0.168f, NULL, 0}}},
     {"bow-ellie", "BOW", GM_HUD "bow-ellie/bow.png", 2, {
-        {"standard", "STANDARD", "bow-ellie", 0.039f, -0.022f, 1.152f, 0.030f, 0.033f, 0.090f, 0, 0, NULL, GMF_BOW},
-        {"lev", "SERAPHITE", "bow-lev", 0.035f, -0.027f, 1.087f, 0.022f, 0.017f, 0.056f, 0, 0, NULL, GMF_BOW}}},
+        {"standard", "STANDARD", "bow-ellie", 0.039f, -0.022f, 1.152f, 0.030f, 0.033f, 0.090f, 0, 0, NULL, GMF_BOW, 0.85f},
+        {"lev", "SERAPHITE", "bow-lev", 0.035f, -0.027f, 1.087f, 0.022f, 0.017f, 0.056f, 0, 0, NULL, GMF_BOW, 0.7f}}},
 };
 #define GM_NGUN ((int)(sizeof GM_GUN / sizeof *GM_GUN))
 #define GM_NGUN_C 13                    // = GM_NGUN (array sizes; _Static_assert below)
