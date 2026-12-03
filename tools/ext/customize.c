@@ -33,7 +33,7 @@
 #define CZ_BAR_CY 361.0f
 #define CZ_BAR_IC_X0 372.0f
 #define CZ_BAR_CELL 88.0f
-#define CZ_BAR_GAP 34.0f
+#define CZ_BAR_GAP 6.0f
 #define CZ_TAB_A_OFF (84.0f / 255.0f)
 #define CZ_ITEM_X 191.0f
 #define CZ_ITEM_CY 497.0f
@@ -46,10 +46,10 @@
 #define CZ_GAP 32.0f
 #define CZ_SB_X (CZ_X0 + CZ_COLS * CZ_CARD_W + (CZ_COLS - 1) * CZ_GAP + 30.0f)
 #define CZ_CARD_TXT_W 190.0f                     // cdNm box width (two lines at most)
-static const char *const CZ_ICON[CZ_NCAT] = {"cz-hat", "cz-torso", "cz-lower", "cz-backpack", "cz-face", "cz-melee", "cz-mask", "cz-sex"};
+static const char *const CZ_ICON[CZ_NCAT] = {"cz-hat", "cz-torso", "cz-lower", "cz-backpack", "cz-face", "cz-melee", "cz-mask", "cz-gloves", "cz-armor", "cz-sex"};
 // the tab bar's order (customize_items.TAB_ORDER; the widgets tabIc<category> stand at these places): MASK is next to HEADWEAR on the
 // bar, but last of the wearables in the saved order (an older file's numbers keep their meaning)
-static const int CZ_TAB_ORDER[CZ_NCAT] = {CZ_HAT, CZ_MASK, CZ_TORSO, CZ_LOWER, CZ_BACKPACK, CZ_FACE, CZ_MELEE, CZ_SEX};
+static const int CZ_TAB_ORDER[CZ_NCAT] = {CZ_HAT, CZ_MASK, CZ_TORSO, CZ_GLOVES, CZ_ARMOR, CZ_LOWER, CZ_BACKPACK, CZ_FACE, CZ_MELEE, CZ_SEX};
 static int cz_tab_pos(int cat) { for (int i = 0; i < CZ_NCAT; i++) if (CZ_TAB_ORDER[i] == cat) return i; return 0; }
 #define CZ_NALL (CZ_NCAT + GM_NGUN_C)            // the categories of the page: the outfit's, then one per gun
 static int cz_gun(int cat) { return cat >= CZ_NCAT && cat < CZ_NALL ? cat - CZ_NCAT : -1; }      // the gun of a category, -1 = the outfit's

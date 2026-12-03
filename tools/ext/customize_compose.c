@@ -20,7 +20,7 @@
 #define CZ_SUP_MAX 512             // (192 until: the WLF male superset is 171 parts; the gas masks' under-hat shapes add 18 per class.
                                   // 256 until: build #28 (191) put the hair under every crown hat in as its own part - WLF male 315,
                                   // WLF female 281 parts: every WLF outfit failed here and the body kept the pool look. test_customize_combos checks it.)
-#define CZ_PSUP_MAX 16
+#define CZ_PSUP_MAX 64
 #define CZ_LOG(...) do { static int nl_; if (nl_ < 600) { nl_++; xlog(__VA_ARGS__); } } while (0)     // (80 ran out in one CUSTOMIZE visit: the outfit of a crash frame was not in the log)
 
 typedef struct { uint64_t *arr; uint32_t n; uint64_t m[CZ_SUP_MAX]; uint64_t *parr; uint32_t pn; uint64_t p[CZ_PSUP_MAX]; } cz_snap_t;
@@ -42,6 +42,8 @@ typedef struct {
     // back on instead (as for the same face without a hat). Empty = none.
     char head_fit[0x30], head_stock[0x30];
     char name[0x28];
+    char coat[2][0x40];  // the outfit's cloth coat prop + its armour-fitted copy (armor_coat_apply shows one of the two); empty = no such pair
+    char arm[3][0x30];  // the worn armour set (ARMOR row): helmet, vest, helmet without its shield; empty = the Rattler pieces
     int voice;          // the face's own voice letter index (cz_face_voice), -1 = the pool look's (VX_LOOK_VOICE)
 } cz_body_t;
 static cz_body_t g_czb[CZB_N];
@@ -265,6 +267,17 @@ static int cz_compose(int body, int fac, int sex, const uint8_t *it, char out[0x
         snprintf(B->pn[i][0], sizeof B->pn[i][0], "%s", o[i]); snprintf(B->pn[i][1], sizeof B->pn[i][1], "%s", c[i]);
         B->pair[i].orig = B->pn[i][0]; B->pair[i].copy = B->pn[i][1]; B->pair[i].mask = m[i];
     }
+    for (int c2 = 0; c2 < CZ_NWEAR && !B->coat[0][0]; c2++) {        // the coat pair: a worn prop whose copy is in this record too
+        const cz_item_t *x = cz_item(fac, sex, c2, it[c2]);
+        for (const char *const *pp = x ? x->props : NULL; pp && *pp && !B->coat[0][0]; pp++) {
+            char q[0x40];
+            if (!cz_pushed_name(*pp, q, sizeof q)) continue;
+            for (uint32_t i = 0; i < s->pn; i++)
+                if (pkeep[i] && !strcmp(pnm[i], q)) { snprintf(B->coat[0], sizeof B->coat[0], "%s", *pp); snprintf(B->coat[1], sizeof B->coat[1], "%s", q); }
+        }
+    }
+    const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
+    for (int i = 0; ar && ar->parts && i < 3 && ar->parts[i]; i++) snprintf(B->arm[i], sizeof B->arm[i], "%s", ar->parts[i]);
     const cz_item_t *hat = cz_item(fac, sex, CZ_HAT, it[CZ_HAT]);
     if (fac) {
         snprintf(B->clash, sizeof B->clash, "scar-%s-hoodup", sex ? "female" : "male");         // (the helmet hides the hood, as the pool looks)
@@ -344,6 +357,17 @@ static const char *cz_body_clash(int idx, int look_i) {
 static int cz_body_head_swap(int idx, const char **fit, const char **stock) {
     if (idx < 0 || idx >= CZB_N || !g_czb[idx].on || !g_czb[idx].head_fit[0]) return 0;
     *fit = g_czb[idx].head_fit; *stock = g_czb[idx].head_stock;
+    return 1;
+}
+// the k-th piece of the armour set a composed body wears (0 helmet, 1 vest, 2 helmet without its face shield), NULL = the Rattler piece
+static const char *cz_body_armor(int idx, int k) {
+    return idx >= 0 && idx < CZB_N && g_czb[idx].on && k >= 0 && k < 3 && g_czb[idx].arm[k][0] ? g_czb[idx].arm[k] : NULL;
+}
+// the cloth coat of a composed body and its armour-fitted copy: 1 = set, 0 = the outfit has no such pair, -1 = not composed (the pool look's coat)
+static int cz_body_coat(int idx, const char **orig, const char **copy) {
+    if (idx < 0 || idx >= CZB_N || !g_czb[idx].on) return -1;
+    if (!g_czb[idx].coat[0][0]) return 0;
+    *orig = g_czb[idx].coat[0]; *copy = g_czb[idx].coat[1];
     return 1;
 }
 static const char *cz_body_hair(int idx, int k) {

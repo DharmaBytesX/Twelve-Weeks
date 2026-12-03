@@ -387,7 +387,7 @@ def compose_checks(L, T):
                         names.append((q, 1))
                 for p in it.get("hide", ()):
                     names.append((p, 1))
-        names += [("slaver-male-helmet-02", 1), ("slaver-vest-04-torso", 1)] + [(e, 1) for e in extras]
+        names += [("slaver-male-helmpd-02", 1), ("slaver-vest-04-torso", 1)] + [(e, 1) for e in extras]
         seen, out = set(), []
         for nm in names:
             if nm not in seen:
@@ -417,7 +417,7 @@ def compose_checks(L, T):
             q = CI_pushed(p)
             if q and (q, 1) in sup:
                 want.add((q, 1))
-    want |= {("slaver-male-helmet-02", 1), ("slaver-vest-04-torso", 1), ("wlf-t2r-bkkydex-m11", 1)}
+    want |= {("slaver-male-helmpd-02", 1), ("slaver-vest-04-torso", 1), ("wlf-t2r-bkkydex-m11", 1)}
     check(k == len(kept) and set(kept) == want, f"WLF male defaults: {k} parts kept, extra {sorted(set(kept) - want)}, missing {sorted(want - set(kept))}")
     names = [n for n, _ in kept]
     check(len(names) == len(set(names)), "one record per part name")
@@ -490,6 +490,10 @@ def compose_checks(L, T):
 
 
 def CI_pushed(p):
+    fit = CI.armor_fit()                                             # (the listed copies come first: cz_pushed_fit)
+    for q in (p, "militia-female-" + p[15:] if p.startswith("t2r-wh-f-hhale-") else "", "militia-male-" + p[13:] if p.startswith("t2r-wh-m-hhe-") else ""):
+        if q in fit:
+            return fit[q]["copy"]
     if p.startswith("t2r-fh-f-h") and p[11:20] == "ale-head-":
         return "militia-farm01-head-" + p[20:]
     if p.startswith("t2r-fh-m-h") and p[11:18] == "e-head-":

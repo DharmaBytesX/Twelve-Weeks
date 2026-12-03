@@ -151,7 +151,7 @@ def patch_customize_looks(chars_path, modules_path):
                 assert 8 + 0x10 in slots and 8 + 0x18 not in slots      # +0x10 the name (pointer), +0x18 its sid (hash)
                 struct.pack_into("<Q", blob, 8 + 0x10, strings[n])
                 struct.pack_into("<Q", blob, 8 + 0x18, dp._fnv(n))
-                blob[8 + 0x48] = 0
+                blob[8 + 0x48] = int(n in ci.ARMOR_PARTS)       # (an armour piece spawns hidden, the armour rig shows it)
                 if n in ci.HANDTINT_PARTS:
                     # a WLF top's hand-tint copy: the skin on it takes the outfit's palette colour only through a tint KEY in the part's
                     # record (+0x30 -> {count, keys}; the engine colours a part with palette-map[key]). The key object of a Seraphite
@@ -175,7 +175,7 @@ def patch_customize_looks(chars_path, modules_path):
                 mnames.append(n); meshes.append(mesh_any[n])
         # a worn item part needs a record shown at spawn, a hide-list part (HOOD UP hides the hood-down mesh, and the other way)
         # one hidden at spawn (+0x48): the ext picks the variant; a missing one is a copy with the flag flipped
-        for n, want in [(n, 0) for n in iparts] + [(n, 1) for n in ihide if n in mesh_any]:
+        for n, want in [(n, int(n in ci.ARMOR_PARTS)) for n in iparts] + [(n, 1) for n in ihide if n in mesh_any]:
             if any(nm == n and (f.data[m + 0x48] != 0) == bool(want) for nm, m in zip(mnames, meshes)):
                 continue
             src = mesh_any[n]
@@ -211,6 +211,36 @@ def patch_customize_looks(chars_path, modules_path):
             assert n in prop_any, f"{fac} {sex}: item prop {n} has no look2-prop record"
             if n not in pnames:
                 pnames.append(n); props.append(prop_any[n])
+        # the armour-fitted copies (customize_items.armor_fit): each a copy of its original's record in THIS superset (region, gore group, tint key),
+        # hidden at spawn; a cloth prop's copy stands beside its coat (the ext shows one of the two, as for the pool looks' coats)
+        nfit = 0
+        for o, e in sorted(ci.armor_fit().items()):
+            c = e["copy"]
+            if c in strings and (c in mnames or c in pnames):
+                continue
+            if e["prop"]:
+                if o not in pnames:
+                    continue
+                src, size, at = props[pnames.index(o)], dp.LOOK2_PROP_SIZE, T_PROP
+            else:
+                host = next((n for n in mnames if n == o), None) or next((n for n in mnames if ci.stock_of(n) == o), None)
+                if host is None:
+                    continue
+                src, size, at = meshes[mnames.index(host)], dp.LOOK2_MESH_SIZE, T_MESH
+            if c not in strings:
+                add_str(c)
+            blob, slots = f.copy_block(src, size)
+            blob = bytearray(b"\0" * 8 + blob)
+            slots = [s + 8 for s in slots]
+            assert 8 + 0x10 in slots
+            struct.pack_into("<Q", blob, 8 + 0x10, strings[c])
+            struct.pack_into("<Q", blob, 8 + 0x18, dp._fnv(c))
+            if e["prop"]:
+                pnames.append(c); props.append(app(bytes(blob), slots, at))
+            else:
+                blob[8 + 0x48] = 1
+                mnames.append(c); meshes.append(app(bytes(blob), slots, at))
+            nfit += 1
         for m in meshes:
             assert f.q(m - 8) == T_MESH
         for m in props:
@@ -250,7 +280,7 @@ def patch_customize_looks(chars_path, modules_path):
                     struct.pack_into("<Q", vb, 8 + 0x08, strings[vn])
                     new.append((vn, app(bytes(vb), slots, T_LOOK)))
                     info[vn] = (len(meshes), len(props))
-        print(f"customize looks: {fac} {sex} x{BODIES} from {twins[0]}: {len(meshes)} parts ({nflip} visibility copies), {len(props)} props")
+        print(f"customize looks: {fac} {sex} x{BODIES} from {twins[0]}: {len(meshes)} parts ({nflip} visibility copies, {nfit} armour-fitted copies), {len(props)} props")
     anchor = dp.ARMOUR_LOOK_BASES[0]
     out, n_exp, sids = dp._insert_look_rows(f, ent, n_ent, rows, new, chars_path, modules_path, anchor)
     print(f"customize looks: {len(new)} records, characters.bin {len(out)} bytes, exports {n_exp} -> {len(sids)}")

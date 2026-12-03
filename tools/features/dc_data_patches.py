@@ -1384,7 +1384,7 @@ FACTION_LOOK_ACTORS = [
 # (slaver-vest-04-torso: slaver-male-04's torso part in a renamed kit copy with everything but the vest
 # collapsed, tools/models/armour_rattler.py). The ext spawns players with the twin and shows / hides the
 # two parts with set-mesh-visible as the armour comes and goes. Keep in sync with the ext.
-ARMOUR_RIG_HELMET = "slaver-male-helmet-02"       # game pak (sp-common actor97) = part name
+ARMOUR_RIG_HELMET = "slaver-male-helmpd-02"       # mod pak (armour_rattler: the game's slaver-male-helmet-02 in police paint) = part name
 ARMOUR_RIG_TORSO = "slaver-vest-04-torso"         # part in the mod pak ARMOUR_RIG_VEST_ACTOR
 ARMOUR_RIG_VEST_ACTOR = "slaver-vest-04-kit"
 ARMOUR_LOOK_SUFFIX = "-t2r-arm"
@@ -1710,6 +1710,9 @@ def customize_prop_copies():
                 seen.add(cp)
                 own = any(("skel." + cp).encode() in open(os.path.join(_czi.KELLIE_DIR, a + ".pak"), "rb").read() for a in r["paks"])
                 out.append((src, cp, own))
+    for pr, e in sorted(_czi.armor_fit().items()):      # the armour-fitted copies of the rows' cloth coats
+        if e["prop"]:
+            out.append((_czi.PORT_CLOTH_SRC.get(pr, pr), e["copy"], e["skel"]))
     return out
 
 
@@ -2068,6 +2071,24 @@ if _czi.HATS:
         for _a in (_r["pak"], (_r.get("hair") or {}).get("pak")):
             if _a and "actor " + _a not in _l:
                 _l.append("actor " + _a)
+# CUSTOMIZE: the gloves (customize_items.GLOVES; staged by build_dll.stage_gloves)
+if _czi.GLOVES:
+    for _r in _czi.GLOVES["rows"]:
+        _l = FEMALE_LEVEL_ADDS if _r["sex"] == "f" else MP_LEVEL_ADDS
+        if "actor " + _r["pak"] not in _l:
+            _l.append("actor " + _r["pak"])
+# CUSTOMIZE: the armour sets (customize_items.ARMOR; staged by build_dll.stage_armor)
+if _czi.ARMOR:
+    for _r in _czi.ARMOR["rows"]:
+        _l = FEMALE_LEVEL_ADDS if _r["sex"] == "f" else MP_LEVEL_ADDS
+        for _a in _r["paks"]:
+            if "actor " + _a not in _l:
+                _l.append("actor " + _a)
+# CUSTOMIZE: the armour-fitted copies of the rows' clothes (customize_items.armor_fit; staged by build_dll.stage_armor_fit)
+for _e in _czi.armor_fit().values():
+    _l = FEMALE_LEVEL_ADDS if _e["sex"] == "f" else MP_LEVEL_ADDS
+    if "actor " + _e["pak"] not in _l:
+        _l.append("actor " + _e["pak"])
 # CUSTOMIZE: the gas masks' under-hat shapes (customize_items.MASK_UNDER; built with the masks by build_dll.stage_gasmasks)
 if GASMASKS_ON:
     for _c in _czi.MASK_UNDER:

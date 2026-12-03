@@ -9,7 +9,7 @@
 //   T2RCZ1
 //   side wlf m                       (chosen sex per faction)
 //   side scar m
-//   look wlf m <hat> <torso> <lower> <backpack> <face> <melee>
+//   look wlf m <hat> <torso> <lower> <backpack> <face> <melee> <mask> <gloves> <armor>
 //   ... one look line per faction + sex
 //   wear wlf m <category key> <item label>   the worn item by LABEL, one line per look slot, written after the look lines.
 //                            A wear line whose label is in that list wins over the look line's index, so a row taken out of a
@@ -27,8 +27,8 @@
 //
 // Wire (MSG_CUSTOM_LOOK, CZ_MSG_LEN bytes, not sent yet - see the doc's net section):
 //   [0] CZ_VER  [1..2] u16 table id (cz_table_id: the item lists must match, else the receiver ignores the outfit)
-//   [3] counter (stale / reordered copies are dropped)  [4..10] WLF: sex, hat, torso, lower, backpack, face, melee
-//   [11..17] Seraphites: the same
+//   [3] counter (stale / reordered copies are dropped)  [4..13] WLF: sex, hat, torso, lower, backpack, face, melee, mask,
+//   gloves, armor  [14..23] Seraphites: the same
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
@@ -36,8 +36,8 @@
 #include "customize_items.h"
 #include "gun_models.h"           // the picked gun models (CUSTOMIZE | WEAPONS): "gun <weapon> <model>" lines
 
-#define CZ_VER 2                        // (2: + the MASK category, one more index per faction)
-#define CZ_NWEAR 7                      // hat torso lower backpack face melee mask (the categories before CZ_SEX)
+#define CZ_VER 4                        // (2: + the MASK category, one more index per faction; 3: + GLOVES; 4: + ARMOR)
+#define CZ_NWEAR 9                      // hat torso lower backpack face melee mask gloves armor (the categories before CZ_SEX)
 #define CZ_MSG_LEN (4 + 2 * (1 + CZ_NWEAR))
 #define CZ_HIDE_MAX 256                 // cz_select: hide-list entries of one outfit, all categories together
 #ifndef CZ_API
@@ -170,8 +170,8 @@ static int cz_key(const char *s, const char *const *keys, int n) {
     for (int i = 0; i < n; i++) if (!strcmp(s, keys[i])) return i;
     return -1;
 }
-// the "wear" line keys of the look slots (CZ_HAT .. CZ_MASK)
-static const char *const CZ_WEAR_KEY[CZ_NWEAR] = {"hat", "torso", "lower", "backpack", "face", "melee", "mask"};
+// the "wear" line keys of the look slots (CZ_HAT .. CZ_ARMOR)
+static const char *const CZ_WEAR_KEY[CZ_NWEAR] = {"hat", "torso", "lower", "backpack", "face", "melee", "mask", "gloves", "armor"};
 // rows the builds before the wear lines had and this list dropped: {faction, sex, category, index of the row in those builds}.
 // An index of such a file above the dropped row moves down by one; the dropped row itself becomes the default.
 static const uint8_t CZ_LEGACY_DROP[][4] = {
@@ -237,8 +237,9 @@ CZ_API int cz_parse(cz_profile_t *p, const char *txt) {
             }
             continue;
         }
-        // (a "look" line of a file written before the MASK category has six numbers: the seventh stays the default, NONE)
-        int k = sscanf(line, "%7s %7s %7s %d %d %d %d %d %d %d", kw, fs, ss, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+        // (a "look" line of a file written before the MASK category has six numbers, one written before GLOVES seven, before ARMOR eight: the rest stay the default, NONE)
+        _Static_assert(CZ_NWEAR == 9, "the look line reads one number per wearable");
+        int k = sscanf(line, "%7s %7s %7s %d %d %d %d %d %d %d %d %d", kw, fs, ss, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]);
         if (k < 3) continue;
         int f = cz_key(fs, CZ_FAC_KEY, CZ_NFAC), s = cz_key(ss, CZ_SEX_KEY, CZ_NSEX);
         if (f < 0 || s < 0) continue;
@@ -326,7 +327,15 @@ typedef struct { const char *name; uint8_t hidden; } cz_part_t;
 // with its first 11 characters aliased) has no pushed copy of its own: under the helmet it is the STOCK head's pushed copy
 // ('militia-farm01-head-NN'; what the copy changes - the cap's shadow band, the grime - is under the helmet or stays stock there).
 // Only a head of a pool look has one in the superset (WLF female: 13); the others stay as they are, as their stock heads did.
+// The copies of every other top, coat, bag and head (tools/models/armor_fit.py) are listed: CZ_PUSHED_FIT (customize_items.h). The list comes first; a
+// part that stands for a stock one (the hand-tint / bare-head names below) is looked up by its own name, then by the stock part's.
+static int cz_pushed_fit(const char *n, char *out, int cap) {
+    for (int i = 0; i < CZ_NPUSHED_FIT; i++)
+        if (!strcmp(CZ_PUSHED_FIT[i][0], n)) { int k = snprintf(out, (size_t)cap, "%s", CZ_PUSHED_FIT[i][1]); return k > 0 && k < cap; }
+    return 0;
+}
 CZ_API int cz_pushed_name(const char *n, char *out, int cap) {
+    if (cz_pushed_fit(n, out, cap)) return 1;
     static const char *const R[][2] = {{"-t2r-bp-rigged", "-t2r-bp-armour"}, {"-male-", "-arm1-"}, {"-female-", "-farm01-"}};
     if (!strncmp(n, "t2r-fh-f-h", 10) && n[10] && !strncmp(n + 11, "ale-head-", 9)) {
         int k = snprintf(out, (size_t)cap, "militia-farm01-head-%s", n + 20);
@@ -335,10 +344,16 @@ CZ_API int cz_pushed_name(const char *n, char *out, int cap) {
     // a WLF top's hand-tint copy (tools/models/wlf_hand_tint.py: 't2r-wh-f-hhale-NN-torso' / 't2r-wh-m-hhe-NN-torso'): under the vest
     // it is the STOCK torso's pushed copy (the arms are not swapped; what skin the torso part shows is under the vest)
     if (!strncmp(n, "t2r-wh-f-hhale-", 15) && strstr(n, "-torso") && !strstr(n, "arm-")) {
+        char st[0x40];
+        snprintf(st, sizeof st, "militia-female-%s", n + 15);
+        if (cz_pushed_fit(st, out, cap)) return 1;
         int k = snprintf(out, (size_t)cap, "militia-farm01-%s", n + 15);
         return k > 0 && k < cap;
     }
     if (!strncmp(n, "t2r-wh-m-hhe-", 13) && strstr(n, "-torso") && !strstr(n, "arm-")) {
+        char st[0x40];
+        snprintf(st, sizeof st, "militia-male-%s", n + 13);
+        if (cz_pushed_fit(st, out, cap)) return 1;
         int k = snprintf(out, (size_t)cap, "militia-arm1-%s", n + 13);
         return k > 0 && k < cap;
     }
@@ -354,7 +369,10 @@ CZ_API int cz_pushed_name(const char *n, char *out, int cap) {
     }
     return 0;
 }
-CZ_API int cz_is_pushed(const char *n) { return strstr(n, "-arm1-") || strstr(n, "-farm01-") || strstr(n, "-bp-armour") || strstr(n, "-pushed-"); }
+CZ_API int cz_is_pushed(const char *n) {
+    if (!strncmp(n, "t2ra", 4)) for (int i = 0; i < CZ_NPUSHED_FIT; i++) if (!strcmp(CZ_PUSHED_FIT[i][1], n)) return 1;
+    return strstr(n, "-arm1-") || strstr(n, "-farm01-") || strstr(n, "-bp-armour") || strstr(n, "-pushed-");
+}
 static int cz_in(const char *const *l, const char *n) { for (; l && *l; l++) if (!strcmp(*l, n)) return 1; return 0; }
 // CONFLICT (hood options are locked out when wearing a piece without a hood): an item cannot be
 // worn while the worn item of ANOTHER category hides every one of its parts - it would be equipped and draw nothing. With the
@@ -430,6 +448,7 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
         for (const char *const *p = x ? x->parts : NULL; p && *p; p++) {
             int hid = 0;
             for (int h = 0; h < nh; h++) if (!strcmp(hide[h], *p)) hid = 1;
+            if (c == CZ_ARMOR) { if (!cz_take(sup, keep, n, *p, 1)) return -1; continue; }      // (an armour piece: hidden at spawn, the armour rig shows it)
             if (hid) { cz_take(sup, keep, n, *p, 1); continue; }     // (a hide-list part with no hidden record is left off)
             if (!cz_take(sup, keep, n, *p, 0)) return -1;
         }
@@ -453,6 +472,7 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
 // the cloth props (coats): the chosen items' props + their pushed copies. cz_no_pushed_props = 1: without the copies - a body no armour
 // rig drives (the CUSTOMIZE stage models) draws every kept prop, so the coat and its armour-fitted copy showed together (
 // "the seraphite seems to have 2 coats at once"; props have no hidden-at-spawn flag).
+// 2 = the copies only, each in place of its coat (a stage model that shows its armour).
 static int cz_no_pushed_props;
 CZ_API int cz_select_props(int fac, int sex, const uint8_t *it0, const char *const *names, int n, uint8_t *keep) {
     uint8_t it[CZ_NCAT];
@@ -463,9 +483,10 @@ CZ_API int cz_select_props(int fac, int sex, const uint8_t *it0, const char *con
         const cz_item_t *x = cz_item(fac, sex, c, it[c]);
         for (const char *const *p = x ? x->props : NULL; p && *p; p++) {
             char q[0x40];
-            int pq = !cz_no_pushed_props && cz_pushed_name(*p, q, sizeof q);
+            int pq = cz_no_pushed_props != 1 && cz_pushed_name(*p, q, sizeof q), only = 0;
+            for (int i = 0; i < n && pq && cz_no_pushed_props == 2; i++) only |= !strcmp(names[i], q);
             for (int i = 0; i < n; i++)
-                if (!keep[i] && (!strcmp(names[i], *p) || (pq && !strcmp(names[i], q)))) { keep[i] = 1; k++; }
+                if (!keep[i] && ((!only && !strcmp(names[i], *p)) || (pq && !strcmp(names[i], q)))) { keep[i] = 1; k++; }
         }
     }
     return k;
@@ -488,6 +509,16 @@ CZ_API int cz_armour_pairs(const cz_part_t *sup, const uint8_t *keep, int n, con
         int j = 0;
         while (j < n && !(keep[j] && !strcmp(sup[j].name, q))) j++;
         orig[k] = sup[i].name; copy[k] = sup[j].name;
+        // A stock head a hat hides: its pushed copy goes under the helmet, and without the helmet the head the hat wears comes back (the
+        // hat-fitted 't2r-h?-...-head-NN'), never the hidden stock head beside it.
+        if (sup[i].hidden) {
+            const char *t = strstr(sup[i].name, "-head-");
+            for (int h = 0; h < n; h++)
+                if (keep[h] && !sup[h].hidden && !strncmp(sup[h].name, "t2r-h", 5)) {
+                    const char *u = strstr(sup[h].name, "-head-");
+                    if (u && !strcmp(u, t)) orig[k] = sup[h].name;
+                }
+        }
         mask[k] = strstr(sup[i].name, "hooddown") ? 3 : strstr(sup[i].name, "-head-") ? 1 : 2;
         k++;
     }

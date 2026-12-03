@@ -79,7 +79,7 @@
 typedef struct { int m[2], c, l[3]; float mv[2][4], cv[6], lv[3][12]; } czs_abs_t;    // models / camera / lights given (see the head comment)
 typedef struct { uint64_t proc, id; int fac, sex; uint8_t it[CZ_NCAT]; char look[0x28]; uint64_t t_spawn; int passive; float pos[3], yaw;
                  char clip[48]; int clip_tried; uint64_t t_pose; float clip_len, blend_next;
-                 float apo[4]; int slot, unarmed; uint64_t t_face, t_clean, t_eyes; int eyes_on; } czs_model_t;         // apo: the held clip's apReference (x y z, yaw radians): the ap is the place o apo
+                 float apo[4]; int slot, unarmed; uint64_t t_face, t_clean, t_eyes; int eyes_on, arm, arm_on, arm_clash; cz_body_t body; } czs_model_t;         // apo: the held clip's apReference (x y z, yaw radians): the ap is the place o apo
 static struct {
     int on, off, cam_ready, front;      // front = the faction standing in front now (follows CZ.fac through the swap)
     uint64_t t_open, swap_t0, file_at;
@@ -593,6 +593,49 @@ static void czs_want(int fac, int sex, uint8_t *out) {
     if (cz_conflict_cat(fac, sex, g_cz.it[fac][sex], CZ.cat, fk) >= 0) return;      // (a row the worn outfit cannot take is not previewed either)
     out[CZ.cat] = (uint8_t)fk;
 }
+// The ARMOR tab: the front model wears its armour set (helmet + vest, over the outfit's armour-fitted clothes) while the tab is open.
+static int czs_arm_tab(int fac) { return CZ.up && CZ.fac == fac && CZ.cat == CZ_ARMOR; }
+// an outfit with a cloth coat needs a model of its own for that (props have no hide flag: the coat's armour-fitted copy spawns in its place)
+static int czs_arm_coat(int fac, int sex, const uint8_t *it) {
+    if (!czs_arm_tab(fac)) return 0;
+    for (int c = 0; c < CZ_NWEAR; c++) {
+        const cz_item_t *x = cz_item(fac, sex, c, it[c]);
+        char q[0x40];
+        for (const char *const *p = x ? x->props : NULL; p && *p; p++) if (cz_pushed_name(*p, q, sizeof q)) return 1;
+    }
+    return 0;
+}
+// the armour rig's work for a stage model (armor_rig_apply), without the match state: pieces, pushed clothes, hood / hat, hair, head swap
+static void czs_armor(czs_model_t *m, uint64_t now) {
+    const cz_body_t *B = &m->body;
+    if (!B->on || !czs_alive(m) || now - m->t_spawn < 60) return;
+    const int want = czs_arm_tab(m->fac);
+    if (!want && !m->arm_on) return;
+    if (want == m->arm_on && g_frame % 10) return;
+    const int first = want != m->arm_on, f = m->sex == 1;
+    uint8_t *dc = gvis_dc(m->id);
+    if (!dc) return;                                     // (the kit is still loading)
+    int cur = 0, noop;
+    for (int k = 0; k < 2; k++) {
+        const char *n = B->arm[k][0] ? B->arm[k] : f ? ARMOR_RIG_MESH_F[k] : ARMOR_RIG_MESH[k];
+        if (!gvis_read(dc, fnv64(n), 1, &cur, &noop)) { if (want) return; continue; }       // (not on the model yet: nothing is swapped without the piece)
+    }
+    static const char *const W = "customize stage (ARMOR tab)";
+    for (int k = 0; k < 2; k++) gvis_set(90, m->id, B->arm[k][0] ? B->arm[k] : f ? ARMOR_RIG_MESH_F[k] : ARMOR_RIG_MESH[k], want, W);
+    for (int k = 0; k < B->npair; k++) {
+        if (!gvis_read(dc, fnv64(B->pn[k][1]), 1, &cur, &noop)) continue;               // (no copy on the model: its original stays)
+        gvis_set(90, m->id, B->pn[k][1], want, W);
+        gvis_set(90, m->id, B->pn[k][0], !want, W);
+    }
+    if (B->clash[0] && gvis_read(dc, fnv64(B->clash), 1, &cur, &noop)) {
+        if (want && first) m->arm_clash = cur;
+        gvis_set(90, m->id, B->clash, want ? 0 : m->arm_clash, W);
+    }
+    for (int k = 0; k < B->nhair; k++) if (gvis_read(dc, fnv64(B->hair[k]), 1, &cur, &noop)) gvis_set(90, m->id, B->hair[k], !want, W);
+    if (B->head_fit[0]) { gvis_set(90, m->id, B->head_stock, want, W); gvis_set(90, m->id, B->head_fit, !want, W); }
+    if (first) CZS_LOG("%s model armour %s", CZ_FAC_NAME[m->fac & 1], want ? "on" : "off");
+    m->arm_on = want;
+}
 static void czs_spawn_it(czs_model_t *m, int slot, int fac, int sex, const uint8_t *it, const float *pos, float yaw) {
     char look[0x28];
     m->fac = fac; m->sex = sex; memcpy(m->it, it, CZ_NCAT); m->look[0] = 0; m->t_spawn = czs_now();
@@ -600,9 +643,12 @@ static void czs_spawn_it(czs_model_t *m, int slot, int fac, int sex, const uint8
     g_czs_spawn_frame = g_frame;
     if (CZS.look_force[fac][0]) snprintf(look, sizeof look, "%s", CZS.look_force[fac]);
     else {
-        cz_no_pushed_props = 1;                              // (a stage model: nothing hides the coat's armour copy)
+        m->arm = czs_arm_coat(fac, sex, it);
+        cz_no_pushed_props = m->arm ? 2 : 1;                 // (a stage model: nothing hides the coat's armour copy)
         int ok = cz_compose(T2R_US, fac, sex, it, look);
         cz_no_pushed_props = 0;
+        m->body.on = 0;
+        if (ok) m->body = g_czb[T2R_US];
         if (!ok) { CZS_LOG("%s: no composed record (old data?) - no model", CZ_FAC_NAME[fac]); return; }
     }
     czs_spawn_as(m, slot, fac, look, pos, yaw);
@@ -829,11 +875,11 @@ static void czs_place(czs_model_t *m, const float *pos, float yaw) {
 static struct { uint64_t id, proc, t_spawn, t_park; czs_model_t m; float hp[3]; } g_czs_grave[CZS_GRAVE_N];
 static int czs_parked(void) { int n = 0; for (int i = 0; i < CZS_GRAVE_N; i++) n += g_czs_grave[i].id != 0; return n; }
 // a waiting model that wears exactly this outfit -> taken out of the pool into *out (1), else 0
-static int czs_pool_take(int fac, int sex, const uint8_t *it, czs_model_t *out) {
+static int czs_pool_take(int fac, int sex, const uint8_t *it, int arm, czs_model_t *out) {
     for (int i = 0; i < CZS_GRAVE_N; i++) {
         if (!g_czs_grave[i].id) continue;
         const czs_model_t *w = &g_czs_grave[i].m;
-        if (w->fac != fac || w->sex != sex || memcmp(w->it, it, CZ_NCAT) || !czs_alive(w)) continue;
+        if (w->fac != fac || w->sex != sex || memcmp(w->it, it, CZ_NCAT) || w->arm != arm || !czs_alive(w)) continue;
         *out = *w;
         memcpy(out->pos, g_czs_grave[i].hp, 12);          // (where it waits: czs_place moves it from there)
         g_czs_grave[i].id = 0;
@@ -1264,7 +1310,7 @@ static void czs_tick(int page_up, int edit_fac) {
         // .
         static const struct { float y, w, turn; } ZF[CZ_NCAT] = {
             [CZ_HAT] = {1.70f, 1.25f, 0}, [CZ_TORSO] = {1.24f, 2.30f, 0}, [CZ_LOWER] = {0.52f, 2.30f, 0}, [CZ_BACKPACK] = {1.26f, 2.00f, 180.0f},
-            [CZ_FACE] = {1.63f, 1.00f, 0}, [CZ_MELEE] = {0.90f, 1.80f, 0}, [CZ_MASK] = {1.63f, 1.00f, 0}, [CZ_SEX] = {0, 0, 0}};
+            [CZ_FACE] = {1.63f, 1.00f, 0}, [CZ_MELEE] = {0.90f, 1.80f, 0}, [CZ_MASK] = {1.63f, 1.00f, 0}, [CZ_GLOVES] = {0.92f, 1.60f, 0}, [CZ_ARMOR] = {1.40f, 2.10f, 0}, [CZ_SEX] = {0, 0, 0}};
         const float rad = 3.14159265f / 180.0f, base_yaw = pose[3], base_pitch = pose[4], base_fov = pose[5];
         float tf = base_fov, tp = 0, ty = 0, tm = 0;
         const int zc = CZ.cat;
@@ -1311,13 +1357,14 @@ static void czs_tick(int page_up, int edit_fac) {
         czs_model_t *nx = &CZS.nx[f];
         uint8_t want[CZ_NCAT];
         czs_want(f, sex, want);
+        const int arm = czs_arm_coat(f, sex, want);
         const czs_model_t *cur = nx->t_spawn ? nx : m;
-        if (m->t_spawn && !CZS.swap_t0 && !nx->t_spawn && czs_alive(m) && (cur->sex != sex || memcmp(cur->it, want, CZ_NCAT)) && czs_pool_take(f, sex, want, nx)) {
+        if (m->t_spawn && !CZS.swap_t0 && !nx->t_spawn && czs_alive(m) && (cur->sex != sex || cur->arm != arm || memcmp(cur->it, want, CZ_NCAT)) && czs_pool_take(f, sex, want, arm, nx)) {
             // (a waiting model wears this outfit: it is the next one - the swap below brings it down, the standing one goes to the pool)
         } else
         if (m->t_spawn && !CZS.swap_t0 && !nx->t_spawn && now - g_czs_spawn_ms >= CZS_SPAWN_GAP_MS && czs_grave_room() &&
             !czs_kill_pending() && g_frame - g_czs_kill_frame > CZS_KILL_CLEAR &&
-            (!czs_alive(m) || now - m->t_spawn >= CZS_MIN_LIFE_MS) && (cur->sex != sex || memcmp(cur->it, want, CZ_NCAT))) {
+            (!czs_alive(m) || now - m->t_spawn >= CZS_MIN_LIFE_MS) && (cur->sex != sex || cur->arm != arm || memcmp(cur->it, want, CZ_NCAT))) {
             if (!czs_alive(m)) {                                 // nothing standing there: straight onto the place
                 float p[3]; memcpy(p, m->pos, 12); float y = m->yaw;
                 czs_retire(m, "outfit changed");
@@ -1328,7 +1375,7 @@ static void czs_tick(int page_up, int edit_fac) {
                 // up wet, the wetter the longer its kit took. It waits ABOVE the place now, out of the camera's view.)
                 float p[3] = {m->pos[0], m->pos[1] + CZS_HIDE_Y, m->pos[2]};
                 czs_spawn_it(nx, m->slot == f ? 2 + f : f, f, sex, want, p, m->yaw);       // (the spawn name the standing model does not hold)
-                if (!nx->id) { memset(nx, 0, sizeof *nx); memcpy(m->it, want, CZ_NCAT); m->sex = sex; }      // (no record: do not retry every frame)
+                if (!nx->id) { memset(nx, 0, sizeof *nx); memcpy(m->it, want, CZ_NCAT); m->sex = sex; m->arm = arm; }      // (no record: do not retry every frame)
             }
         }
         if (nx->t_spawn) {
@@ -1342,6 +1389,7 @@ static void czs_tick(int page_up, int edit_fac) {
                 czs_unarm(nx, now);
                 czs_face_set(nx, now);
                 czs_clean(nx, now);
+                czs_armor(nx, now);
                 // (the previews showed with a 1 s delay: the waits are as short as the spawn allows - the pose is asked for from
                 // 60 ms on, the model takes the place 60 ms after its clip started)
                 if (!nx->clip_tried && now - nx->t_spawn > 60) czs_pose_pick(nx);
@@ -1362,6 +1410,7 @@ static void czs_tick(int page_up, int edit_fac) {
         czs_unarm(m, now);
         czs_face_set(m, now);
         czs_clean(m, now);
+        czs_armor(m, now);
         czs_eyes(m, cam, now);
         if (czs_alive(m) && (now - m->t_spawn < 1500 || g_frame % 60 == 0)) {
             uint64_t a[3] = {m->id, 2, 1}, c = m->id;
