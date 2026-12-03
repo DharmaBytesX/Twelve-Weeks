@@ -151,7 +151,7 @@ def patch_customize_looks(chars_path, modules_path):
                 assert 8 + 0x10 in slots and 8 + 0x18 not in slots      # +0x10 the name (pointer), +0x18 its sid (hash)
                 struct.pack_into("<Q", blob, 8 + 0x10, strings[n])
                 struct.pack_into("<Q", blob, 8 + 0x18, dp._fnv(n))
-                blob[8 + 0x48] = 0
+                blob[8 + 0x48] = int(n in ci.ARMOR_PARTS)       # (an armour piece spawns hidden, the armour rig shows it)
                 if n in ci.HANDTINT_PARTS:
                     # a WLF top's hand-tint copy: the skin on it takes the outfit's palette colour only through a tint KEY in the part's
                     # record (+0x30 -> {count, keys}; the engine colours a part with palette-map[key]). The key object of a Seraphite
@@ -175,7 +175,7 @@ def patch_customize_looks(chars_path, modules_path):
                 mnames.append(n); meshes.append(mesh_any[n])
         # a worn item part needs a record shown at spawn, a hide-list part (HOOD UP hides the hood-down mesh, and the other way)
         # one hidden at spawn (+0x48): the ext picks the variant; a missing one is a copy with the flag flipped
-        for n, want in [(n, 0) for n in iparts] + [(n, 1) for n in ihide if n in mesh_any]:
+        for n, want in [(n, int(n in ci.ARMOR_PARTS)) for n in iparts] + [(n, 1) for n in ihide if n in mesh_any]:
             if any(nm == n and (f.data[m + 0x48] != 0) == bool(want) for nm, m in zip(mnames, meshes)):
                 continue
             src = mesh_any[n]

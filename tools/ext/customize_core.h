@@ -9,7 +9,7 @@
 //   T2RCZ1
 //   side wlf m                       (chosen sex per faction)
 //   side scar m
-//   look wlf m <hat> <torso> <lower> <backpack> <face> <melee>
+//   look wlf m <hat> <torso> <lower> <backpack> <face> <melee> <mask> <gloves> <armor>
 //   ... one look line per faction + sex
 //   wear wlf m <category key> <item label>   the worn item by LABEL, one line per look slot, written after the look lines.
 //                            A wear line whose label is in that list wins over the look line's index, so a row taken out of a
@@ -26,16 +26,16 @@
 //
 // Wire (MSG_CUSTOM_LOOK, CZ_MSG_LEN bytes, not sent yet - see the doc's net section):
 //   [0] CZ_VER  [1..2] u16 table id (cz_table_id: the item lists must match, else the receiver ignores the outfit)
-//   [3] counter (stale / reordered copies are dropped)  [4..10] WLF: sex, hat, torso, lower, backpack, face, melee
-//   [11..17] Seraphites: the same
+//   [3] counter (stale / reordered copies are dropped)  [4..13] WLF: sex, hat, torso, lower, backpack, face, melee, mask,
+//   gloves, armor  [14..23] Seraphites: the same
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "customize_items.h"
 
-#define CZ_VER 2                        // (2: + the MASK category, one more index per faction)
-#define CZ_NWEAR 7                      // hat torso lower backpack face melee mask (the categories before CZ_SEX)
+#define CZ_VER 4                        // (2: + the MASK category, one more index per faction; 3: + GLOVES; 4: + ARMOR)
+#define CZ_NWEAR 9                      // hat torso lower backpack face melee mask gloves armor (the categories before CZ_SEX)
 #define CZ_MSG_LEN (4 + 2 * (1 + CZ_NWEAR))
 #define CZ_HIDE_MAX 256                 // cz_select: hide-list entries of one outfit, all categories together
 #ifndef CZ_API
@@ -167,8 +167,8 @@ static int cz_key(const char *s, const char *const *keys, int n) {
     for (int i = 0; i < n; i++) if (!strcmp(s, keys[i])) return i;
     return -1;
 }
-// the "wear" line keys of the look slots (CZ_HAT .. CZ_MASK)
-static const char *const CZ_WEAR_KEY[CZ_NWEAR] = {"hat", "torso", "lower", "backpack", "face", "melee", "mask"};
+// the "wear" line keys of the look slots (CZ_HAT .. CZ_ARMOR)
+static const char *const CZ_WEAR_KEY[CZ_NWEAR] = {"hat", "torso", "lower", "backpack", "face", "melee", "mask", "gloves", "armor"};
 // rows the builds before the wear lines had and this list dropped: {faction, sex, category, index of the row in those builds}.
 // An index of such a file above the dropped row moves down by one; the dropped row itself becomes the default.
 static const uint8_t CZ_LEGACY_DROP[][4] = {
@@ -233,8 +233,9 @@ CZ_API int cz_parse(cz_profile_t *p, const char *txt) {
             }
             continue;
         }
-        // (a "look" line of a file written before the MASK category has six numbers: the seventh stays the default, NONE)
-        int k = sscanf(line, "%7s %7s %7s %d %d %d %d %d %d %d", kw, fs, ss, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
+        // (a "look" line of a file written before the MASK category has six numbers, one written before GLOVES seven, before ARMOR eight: the rest stay the default, NONE)
+        _Static_assert(CZ_NWEAR == 9, "the look line reads one number per wearable");
+        int k = sscanf(line, "%7s %7s %7s %d %d %d %d %d %d %d %d %d", kw, fs, ss, &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8]);
         if (k < 3) continue;
         int f = cz_key(fs, CZ_FAC_KEY, CZ_NFAC), s = cz_key(ss, CZ_SEX_KEY, CZ_NSEX);
         if (f < 0 || s < 0) continue;
@@ -425,6 +426,7 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
         for (const char *const *p = x ? x->parts : NULL; p && *p; p++) {
             int hid = 0;
             for (int h = 0; h < nh; h++) if (!strcmp(hide[h], *p)) hid = 1;
+            if (c == CZ_ARMOR) { if (!cz_take(sup, keep, n, *p, 1)) return -1; continue; }      // (an armour piece: hidden at spawn, the armour rig shows it)
             if (hid) { cz_take(sup, keep, n, *p, 1); continue; }     // (a hide-list part with no hidden record is left off)
             if (!cz_take(sup, keep, n, *p, 0)) return -1;
         }
@@ -448,6 +450,7 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
 // the cloth props (coats): the chosen items' props + their pushed copies. cz_no_pushed_props = 1: without the copies - a body no armour
 // rig drives (the CUSTOMIZE stage models) draws every kept prop, so the coat and its armour-fitted copy showed together (
 // "the seraphite seems to have 2 coats at once"; props have no hidden-at-spawn flag).
+// 2 = the copies only, each in place of its coat (a stage model that shows its armour).
 static int cz_no_pushed_props;
 CZ_API int cz_select_props(int fac, int sex, const uint8_t *it0, const char *const *names, int n, uint8_t *keep) {
     uint8_t it[CZ_NCAT];
@@ -458,9 +461,10 @@ CZ_API int cz_select_props(int fac, int sex, const uint8_t *it0, const char *con
         const cz_item_t *x = cz_item(fac, sex, c, it[c]);
         for (const char *const *p = x ? x->props : NULL; p && *p; p++) {
             char q[0x40];
-            int pq = !cz_no_pushed_props && cz_pushed_name(*p, q, sizeof q);
+            int pq = cz_no_pushed_props != 1 && cz_pushed_name(*p, q, sizeof q), only = 0;
+            for (int i = 0; i < n && pq && cz_no_pushed_props == 2; i++) only |= !strcmp(names[i], q);
             for (int i = 0; i < n; i++)
-                if (!keep[i] && (!strcmp(names[i], *p) || (pq && !strcmp(names[i], q)))) { keep[i] = 1; k++; }
+                if (!keep[i] && ((!only && !strcmp(names[i], *p)) || (pq && !strcmp(names[i], q)))) { keep[i] = 1; k++; }
         }
     }
     return k;

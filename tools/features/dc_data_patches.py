@@ -2065,6 +2065,19 @@ if _czi.HATS:
         for _a in (_r["pak"], (_r.get("hair") or {}).get("pak")):
             if _a and "actor " + _a not in _l:
                 _l.append("actor " + _a)
+# CUSTOMIZE: the gloves (customize_items.GLOVES; staged by build_dll.stage_gloves)
+if _czi.GLOVES:
+    for _r in _czi.GLOVES["rows"]:
+        _l = FEMALE_LEVEL_ADDS if _r["sex"] == "f" else MP_LEVEL_ADDS
+        if "actor " + _r["pak"] not in _l:
+            _l.append("actor " + _r["pak"])
+# CUSTOMIZE: the armour sets (customize_items.ARMOR; staged by build_dll.stage_armor)
+if _czi.ARMOR:
+    for _r in _czi.ARMOR["rows"]:
+        _l = FEMALE_LEVEL_ADDS if _r["sex"] == "f" else MP_LEVEL_ADDS
+        for _a in _r["paks"]:
+            if "actor " + _a not in _l:
+                _l.append("actor " + _a)
 # CUSTOMIZE: the gas masks' under-hat shapes (customize_items.MASK_UNDER; built with the masks by build_dll.stage_gasmasks)
 if GASMASKS_ON:
     for _c in _czi.MASK_UNDER:

@@ -37,8 +37,8 @@ PAGE = "customize-challenges"
 ICONS = "streaming/t2r/icons/"
 FACS = ("wlf", "scar")
 FAC_TAB = ("WLF", "SERAPHITES")
-ROW_CATS = ("hat", "torso", "lower", "backpack", "face", "melee", "mask")          # = customize_items.CATS without SEX (the ext's row order)
-ROW_LABEL = {"hat": "HEADWEAR", "torso": "TORSO", "lower": "LOWER", "backpack": "BACKPACK", "face": "FACE", "melee": "MELEE STYLE", "mask": "MASK"}
+ROW_CATS = ("hat", "torso", "lower", "backpack", "face", "melee", "mask", "gloves", "armor")          # = customize_items.CATS without SEX (the ext's row order)
+ROW_LABEL = {"hat": "HEADWEAR", "torso": "TORSO", "lower": "LOWER", "backpack": "BACKPACK", "face": "FACE", "melee": "MELEE STYLE", "mask": "MASK", "gloves": "GLOVES", "armor": "ARMOR"}
 
 # ------------------------------------------------------------------ geometry
 X0 = nr.L0                          # rows: left margin ...

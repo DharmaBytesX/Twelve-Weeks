@@ -38,8 +38,8 @@ LINE_A = 46                         # t2-menu-line: the thin rules (measured ~19
 PROMPT = 0xFFD0CFCE                 # the stock prompt text (208)
 DIM = 0xFF8E8A84
 ICONS = "streaming/t2r/icons/"
-CATS = ("hat", "torso", "lower", "backpack", "face", "melee", "mask", "sex")      # = customize_items.CATS (the saved order; tabIc<i> = CATS[i])
-TAB_ORDER = ("hat", "mask", "torso", "lower", "backpack", "face", "melee", "sex")   # = customize_items.TAB_ORDER: the places on the bar
+CATS = ("hat", "torso", "lower", "backpack", "face", "melee", "mask", "gloves", "armor", "sex")      # = customize_items.CATS (the saved order; tabIc<i> = CATS[i])
+TAB_ORDER = ("hat", "mask", "torso", "gloves", "armor", "lower", "backpack", "face", "melee", "sex")   # = customize_items.TAB_ORDER: the places on the bar
 LOGO = {"wlf": "streaming/photo-mode/logos/wlf-wolf-logo.png", "scar": "streaming/photo-mode/logos/scar-logo.png"}   # = choose_widgets.LOGO
 
 # geometry (canvas 3840 x 2160) = the stock page: tabs-skin-select-rogue-mode is centred, its groups sit at (-1729, -608) / (-1715, -558)
@@ -48,7 +48,7 @@ HEAD_X, HEAD_CY, HEAD_PT = 146, 166, 66
 HEAD_DIV_X, HEAD_SUB_X, HEAD_RULE_X0, RIGHT_X = 678, 744, 1240, 3700     # (t2r-ext re-places the divider / subtitle / rule from
                                                                          # the drawn text widths: the stock flow group, 65 apart)
 BAR_CY = 361                        # tab bar
-BAR_Q_X, BAR_LL, BAR_IC_X0, BAR_CELL, BAR_GAP = 174, (226, 340), 372, 88, 34
+BAR_Q_X, BAR_LL, BAR_IC_X0, BAR_CELL, BAR_GAP = 174, (226, 340), 372, 88, 6          # (gap 34 until the ninth tab, GLOVES, 18 until the tenth, ARMOR: the bar keeps its width)
 BAR_IC = 76                         # icon box
 BAR_E_X = 1336 + 122                # (+ one cell + gap: the eighth tab, MASK)
 BAR_LR = (1224 + 122, 1290 + 122)
@@ -307,7 +307,7 @@ def build_page(main):
     pre = b.group("pre", a, b.tl(0, 0, 3, 3))["guid"]
     # (not the card pictures: 12 cards + the strip + the page stay under gui2's 32 images at once; nor the four MELEE STYLE / SEX
     # card icons, two cards each)
-    pics = [ICONS + f"cz-{n}.png" for n in ("hat", "torso", "lower", "backpack", "face", "melee", "mask", "sex", "check", "lock")] + list(LOGO.values())
+    pics = [ICONS + f"cz-{n}.png" for n in ("hat", "torso", "lower", "backpack", "face", "melee", "mask", "gloves", "armor", "sex", "check", "lock")] + list(LOGO.values())
     for i, p in enumerate(pics):
         b.image(f"pre{i}", pre, b.tl(0, 0, 3, 3), p, WHITE, 255)
     w = {k: copy.deepcopy(v) for k, v in main.items() if k != "items"}
@@ -484,7 +484,9 @@ def preview(wdir, out_dir):
              ("scar-female-hat", dict(fac="scar", sex="f", cat=0, foc=1, eq=0, cur_fac="wlf")),
              ("wlf-melee", dict(fac="wlf", cat=5, foc=1, eq=0, prog=mid)),
              ("wlf-mask", dict(fac="wlf", cat=6, foc=3, eq=0, prog=mid)),
-             ("wlf-sex", dict(fac="wlf", cat=7, foc=0, eq=0))]
+             ("wlf-sex", dict(fac="wlf", cat=9, foc=0, eq=0)),
+             ("wlf-gloves", dict(fac="wlf", cat=7, foc=0, eq=0)),
+             ("wlf-armor", dict(fac="wlf", cat=8, foc=1, eq=0, prog=mid))]
     out = []
     for name, kw in views:
         tmp = os.path.join(tempfile.gettempdir(), f"t2r-customize-{name}.widget.json")

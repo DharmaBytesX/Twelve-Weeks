@@ -3973,6 +3973,7 @@ typedef struct { const char *orig, *copy; int mask; } armor_body_t;
 static const armor_body_t *cz_body_pair(int idx, int k);     // customize_compose.c: a body wearing a composed outfit has its own pairs (NULL = not one)
 static const char *cz_body_clash(int idx, int look_i);
 #define CZ_HAIR_CLASH_N 4
+static const char *cz_body_armor(int idx, int k);           // customize_compose.c: the k-th piece of the outfit's armour set, NULL = the Rattler piece
 static const char *cz_body_hair(int idx, int k);            // customize_compose.c: a composed body's separate hair parts (helmet on: hidden)
 static int cz_body_voice(int idx, int vfac);                // customize_compose.c: the voice of a composed body's face (KELLIE: female voice C, both sides), -1 = the look's
 static int cz_body_head_swap(int idx, const char **fit, const char **stock);   // customize_compose.c: helmet on = stock head instead of the hat-fitted one
@@ -4119,7 +4120,7 @@ static int armor_rig_mesh_present(uint64_t chr, const char *mesh, int restore) {
     if (restore) { a[2] = 1; dc_call(fnv64("set-mesh-visible"), 3, a); }
     return present;
 }
-static struct { uint64_t key; int shown, fail, clash_saved, probed, nv_ok, body_ok[ARMOR_RIG_BODY_N]; uint64_t refresh; } g_rig[T2R_MAX_PEERS + 1];
+static struct { uint64_t key; int shown, fail, clash_saved, probed, nv_ok, plain, body_ok[ARMOR_RIG_BODY_N]; uint64_t refresh; } g_rig[T2R_MAX_PEERS + 1];
 static volatile uint8_t g_bp_pup_off[T2R_MAX_PEERS];   // backpack.c: that puppet's worn bag is off (it holds the bag prop): armor_rig_body keeps its bag pair hidden
 static volatile int g_bp_worn_hidden;     // TAB prop out: every worn bag part of our player stays hidden (feature_backpack_prop)
 // mpsnow.c mpsnow_hood_tick: this body wears the winter hood UP ([T2R_US] = ours). armor_rig_body then keeps the hood-DOWN pair (scar-*-hooddown and its
@@ -4246,8 +4247,13 @@ static int armor_rig_failed(int idx, uint64_t key) { return g_rig[idx].key == ke
 static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int look_i) {
     typeof(g_rig[0]) *r = &g_rig[idx];
     if (idx >= 0 && idx <= T2R_MAX_PEERS) g_rig_wk[idx] = armor_winter_wlf_k(obj_look(chr));       // winter twin: its own pushed clothes
-    const char *const *mesh = look_i >= ARMOR_RIG_N_MALE ? ARMOR_RIG_MESH_F : ARMOR_RIG_MESH;     // the look's own helmet / vest parts
     if (r->key != key) { memset(r, 0, sizeof *r); r->key = key; r->shown = -1; }
+    // the pieces: helmet, vest, helmet without its face shield - the look's own Rattler parts, or the outfit's armour set (CUSTOMIZE, ARMOR)
+    const char *pc[3] = {NULL, NULL, NULL}, *const *const mesh = pc;
+    for (int k = 0; k < 3; k++) {
+        const char *own = r->plain ? NULL : cz_body_armor(idx, k);
+        pc[k] = own ? own : k == 2 ? ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE] : look_i >= ARMOR_RIG_N_MALE ? ARMOR_RIG_MESH_F[k] : ARMOR_RIG_MESH[k];
+    }
     if (idx == T2R_US) { g_rig_own_want = want; g_rig_own_look = look_i; }
     // re-applied on every pass (every 10 frames), not once a second: a get-up / re-instance resets the parts
     // to their look defaults (armour flashed after a revive on a player without armour)
@@ -4256,6 +4262,10 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
         r->probed = 1;
         int ph, pv;
         SUBP("armor_rig: first-pass presence probe", ph = armor_rig_mesh_present(chr, mesh[0], 0); pv = armor_rig_mesh_present(chr, mesh[1], 0));
+        if ((!ph || !pv) && cz_body_armor(idx, 0)) {       // (the set's parts are not on this character: the Rattler pieces from the next pass on)
+            AR_LOG("armor rig: %s%d has no %s / %s - Rattler pieces instead", idx == T2R_US ? "own" : "slot ", idx == T2R_US ? 0 : idx, mesh[0], mesh[1]);
+            if (!r->plain) { r->plain = 1; r->probed = 0; return; }
+        }
         if (!ph || !pv) {
             r->fail = 3;
             AR_LOG("armor rig: %s%d look %s%s has NO %s%s%s mesh instance (draw control) - rigid attach instead",
@@ -4265,8 +4275,8 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
         }
         AR_LOG("armor rig: %s%d helmet + vest mesh instances present", idx == T2R_US ? "own" : "slot ", idx == T2R_US ? 0 : idx);
         // the no-visor helmet (broken face shield): probe hides it (hidden at spawn anyway)
-        SUBP("armor_rig: no-visor helmet probe", r->nv_ok = armor_rig_mesh_present(chr, ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE], 0));
-        AR_LOG("armor rig: %s%d no-visor helmet %s %s", idx == T2R_US ? "own" : "slot ", idx == T2R_US ? 0 : idx, ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE],
+        SUBP("armor_rig: no-visor helmet probe", r->nv_ok = armor_rig_mesh_present(chr, pc[2], 0));
+        AR_LOG("armor rig: %s%d no-visor helmet %s %s", idx == T2R_US ? "own" : "slot ", idx == T2R_US ? 0 : idx, pc[2],
                r->nv_ok ? "present (broken shield swaps to it)" : "MISSING (a broken shield keeps the whole helmet)");
         if (look_i >= 0) {
             char miss[256] = "";
@@ -4290,7 +4300,7 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
     SUBP("armor_rig: body copies + helmet/vest parts", if (look_i >= 0) armor_rig_body(idx, chr, look_i, want, r->body_ok);
          gvis_set(idx, chr, mesh[0], (want & 1) && !brk, brk && (want & 1) ? "armour rig (helmet, face shield broken: whole helmet off)" : "armour rig (helmet)");
          gvis_set(idx, chr, mesh[1], (want >> 1) & 1, "armour rig (vest)");
-         if (r->nv_ok) gvis_set(idx, chr, ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE], (want & 1) && brk,
+         if (r->nv_ok) gvis_set(idx, chr, pc[2], (want & 1) && brk,
                                 brk && (want & 1) ? "armour rig (face shield broken: no-visor helmet on)" : "armour rig (no-visor helmet off)"));
     const char *clash = look_i >= 0 ? cz_body_clash(idx, look_i) : NULL;
     int helm = want & 1, was_helm = r->shown > 0 && (r->shown & 1);
@@ -4332,7 +4342,7 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
     if (helm) {          // the helmet must report visible now (it is present, see the probe), else (3 tries) -> rigid attach
         // (live 202, R-TYVA: a broken face shield hides the whole helmet ON PURPOSE and shows the no-visor copy; checking the whole
         // helmet then failed 3 times and put the rigid grey set on top of the skinned vest. Check the part that is meant to show.)
-        uint64_t q[2] = {chr, fnv64(brk ? ARMOR_RIG_NV[look_i >= ARMOR_RIG_N_MALE] : mesh[0])};
+        uint64_t q[2] = {chr, fnv64(brk ? pc[2] : mesh[0])};
         uint64_t v = dc_call(fnv64("is-mesh-visible?"), 2, q);
         if (!(v & 0xff)) {
             if (++r->fail >= 3) {

@@ -1389,6 +1389,24 @@ static const loc_ent_t LOC_PL[] = {
     {"UNLOCKED ONLY", "TYLKO DOSTĘPNE"},
     {"SHOW ALL", "POKAŻ WSZYSTKO"},
     {"MASK", "MASKA"},
+    {"ARMOR", "PANCERZ"},
+    {"RATTLER ARMOR", "PANCERZ GRZECHOTNIKÓW"},
+    {"TACTICAL ARMOR", "PANCERZ TAKTYCZNY"},
+    {"GLOVES", "RĘKAWICE"},
+    {"PADDED GLOVES", "RĘKAWICE OCHRONNE"},
+    {"MANNY'S GLOVES", "RĘKAWICE MANNY'EGO"},
+    {"WRAPPED FINGERLESS GLOVES", "OWINIĘTE RĘKAWICE BEZ PALCÓW"},
+    {"JORDAN'S GLOVES", "RĘKAWICE JORDANA"},
+    {"MEL'S GLOVES", "RĘKAWICE MEL"},
+    {"ABBY'S GLOVES", "RĘKAWICE ABBY"},
+    {"WORK GLOVES", "RĘKAWICE ROBOCZE"},
+    {"YELLOW WORK GLOVES", "ŻÓŁTE RĘKAWICE ROBOCZE"},
+    {"HAND WRAPS", "BANDAŻE NA DŁONIE"},
+    {"BLOODY HAND WRAPS", "ZAKRWAWIONE BANDAŻE"},
+    {"LONG LEATHER GLOVES", "DŁUGIE SKÓRZANE RĘKAWICE"},
+    {"RED LEATHER GLOVES", "CZERWONE SKÓRZANE RĘKAWICE"},
+    {"TAN LEATHER GLOVES", "BRĄZOWE SKÓRZANE RĘKAWICE"},
+    {"PALE LEATHER GLOVES", "JASNE SKÓRZANE RĘKAWICE"},
     {"BEANIE", "CZAPKA"},
     {"SLOUCH BEANIE", "LUŹNA CZAPKA"},
     {"WOOL BEANIE", "WEŁNIANA CZAPKA"},
@@ -2149,7 +2167,7 @@ static const loc_ent_t LOC_PL[] = {
     {"Your dodge is ready again 15% sooner.", "Twój unik jest gotowy o 15% szybciej."},
     {"Your dodge is ready again 20% sooner.", "Twój unik jest gotowy o 20% szybciej."},
 };
-#define LOC_PL_N 2141
+#define LOC_PL_N 2159
 static const loc_probe_t LOC_PL_PROBES[] = {
     {0x0023d491ee35c696ULL, "CONTINUE", "KONTYNUUJ"},
     {0x002b6346c1218c0cULL, "Cast Shadows", "Cienie"},

@@ -42,6 +42,7 @@ typedef struct {
     // back on instead (as for the same face without a hat). Empty = none.
     char head_fit[0x30], head_stock[0x30];
     char name[0x28];
+    char arm[3][0x30];  // the worn armour set (ARMOR row): helmet, vest, helmet without its shield; empty = the Rattler pieces
     int voice;          // the face's own voice letter index (cz_face_voice), -1 = the pool look's (VX_LOOK_VOICE)
 } cz_body_t;
 static cz_body_t g_czb[CZB_N];
@@ -265,6 +266,8 @@ static int cz_compose(int body, int fac, int sex, const uint8_t *it, char out[0x
         snprintf(B->pn[i][0], sizeof B->pn[i][0], "%s", o[i]); snprintf(B->pn[i][1], sizeof B->pn[i][1], "%s", c[i]);
         B->pair[i].orig = B->pn[i][0]; B->pair[i].copy = B->pn[i][1]; B->pair[i].mask = m[i];
     }
+    const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
+    for (int i = 0; ar && ar->parts && i < 3 && ar->parts[i]; i++) snprintf(B->arm[i], sizeof B->arm[i], "%s", ar->parts[i]);
     const cz_item_t *hat = cz_item(fac, sex, CZ_HAT, it[CZ_HAT]);
     if (fac) snprintf(B->clash, sizeof B->clash, "scar-%s-hoodup", sex ? "female" : "male");         // (the helmet hides the hood, as the pool looks)
     else if (hat && hat->parts && hat->parts[0]) snprintf(B->clash, sizeof B->clash, "%s", hat->parts[0]);
@@ -337,6 +340,10 @@ static int cz_body_head_swap(int idx, const char **fit, const char **stock) {
     if (idx < 0 || idx >= CZB_N || !g_czb[idx].on || !g_czb[idx].head_fit[0]) return 0;
     *fit = g_czb[idx].head_fit; *stock = g_czb[idx].head_stock;
     return 1;
+}
+// the k-th piece of the armour set a composed body wears (0 helmet, 1 vest, 2 helmet without its face shield), NULL = the Rattler piece
+static const char *cz_body_armor(int idx, int k) {
+    return idx >= 0 && idx < CZB_N && g_czb[idx].on && k >= 0 && k < 3 && g_czb[idx].arm[k][0] ? g_czb[idx].arm[k] : NULL;
 }
 static const char *cz_body_hair(int idx, int k) {
     return idx >= 0 && idx < CZB_N && g_czb[idx].on && k >= 0 && k < g_czb[idx].nhair ? g_czb[idx].hair[k] : NULL;

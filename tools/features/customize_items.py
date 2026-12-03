@@ -29,12 +29,13 @@ SEXES = ("m", "f")
 # The categories in SAVED order (the file's "look" numbers, the wire, CZ_* indexes): the wearables, then SEX (last: customize_core.h
 # CZ_NWEAR = the ones before it). MASK (its own category, so both a hat and a gas mask can work
 # together) was added at the end of the wearables, so an older file's six numbers keep their meaning and its mask is NONE.
-CATS = ("hat", "torso", "lower", "backpack", "face", "melee", "mask", "sex")
-# the tab bar's order (mockup: hat, torso, lower, backpack, fist/knife, sex; FACE added by the spec; MASK next to HEADWEAR)
-TAB_ORDER = ("hat", "mask", "torso", "lower", "backpack", "face", "melee", "sex")
+# GLOVES and then ARMOR (the armour set a bought helmet / vest shows as) came after it the same way.
+CATS = ("hat", "torso", "lower", "backpack", "face", "melee", "mask", "gloves", "armor", "sex")
+# the tab bar's order (mockup: hat, torso, lower, backpack, fist/knife, sex; FACE added by the spec; MASK next to HEADWEAR, GLOVES after TORSO)
+TAB_ORDER = ("hat", "mask", "torso", "gloves", "armor", "lower", "backpack", "face", "melee", "sex")
 assert sorted(TAB_ORDER) == sorted(CATS) and CATS[-1] == "sex"
 CAT_LABEL = {"hat": "HEADWEAR", "torso": "TORSO", "lower": "LOWER", "backpack": "BACKPACK", "face": "FACE",
-             "melee": "MELEE STYLE", "mask": "MASK", "sex": "SEX"}
+             "melee": "MELEE STYLE", "mask": "MASK", "gloves": "GLOVES", "armor": "ARMOR", "sex": "SEX"}
 FAC_LABEL = {"wlf": "WLF", "scar": "SERAPHITES"}
 
 
@@ -630,8 +631,12 @@ def card_spec(cat, it):
         return KELLIE_CARDS[it["label"]], [(paks[0], "", "")]
     if cat == "melee":      # FISTS: two posed forearms + hands (tools/models/customize_fists.py), KNIFE: Mel's survival knife = the knife the MP girls hold (knife-survival-mel, dc_data_patches.FEMALE_KNIFE_ADDS)
         return {"FISTS": ("melee-fists", [("@fists", "", "")]), "KNIFE": ("melee-knife", [("knife-survival-mel", "", "")])}.get(it["label"])
+    if cat == "armor" and not paks:     # the game's own Rattler pieces (the default row)
+        return "armor-rattler", [("slaver-male-helmet-02", "", ""), ("slaver-vest-04-kit", "", "")]
     if cat == "sex" or not paks:
         return None
+    if cat == "armor":                  # helmet + vest (not the shield-less copy)
+        return "armor-" + re.sub(r"[^a-z0-9]+", "-", it["label"].lower()), [(a, "", "") for a in paks[:2]]
     if cat in ("hat", "mask"):
         if it.get("halfmask"):          # the per-face cloth on its own head (the json's first face of that sex)
             sx = "f" if paks[0].startswith("scar-t2r-hff") else "m"
@@ -665,6 +670,8 @@ def card_spec(cat, it):
         # a legs kit that carries its own holster (d-legs: holster_d) shows it only on the item that names it
         if not any("holster" in h and "1hmelee" not in h for h in (it["parts"][:-1] if hip else it["parts"])):
             spec = [(x, o, "holster") if "-legs" in x else (x, o, k) for x, o, k in spec]
+    elif cat == "gloves":
+        spec = [(paks[0], GLOVE_CARD.get(paks[0], "glove"), "")]
     elif cat == "backpack":
         spec = [(RIGGED_SRC.get(paks[0], paks[0]), "", "")]
     elif cat == "face":
@@ -772,6 +779,69 @@ def _hats_fit():
 
 
 HATS_FIT = _hats_fit()
+# GLOVES: gloves of the story characters, for both base bodies (tools/models/glove_port.py), worn over the hands part -
+# nothing is hidden, so bare fingers keep the face's skin colour. tools/models/glove_pack.py writes the list
+# tools/models/data/gloves.json = {"paks": {pak: [bytes, sha1]}, "rows": [{"fac", "sex", "id", "label", "parts", "pak"}]} and the files
+# in GLOVES_DIR (staged by build_dll.stage_gloves). No list / T2R_CZ_GLOVES=0 = the row holds NONE only.
+GLOVES_LIST = os.path.join(os.path.dirname(HATS_LIST), "gloves.json")
+GLOVES_DIR = os.environ.get("T2R_CZ_GLOVES_DIR", "../t2r-wt/cz-gloves3")
+GLOVE_TEMPLATE = {"m": "militia-male-hat-08", "f": "militia-female-hat-13"}    # the look2-mesh record a glove part copies (as the hats and masks)
+
+
+def _gloves():
+    if os.environ.get("T2R_CZ_GLOVES", "1") == "0" or not os.path.exists(GLOVES_LIST):
+        return None
+    import json
+    k = json.load(open(GLOVES_LIST))
+    for a, (size, _sha) in k["paks"].items():
+        f = os.path.join(GLOVES_DIR, a + ".pak")
+        if not os.path.exists(f) or os.path.getsize(f) != size:
+            return None
+    return k
+
+
+GLOVES = _gloves()
+GLOVE_CARD = {}                  # pak -> the submesh name its card shows (gloves.json "card"; a kit's pak holds more than the glove)
+if GLOVES:
+    MP_PAKS_NOW |= set(GLOVES["paks"])
+    for _r in GLOVES["rows"]:
+        GLOVE_CARD[_r["pak"]] = _r.get("card", "glove")
+        for _p in _r["parts"]:
+            MOD_PARTS[_p] = (_r["pak"], GLOVE_TEMPLATE[_r["sex"]])
+
+
+# ARMOR: the armour set a player wears while armoured - the pieces the armour rig shows in place of the Rattler helmet + plate carrier.
+# Bought models on both base bodies (tools/models/armor_set.py; armor_pack.py writes the list tools/models/data/armor_sets.json and the files in
+# ARMOR_DIR, staged by build_dll.stage_armor). Every part is HIDDEN at spawn (ARMOR_PARTS: customize_looks makes its record so); the ext shows it
+# while that piece is worn. No list / T2R_CZ_ARMOR=0 = the row holds the Rattler set only.
+ARMOR_LIST = os.path.join(os.path.dirname(HATS_LIST), "armor_sets.json")
+ARMOR_DIR = os.environ.get("T2R_CZ_ARMOR_DIR", "../t2r-wt/cz-armor1")
+ARMOR_TEMPLATE = {"m": ("slaver-male-helmet-02", "slaver-vest-04-torso", "slaver-male-helmet-02"),      # the look2-mesh records [helmet, vest,
+                  "f": ("slaver-fhelm1-rattler-helmet-02", "slaver-fvest1-01-torso", "slaver-fhelm1-rattler-helmet-02")}     # helmet without shield] copy
+
+
+def _armor():
+    if os.environ.get("T2R_CZ_ARMOR", "1") == "0" or not os.path.exists(ARMOR_LIST):
+        return None
+    import json
+    k = json.load(open(ARMOR_LIST))
+    for a, (size, _sha) in k["paks"].items():
+        f = os.path.join(ARMOR_DIR, a + ".pak")
+        if not os.path.exists(f) or os.path.getsize(f) != size:
+            return None
+    return k
+
+
+ARMOR = _armor()
+ARMOR_PARTS = set()
+if ARMOR:
+    MP_PAKS_NOW |= set(ARMOR["paks"])
+    for _r in ARMOR["rows"]:
+        for _p, _a, _t in zip(_r["parts"], _r["paks"], ARMOR_TEMPLATE[_r["sex"]]):
+            MOD_PARTS[_p] = (_a, _t)
+            ARMOR_PARTS.add(_p)
+
+
 # the cap-only heads as heads that can be worn bare (tools/models/head_fix.py, head_hats.json "heads"; faces 10, 13
 # and 15 had dark hairlines): a copy of the head with the cap's shadow off and
 # the soldier's grime down, as a part of its own in a pak of its own. Its FACE row wears the copy; the look2 record is a copy of the
@@ -901,6 +971,14 @@ def table():
                 if r["sex"] == sex:
                     T["hat"].append(item(r["label"], [r["part"]], paks=[r["pak"]], tier=_tier([r["pak"]]),
                                          src="%s out of a head part (tools/models/head_hats.py)" % r["code"]))
+            T["gloves"] = [item("NONE", tier=1)]
+            for r in (GLOVES["rows"] if GLOVES else ()):
+                if (r["fac"], r["sex"]) == (fac, sex):
+                    T["gloves"].append(item(r["label"], r["parts"], paks=[r["pak"]], tier=_tier([r["pak"]]), src="%s (tools/models/glove_port.py)" % r["id"]))
+            T["armor"] = [item("RATTLER ARMOR", tier=1)]
+            for r in (ARMOR["rows"] if ARMOR else ()):
+                if r["sex"] == sex:
+                    T["armor"].append(item(r["label"], r["parts"], paks=r["paks"], tier=_tier(r["paks"]), src="%s (tools/models/armor_set.py)" % r["id"]))
             for r in (KELLIE["rows"] if KELLIE else ()):          # last in their lists (hidden rows must be)
                 if (r["fac"], r["sex"]) == (fac, sex):
                     it = item(r["label"], r["parts"], r.get("props", ()), r["paks"], tier=_tier(r["paks"]), hide=r.get("hide", ()))
@@ -1004,7 +1082,11 @@ def table():
             out[(fac, sex)] = T
     _MAP_TURN[:] = [0, {}]
     for key, T in out.items():
-        assign_unlocks(key, T)
+        assign_unlocks(key, T, [c for c in CATS if c not in ("gloves", "armor")])
+    for key, T in out.items():                      # (after every other list: the new row moves nobody's challenge)
+        assign_unlocks(key, T, ["gloves"])
+    for key, T in out.items():
+        assign_unlocks(key, T, ["armor"])
     return out
 
 
@@ -1192,6 +1274,9 @@ U_POOL = {
              "nail-bomb-downs", "safes", "best-revives", "matches",
              "exec-9mm", "best-assists", "exec-revolver"),     # (the Seraphite trousers draw from their own pool now - these three came here)
     "melee": ("melee-downs",),
+    "gloves": ("melee-downs", "crafts", "downs-9mm", "executions", "gifts", "assists", "interrogations-denied", "revives", "retaliations",
+               "team-revenge", "survivors", "downs-burst-rifle"),
+    "armor": ("survivors", "retaliations", "team-revenge", "interrogations-denied"),
 }
 # the maps a map-wins challenge names: the live rotation (= daemon.MAPS / SP_MAPS image keys, t2r-ext MF_MAPS img). Not School / Gas
 # Station (not in the map pool, T2R_MAP_EXCLUDE) and not the Part I maps (Bookstore / Plaza: DLC, only for owners).
@@ -1310,10 +1395,10 @@ if KELLIE:
 LADDER_GHOST = {("scar", "m"): {"torso": ("TAN RAINCOAT", 0, 1)}}
 
 
-def assign_unlocks(key, T):
+def assign_unlocks(key, T, cats):
     d = DEFAULTS[key]
     home = [0]                                              # this outfit has its map-win item
-    for c in CATS:
+    for c in cats:
         items = T[c]
         dflt = d.get(c, 0)
         real = None

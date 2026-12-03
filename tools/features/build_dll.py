@@ -1799,6 +1799,8 @@ def stage_modfs(salt=0):
     stage_gasmasks(paths, order)
     stage_scar_ports(paths, order)
     stage_hats(paths, order)
+    stage_gloves(paths, order)
+    stage_armor(paths, order)
     stage_kellie(paths, order)
     stage_halfmask(paths, order)
     stage_hairparts(paths, order)                       # (after stage_hats: it replaces bare-head copies under their own names)
@@ -2275,6 +2277,56 @@ def stage_scar_ports(paths, order):
                 l.insert(l.index(anchor) + 1, p)
         tot += len(data)
     print(f"model: rebuilt Seraphite garments: {len(ci.PORTED_PAKS)} paks ({tot} bytes) from {ci.PORTS_DIR}")
+
+
+def stage_gloves(paths, order):
+    """actor97/<glove>.pak: the CUSTOMIZE gloves (customize_items.GLOVES: tools/models/data/gloves.json + the prebuilt files in
+    GLOVES_DIR, made by tools/models/glove_port.py + glove_pack.py), each checked against the list, as stage_hats."""
+    import hashlib
+    import customize_items as ci
+    if not ci.GLOVES:
+        print(f"model: gloves NOT shipped (T2R_CZ_GLOVES=0, or {ci.GLOVES_DIR} does not hold the files of {ci.GLOVES_LIST}): the GLOVES row holds NONE only")
+        return
+    out97 = os.path.join(STAGE, "actor97")
+    adds = dc_data_patches.MP_LEVEL_ADDS + dc_data_patches.FEMALE_LEVEL_ADDS
+    tot = 0
+    for a, want in ci.GLOVES["paks"].items():
+        data = open(os.path.join(ci.GLOVES_DIR, a + ".pak"), "rb").read()
+        assert [len(data), hashlib.sha1(data).hexdigest()] == list(want), f"{a}: {ci.GLOVES_DIR} holds another file than the listed one (tools/models/glove_pack.py)"
+        assert "actor " + a in adds, f"{a}: staged but not in the level adds"
+        open(os.path.join(out97, a + ".pak"), "wb").write(data)
+        p = "actor97/" + a + ".pak"
+        for l in (paths, order):
+            if p not in l:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in l else "actor97/gui2-widgets.pak"
+                l.insert(l.index(anchor) + 1, p)
+        tot += len(data)
+    print(f"model: gloves: {len(ci.GLOVES['paks'])} paks ({tot} bytes) from {ci.GLOVES_DIR}")
+
+
+def stage_armor(paths, order):
+    """actor97/<piece>.pak: the CUSTOMIZE armour sets (customize_items.ARMOR: tools/models/data/armor_sets.json + the prebuilt files in
+    ARMOR_DIR, made by tools/models/armor_set.py + armor_pack.py), each checked against the list, as stage_gloves."""
+    import hashlib
+    import customize_items as ci
+    if not ci.ARMOR:
+        print(f"model: armour sets NOT shipped (T2R_CZ_ARMOR=0, or {ci.ARMOR_DIR} does not hold the files of {ci.ARMOR_LIST}): the ARMOR row holds the Rattler set only")
+        return
+    out97 = os.path.join(STAGE, "actor97")
+    adds = dc_data_patches.MP_LEVEL_ADDS + dc_data_patches.FEMALE_LEVEL_ADDS
+    tot = 0
+    for a, want in ci.ARMOR["paks"].items():
+        data = open(os.path.join(ci.ARMOR_DIR, a + ".pak"), "rb").read()
+        assert [len(data), hashlib.sha1(data).hexdigest()] == list(want), f"{a}: {ci.ARMOR_DIR} holds another file than the listed one (tools/models/armor_pack.py)"
+        assert "actor " + a in adds, f"{a}: staged but not in the level adds"
+        open(os.path.join(out97, a + ".pak"), "wb").write(data)
+        p = "actor97/" + a + ".pak"
+        for l in (paths, order):
+            if p not in l:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in l else "actor97/gui2-widgets.pak"
+                l.insert(l.index(anchor) + 1, p)
+        tot += len(data)
+    print(f"model: armour sets: {len(ci.ARMOR['paks'])} paks ({tot} bytes) from {ci.ARMOR_DIR}")
 
 
 def stage_hats(paths, order):

@@ -223,7 +223,7 @@ static void czc_fill(void) {
     const int fac = CZC.fac, sex = czc_sex(fac);
     uint64_t key = (uint64_t)fac | (uint64_t)CZC.fr << 2 | (uint64_t)(CZC.fc & 0xff) << 6 | (uint64_t)CZC.row0 << 14 | (uint64_t)(CZC.hv_tab + 1) << 18 |
                    (uint64_t)(CZC.hv_pb + 1 & 7) << 20 | (uint64_t)(g_pad_mode & 1) << 23 | (uint64_t)(g_cz_gen & 0xff) << 24 | (uint64_t)(CZC.hv_q | CZC.hv_e << 1) << 32 | 1ULL << 63;
-    for (int r = 0; r < CZ_NWEAR; r++) key ^= (uint64_t)(CZC.off[r] & 0x3f) << (36 + 4 * r % 24);
+    for (int r = 0; r < CZ_NWEAR; r++) key ^= ((uint64_t)(CZC.off[r] & 0x3f) << 7 * r) * 0x9E3779B97F4A7C15ULL;
 #ifdef T2R_ACH_PROGRESS
     key ^= (uint64_t)(uint32_t)g_ach_ver * 0x9E3779B97F4A7C15ULL;   // a new achievements table: the achievement bars redraw
 #endif
