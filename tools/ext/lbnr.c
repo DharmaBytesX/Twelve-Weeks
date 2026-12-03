@@ -53,6 +53,7 @@ static void feature_lbnr(void) {
             int me = g_lb_n[r][0] && mfnr_is_me(g_lb_n[r]);
             snprintf(p, sizeof p, "anim-group.table.lbMe%d", r);
             ui_visible(p, me);
+            if (me) { char bg[80]; snprintf(bg, sizeof bg, "anim-group.table.lbMe%d.lbMe%dBg", r, r); uint64_t w = ui_w(bg); if (w) w_alpha(w, 0.0f); }      // (the tile is a later item than the row texts: it covered our own row)
             if (me) { char c[80]; snprintf(c, sizeof c, "anim-group.table.lbMe%d.lbMe%dYo", r, r); nr_chip(c, loc_tr("YOU"), 1700.0f, 0.0f, 25.5f); }      // (the chip box is built at its template width: sized to the text here)
         }
     }
