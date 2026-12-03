@@ -484,6 +484,107 @@ if PORTS_ON:
         for _pr in _po.get("props", ()):
             if _pr.startswith("scar-t2r-"):
                 MOD_PROPS[_pr] = (_pr, PORT_CLOTH_SRC[_pr])
+# OWN SERAPHITE THINGS (our own models, not a port: tools/models/sera_coat.py coats, sera_masks.py masks, scar_deer_bag.py bags). The finished paks
+# lie in SERA_DIR, SERA_LIST holds their sizes + sha1 (tools/models/sera_list.py writes it); a row is in its list when every pak of it is listed and
+# there. T2R_CZ_SERA=0 = off.
+#   coats   cloth = a copy of the stock coat cloth, kit = a copy of its arm kit, hoods = (down, up): the coat's own hood, drawn by the HOOD rows
+#           net = a part of the coat's row that only one mask shows (every other mask row hides it)
+#   masks   Seraphites only: gas = one part; faces = one part per group of faces (as HALF MASK: each FACE row wears its group's, the row hides none)
+SERA_LIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "data", "sera_stuff.json")
+SERA_DIR = os.environ.get("T2R_CZ_SERA_DIR", "../t2r-wt/cz-sera1")
+SERA_COATS = {
+    "m": (("WAXED RAINCOAT", dict(kit="scar-t2r-waxcoat-m", cloth="scar-t2r-wxcoatm-jkcloth", hoods=("scar-t2r-waxhood-d", "scar-t2r-waxhd-u"))),
+          ("NOMAD PONCHO", dict(kit="scar-t2r-nomadpo-m", cloth="scar-t2r-nomadpm-jkcloth", hoods=("scar-t2r-nomhood-d", "scar-t2r-nomhd-u"),
+                                net="scar-t2r-masknet-m01")),
+          ("GREEN ROBE", dict(kit="scar-t2r-rgnrobe-m", cloth="scar-t2r-rgnrobe-jkcloth", hoods=("scar-t2r-rgnhood-d", "scar-t2r-rgnhd-u"))),
+          ("GREY ROBE", dict(kit="scar-t2r-rgyrobe-m", cloth="scar-t2r-rgyrobe-jkcloth", hoods=("scar-t2r-rgyhood-d", "scar-t2r-rgyhd-u"))),
+          ("BROWN ROBE", dict(kit="scar-t2r-rbrrobe-m", cloth="scar-t2r-rbrrobe-jkcloth", hoods=("scar-t2r-rbrhood-d", "scar-t2r-rbrhd-u"))),
+          ("OLIVE BELTED COAT", dict(kit="scar-t2r-colcoat-m", cloth="scar-t2r-colcoat-jkcloth", hoods=("scar-t2r-colhood-d", "scar-t2r-colhd-u"))),
+          ("DARK BELTED COAT", dict(kit="scar-t2r-cdkcoat-m", cloth="scar-t2r-cdkcoat-jkcloth", hoods=("scar-t2r-cdkhood-d", "scar-t2r-cdkhd-u"))),
+          ("PLUM BELTED COAT", dict(kit="scar-t2r-cplcoat-m", cloth="scar-t2r-cplcoat-jkcloth", hoods=("scar-t2r-cplhood-d", "scar-t2r-cplhd-u"))),
+          ("CORD BELTED COAT", dict(kit="scar-t2r-ccdcoat-m", cloth="scar-t2r-ccdcoat-jkcloth", hoods=("scar-t2r-ccdhood-d", "scar-t2r-ccdhd-u")))),
+    "f": ()}
+SERA_BAGS = {"m": (("BUCK HEAD PACK", "scar-t2r-bp-deerm1"), ("WORN BUCK HEAD PACK", "scar-t2r-bp-deerm2")),
+             "f": (("BUCK HEAD PACK", "scar-t2r-bp-deerfem1"), ("WORN BUCK HEAD PACK", "scar-t2r-bp-deerfem2"))}
+SERA_GAS = ("NOMAD GAS MASK", {"m": "scar-t2r-nomadmask", "f": "scar-t2r-nomadmask-f"})
+SERA_BURLAP = ("BURLAP MASK", {"m": "scar-t2r-burlap-m-%02d", "f": "scar-t2r-burlap-f-%02d"})
+SERA_BURLAP_PLAIN = {"m": "FACE 01", "f": "FACE 11"}
+# the burlap shape of every FACE row
+SERA_BURLAP_FACES = os.path.join(os.path.dirname(SERA_LIST), "sera_burlap_faces.json")
+
+
+# HOODED RAINCOAT (a rebuilt game coat): its own hood as HOOD DOWN / HOOD UP parts; its torso without the hood and its coat body without the painted backpack shadow, under their own names (they take
+# the place of the PORTED_PAKS file in the stage, build_dll.stage_sera after stage_scar_ports)
+SERA_F_HOOD = ("scar-t2r-bfhooddn-01-torso", "scar-t2r-hd-u", "scar-t2r-brutefem-01-torso", "scar-t2r-brutefem-01-jacket-nocloth")
+
+
+def _sera():
+    """{pak: [bytes, sha1]} of the paks that are there"""
+    if os.environ.get("T2R_CZ_SERA", "1") == "0" or not os.path.exists(SERA_LIST):
+        return {}
+    import json
+    out = {a: v for a, v in json.load(open(SERA_LIST)).items()
+           if os.path.exists(os.path.join(SERA_DIR, a + ".pak")) and os.path.getsize(os.path.join(SERA_DIR, a + ".pak")) == v[0]}
+    only = os.environ.get("T2R_CZ_SERA_SEX", "")               # "m" / "f": one sex only (a test build with few free level lines)
+    return {a: v for a, v in out.items() if not only or only == ("f" if a.endswith("-f") or "-f-" in a or "fem" in a or a in SERA_F_HOOD else "m")}
+
+
+SERA = _sera()
+SERA_FACES = {}
+if SERA and os.path.exists(SERA_BURLAP_FACES):
+    import json as _json
+    SERA_FACES = _json.load(open(SERA_BURLAP_FACES))           # {"m": {FACE label: group}, "f": ...}
+
+
+def sera_coat_paks(c):
+    return [c["kit"] + "-kit", c["cloth"]] + list(c["hoods"]) + ([c["net"]] if c.get("net") else [])
+
+
+def sera_coats(sex):
+    return [(lb, c) for lb, c in SERA_COATS[sex] if all(a in SERA for a in sera_coat_paks(c))]
+
+
+def sera_paks(sex):
+    """the paks of SERA the rows of this sex wear"""
+    out = {a for _lb, c in sera_coats(sex) for a in sera_coat_paks(c)} | {a for _lb, a in SERA_BAGS[sex]} | {SERA_GAS[1][sex]}
+    out |= {SERA_BURLAP[1][sex] % g for g in SERA_FACES.get(sex, {}).values()}
+    if sex == "f" and SERA_HR:
+        out |= set(SERA_F_HOOD)
+    return out & set(SERA)
+
+
+SERA_HR = PORTS_ON and all(a in SERA for a in SERA_F_HOOD)
+# a top with a hood of its own -> (hood down part, hood up part)
+OWN_HOODS = {sex: {lb: c["hoods"] for lb, c in sera_coats(sex)} for sex in SEXES}
+# the Seraphite tops (final labels) whose hood is the stock coat hood
+STOCK_HOOD_TOPS = {"m": ("TAN RAINCOAT", "WEATHERED RAINCOAT", "LINEN SHIRT", "ROLLED-SLEEVE SHIRT", "RAINCOAT, HOLSTER STRAP", "RAINCOAT, MACHETE SLING"),
+                   "f": ("LEATHER RAINCOAT", "WORN LEATHER RAINCOAT", "RAINCOAT, KNIFE STRAP")}
+if SERA_HR:
+    OWN_HOODS["f"]["HOODED RAINCOAT"] = SERA_F_HOOD[:2]
+    for _hp, _hn in zip(SERA_F_HOOD, ("hooddown", "hoodup")):
+        MOD_PARTS[_hp] = (_hp, "scar-female-" + _hn)
+SERA_PAKS = sorted(SERA)
+for _sx in SEXES:
+    _s = "male" if _sx == "m" else "female"
+    for _lb, _c in sera_coats(_sx):
+        for _arm in ("",) + ARMS:
+            MOD_PARTS[_c["kit"] + "-torso" + _arm] = (_c["kit"] + "-kit", "scar-%s-a-jacket-torso%s" % (_s, _arm))
+        MOD_PROPS[_c["cloth"]] = (_c["cloth"], "scar-%s-a-jacket-cloth" % _s)
+        PORT_CLOTH_SRC[_c["cloth"]] = "scar-%s-a-jacket-cloth" % _s
+        for _hp, _hn in zip(_c["hoods"], ("hooddown", "hoodup")):
+            MOD_PARTS[_hp] = (_hp, "scar-%s-%s" % (_s, _hn))
+        if _c.get("net"):
+            MOD_PARTS[_c["net"]] = (_c["net"], GASMASK_TEMPLATE[_sx])
+    for _lb, _a in SERA_BAGS[_sx]:
+        if _a in SERA:
+            MOD_PARTS[_a] = (_a, "scar-male-backpack" if _sx == "m" else "scar-female-backpack")
+    if SERA_GAS[1][_sx] in SERA:
+        MOD_PARTS[SERA_GAS[1][_sx]] = (SERA_GAS[1][_sx], GASMASK_TEMPLATE[_sx])
+    for _g in sorted(set(SERA_FACES.get(_sx, {}).values())):
+        _a = SERA_BURLAP[1][_sx] % _g
+        if _a in SERA:
+            MOD_PARTS[_a] = (_a, GASMASK_TEMPLATE[_sx])
+MP_PAKS_NOW |= {v[0] for v in list(MOD_PARTS.values()) + list(MOD_PROPS.values()) if v[0] in SERA}
 # cards that show the skin pak too (the item IS skin, or its open front shows the chest); the other torso cards show the garment alone
 PORTED_SKIN_CARDS = ("scar-t2r-skn-tortm-kit", "scar-t2r-skn-pri2m-kit", "scar-t2r-skn-pris2fx-kit")
 
@@ -524,6 +625,44 @@ def _ported(T, sex):
             it.update(parts=list(po["parts"]), props=list(po.get("props", ())), paks=list(po["paks"]), tier=_tier(po["paks"]),
                       hide=[p + "-hooddown", p + "-hoodup"],
                       note="rebuilt for the base body (scar_garment_port.py); not in the MP data until the build ships PORTED_PAKS")
+
+
+def _sera_rows(T, sex):
+    """the rows of our own Seraphite things, at the end of their lists"""
+    stock = ["scar-%s-hooddown" % ("male" if sex == "m" else "female"), "scar-%s-hoodup" % ("male" if sex == "m" else "female")]
+    for lb, c in sera_coats(sex):
+        paks = [c["kit"] + "-kit", c["cloth"]]
+        T["torso"].append(item(lb, [c["kit"] + "-torso" + a for a in ("",) + ARMS] + ([c["net"]] if c.get("net") else []), [c["cloth"]],
+                               paks + list(c["hoods"]) + ([c["net"]] if c.get("net") else []), tier=_tier(paks), note="own model (sera_coat.py)"))
+    for lb, a in SERA_BAGS[sex]:
+        if a in SERA:
+            T["backpack"].append(item(lb, [a], paks=[a], tier=_tier([a]), note="own model (scar_deer_bag.py)"))
+    if SERA_GAS[1][sex] in SERA:
+        a = SERA_GAS[1][sex]
+        T["mask"].append(item(SERA_GAS[0], [a], paks=[a], tier=_tier([a]), note="own model (sera_masks.py)"))
+    want = SERA_FACES.get(sex, {})
+    paks = sorted({SERA_BURLAP[1][sex] % g for g in want.values()})
+    if paks and all(a in SERA for a in paks):
+        it = item(SERA_BURLAP[0], [], paks=paks, tier=_tier(paks), note="own model, one per group of faces (sera_masks.py)")
+        it["burlap"] = 1
+        T["mask"].append(it)
+    # HOOD rows: every coat draws its own hood; the other tops hide it
+    own = OWN_HOODS[sex]
+    parts = [x for d_u in own.values() for x in d_u]
+    for it in T["hat"]:
+        if it["label"] in ("HOOD DOWN", "HOOD UP") and parts:
+            up = it["label"] == "HOOD UP"
+            it["parts"] = list(it["parts"]) + parts
+            it["hide"] = list(it["hide"]) + [d if up else u for d, u in own.values()]
+            it["paks"] = list(it["paks"]) + parts
+    nets = [c["net"] for _lb, c in sera_coats(sex) if c.get("net")]
+    for it in T["mask"]:                        # the net over the nomad gas mask: only with both
+        if it["label"] != SERA_GAS[0]:
+            it["hide"] = list(it["hide"]) + nets
+    for it in T["torso"]:
+        lb = it["label"]
+        gone = [x for t, d_u in own.items() if t != lb for x in d_u] + (stock if lb in own else [])
+        it["hide"] = list(it["hide"]) + [x for x in gone if x not in it["hide"]]
 
 
 def _scar(sex):
@@ -595,6 +734,7 @@ def _scar(sex):
         h = "%s-head-%02d" % (p, k)
         T["face"].append(item("FACE %02d" % k, [h], paks=[h], src="%s-%02d" % (p, k), tier=_tier([h])))
     _scar_names(T, sex)
+    _sera_rows(T, sex)
     return T
 
 
@@ -641,7 +781,13 @@ def card_spec(cat, it):
             spec = ([(head, "head_grp" if head.endswith("-kit") else "", "")] if head else []) + [(a, halfmask_slot(key), "")]
             slug = re.sub(r"[^a-z0-9]+", "-", "halfmask-" + a + "-" + key).strip("-")
             return slug, spec
-        mk = next((x for x in paks if x.startswith("scar-t2r-mask")), None)
+        if it.get("burlap"):
+            sx = "m" if "-m-" in paks[0] else "f"
+            return "burlap-%s" % sx, [("scar-%s-head-%s" % (("male", "01") if sx == "m" else ("female", "11")), "", ""), (SERA_BURLAP[1][sx] % SERA_FACES[sx][SERA_BURLAP_PLAIN[sx]], "", "")]
+        if paks[0] in SERA_GAS[1].values():
+            sx = "f" if paks[0] == SERA_GAS[1]["f"] else "m"
+            return paks[0], [("scar-%s-head-%s" % (("male", "01") if sx == "m" else ("female", "11")), "", ""), (paks[0], "", "")]
+        mk = next((x for x in paks if x.startswith("scar-t2r-mask0")), None)
         if mk:              # the half mask = the kerchief of the mod-built kit (winter build) on the pool head it was shrink-wrapped to
             return re.sub(r"[^a-z0-9]+", "-", MASK_HEAD[mk] + "--" + mk + "-only-kerchief").strip("-"), \
                 [(MASK_HEAD[mk], "", ""), (mk, "kerchief", "")]
@@ -654,7 +800,7 @@ def card_spec(cat, it):
             spec = [(paks[0], "", "")]
     elif cat == "torso":
         spec = [(x, "", "head_grp") if x.endswith("-kit") else (x, "", "") for x in paks
-                if not (x.startswith(("scar-t2r-skn-", "scar-t2r-hand")) and x not in PORTED_SKIN_CARDS)]     # (a garment card: no arms in the sleeves)
+                if not (x.startswith(("scar-t2r-skn-", "scar-t2r-hand", "scar-t2r-masknet")) and x not in PORTED_SKIN_CARDS) and not (x in SERA and "hd-u" in x)]     # (a garment card: no arms in the sleeves)
     elif cat == "lower":
         spec = []
         hip = it.get("hip")                            # (the hip holster every row wears is not on the card: the cards show the trousers)
@@ -935,8 +1081,8 @@ def table():
                         assert it["label"] in _hg["crown_free_hats"], "kellie_rows.json hair_groups: %s %s hat row %r is in no hair group" % (fac, sex, it["label"])
                         _add(it, list(_set.values()) + list(_setm.values()))
                 for it in T["mask"]:
-                    gas = it["label"] in _hg["gas_masks"]
-                    assert gas or it["label"] in _hg["plain_masks"], "kellie_rows.json hair_groups: %s %s mask row %r is in no mask list" % (fac, sex, it["label"])
+                    gas = it["label"] in _hg["gas_masks"] or it["label"] == SERA_GAS[0]
+                    assert gas or it["label"] in _hg["plain_masks"] or it["label"] == SERA_BURLAP[0], "kellie_rows.json hair_groups: %s %s mask row %r is in no mask list" % (fac, sex, it["label"])
                     _add(it, [_hg["bare"]] + list(_set.values()) if gas else [_hg["masked"]] + list(_setm.values()))
             fits = []                                  # (stock part, fitted part) of this list's hat-fitted faces
             for r in FACEFIT:
@@ -986,6 +1132,17 @@ def table():
                 for it in T["mask"]:
                     if not it.get("halfmask"):
                         it["hide"] = list(it.get("hide", ())) + [x for x in hm if x not in it.get("hide", ())]
+            bm = next((it for it in T["mask"] if it.get("burlap")), None)
+            if bm:                                     # BURLAP MASK: each FACE row wears its group's shape (hidden unless the mask is picked)
+                want = SERA_FACES[sex]
+                for it in T["face"]:
+                    a = SERA_BURLAP[1][sex] % want.get(it["label"], want[SERA_BURLAP_PLAIN[sex]])      # (a face without a shape of its own: the plain one)
+                    it["parts"].append(a)
+                    it["paks"].append(a)
+                    it["tier"] = _tier(it["paks"])
+                for it in T["mask"]:
+                    if it is not bm:
+                        it["hide"] = list(it.get("hide", ())) + [x for x in bm["paks"] if x not in it.get("hide", ())]
             if MASK_UNDER:                             # a gas mask and headwear: exactly one shape of the mask is drawn
                 gas = [it for it in T["mask"] if it.get("under")]
                 for it in T["hat"]:
@@ -1302,6 +1459,13 @@ if KELLIE:
     U_EXCLUSIVE.update({_r["label"]: "kellie" for _r in KELLIE["rows"]})
 
 
+# rows added after release: a feat of their own (feat, level), off the ladder (a row on it moves the feats of every row behind it)
+U_ADDED = {"WAXED RAINCOAT": ("downs-bow", 5), "NOMAD PONCHO": ("weeks", 8), "BUCK HEAD PACK": ("downs-hunting-rifle", 4),
+           "WORN BUCK HEAD PACK": ("exec-bow", 5), "NOMAD GAS MASK": ("molotov-downs", 5), "BURLAP MASK": ("shiv-kills", 4),
+           "GREEN ROBE": ("special-executions", 5), "GREY ROBE": ("shiv-kills", 3), "BROWN ROBE": ("survivors", 4), "OLIVE BELTED COAT": ("streak", 4),
+           "DARK BELTED COAT": ("long-range-downs", 5), "PLUM BELTED COAT": ("last-one-standing", 4), "CORD BELTED COAT": ("exec-hunting-rifle", 4)}
+
+
 # A row taken out of a list after release moves the ladder: every later row of that list (and the lists after it, which go on
 # with the pool's turn) would get another challenge, and an item a player had unlocked could lock again. LADDER_GHOST keeps the
 # ladder as it was: (faction, sex) -> {category: (label, index, tier)} = the removed row, which was that list's default. The ladder
@@ -1323,7 +1487,8 @@ def assign_unlocks(key, T):
             items = items[:g[1]] + [dict(label=g[0], tier=g[2])] + items[g[1]:]
             dflt = g[1]
         # the items wearable in MP today (tier 1) take the easy end of the ladder: the first unlocks are ones the player can put on
-        rest = sorted((k for k in range(len(items)) if k != dflt and items[k]["label"] != "NONE" and items[k]["label"] not in U_EXCLUSIVE),
+        rest = sorted((k for k in range(len(items)) if k != dflt and items[k]["label"] != "NONE" and items[k]["label"] not in U_EXCLUSIVE
+                       and items[k]["label"] not in U_ADDED),
                       key=lambda k: (items[k]["tier"], k))   # (bare head: never a reward)
         turn = {}
         for it in items:
@@ -1363,6 +1528,8 @@ def assign_unlocks(key, T):
         for it in items:
             if it["label"] in U_EXCLUSIVE:
                 it["unlock"] = (U_EXCLUSIVE[it["label"]], 1, 0)
+            elif it["label"] in U_ADDED:
+                it["unlock"] = (U_ADDED[it["label"]][0], U_CHAL[U_ADDED[it["label"]][0]][4][U_ADDED[it["label"]][1] - 1], 0)
         if real is not None:
             real["unlock"] = None                           # (the new default: free, its old ladder place stays used)
         _MAP_TURN[1][tk] = cur
