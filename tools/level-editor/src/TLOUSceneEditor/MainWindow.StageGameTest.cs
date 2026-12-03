@@ -46,8 +46,8 @@ public partial class MainWindow
 				Spawner? a = StageModel(0), b = StageModel(1);
 				if (a != null && b != null)
 				{
-					Vector3 mid = (a.Position + b.Position) * 0.5f + new Vector3(0, 1f, 0), eye = mid + new Vector3(0.5f, 0.6f, -6f);
-					_viewport.CameraController.PlaceAt(new Location(eye.X, eye.Y, eye.Z), mid - eye);
+					Vector3 eye = a.Position + new Vector3(1.4f, 1.5f, -2.6f);   // nearer than the stage camera's own marker
+					_viewport.CameraController.PlaceAt(new Location(eye.X, eye.Y, eye.Z), a.Position + new Vector3(-0.3f, 0.95f, 0f) - eye);
 				}
 				switch (step)
 				{
