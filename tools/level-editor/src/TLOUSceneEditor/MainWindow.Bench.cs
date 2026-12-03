@@ -391,7 +391,7 @@ public partial class MainWindow
 		{
 			BenchPlaceMarkers(null);   // one was deleted: it comes back
 		}
-		if (_benchPicture && _benchPlay == null)
+		if (_benchPicture && _benchPlay == null && !_benchAtChars)
 		{
 			BenchCamera();
 		}
@@ -479,6 +479,7 @@ public partial class MainWindow
 			return;
 		}
 		BenchPlayStop();
+		_benchAtChars = false;
 		_benchPicture = on;
 		SceneOverlayPanel.PlayerPicture = on;
 		if (on)
@@ -578,7 +579,18 @@ public partial class MainWindow
 	private const double BenchGlide = 0.9;
 
 	private System.Diagnostics.Stopwatch? _benchPlay;
-	private bool _benchPlayBack;
+	private bool _benchPlayBack, _benchAtChars;
+
+	/// <summary>Where the player's picture is: 0 = at the characters, 1 = at the gun, between = on the way.</summary>
+	private float BenchAt()
+	{
+		if (_benchPlay == null)
+		{
+			return _benchAtChars ? 0f : 1f;
+		}
+		float t = Math.Clamp((float)(_benchPlay.Elapsed.TotalSeconds / BenchGlide), 0f, 1f);
+		return _benchPlayBack ? 1f - t : t;
+	}
 	private EventHandler? _benchPlayTick;
 
 	private (Vector3 Pos, Vector3 Fwd, float Fov)? BenchStageView()
@@ -632,22 +644,18 @@ public partial class MainWindow
 		float t = (float)(_benchPlay.Elapsed.TotalSeconds / BenchGlide);
 		if (t >= 1f)
 		{
-			bool back = _benchPlayBack;
-			if (!back || t >= 1.8f)   // (back: the character view stays a moment)
+			BenchPlayStop();
+			_benchAtChars = _benchPlayBack;   // (the character camera and its page stay until the next move or P)
+			if (_benchAtChars)
 			{
-				BenchPlayStop();
-				if (back)
-				{
-					SetBenchPicture(false);
-				}
-				else
-				{
-					BenchCamera();
-				}
-				_overlay?.Surface.Invalidate();
-				return;
+				_viewport.SetStageCamera(a.Pos, a.Fwd, MenuStage.GameVerticalFov(a.Fov, false));
 			}
-			t = 1f;
+			else
+			{
+				BenchCamera();
+			}
+			_overlay?.Surface.Invalidate();
+			return;
 		}
 		(Vector3 e, Vector3 f, float fov) = BenchGlideAt(a, _bench.Camera(_benchGun, _benchZoom), _benchPlayBack ? 1f - t : t);
 		_viewport.SetStageCamera(e, f, MenuStage.GameVerticalFov(fov, false));
@@ -739,6 +747,7 @@ public partial class MainWindow
 		{
 			BenchEdit(p =>
 			{
+				_benchAtChars = false;   // (the change is seen at the gun)
 				BenchPlaces.View v = p.ViewOf(_benchGun);
 				a(v);
 				p.OwnFor(_benchGun).Cam = v;

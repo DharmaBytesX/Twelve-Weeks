@@ -221,6 +221,12 @@ public partial class MainWindow
 				case 117:
 					Check(_benchPlay == null && _benchPicture, "the glide ends at the gun");
 					Shot("owncamera");
+					BenchPlay(true);
+					step = 119;
+					break;
+				case 119:
+					Check(_benchPlay == null && _benchPicture && _viewport!.StageCameraActive && BenchAt() == 0f, "after the move back the character view and its page stay");
+					Shot("characters");
 					_bench!.Guns.Clear();
 					BenchPlaceMarkers(null);
 					step = 118;

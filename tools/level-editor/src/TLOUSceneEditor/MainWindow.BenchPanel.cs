@@ -385,6 +385,7 @@ public partial class MainWindow
 	{
 		_benchGun = g;
 		_benchFlip = flip;
+		_benchAtChars = false;
 		BenchPlaceMarkers(null);
 		RefreshBenchPanel();
 	}
@@ -750,8 +751,16 @@ public partial class MainWindow
 			dc.DrawText(ft, new Point(fr.X + x * k, fr.Y + cy * k - ft.Height / 2));
 		}
 		dc.PushClip(new RectangleGeometry(new Rect(fr.X, fr.Y, fr.W, fr.H)));
-		if (_benchUi && _benchPlay == null)
+		float at01 = BenchAt();   // 0 = the characters' page, 1 = the weapon page; they fade into each other on the way
+		if (_benchUi && at01 < 0.5f && StageImage() is ImageSource page)
 		{
+			dc.PushOpacity(Math.Clamp(_settings.StageOverlayOpacity, 0f, 1f) * (1f - 2f * at01));
+			dc.DrawImage(page, new Rect(fr.X, fr.Y, fr.W, fr.H));
+			dc.Pop();
+		}
+		if (_benchUi && at01 > 0.5f)
+		{
+			dc.PushOpacity(2f * at01 - 1f);
 			dc.DrawRectangle(BenchLeft, null, R(0, 0, 1800, 2160));   // the page's soft black
 			dc.DrawRectangle(BenchRight, null, R(2950, 0, 890, 2160));
 			dc.DrawRectangle(BenchTop, null, R(0, 0, 3840, 410));
@@ -798,6 +807,7 @@ public partial class MainWindow
 				}
 			}
 			T("FLIP WEAPON      ZOOM IN      EQUIP      BACK", 2560, 2002, 46, StageText);
+			dc.Pop();
 		}
 		dc.DrawLine(BenchSafe, R(BenchCheck.ListRight, 0, 0, 0).TopLeft, R(BenchCheck.ListRight, 2160, 0, 0).TopLeft);
 		if (_benchBox.X1 > _benchBox.X0 && _benchZoom < 0.01f)
