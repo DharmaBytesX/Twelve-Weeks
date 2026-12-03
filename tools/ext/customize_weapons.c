@@ -384,7 +384,7 @@ static void czw_bench_cam(float *pose) {
     CZWS.cam_s = s;
     if (dt > 0.1f) dt = 0.1f;
     if (CZWS.cd <= 0.0f) { CZWS.cd = d; CZWS.cz = 0; memcpy(C, V, sizeof V); }               // the view opens: there at once
-    const float e = 1.0f - expf(-dt / 0.16f), lk = czw_m()->lamp > 0.0f ? czw_m()->lamp : 1.0f;
+    const float e = 1.0f - expf(-dt / 0.16f), lk = czw_m()->lamp > 0.0f && g_ms_cur != 2 ? czw_m()->lamp : 1.0f;       // (the Seraphite bench has weak lamps: nothing burns out there, M24 and bow came out too dark 12-03)
     if (CZWS.lk <= 0.0f) CZWS.lk = lk;
     CZWS.lk += (lk - CZWS.lk) * (1.0f - expf(-dt / 0.25f));
     CZWS.cd += (d - CZWS.cd) * e; CZWS.cz += ((g_cz_zoom && cz_wp() ? g_cz_zoom_u : 0.0f) - CZWS.cz) * e;
