@@ -495,6 +495,54 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             }
             let _ = crate::log::take_captured();
         }
+        // auto balance: not past half of the match, newest joiner first, never the best rated player, nobody twice
+        {
+            let c = |m: bool, j: f64, r: f64, s: usize| (m, j, r, s);
+            check!(ab_pick(&[c(false, 0.0, 0.9, 0), c(false, 5.0, 0.8, 2), c(false, 9.0, 0.7, 4)], Some(0)) == Some(4), "balance: the newest joiner moves first");
+            check!(ab_pick(&[c(false, 0.0, 0.9, 0), c(false, 0.0, 0.5, 2), c(false, 0.0, 0.7, 4)], Some(0)) == Some(2), "balance: all from the start: the lowest rated moves");
+            check!(ab_pick(&[c(false, 0.0, 0.6, 0), c(false, 9.0, 1.4, 4)], Some(4)) == Some(0), "balance: the best rated player stays, even as the newest joiner");
+            check!(ab_pick(&[c(true, 9.0, 0.5, 4), c(false, 0.0, 1.4, 0)], Some(0)).is_none(), "balance: nobody moves twice, the best rated stays: no move");
+            let pl: Vec<String> = sim[..6].to_vec();
+            for t in &pl {
+                PARTIES.leave(t);
+                TS_CAP.lock().insert(t.clone(), clock::now());
+            }
+            let gone: std::collections::HashSet<String> = [pl[1].clone(), pl[3].clone()].into_iter().collect();
+            let run = |left: f64, lv: (i64, i64)| -> (usize, String) {
+                let now = clock::now();
+                {
+                    let mut g = MM.lock.lock();
+                    g.matches.insert("ab1".into(), pl.clone());
+                    g.started.insert("ab1".into());
+                    g.departed.insert("ab1".into(), gone.clone());
+                    g.clock.insert("ab1".into(), (left, 1000.0, false, now));
+                    g.lives.insert("ab1".into(), (lv.0, lv.1, now));
+                }
+                TEAM_SWAP.lock().shift_remove("ab1");
+                AB_NEXT.lock().insert("ab1".into(), now - 1.0);
+                let _ = crate::log::take_captured();
+                auto_balance_tick();
+                let moved = TEAM_SWAP.lock().get("ab1").map(|m| m.len()).unwrap_or(0);
+                (moved, crate::log::take_captured().join("; "))
+            };
+            AB_JOINED.lock().clear();
+            let (m, lg) = run(900.0, (20, 18));
+            let n0 = team_counts_in("ab1", &pl, &gone);
+            check!(m == 1, format!("balance: early in the match one player moves (now {} v {}; {})", n0[0], n0[1], lg));
+            let (m, lg) = run(400.0, (20, 18));
+            check!(m == 0 && lg.contains("% done"), format!("balance: past half of the clock nobody moves ({})", lg));
+            let (m, lg) = run(900.0, (9, 18));
+            check!(m == 0 && lg.contains("% done"), format!("balance: past half of the lives nobody moves ({})", lg));
+            let (m, lg) = run(700.0, (7, 0));
+            check!(m == 0 && lg.contains("% done"), format!("balance: sudden death: nobody moves ({})", lg));
+            MM.lock.lock().forget_locked("ab1");
+            TEAM_SWAP.lock().shift_remove("ab1");
+            for m in &sim[1..4] {
+                PARTIES.invite_token(&sim[0], m);
+                let _ = PARTIES.accept_token(m, &sim[0]);
+            }
+            let _ = crate::log::take_captured();
+        }
         // search page out of every lobby: a party member sees its own party, not the whole queue (strangers with team marks)
         if book_on() {
             reset(&who);

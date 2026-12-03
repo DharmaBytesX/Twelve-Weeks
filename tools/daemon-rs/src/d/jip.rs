@@ -816,6 +816,7 @@ impl MatchMaker {
             g.late_mult.remove(token);
         }
         if old_key != new_key && !moved {
+            AB_JOINED.lock().entry(mid.clone()).or_default().entry(token.to_string()).or_insert(now);
             let (prog, behind) = join_progress(ck, lv, team, now);
             g.late_prog.insert(token.to_string(), (mid.clone(), prog, behind));
             dlog!("jip: join progress", tag(token), format!("{} %{}", py::fixed(100.0 * prog, 0), if behind != 0 { ", its team behind on lives" } else { "" }));
