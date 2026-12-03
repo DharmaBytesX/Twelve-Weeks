@@ -868,10 +868,17 @@ public partial class MainWindow
 		right.Children.Add(_gridBtn);
 		right.Children.Add(U.VSep(14));
 		right.Children.Add(_drawBtn);
+		foreach (Button bake in BuildBakeButton())
+		{
+			right.Children.Add(bake);
+		}
 		right.Children.Add(_orthoBtn);
 		right.Children.Add(_speedBtn);
 		DockPanel.SetDock(right, Dock.Right);
 		dp.Children.Add(right);
+		UIElement bakeBar = BuildBakeBar();
+		DockPanel.SetDock(bakeBar, Dock.Left);
+		dp.Children.Add(bakeBar);
 		_sceneStatus = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 10, 0), Foreground = U.B(U.TextDim), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis };
 		dp.Children.Add(_sceneStatus);
 		return new Border

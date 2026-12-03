@@ -144,6 +144,7 @@ public partial class MainWindow
 			}
 		});
 		r.Add("go.selectchildren", "GameObject", "Select Children", "", SelectChildren);
+		r.Add("go.bakelight", "GameObject", "Bake Light (level prefabs)", "", () => _ = BakeLight(), () => _stage == null);
 		r.Add("go.surface", "GameObject", "Snap to Surface (drop to floor)", "", () => DropToGround_Click(this, null!));
 		// Edit / windows
 		r.Add("edit.search", "Edit", "Search...", "Ctrl+K", ShowSearch, () => _settings.CtrlKOpensSearch);

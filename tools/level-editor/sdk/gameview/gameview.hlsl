@@ -10,15 +10,15 @@ cbuffer F:register(b0){
  float3 LO; float CELL; uint3 DIM; uint NLP;
  float4 AOF[32];               // 64 sample offsets (layer*16 + y*4 + x)
  uint NOBJ,ACC,HASSKY,DBG; uint2 VIS[64];
- float4 PP[8],FG[12],HB[6],SM[3],EX,GR,GO;uint NLAMP;   // picture and fog settings, see gameview.c
+ float4 PP[8],FG[12],HB[6],SM[3],EX,GR,GO;uint NLAMP;float3 DIRT;float4 SM2[3];   // picture and fog settings, see gameview.c
 };cbuffer KC:register(b1){uint K;};
 Texture2D<uint4> T0:register(t0),T1:register(t1);Texture2D<float4> T4:register(t2),T5:register(t3);Texture2D<float> Z:register(t4);
 Texture2D<float2> DFG:register(t5);Texture2D<float4> SKYT:register(t6);StructuredBuffer<float4> OBJ:register(t7);
 struct LP_{float3 p;float d[6];float3 u,a;float r[28];};StructuredBuffer<LP_> LPB:register(t8);StructuredBuffer<uint2> GRID:register(t9);StructuredBuffer<uint> LIST:register(t10);
 struct PR{float4 i0,i1,i2;float3 inner;uint cube;float4 b0,b1,b2;float4 cap,lo,hi;};StructuredBuffer<PR> PROBE:register(t11);
 Texture2D<float4> G9:register(t12);Texture2D<float> ZG:register(t13);Texture2D<float> SHM:register(t14);Texture3D<float4> LUT:register(t15);
-Texture2D<uint> T2:register(t16);Texture2D<uint4> T6:register(t17);Texture2D<float4> GRAIN:register(t18);
-struct LAMP{float3 p;float R;float3 c;float fl;float3 d;float kind;float4 at;float cub,ca,cb,na;float nb,size,rmin,spec;float slot,k;float3 rx,ux;};StructuredBuffer<LAMP> LAMPS:register(t19);Texture2D<float> LSHM:register(t20);
+Texture2D<uint> T2:register(t16);Texture2D<uint4> T6:register(t17);Texture2D<float4> GRAIN:register(t18),DIRTT:register(t22);
+struct LAMP{float3 p;float R;float3 c;float fl;float3 d;float kind;float4 at;float cub,ca,cb,na;float nb,size,rmin,spec;float slot,k;float3 rx,ux;};StructuredBuffer<LAMP> LAMPS:register(t19);Texture2D<float> LSHM:register(t20),SHM2:register(t21);
 TextureCube<float4> CUBE[]:register(t0,space1);
 RWTexture2D<float4> HDR:register(u0),OUTC:register(u1),ACCT:register(u3);RWStructuredBuffer<uint> HIST:register(u2);RWStructuredBuffer<float4> BL:register(u4),FX:register(u5);
 SamplerState LC:register(s0),LW:register(s1),LA:register(s2);
@@ -104,6 +104,11 @@ float3 lamps(MAT mt,float3 P,float3 N,float3 V,float ao,float r0,float spec){
 float3 domedir(float3 d){d=d*max(SC3.w,1);d.y-=SKYH;return normalize(d);}
 float3 sky(float3 d){if(!HASSKY)return 0;d=domedir(d);float a=SKYH/6000,k0=-d.y*a;float3 q=d*(sqrt(max(k0*k0-a*a+1,0))-k0)-float3(0,a,0);float u=atan2(q.z,q.x)/6.2831853+SKYR/360,v=2*asin(clamp(q.y,-1,1))/3.14159265;float3 t=SKYT.SampleLevel(LW,float2(u,max(v,0)),0).rgb;
  float den=SC3.y-SC3.x;if(den==0)den=1e-6;float k=pow(1-saturate((d.y-SC3.x)/den),SC2.w);t+=saturate(k)*(SC2.xyz-t);t*=SKYM*SC3.z;float l=dot(t,float3(.3,.59,.11));t+=SKYS*(l-t);return pow(max(t,0),SKYG);}
+float sunpcf(Texture2D<float> S,float3 u,float b){float2 t=float2(u.x*.5+.5,.5-u.y*.5)*2048-.5;int2 c=int2(floor(t));float2 f=t-c;float z=u.z-b,v=0;
+ for(int y=-1;y<=2;y++)for(int x=-1;x<=2;x++){float w=(x==-1?1-f.x:x==2?f.x:1)*(y==-1?1-f.y:y==2?f.y:1);v+=w*(S.Load(int3(c+int2(x,y),0))>=z);}return v/9;}
+// live sun shadow of a surface: the sharp picture near the camera, then the wide one
+float sunshadow(float3 r,float3 N){float4 a=float4(r+N*.04,1),b=float4(r+N*.16,1);float3 u=float3(dot(SM2[0],a),dot(SM2[1],a),dot(SM2[2],a)),v=float3(dot(SM[0],b),dot(SM[1],b),dot(SM[2],b));
+ if(all(abs(u.xy)<.97))return sunpcf(SHM2,u,.08/400);return all(abs(v.xy)<.99)?sunpcf(SHM,v,.25/400):1;}
 float3 fix(float3 x){return (isnan(x)|isinf(x))?0:x;}
 [numthreads(8,8,1)]void Light(uint3 id:SV_DispatchThreadID){
  int2 p=id.xy;if(p.x>=(int)W||p.y>=(int)H)return;float z=Z[p];
@@ -114,10 +119,12 @@ float3 fix(float3 x){return (isnan(x)|isinf(x))?0:x;}
  float3 r=rel(p+.5,z),P=r+EYE,V=-normalize(r),t4=fix(T4[p].rgb),t5=fix(T5[p].rgb);
  uint t2=T2[p];MAT mt;mt.alb=alb;mt.N=mt.Nd=N;mt.V=V;mt.metal=metal;mt.rough=rough;mt.fz=(t2&8)?(t1.x&255)/255.:0;mt.trans=((t2&4)&&!(t1.y&8192))?((t1.y>>8)&31)/31.:0;mt.sn=(t2&32)!=0;if(mt.sn){uint n2=T6[p].y;mt.Nd=octa((n2&255)*0.00784314-1,(n2>>8)*0.00784314-1);}
  if(t1.x&32768){int3 ix=int3(round(t4));uint o=min(uint((ix.x<<11)|(ix.y<<5)|ix.z),NOBJ-1);probe(P,OBJ[o],N,t5,(t1.x&16384)!=0,(t2&132)==4?mt.trans:0,t4,t5,L);}
+ float sunm=(t1.y&255)/255.;if(sunm>.004&&any(SUN>0))sunm*=sunshadow(r,N);
+ float3 em=0;if((t2&2)&&!(t2&208)){uint4 t6=T6[p];float sa=(t6.x>>8&255)/255.,hu=(t6.x&255)*.0235294;em=((saturate(float3(abs(hu-3)-1,2-abs(hu-2),2-abs(hu-4)))-1)*sa+1)*f16tof32(t6.z);}
  float ao=min(gao,ssao(p,r,N));float3 diff=ao*(direct(mt,L)*t5+ambientk(mt)*t4);
  float3 F0=spec*.000313725;F0+=metal*(alb-F0);float nv=dot(N,V);float2 e=dfg(rough,nv);float occ=min(saturate(ao-1+exp2(log2(max(nv+ao,1e-6))*rough)),((t1.x>>8)&63)/63.);
- float3 Rr=ibl(P,N,V,rough,0);float3 sp=(1-mt.fz)*max(0,e.x*F0+e.y)*Rr*occ;float3 c=(diff+sp+sunl(mt,alb,metal,gao,rough,spec,N,V,(t1.y&255)/255.)+lamps(mt,P,N,V,ao,rough,spec))*(1+(1-ao)*ao*CAO);
- if(DBG==1)c=alb;if(DBG==2)c=diff;if(DBG==3)c=Rr;if(DBG==4)c=ao;HDR[p]=float4(fix(c),1);}
+ float3 Rr=ibl(P,N,V,rough,0);float3 sp=(1-mt.fz)*max(0,e.x*F0+e.y)*Rr*occ;float3 c=(diff+sp+sunl(mt,alb,metal,gao,rough,spec,N,V,sunm)+lamps(mt,P,N,V,ao,rough,spec))*(1+(1-ao)*ao*CAO)+em;
+ if(DBG==1)c=alb;if(DBG==2)c=diff;if(DBG==3)c=Rr;if(DBG==4)c=ao;if(DBG==10)c=(t1.y&255)/255.;if(DBG==11)c=sunshadow(r,N);if(DBG==12)c=em;if(DBG==13)c=rough;HDR[p]=float4(fix(c),1);}
 [numthreads(8,8,1)]void Glass(uint3 id:SV_DispatchThreadID){
  int2 p=id.xy;if(p.x>=(int)W||p.y>=(int)H)return;float4 g=G9[p];g=(isnan(g)|isinf(g))?0:g;if(g.a<=0)return;float3 c=HDR[p].rgb*(1-saturate(g.a))+g.rgb;float z=ZG[p];
  if(z<Z[p]){float3 o=rel(p+.5,z);int2 m=int2(W-1,H-1);
@@ -163,26 +170,30 @@ float3 skymap(float3 d){return sky(d);}
 // ---- bloom: six blurred sizes from 1/4 of the picture down, all in one buffer (second half = scratch)
 uint2 bsz(uint k){return max(uint2(W,H)>>(k+2),1);}
 uint bof(uint k){uint o=0;for(uint i=0;i<k;i++){uint2 s=bsz(i);o+=s.x*s.y;}return o;}
-float3 bld(uint o,uint2 s,int2 p){uint2 q=clamp(p,0,int2(s)-1);return BL[o+q.x+s.x*q.y].rgb;}
-float3 blin(uint o,uint2 s,float2 t){t-=.5;int2 b=int2(floor(t));float2 f=t-b;return lerp(lerp(bld(o,s,b),bld(o,s,b+int2(1,0)),f.x),lerp(bld(o,s,b+int2(0,1)),bld(o,s,b+1),f.x),f.y);}
-float3 bcub(uint k,float2 uv){uint o=bof(k);uint2 s=bsz(k);float2 t=uv*s-.5;float2 b=floor(t),f=t-b,g=1-f;
- float2 w0=g*g*g/6,w1=(4-6*f*f+3*f*f*f)/6,w3=f*f*f/6,w2=1-w0-w1-w3;float3 c=0;
- for(int y=0;y<4;y++){float wy=y==0?w0.y:y==1?w1.y:y==2?w2.y:w3.y;for(int x=0;x<4;x++)c+=bld(o,s,int2(b)+int2(x,y)-1)*(wy*(x==0?w0.x:x==1?w1.x:x==2?w2.x:w3.x));}return c;}
+float4 bld4(uint o,uint2 s,int2 p){uint2 q=clamp(p,0,int2(s)-1);return BL[o+q.x+s.x*q.y];}
+float3 bld(uint o,uint2 s,int2 p){return bld4(o,s,p).rgb;}
+float4 blin(uint o,uint2 s,float2 t){t-=.5;int2 b=int2(floor(t));float2 f=t-b;return lerp(lerp(bld4(o,s,b),bld4(o,s,b+int2(1,0)),f.x),lerp(bld4(o,s,b+int2(0,1)),bld4(o,s,b+1),f.x),f.y);}
+float4 bcub4(uint k,uint o,float2 uv){uint2 s=bsz(k);float2 t=uv*s-.5;float2 b=floor(t),f=t-b,g=1-f;
+ float2 w0=g*g*g/6,w1=(4-6*f*f+3*f*f*f)/6,w3=f*f*f/6,w2=1-w0-w1-w3;float4 c=0;
+ for(int y=0;y<4;y++){float wy=y==0?w0.y:y==1?w1.y:y==2?w2.y:w3.y;for(int x=0;x<4;x++)c+=bld4(o,s,int2(b)+int2(x,y)-1)*(wy*(x==0?w0.x:x==1?w1.x:x==2?w2.x:w3.x));}return c;}
+float3 bcub(uint k,float2 uv){return bcub4(k,bof(k),uv).rgb;}
 float3 hdr(int2 p){return HDR[clamp(p,0,int2(W,H)-1)].rgb;}
-float3 bsrc(int2 q){float3 c=0;float sk=0;for(int m=0;m<4;m++){int2 p=q*2+int2(m&1,m>>1);c+=hdr(p);sk+=Z[clamp(p,0,int2(W,H)-1)]>=1;}c*=.25;
- float l=min(exp2(EV)*dot(c,float3(.2125,.7154,.0721))*lerp(1,PP[1].y,sk*.25),PP[0].w),k=max(l-PP[0].z,0);float o=PP[0].y*l;if(k>0)o=max(o,PP[0].x*k);return c*(o/max(l,1e-6));}
+float4 bsrc(int2 q){float3 c=0;float sk=0;for(int m=0;m<4;m++){int2 p=q*2+int2(m&1,m>>1);c+=hdr(p);sk+=Z[clamp(p,0,int2(W,H)-1)]>=1;}c*=.25;
+ float l0=max(exp2(EV)*dot(c,float3(.2125,.7154,.0721)),0),l=min(l0*lerp(1,PP[1].y,sk*.25),PP[0].w),k=max(l-PP[0].z,0);float o=PP[0].y*l;if(k>0)o=max(o,PP[0].x*k);return float4(c*(o/max(l,1e-6)),min(l0,DIRT.y)*DIRT.x);}
 float blw(uint k){return k==0?PP[1].z:k==1?PP[1].w:PP[2][k-2];}
 [numthreads(8,8,1)]void Bloom(uint3 id:SV_DispatchThreadID){
- uint op=K&255,lv=K>>8;uint2 s=bsz(lv);if(any(id.xy>=s))return;uint o=bof(lv),half_=bof(6);int2 p=id.xy;uint at=p.x+s.x*p.y;float3 c=0;
- if(op==0){if(lv==0){for(int k=0;k<4;k++)c+=bsrc(p*2+int2(k&1,k>>1));c*=.25;}else{uint2 s1=bsz(lv-1);c=blin(bof(lv-1),s1,(p+.5)*s1/float2(s));}BL[o+at]=float4(fix(c),1);}
- else if(op<3){uint src=op==1?o:o+half_,dst=op==1?o+half_:o;float2 d=op==1?float2(1,0):float2(0,1),t=p+.5;c=blin(src,s,t)*.227027+(blin(src,s,t+d*1.384615)+blin(src,s,t-d*1.384615))*.316216+(blin(src,s,t+d*3.230769)+blin(src,s,t-d*3.230769))*.070270;BL[dst+at]=float4(c,1);}
- else{c=bcub(lv+1,(p+.5)/float2(s))*((lv==4?blw(5):1)*1.5)+bld(o,s,p)*blw(lv);BL[o+at]=float4(c,1);}}
+ uint op=K&255,lv=K>>8;uint2 s=bsz(lv);if(any(id.xy>=s))return;uint o=bof(lv),half_=bof(6);int2 p=id.xy;uint at=p.x+s.x*p.y;float4 c=0;
+ if(op==0){if(lv==0){for(int k=0;k<4;k++)c+=bsrc(p*2+int2(k&1,k>>1));c*=.25;}else{uint2 s1=bsz(lv-1);c=blin(bof(lv-1),s1,(p+.5)*s1/float2(s));}BL[o+at]=float4(fix(c.rgb),fix(c.w).x);}
+ else if(op<3){uint src=op==1?o:o+half_,dst=op==1?o+half_:o;float2 d=op==1?float2(1,0):float2(0,1),t=p+.5;c=blin(src,s,t)*.227027+(blin(src,s,t+d*1.384615)+blin(src,s,t-d*1.384615))*.316216+(blin(src,s,t+d*3.230769)+blin(src,s,t-d*3.230769))*.070270;BL[dst+at]=c;}
+ else{if(lv==4)BL[o+half_+at]=BL[o+at];c.rgb=bcub(lv+1,(p+.5)/float2(s))*((lv==4?blw(5):1)*1.5)+bld(o,s,p)*blw(lv);BL[o+at]=float4(c.rgb,1);}}
 [numthreads(8,8,1)]void Tone(uint3 id:SV_DispatchThreadID){
  int2 p=id.xy;if(p.x>=(int)W||p.y>=(int)H)return;float ex=exp2(EV);float3 c=hdr(p);float2 uv=(p+.5)/float2(W,H);
  if(DBG!=8){
   float3 q=4*c-hdr(p+int2(1,0))-hdr(p-int2(1,0))-hdr(p+int2(0,1))-hdr(p-int2(0,1));c=max(c+sign(q)*.055*min(abs(q),PP[4].y/ex),0);
   float z=Z[p];if(PP[4].z>0&&z<1){float d=ZB/(z-ZA);if(d>PP[4].z){float e=(d-PP[4].z)/d;e=PP[4].w*e*e;e=saturate(e*e);float3 a=0;for(int k=0;k<9;k++)if(k!=4){float2 t=p+.5+float2(k%3-1,k/3-1)*(1+.75*e)-.5;int2 b=int2(floor(t));float2 f=t-b;a+=lerp(lerp(hdr(b),hdr(b+int2(1,0)),f.x),lerp(hdr(b+int2(0,1)),hdr(b+1),f.x),f.y);}c=lerp(c,a/8,e);}}
-  c+=bcub(0,uv)*(1-saturate(c/PP[1].x));
+  float3 bm=bcub(0,uv)*1.5;
+  if(DIRT.x>0){float2 q=.5-uv,r=q*float2(1,.5625);float r2=dot(r,r)*4;float4 g=bcub4(4,bof(6)+bof(4),(r2*r+q)*.25+.5);bm+=g.rgb*(g.w/max(dot(g.rgb,float3(.2125,.7154,.0721)),1e-5))*DIRTT.SampleLevel(LC,(uv-.5)*DIRT.z+.5,0).rgb;}   // light on a dirty lens
+  c+=bm*(1-saturate(c/PP[1].x));
   float s=saturate((1-length((uv-.5)*PP[3].xy)*2)*PP[3].z);s=s*s*(3-2*s);c*=lerp(PP[3].w,1,s);
   float l=dot(c,float3(.2125,.7154,.0721)),ds=PP[4].x;if(PP[7].y>0){float k=saturate(1-l/PP[7].y);ds+=k*k*(max(PP[7].z,ds)-ds);}c=lerp(c,l,ds);
   if(PP[5].x>0){float dy=normalize(rel(p+.5,.9)).y;c*=(pow(saturate(1-(dy-PP[5].z)*PP[5].w),PP[5].y)-1)*PP[5].x+1;}}

@@ -257,6 +257,10 @@ public sealed partial class GameView : IDisposable
 		{
 			psi.ArgumentList.Add(a);
 		}
+		if (UseBakedSurroundings && File.Exists(Path.Combine(BakeRoot, "job.json")))
+		{
+			psi.Environment["GV_TEX2"] = Path.Combine(BakeRoot, "host").Replace('\\', '/');
+		}
 		_exe = Process.Start(psi);
 		Say("Game view: starting");
 		Stopwatch sw = Stopwatch.StartNew();

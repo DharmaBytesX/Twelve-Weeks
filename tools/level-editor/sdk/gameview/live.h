@@ -63,6 +63,8 @@ static void drawover(ID3D12GraphicsCommandList*cl,double*Q,u32 fx){
  bar(cl,fin,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_UNORDERED_ACCESS);}
 #include "lit.h"
 // ---- messages: {op, bytes, data}; returns bit 0 something changed, bit 1 the real scene changed
+// lamps of the editor (same layout as lamps.bin; shadow number >= 0 = wants a shadow picture)
+static void livelamps(u32 n,const float*p){nls=nls0;for(u32 i=0;i<n;i++){float*l=LM+32*(nlamp0+i);memcpy(l,p+32*i,128);l[24]=l[24]>=0&&nls<32?(float)nls++:-1;}nlamp=nlamp0+n;F.NLAMP=nlamp;upd(lmr,128ull*nlamp0,LM+32*nlamp0,128ull*n);if(lsat>nls0)lsat=nls0;}
 static u32 live(void){
  u8*p=lv->d,*e=p+lv->len;u32 r=0,ord=0;
  while(p+8<=e){u32 op=((u32*)p)[0],n=((u32*)p)[1];u32*q=(u32*)(p+8);if(p+8+n>e)break;p+=8+((n+3)&~3u);r|=1;
@@ -76,7 +78,8 @@ static u32 live(void){
   else if(op==8){u32 pid=q[0],s=q[1],ni=q[2],t=cl0-1-pid;if(pid<NPC&&s<nd0){dr[t].ic=0;OB[t][3]=-1e9f;if(ni&&12+2ull*ni<=n){u32 at=(u32)gadd(q+3,2ull*ni);dr[t]=dr[s];dr[t].ib=at;dr[t].ic=ni;tbi[t]=s;MD_[t]=MD_[s];tsh[t]=tsh[s];memcpy(OB0[t],OB0[s],16);}}}
   else if(op==9)litmesh(q[0],q[1],q[2],q+3,n-12);
   else if(op==10){if(12+4ull*q[1]*q[2]<=n)littex(q[0],q[1],q[2],(u8*)(q+3));}
-  else if(op==11){if(4+sizeof(LTI)*(u64)q[0]<=n){litset(q[0],q+1);r|=2;}}}
+  else if(op==11){if(4+sizeof(LTI)*(u64)q[0]<=n){litset(q[0],q+1);r|=2;}}
+  else if(op==12){if(q[0]<=NLL&&4+128ull*q[0]<=n){livelamps(q[0],(float*)(q+1));r|=4;}}}
  if(r&2)objup();if(ord)orders();chk();return r;}
 // -shot test: GVPACK = "folder|x,y,z,yaw;..."
 static void livetest(void){char*t=getenv("GVPACK");if(!t)return;t=_strdup(t);u32 sl=0;for(char*a=strtok(t,";");a;a=strtok(0,";")){char*b=strchr(a,'|');if(!b)continue;*b++=0;float x=0,y=0,z=0,w=0;sscanf(b,"%f,%f,%f,%f",&x,&y,&z,&w);u32 f,k;if(!pack(a,&f,&k)){logf_("no model %s\n",a);continue;}float c=cosf(w*.01745329f),s=sinf(w*.01745329f);

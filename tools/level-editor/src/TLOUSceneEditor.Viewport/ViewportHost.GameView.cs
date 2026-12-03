@@ -45,8 +45,42 @@ public sealed partial class ViewportHost
 		}
 		Log.Phase($"game view: {mapName} from {geometryDir}");
 		_gameView = GameView.Start(_nativeHost, geometryDir, mapName, gameMain);
+		if (_gameView != null)
+		{
+			IReadOnlyCollection<(string, Matrix4x4)> copies = LevelPrefabCopies();
+			_gameView.UseBakedSurroundings = copies.Count > 0 && _gameView.BakeOutOfDate(copies) == 0;
+		}
 		return _gameView != null;
 	}
+
+	/// <summary>Every placed level prefab (a house from another map) and where it stands.</summary>
+	public IReadOnlyCollection<(string Art, Matrix4x4 World)> LevelPrefabCopies()
+	{
+		List<(string, Matrix4x4)> r = new List<(string, Matrix4x4)>();
+		foreach (KeyValuePair<Spawner, MarkerEntry> kv in _markers)
+		{
+			string art = MapKit.PreviewArt(kv.Key);
+			if (LevelPrefabs.IsArt(art) && LevelPrefabs.IsReady(LevelPrefabs.NameOf(art)) && !_hiddenSpawners.Contains(kv.Key))
+			{
+				r.Add((art, kv.Value.Instance.Transform.ToMatrix()));
+			}
+		}
+		return r;
+	}
+
+	/// <summary>Bakes this map's light onto the placed level prefabs (worker thread). "" = done.</summary>
+	public string BakeLight(IReadOnlyCollection<(string Art, Matrix4x4 World)> copies, Action<int, string> say)
+	{
+		_bakeView = _gameView;   // the bake goes on when the Game view is closed
+		return _bakeView?.Bake(copies, say) ?? "the Game view is off";
+	}
+
+	private GameView? _bakeView;
+
+	public void StopBake() => _bakeView?.StopBake();
+
+	/// <summary>Placed level prefabs whose light is not the light of their place.</summary>
+	public int BakeOutOfDate => _gameView?.BakeOutOfDate(LevelPrefabCopies()) ?? 0;
 
 	public void StopGameView()
 	{

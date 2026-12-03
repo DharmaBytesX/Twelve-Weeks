@@ -4,7 +4,7 @@ import sys,os,glob,subprocess,struct,pickle,hashlib,numpy as np
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import gvpaths as GP
 m,C=sys.argv[1:3]; C=C if os.path.isabs(C) else os.path.join(GP.CACHE,C); G=(m if os.path.isabs(m) else GP.REPO+'maps-edit/%s/geometry/'%m).replace('\\','/').rstrip('/')+'/'
 C=C.replace('\\','/').rstrip('/'); MD=C+'/map'; os.makedirs(MD,exist_ok=True)
-VER='gv13'; MAPVER='gv14'      # MAPVER: the slow export; VER: everything after it
+VER='gv15'; MAPVER='gv16'      # MAPVER: the slow export; VER: everything after it
 def say(p,t): print('P %d %s'%(p,t),flush=True)
 key=hashlib.md5((MAPVER+repr([(os.path.basename(f),os.path.getsize(f),int(os.path.getmtime(f))) for f in sorted(glob.glob(G+'*.pak'))])).encode()).hexdigest()
 def full(n): return key+(VER if n=='all' else '')
@@ -78,8 +78,9 @@ KEYS=['lighting:sun-light:rgbi-r','lighting:sun-light:rgbi-g','lighting:sun-ligh
  *['new-volumetrics:'+k for k in ('enable fog-overall-density-multiplier fog-max-accum initial-density-enabled fog-initial-density fog-initial-density-limit-height height-fog-enabled fog-height-fog-contribution height-start height-falloff layer-fog-0:enabled layer-fog-0:fog-contribution layer-fog-0:fog-start layer-fog-0:fog-addl-thickness layer-fog-0:fog-falloff layer-fog-0:fog-follow-camera layer-fog-0:fog-horizontal-start-dist layer-fog-0:fog-horizontal-end-dist sky-fog-enabled sky-fog-contribution sky-fog-start sky-fog-addl-thickness sky-fog-falloff sky-fog-follow-camera sky-fog-horizontal-start-dist sky-fog-horizontal-end-dist sky-fog-ambient-light-contribution fog-ambient-light-enabled fog-ambient-light-contribution ambient-light:fog-ambient-light-tint-r ambient-light:fog-ambient-light-tint-g ambient-light:fog-ambient-light-tint-b fog-overall-tint-r fog-overall-tint-g fog-overall-tint-b fog-start-distance separate-ambient-start-dist fog-ambient-start-distance separate-sun-light-start-dist fog-sun-light-start-distance fog-sun-light-enabled fog-sun-light-contribution sun-light:enable-sun-near-brightness sun-light:fog-sun-near-brightness sun-light:fog-sun-near-brightness-dist sun-light:fog-sun-near-brightness-vertical-dist sun-light:fog-sun-light-tint-r sun-light:fog-sun-light-tint-g sun-light:fog-sun-light-tint-b sun-light:enable-sun-angle-clamp sun-light:sun-angle-clamp-start sun-light:sun-angle-clamp-power sun-light:enable-sun-cone-angle sun-light:sun-cone-angle sun-light:enable-sun-height-gradation sun-light:sun-height-gradation-height sun-light:sun-height-gradation-range sun-light:sun-height-gradation-camera-relative fog-opacity-factor-over-sky sun-light:enable-sun-end-dist sun-light:sun-end-dist').split()],
  *['fog:'+k for k in ('horizon-blend-height horizon-blend-hardness horizon-blend-color-r horizon-blend-color-g horizon-blend-color-b horizon-blend-color-i horizon-blend-tightness horizon-blend-tightness-range horizon-blend-2-height horizon-blend-2-hardness horizon-blend-2-color-r horizon-blend-2-color-g horizon-blend-2-color-b horizon-blend-2-color-i horizon-blend-2-tightness horizon-blend-2-tightness-range horizon-blend-2-intensity horizon-blend-2-sky-factor contrast-min contrast-max contrast-start contrast-end').split()],
  'new-volumetrics:sun-light:enable-fog-sun-intensity-override','new-volumetrics:sun-light:fog-sun-intensity-override','tonemap:tonemap-histogram-edge-size',
- 'lighting:probe-occlusion-smoothness','lighting:probe-occlusion-depth-bias','post:film-grain-darks','post:film-grain-mids','post:film-grain-brights','(colour table)','post:film-grain-intensity']
-NK=148; assert len(KEYS)<=NK; LUTK=rs.Q.fnv('lut:lut-texture-params:lut-texture-file')      # key 143 = colour table number (0 = none)
+ 'lighting:probe-occlusion-smoothness','lighting:probe-occlusion-depth-bias','post:film-grain-darks','post:film-grain-mids','post:film-grain-brights','(colour table)','post:film-grain-intensity','post:lens-dirt-intensity','post:lens-dirt-max-clamp',
+ *['wind:'+k for k in 'joint-wind-direction-x joint-wind-direction-z joint-wind-gust-coverage joint-wind-gust-intensity joint-wind-turbulence joint-wind-speed joint-wind-flutter-intensity joint-wind-flutter-speed cloth-wind-intensity-multiplier wind-intensity-multiplier'.split()]]
+NK=160; assert len(KEYS)<=NK; LUTK=rs.Q.fnv('lut:lut-texture-params:lut-texture-file')      # key 143 = colour table number (0 = none)
 import io; from PIL import Image
 import editor_geometry as EG; lutname={}; ar=EG.open_files(os.path.join(EG.MAIN,'core.psarc'))
 for n in ar[1]:
@@ -128,6 +129,8 @@ try:      # film grain picture (24-bit tga, bottom row first)
     n=[x for x in ar[1] if x.endswith('film-grain-1.tga')][0]; b=EG.extract(*ar,n); w,h=struct.unpack_from('<2H',b,12); q=np.frombuffer(b[18+b[0]:18+b[0]+w*h*3],np.uint8).reshape(h,w,3)[::1 if b[17]&32 else -1,:,::-1]
     open(C+'/grain.bin','wb').write(struct.pack('<2I',w,h)+np.dstack([q,np.full((h,w),255,np.uint8)]).tobytes())
 except Exception as e: print('no film grain',repr(e)[:80])
+try: b=EG.extract(*ar,'post1/lens-dirt.dds'); assert b[84:88]==b'DXT1'; h,w=struct.unpack_from('<2I',b,12); open(C+'/dirt.bin','wb').write(struct.pack('<2I',w,h)+b[128:128+w*h//2])      # dirt on the camera lens
+except Exception as e: print('no lens dirt',repr(e)[:80])
 import lamps; lamps.write(MD+'/lamps.pkl',C+'/lamps.bin')
 import ssao; open(C+'/lut.bin','wb').write(ibl.dfg().astype('<f4').tobytes()+ssao.offsets().astype('<f4').tobytes())
 say(88,'light points')

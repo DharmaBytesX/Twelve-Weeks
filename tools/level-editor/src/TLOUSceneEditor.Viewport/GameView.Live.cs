@@ -81,7 +81,8 @@ public sealed partial class GameView
 	/// <summary>An object with a model: true = it is drawn with the game's shaders (or will be in a moment and has no other picture).</summary>
 	internal bool Place(object key, string art, Matrix4x4 world)
 	{
-		if (!_models.TryGetValue(art, out Model? m))
+		string? baked = BakedFolder(art, world);
+		if (!_models.TryGetValue(baked ?? art, out Model? m))
 		{
 			GameViewModels.State s = GameViewModels.Ask(art);
 			if (s == GameViewModels.State.Reading)

@@ -129,6 +129,12 @@ public class EditorSettings
 	/// <summary>Collision overlay also draws the non-player layers (foliage / micro clutter, water) in orange (off by default; placement and snapping never use them).</summary>
 	public bool ShowOtherCollision { get; set; }
 
+	/// <summary>Game view: plants and trees move in the wind (the view then redraws all the time).</summary>
+	public bool GameViewWind { get; set; } = true;
+
+	/// <summary>Bake Light: the editor goes to the taskbar and stops drawing until the bake is done.</summary>
+	public bool BakeHideEditor { get; set; }
+
 	/// <summary>CUSTOMIZE stage (maps-edit/menu-*): the page image drawn over the camera preview ("" = the default re/customize-1117/stage-ui-overlay.png).</summary>
 	public string StageOverlayImage { get; set; } = "";
 

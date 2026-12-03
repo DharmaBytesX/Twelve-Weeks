@@ -119,6 +119,10 @@ public partial class MainWindow
 		{
 			return;
 		}
+		if (MaybeRunBakeLightTest())   // T2R_EDITOR_SELFTEST=bakelight (MainWindow.BakeLightTest.cs)
+		{
+			return;
+		}
 		if (MaybeRunDesignTest())   // T2R_EDITOR_SELFTEST=design (MainWindow.DesignTest.cs), after the OPENMAP hook so the map loads
 		{
 			return;

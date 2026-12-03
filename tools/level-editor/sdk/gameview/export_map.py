@@ -3,7 +3,7 @@ import sys,os,re,itertools,struct,glob,collections,json,pickle; sys.path.insert(
 from prefab_level import le, ndpak
 import layer_blend as LB, numpy as np
 G=os.environ.get('GEO',GP.REPO+'maps-edit/gas-station/geometry/')
-OUT=os.environ.get('MAPDIR',GP.CACHE+'map').rstrip('/')+'/'; SC=os.environ.get('SC','wb')+'/'; MODEL=sys.argv[2] if len(sys.argv)>3 and sys.argv[1]=='models' else None; MOUT=sys.argv[3].rstrip('/')+'/' if MODEL else None; MVER='m1'; R=9999 if MODEL else float(sys.argv[1]) if len(sys.argv)>1 else 60
+OUT=os.environ.get('MAPDIR',GP.CACHE+'map').rstrip('/')+'/'; SC=os.environ.get('SC','wb')+'/'; MODEL=sys.argv[2] if len(sys.argv)>3 and sys.argv[1]=='models' else None; MOUT=sys.argv[3].rstrip('/')+'/' if MODEL else None; MVER='m3'; R=9999 if MODEL else float(sys.argv[1]) if len(sys.argv)>1 else 60
 LV=[] if MODEL else (sorted(os.path.basename(x)[:-4] for x in glob.glob(G+'*.pak')) if sys.argv[2]=='all' else sys.argv[2].split(',')) if len(sys.argv)>2 else ['t2r-wat-capitol-hill-int-gas-station','t2r-wat-capitol-hill-main-gas-station']
 v_=np.fromfile(SC+'v.bin' if os.path.exists(SC+'v.bin') else GP.HERE+'v.bin','<f4').reshape(-1,4); VP=v_[101:105].astype(float); EYE=v_[12,:3].astype(float)
 def visible(lo,hi):
@@ -62,13 +62,13 @@ def inst_struct(b):
         open(f,'w').write(r.group(1)+' '+''.join({'float':'1','<2 x float>':'2','<3 x float>':'3','<4 x float>':'4'}.get(x,'i') for x in re.split(r', (?=[<i f]|half|double)',a.group(1))) if a and r else '')
     t=open(f).read().split(); return (int(t[0]),t[1]) if len(t)==2 else None
 def inst_data(code,vs,ov):
-    """one object's settings packed the way the shader reads them; numbers 0-3 = picture shifts, 8-11 = tint colours (none = white), 7 and 21 = single values, 23 = plane"""
+    """one object's settings packed the way the shader reads them; numbers 0-3 = picture shifts, 8-11 = tint colours (none = white), 7 = single value, 21 = wind strength (none = 1), 23 = plane"""
     o=b''; n=collections.Counter()
     for c in code:
         k=n[c]; n[c]+=1
         if c=='i': o+=bytes(4)
         else:
-            q=ov.get({'1':21 if vs else 7,'2':k,'3':8+k,'4':23}[c],(1.,)*4 if c=='3' else (0.,)*4); o+=struct.pack('<%df'%int(c),*q[:int(c)])
+            q=ov.get({'1':21 if vs else 7,'2':k,'3':8+k,'4':23}[c],(1.,)*4 if c=='3' or (c=='1' and vs) else (0.,)*4); o+=struct.pack('<%df'%int(c),*q[:int(c)])
     return (o+bytes(64))[:64]
 CBKIND={'g_instance_lightenv':2,'g_instance_lightprobe':3,'g_lightenv_general':4,'g_subinstance_general':5,'g_instance_closestProbeConstants':6,'g_instance_general':7}
 os.makedirs('wb/cbn',exist_ok=True)
@@ -79,6 +79,13 @@ def cbnames(b):
         open(f+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.s',f+'.ll'],capture_output=True); t=open(f+'.ll',encoding='latin1').read(); os.remove(f+'.s'); os.remove(f+'.ll')
         open(f,'w').write(' '.join('%s:%d'%(l_,CBKIND[n]) for n,l_ in re.findall(r'%"?(?:hostlayout\.)?(\w+)"?\* undef, !"", i32 3, i32 (\d+), i32 1',t) if n in CBKIND))
     return dict(x.split(':') for x in open(f).read().split())
+def oldlayout(b):
+    """some levels (the No Return houses) carry shaders whose shared frame numbers are two rows shorter"""
+    f='wb/cbn/'+hashlib.md5(b).hexdigest()+'.o'
+    if not os.path.exists(f):
+        open(f+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.s',f+'.ll'],capture_output=True); t=open(f+'.ll',encoding='latin1').read(); os.remove(f+'.s'); os.remove(f+'.ll')
+        open(f,'w').write('1' if re.search(r'undef, !"", i32 2, i32 0, i32 1, i32 2900,',t) else '0')
+    return open(f).read()=='1'
 icode={}; insts=[]; SKN={}; SKQ={}
 SEMSLOT={0:0,1:1,0x0C:2,5:3,0x0B:4,2:5,4:7,6:8}
 def put(b):
@@ -207,6 +214,7 @@ def material(key,m,mp_,mk_,mpool_,own_p=None,LMH={}):
         else:
             mi=nmat; nmat+=1; mats[key]=mi
             open(OUT+'%d.vs'%mi,'wb').write(m[2]); open(OUT+'%d.ps'%mi,'wb').write(m[3]); L=[]; i_=inst_struct(m[3]); v_i=inst_struct(m[2]); i_=i_ or v_i; icode[mi]=(i_[1],bool(v_i)) if i_ and i_[1].strip('i') else None
+            if oldlayout(m[2]): L.append('O')
             if icode[mi]: L.append('I %d'%i_[0])
             if gl_: L.append('G')
             for st,b in (('V',m[2]),('P',m[3])):
@@ -218,7 +226,8 @@ def material(key,m,mp_,mk_,mpool_,own_p=None,LMH={}):
             for k_ in range(1,0 if gl_ else m[6]):                          # depth-only pass that cuts holes (leaves, fences)
                 b_=m[5]+0xb8*k_; dv,dp=mk_.shader_blob(mk_.Q(b_+0x18),mk_.U(b_+0x14)),mk_.shader_blob(mk_.Q(b_+0x58),mk_.U(b_+0x54))
                 if dv and dp and b'MainPsDepthOnly__Wrp' in dp:
-                    open(OUT+'%d.dvs'%mi,'wb').write(dv); open(OUT+'%d.dps'%mi,'wb').write(dp); D_=[]
+                    open(OUT+'%d.dvs'%mi,'wb').write(dv); open(OUT+'%d.dps'%mi,'wb').write(dp); D_=['O'] if oldlayout(dv) else []; d_i=inst_struct(dv) or inst_struct(dp)
+                    if d_i and icode[mi] and d_i[1]==icode[mi][0]: D_.append('I %d'%d_i[0])   # the same object settings as in the colour pass, or wind moves the two passes apart
                     for st,b in (('V',dv),('P',dp)):
                         for t,sp,lo,hi in res(b): D_.append(f'R {st} {T[t]} {sp} {lo} {hi} {t}')
                     open(OUT+'%d.dtxt'%mi,'w').write('\n'.join(D_)+'\n'); ncut+=1; break
@@ -247,15 +256,17 @@ LAMPS=[]
 for li,lv in enumerate(LV):
     P=G+lv+'.pak'; p=ndpak.Pak(P); d=p.d; pk=LB.Pak(P)
     U=lambda o:struct.unpack_from('<I',d,o)[0]
-    p,pk,MAT,pool,_=loadpak(P); d=p.d; LMH={}
-    for m_ in MAT.values():
+    GEOM=any(i[1]=='GEOMETRY_1' for i in p.items); LMH={}         # a level without models can still have lamps and light points
+    if GEOM: p,pk,MAT,pool,_=loadpak(P); d=p.d
+    for m_ in MAT.values() if GEOM else ():
         tl_=pk.P(m_[4]+0x20)
         for j,nm_ in enumerate(m_[1]):
             if nm_.startswith('g_tLm') and tl_:
                 q_=pk.P(tl_+0x30*j+0x18)
                 if q_: LMH.setdefault(nm_,struct.unpack_from('<Q',d,q_+8)[0])
-    subof={s['offset']:i for i,s in enumerate(p.submeshes)}
-    gb_=[b for t,b,pi in pk.items if t=='GEOMETRY_1'][0]; nm_,mt_=pk.U(gb_+0x18),pk.P(gb_+0x48)
+    if GEOM:
+        subof={s['offset']:i for i,s in enumerate(p.submeshes)}
+        gb_=[b for t,b,pi in pk.items if t=='GEOMETRY_1'][0]; nm_,mt_=pk.U(gb_+0x18),pk.P(gb_+0x48)
     n0=len(draws)
     # lamps of the level: LIGHT_TABLE_1 +0x30 = counts at +0x10 (points), +0x18 (spots), +0x20 (boxes); records at +0x28 / +0x38 / +0x48
     for t_ in (i for i in p.items if i[1]=='LIGHT_TABLE_1'):
@@ -276,6 +287,7 @@ for li,lv in enumerate(LV):
         if 0<n_<200000 and q2+40*n_<=len(d) and q1+16*n_<=len(d):
             pos=np.frombuffer(d,'<f4',4*n_,q1).reshape(-1,4); rec=np.frombuffer(d,np.uint8,40*n_,q2).reshape(-1,40)
             if np.allclose(pos[:,3],1): LP.append((pos[:,:3].copy(),rec.copy())); print('   light points',n_,hex(k_))
+    if not GEOM: continue
     for it0 in le.find_instances(p,variant=True):
       if it0.M[3][1]<-500: continue
       h_=it0.pak_off+0x80; ni=U(h_+0x48); ia=p.ptr(h_+0x10) if (h_+0x10) in p.fix else 0; sp_=p.ptr(h_+0x38) if (h_+0x38) in p.fix else 0
