@@ -351,127 +351,174 @@ def scope_vertex_masks(cfg, k, table, lod, p1_names):
     return out
 
 
-# The Colt's slide has two vertical "lightening" slots per side (z 0.118 .. 0.137, the front serration area); the slots are not
-# wanted.  The slide is a closed shell, so the slots are closed by cover strips laid over each opening and
-# its rim fillet: two columns of vertices (z0 / z1, on the plain slide either side of the slot) on the slide's own outer
-# cross-section (x as a function of y, measured on the plain slide between the ejection port and the slots - the section
-# is constant along z there), normals from that profile, UVs fitted on the neighbouring slide vertices, tangent frame
-# copied from the nearest one, 0.15 mm proud so the strip wins the depth test against the slot rim.  Nothing is deleted.
-COLT_PORT_ZONES = ((0.1158, 0.1272), (0.1282, 0.1385))         # z extents of the two slots (rim fillet included)
-COLT_PORT_Y = (0.0690, 0.0880)                                  # y extent that covers the opening and its rim
-COLT_PORT_REF_Z = 0.1105
-COLT_PORT_LIFT = 2e-5           # flush: 0.02 mm proud, just enough to cover the rim fillet edges that end exactly on the skin plane
-PORT_PATCHES = []               # (uv min, uv max, uv shift to a plain patch) per strip: the slide texture paints the slots
-                                # (colour edge / AO, normal, roughness); atlas() overwrites those texels with plain slide
+# The Colt's slide has two "lightening" slots per side (z 0.1172 .. 0.1373); they are not wanted.  The slide's
+# cross-section is constant there, so the plain slide is carried on over them
+# (cover strips laid over them shaded as black spots): the slide is cut at COLT_PORT_CUT[0] and [1], all of it
+# in between is dropped (slots, rims, walls) and the section at the rear cut is extruded to the front one, its UVs run on too
+# (they meet the front part's own).  The slots painted in the texture are covered with the plain slide texels of the left side,
+# right behind the cut (patch_ports; the right side has the ejection port there, so it takes the same texels mirrored).
+COLT_PORT_CUT = (0.1165, 0.1381)
+COLT_PORT_BOX = (0.1155, 0.1392, 0.0715, 0.0070)    # z0, z1, lowest y, least |x|: the slots' painted rims (on the slide's outside)
+COLT_PORT_AXIS = 0.0745                             # y of the bore: the outside's normals point away from it
+PORT_PATCHES = {}                                   # side (1 = +x) -> (u0, u1, v at box z0, v at box z1) of the texture, from LOD 0
 
 
-def _slide_surface_x(P, I, z, ys, sign):
-    """outermost sign * x of the triangles I at (z, y) for each y in ys; NaN where no triangle covers that point"""
-    tri = P[I]
-    zs = tri[:, :, 2]
-    near = (zs.min(1) <= z + 1e-6) & (zs.max(1) >= z - 1e-6)
-    tri = tri[near]
-    zs, yv, xv = tri[:, :, 2], tri[:, :, 1], tri[:, :, 0]
-    z0, z1, z2 = zs[:, 0], zs[:, 1], zs[:, 2]
-    out = np.full(len(ys), np.nan)
-    den = (yv[:, 1] - yv[:, 2]) * (z0 - z2) + (z2 - z1) * (yv[:, 0] - yv[:, 2])
-    ok = np.abs(den) > 1e-12
-    for i, y in enumerate(ys):
-        with np.errstate(divide="ignore", invalid="ignore"):
-            w0 = ((yv[:, 1] - yv[:, 2]) * (z - z2) + (z2 - z1) * (y - yv[:, 2])) / den
-            w1 = ((yv[:, 2] - yv[:, 0]) * (z - z2) + (z0 - z2) * (y - yv[:, 2])) / den
-        w2 = 1 - w0 - w1
-        hit = ok & (w0 >= -1e-9) & (w1 >= -1e-9) & (w2 >= -1e-9)
-        if hit.any():
-            out[i] = (sign * (w0[hit] * xv[hit, 0] + w1[hit] * xv[hit, 1] + w2[hit] * xv[hit, 2])).max()
-    return out
+def close_slide_ports(d, joint, cut=COLT_PORT_CUT):
+    """a copy of the p1mesh mesh dict d whose slide runs on over the slots (see the comment above)"""
+    z0, z1 = cut
+    P, I, J = np.asarray(d["P"], float), np.asarray(d["I"]), np.asarray(d["J"])
+    per = {k: np.asarray(d[k], float) for k in ("P", "N", "T", "H", "W", "C") if k in d}
+    for k in range(3):
+        if d["UV"][k] is not None:
+            per["UV%d" % k] = np.asarray(d["UV"][k], float)
+    new = {k: [] for k in per}                      # the added vertices
+    nP = len(P)
 
+    def add(vals):
+        for k in per:
+            new[k].append(vals[k])
+        return nP + len(new["P"]) - 1
 
-def close_slide_ports(d, joint, zones=COLT_PORT_ZONES, y_range=COLT_PORT_Y, ref_z=COLT_PORT_REF_Z):
-    """a copy of the p1mesh mesh dict d with cover strips over the slide's slots (see the comment above)"""
-    P, I, J = np.asarray(d["P"]), np.asarray(d["I"]), np.asarray(d["J"])
-    Is = I[(J[I] == joint).all(1)]
-    ys_all = np.arange(y_range[0], y_range[1] + 1e-9, 0.0005)
-    add = {k: [] for k in ("P", "N", "T", "H", "C", "UV0", "UV1", "UV2")}
-    tris, base = [], len(P)
-    zlo, zhi = zones[0][0], zones[-1][1]
-    for sign in (1, -1):
-        prof = _slide_surface_x(P, Is, ref_z, ys_all, sign)
-        idx = np.flatnonzero(~np.isnan(prof))
-        assert len(idx) > 10, "slide profile not found"
-        # the contiguous run from the bottom of the range: the profile stops where the top edge rounds off the surface
-        brk = np.flatnonzero(np.diff(idx) > 1)
-        idx = idx[:brk[0] + 1] if len(brk) else idx
-        ys, xs = ys_all[idx], prof[idx]
-        slope = np.gradient(xs, ys)
-        near_slide = np.zeros(len(P), bool)
-        near_slide[np.unique(Is)] = True
-        ref = (near_slide & (np.sign(P[:, 0]) == sign) & (sign * P[:, 0] > xs.min() - 0.0008) & (P[:, 2] > 0.095)
-               & (P[:, 2] < 0.15) & (P[:, 1] > ys.min() - 0.01) & (P[:, 1] < ys.max()))
-        ref &= ~((P[:, 2] > zlo) & (P[:, 2] < zhi))
-        assert ref.sum() >= 12, f"too few reference vertices ({int(ref.sum())})"
-        refi = np.flatnonzero(ref)
-        m = len(ys)
-        # UV of a strip vertex: the slide's side island is linear in (z, y), but the mesh carries several UV copies of the same
-        # skin (flat skin / pocket walls / fillets in other islands), so the fit uses only the vertices of the big flat triangles of
-        # the dominant island (largest total area of side-facing faces), outside the slots
-        tri3 = P[Is]
-        ar = np.linalg.norm(np.cross(tri3[:, 1] - tri3[:, 0], tri3[:, 2] - tri3[:, 0]), axis=1) / 2
-        side = (sign * np.asarray(d["N"])[Is][:, :, 0].mean(1) > 0.9) & (sign * tri3[:, :, 0].mean(1) > xs.min() - 0.0009)             & (tri3[:, :, 2].mean(1) > 0.09) & (tri3[:, :, 2].mean(1) < 0.15) & (tri3[:, :, 1].mean(1) > 0.06)
-        fits = []
-        for k in range(3):
-            if d["UV"][k] is None:
-                fits.append(None)
-                continue
-            uvk = np.asarray(d["UV"][k])
-            wcell = collections.defaultdict(float)
-            for ti in np.flatnonzero(side):
-                wcell[tuple(np.round(uvk[Is[ti]].mean(0) / 0.15).astype(int))] += ar[ti]
-            cen = np.array(max(wcell, key=wcell.get)) * 0.15
-            vsel = np.unique(Is[side])
-            vsel = vsel[(np.abs(uvk[vsel] - cen) < 0.2).all(1) & (sign * P[vsel, 0] > xs.min() - 0.0009)
-                        & ~((P[vsel, 2] > zlo - 0.001) & (P[vsel, 2] < zhi + 0.001))]
-            assert len(vsel) >= 4, f"UV{k}: {len(vsel)} skin vertices"
-            A = np.c_[P[vsel, 2], P[vsel, 1], np.ones(len(vsel))]
-            coef = np.linalg.lstsq(A, uvk[vsel], rcond=None)[0]
-            res = np.abs(A @ coef - uvk[vsel]).max()
-            assert res < 0.01, f"UV{k} side {sign}: skin UV fit residual {res:.4f} over {len(vsel)} vertices"
-            fits.append(coef)
-        for z0, z1 in zones:
-            c0 = base
-            for zz in (z0, z1):
-                for yy, xx, sl in zip(ys, xs, slope):
-                    n = np.array([sign * 1.0, -sl, 0.0])
-                    n /= np.linalg.norm(n)
-                    near = refi[np.argmin(3 * np.abs(P[refi, 1] - yy) + np.abs(P[refi, 2] - zz))]
-                    add["P"].append((sign * (xx + COLT_PORT_LIFT), yy, zz))
-                    add["N"].append(d["N"][near])           # the exact frame of the nearest real slide vertex
-                    add["T"].append(d["T"][near])
-                    add["H"].append(d["H"][near])
-                    if "C" in d:
-                        add["C"].append(d["C"][near])
-                    for k in range(3):
-                        add["UV%d" % k].append((0.0, 0.0) if fits[k] is None else np.array([zz, yy, 1.0]) @ fits[k])
-            uvs = np.array(add["UV0"][c0 - len(P):])
-            fl = np.floor(uvs.mean(0))
-            PORT_PATCHES.append((uvs.min(0) - fl, uvs.max(0) - fl, None))
-            for i in range(m - 1):
-                a, b, c, e = c0 + i, c0 + i + 1, c0 + m + i, c0 + m + i + 1
-                tris += [(a, b, c), (b, e, c)] if sign > 0 else [(a, c, b), (b, c, e)]
-            base += 2 * m
-    n_new = len(add["P"])
+    edge = {}                                       # (low vertex, high vertex, plane) -> the vertex on the cut
+
+    def on_cut(a, b, z):
+        a, b = int(min(a, b)), int(max(a, b))
+        key = (a, b, z)
+        if key not in edge:
+            f = (z - P[a, 2]) / (P[b, 2] - P[a, 2])
+            v = {k: x[a] + f * (x[b] - x[a]) for k, x in per.items()}
+            v["P"] = np.array([v["P"][0], v["P"][1], z])
+            for k in ("N", "T"):
+                v[k] = v[k] / max(np.linalg.norm(v[k]), 1e-9)
+            v["H"], v["W"] = per["H"][a], per["W"][a]
+            edge[key] = add(v)
+        return edge[key]
+
+    def clip(t, z, front):
+        """the polygon of triangle t behind (front False) / before the plane z, and its vertices on the plane"""
+        poly, cutv = [], []
+        for a, b in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+            ia, ib = (P[a, 2] >= z) == front, (P[b, 2] >= z) == front
+            if ia:
+                poly.append(int(a))
+            if ia != ib:
+                c = on_cut(a, b, z)
+                poly.append(c)
+                cutv.append(c)
+        return poly, cutv
+
+    sl = (J[I] == joint).all(1)
+    lo, hi = P[I][:, :, 2].min(1), P[I][:, :, 2].max(1)
+    hit = sl & (hi > z0) & (lo < z1)
+    keep = list(map(tuple, I[~hit]))
+    rear, front = [], []                            # (triangle, cut vertices) that cross the rear / front cut
+    for t in I[hit]:
+        for z, fr, seg in ((z0, False, rear), (z1, True, front)):
+            poly, cutv = clip(t, z, fr)
+            keep += [(poly[0], poly[i], poly[i + 1]) for i in range(1, len(poly) - 1)]
+            if len(cutv) == 2:
+                seg.append((t, cutv))
+    assert len(rear) > 20 and len(front) > 20, "slide section not found"
+    fa = np.array([new["P"][c[0] - nP] for _, c in front])
+    fb = np.array([new["P"][c[1] - nP] for _, c in front])
+    fn = np.array([new["N"][c[0] - nP] + new["N"][c[1] - nP] for _, c in front])
+    fn /= np.linalg.norm(fn, axis=1)[:, None]
+
+    def landing(p, n):
+        """the point of the front section that vertex p of the rear one meets (the far LOD's sections differ a little)"""
+        ab = fb - fa
+        f = np.clip(((p - fa) * ab)[:, :2].sum(1) / np.maximum((ab ** 2)[:, :2].sum(1), 1e-15), 0, 1)
+        q = fa + f[:, None] * ab
+        dist = np.linalg.norm((q - p)[:, :2], axis=1) + np.where(fn @ n > 0.3, 0, 1.0)
+        i = int(dist.argmin())
+        return q[i] if dist[i] < 0.003 else np.array([p[0], p[1], z1])
+
+    strip = {}
+
+    def column(v, grad, end):
+        """rear-cut vertex v (end 0), or its copy on the front cut with the UVs run on"""
+        key = (v, end) + tuple(round(float(x), 2) for k in sorted(grad) for x in grad[k])
+        if key not in strip:
+            vals = {k: new[k][v - nP] for k in per}
+            if end:
+                vals["P"] = landing(vals["P"], vals["N"])
+                for k, g in grad.items():
+                    vals[k] = vals[k] + g * (z1 - z0)
+            strip[key] = add(vals)
+        return strip[key]
+
+    box = {1: [], -1: []}                           # (u, v at the rear cut, dv / dz) of the painted slots' vertices per side
+    for t, (a, b) in rear:
+        tp = P[t]
+        e1, e2 = tp[1] - tp[0], tp[2] - tp[0]
+        nrm = np.cross(e1, e2)
+        if np.linalg.norm(nrm) < 1e-14:
+            continue
+        zd = np.array([0, 0, 1.0]) - nrm * nrm[2] / (nrm @ nrm)     # z along the triangle's plane
+        if zd[2] < 0.2:
+            continue
+        xy = np.linalg.lstsq(np.c_[e1, e2], zd / zd[2], rcond=None)[0]
+        grad = {k: xy[0] * (per[k][t[1]] - per[k][t[0]]) + xy[1] * (per[k][t[2]] - per[k][t[0]]) for k in per if k.startswith("UV")}
+        q = [column(a, grad, 0), column(b, grad, 0), column(b, grad, 1), column(a, grad, 1)]
+        p3 = np.array([new["P"][i - nP] for i in q])
+        if np.cross(p3[1] - p3[0], p3[2] - p3[0]) @ nrm < 0:
+            q = [q[1], q[0], q[3], q[2]]
+        keep += [(q[0], q[1], q[2]), (q[0], q[2], q[3])]
+        for v in (a, b):
+            x, y = new["P"][v - nP][:2]
+            if y > COLT_PORT_BOX[2] and abs(x) > COLT_PORT_BOX[3] and new["N"][v - nP][:2] @ (x, y - COLT_PORT_AXIS) > 0:
+                box[1 if x > 0 else -1].append((*new["UV0"][v - nP], *grad["UV0"]))
+    for side, rows in box.items():
+        if side in PORT_PATCHES or not rows:
+            continue
+        rows = np.array(rows)
+        rows[:, :2] -= np.floor(rows[:, :2])
+        u, v, du, dv = rows.T
+        assert np.abs(du).max() < 0.05 * np.abs(dv).min(), "the slide's texture does not run along z"
+        PORT_PATCHES[side] = (u.min(), u.max(), np.median(v + dv * (COLT_PORT_BOX[0] - z0)), np.median(v + dv * (COLT_PORT_BOX[1] - z0)))
     out = dict(d)
-    out["P"] = np.vstack([P, add["P"]])
-    out["N"] = np.vstack([d["N"], add["N"]])
-    out["T"] = np.vstack([d["T"], add["T"]])
-    out["H"] = np.concatenate([d["H"], add["H"]])
-    out["J"] = np.concatenate([J, np.full(n_new, joint, np.int64)])
-    out["W"] = np.concatenate([np.asarray(d["W"]), np.ones(n_new)])
-    out["UV"] = [None if d["UV"][k] is None else np.vstack([d["UV"][k], add["UV%d" % k]]) for k in range(3)]
-    if "C" in d:
-        out["C"] = np.vstack([d["C"], add["C"]])
-    out["I"] = np.vstack([I, np.array(tris, np.int64)])
+    for k in per:
+        if not k.startswith("UV"):
+            old = np.asarray(d[k])
+            out[k] = np.concatenate([old, np.array(new[k]).astype(old.dtype).reshape((-1,) + old.shape[1:])])
+    out["UV"] = [None if d["UV"][k] is None else np.vstack([d["UV"][k], np.array(new["UV%d" % k])]) for k in range(3)]
+    out["J"] = np.concatenate([J, np.full(len(new["P"]), joint, J.dtype)])
+    out["I"] = np.array(keep, np.int64)
     return out
+
+
+def patch_ports(arr, normal=False):
+    """a texture (h, w, 3) whose painted slots (PORT_PATCHES) are covered with plain slide: the left side's texels right behind the
+    slots (mirrored for the right side), shifted in tone so they meet the texels around the box, with a soft border"""
+    from scipy.ndimage import gaussian_filter1d
+    h, w = arr.shape[:2]
+    out = arr.astype(np.float32).copy()
+    src = arr.astype(np.float32)
+    M = max(3, w // 200)                            # border
+    px = {s: (int(round(b[0] * w)), int(round(b[1] * w)), *sorted(int(round(v * h)) for v in b[2:]), np.sign(b[3] - b[2])) for s, b in PORT_PATCHES.items()}
+    lx0, lx1, ly0, ly1, fwd = px[-1]
+    for side, (x0, x1, y0, y1, _) in px.items():
+        W, H = x1 - x0 + 2 * M, y1 - y0 + 2 * M
+        sx, sy = lx0 - M, ly0 - M - int(fwd) * (y1 - y0 + 2)        # the same box, its own length further back on the left side
+        tile = src[sy:sy + H]
+        if side > 0:                                # mirrored: the right side's outer edge takes the left side's outer edge
+            tile = tile[:, ::-1]
+            sx = w - (lx1 + M)
+        tile = tile[:, sx:sx + W].copy()
+        if normal and side > 0:
+            tile[:, :, 0] = 255 - tile[:, :, 0]
+        tx0, ty0 = x0 - M, y0 - M
+        dst = src[ty0:ty0 + H, tx0:tx0 + W]
+        edge = lambda a, f: gaussian_filter1d(a.mean(f), 6, axis=0, mode="nearest")
+        d0, d1 = edge(dst[:, :M] - tile[:, :M], 1)[:, None], edge(dst[:, -M:] - tile[:, -M:], 1)[:, None]
+        d2, d3 = edge(dst[:M] - tile[:M], 0)[None], edge(dst[-M:] - tile[-M:], 0)[None]
+        fx, fy = np.linspace(0, 1, W)[None, :, None], np.linspace(0, 1, H)[:, None, None]
+        wl, wt = 1 / (np.minimum(fx, 1 - fx) + 0.02), 1 / (np.minimum(fy, 1 - fy) + 0.02)
+        tile += ((d0 * (1 - fx) + d1 * fx) * wl + (d2 * (1 - fy) + d3 * fy) * wt) / (wl + wt)
+        ramp = np.minimum(np.minimum(np.arange(W), np.arange(W)[::-1])[None, :], np.minimum(np.arange(H), np.arange(H)[::-1])[:, None])
+        a = np.clip((ramp + 0.5) / M, 0, 1)[:, :, None]
+        out[ty0:ty0 + H, tx0:tx0 + W] = dst * (1 - a) + tile * a
+    return np.clip(out, 0, 255).astype(arr.dtype)
 
 
 def mirror_x(d):
@@ -483,46 +530,6 @@ def mirror_x(d):
     out["H"] = -np.asarray(d["H"])
     out["I"] = np.asarray(d["I"])[:, ::-1].copy()
     return out
-
-
-def patch_ports(arr):
-    """a texture (h, w, 3) with every PORT_PATCHES rectangle (plus a margin) repainted as plain slide: the rectangle is
-    interpolated from the 4-texel ring just outside it (left / right columns across, top / bottom rows down, averaged) with
-    the ring's grain added, so colour, normal and roughness / AO lose the painted slot outline"""
-    h, w = arr.shape[:2]
-    out = arr.astype(np.float32).copy()
-    from scipy.ndimage import gaussian_filter
-    rng = np.random.RandomState(7)
-    boxes = []                         # texel boxes; overlapping ones (the two slots of a side) are merged into one
-    for lo, hi, _shift in PORT_PATCHES:
-        boxes.append([int((lo[0] - 0.012) * w), int(np.ceil((hi[0] + 0.012) * w)), int((lo[1] - 0.012) * h), int(np.ceil((hi[1] + 0.012) * h))])
-    merged = True
-    while merged:
-        merged = False
-        for i in range(len(boxes)):
-            for j in range(i + 1, len(boxes)):
-                a_, b_ = boxes[i], boxes[j]
-                if a_[0] < b_[1] + 6 and b_[0] < a_[1] + 6 and a_[2] < b_[3] + 6 and b_[2] < a_[3] + 6:
-                    boxes[i] = [min(a_[0], b_[0]), max(a_[1], b_[1]), min(a_[2], b_[2]), max(a_[3], b_[3])]
-                    del boxes[j]
-                    merged = True
-                    break
-            if merged:
-                break
-    for x0, x1, y0, y1 in sorted(boxes):
-        src = arr.astype(np.float32)
-        r = 4
-        left, right = src[y0:y1, x0 - r:x0].mean(1), src[y0:y1, x1:x1 + r].mean(1)
-        top, bot = src[y0 - r:y0, x0:x1].mean(0), src[y1:y1 + r, x0:x1].mean(0)
-        tx = np.linspace(0, 1, x1 - x0)[None, :, None]
-        ty = np.linspace(0, 1, y1 - y0)[:, None, None]
-        fill = 0.5 * (left[:, None, :] * (1 - tx) + right[:, None, :] * tx) + 0.5 * (top[None, :, :] * (1 - ty) + bot[None, :, :] * ty)
-        ring = np.concatenate([src[y0 - r:y0, x0:x1].reshape(-1, src.shape[2]), src[y1:y1 + r, x0:x1].reshape(-1, src.shape[2])])
-        grain = gaussian_filter(rng.normal(0, 1, fill.shape[:2]), 1.2)          # smooth luminance grain, one value for all channels
-        mad = 1.4826 * np.median(np.abs(ring - np.median(ring, 0)), 0)              # robust spread of the ring (not its edge highlights)
-        fill += (grain / max(grain.std(), 1e-6))[:, :, None] * mad * 0.5
-        out[y0:y1, x0:x1] = fill
-    return np.clip(out, 0, 255).astype(arr.dtype)
 
 
 def build_mesh(cfg, k, table, lods, p1_joints, host_names, tex_by_mat):
@@ -693,7 +700,7 @@ def atlas(tx, keys, layout, cfg_ports=False):
                 continue
             src = tx.rgba(h)[:, :, :3]
             if PORT_PATCHES and cfg_ports:
-                src = patch_ports(src)
+                src = patch_ports(src, name == "normal")
             a = Image.fromarray(src).resize((inner, inner), Image.LANCZOS)
             arr = np.pad(np.array(a), ((G, G), (G, G), (0, 0)), mode="edge")
             if name == "normal":

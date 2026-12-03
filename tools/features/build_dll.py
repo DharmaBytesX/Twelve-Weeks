@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.join(TOOLS, "features"))
 import dc_modules  # noqa: E402
 import dc_data_patches  # noqa: E402
 import menu_scenes  # noqa: E402
+import gun_models  # noqa: E402
 import menu_title  # noqa: E402
 import mp_snow  # noqa: E402
 import sp_maps_build  # noqa: E402
@@ -1080,6 +1081,23 @@ def stage_modfs(salt=0):
             if _p not in lst:
                 anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
                 lst.insert(lst.index(anchor) + 1, _p)
+    # CUSTOMIZE | WEAPONS (menu_scenes.BENCH_ACTORS): the benches bench_places.json names, shipped like the NR crates above. The usual one
+    # sits only in world-rogue.psarc; another one is taken from the first archive that has it
+    _main = os.path.join(os.environ.get("T2_GAME", "C:/Games/The Last of Us Part II Remastered"), "build", "pc", "main")
+    for _a in menu_scenes.BENCH_ACTORS:
+        _p = "actor97/" + _a + ".pak"
+        for _f in ["world-rogue.psarc"] + sorted(x for x in os.listdir(_main) if x.endswith(".psarc") and x != "world-rogue.psarc"):
+            _d, _ent, _bs, _bsz = dsar_list.open_files(os.path.join(_main, _f))
+            if _p in _ent:
+                break
+        else:
+            raise SystemExit("bench_places.json: no archive of the game has " + _p)
+        os.makedirs(os.path.join(STAGE, "actor97"), exist_ok=True)
+        open(os.path.join(STAGE, _p), "wb").write(dsar_list.extract(_d, _ent, _bs, _bsz, _p))
+        for lst in (paths, order):
+            if _p not in lst:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
+                lst.insert(lst.index(anchor) + 1, _p)
     # Crafter gift (tools/ext/gift.c): the gift weapon IS the brick (clone_weapon brick -> gift, its actors); its four mesh paks throw-brick-standard / -a / -b / -c
     # carry the SP medical supply box instead (tools/models/gift_box_pak.py: box mesh in every LOD, box maps in the brick material) - joints, grip, hold and
     # throw are the brick's own. The MP level did not load the brick actors: dc_data_patches.MP_LEVEL_ADDS adds them. T2R_GIFT=0 builds without.
@@ -1817,6 +1835,7 @@ def stage_modfs(salt=0):
     _prof.lap('stage_scar_female_winter (female Seraphite winter mask + gloves, T2R_MP_SNOW=1)')
     _prof.lap('stage_mp_snow (snow-capable garment material, T2R_MP_SNOW=1)')
     stage_glint_part(paths, order)
+    gun_models.stage(STAGE, paths, order)         # the gun models a player can pick (T2R_GUN_MODELS=1)
     _prof.lap('stage_glint_part (scope glint particle module)')
     dc_data_patches.EXTRA_ACTORS[:] = list(dc_data_patches.SUPP_MODELS) + [dc_data_patches.TAC_SUPP_ACTOR, dc_data_patches.BURST_ACTOR] + ([dc_data_patches.FRONTIER_SUPP_ACTOR] if dc_data_patches.FRONTIER_ON else []) + ([dc_data_patches.MILSNIPER_ACTOR] if dc_data_patches.MILSNIPER_ON else []) + ([dc_data_patches.VZ58_ACTOR, vz58_strap.ACTOR, vz58_strap.MESH_VZ] if dc_data_patches.VZ58_ON else []) +         ([dc_data_patches.DEAGLE_ACTOR] if DEAGLE else []) + ([dc_data_patches.DIABLO_ACTOR, dc_data_patches.SHORTY_ACTOR] if dc_data_patches.FACTION_GUNS else []) +         [dc_data_patches.ARMOUR_HELMET_ACTOR, dc_data_patches.ARMOUR_TORSO_ACTOR, dc_data_patches.SATCHEL_ACTOR] + dc_data_patches.HELD_BAG_ACTORS + (dc_data_patches.JOEL_MM_ACTORS if dc_data_patches.JOEL_MM_ON else []) + \
         (dc_data_patches.WINTER_ACTORS if dc_data_patches.WINTER_ON else []) + (dc_data_patches.WINTER_GLOVE_ACTORS if dc_data_patches.WINTER_GLOVES_ON else []) + dc_data_patches.WINTER_FSCAR_ACTORS + [dc_data_patches.ARMOUR_RIG_VEST_ACTOR] + ([dc_data_patches.ARMOUR_RIG_NV_HELMET] if dc_data_patches.ARMOUR_RIG_NV_ON else []) +         (list(dc_data_patches.BACKPACK_RIG.values()) if dc_data_patches.BACKPACK_RIG_ON else []) + \
@@ -1824,6 +1843,8 @@ def stage_modfs(salt=0):
         (dc_data_patches.ARMOUR_UNDER_COPIES if dc_data_patches.ARMOUR_UNDER_ON else []) +         (dc_data_patches.ARMOUR_FEMALE_ACTORS + (dc_data_patches.ARMOUR_UNDER_COPIES_F if dc_data_patches.ARMOUR_UNDER_ON else []) if dc_data_patches.ARMOUR_RIG_FEMALE_ON else [])
     if dc_data_patches.WINTER_ON and dc_data_patches.ARMOUR_UNDER_ON and dc_data_patches.ARMOUR_RIG_FEMALE_ON:      # stage_winter_under's copies
         dc_data_patches.EXTRA_ACTORS += [x for x in dc_data_patches.WINTER_UNDER_COPIES if x not in dc_data_patches.EXTRA_ACTORS]
+    if gun_models.ON:
+        dc_data_patches.EXTRA_ACTORS += gun_models.COPIES
     dc_data_patches.patch_actor_list(os.path.join(STAGE, "actor97.txt"))
     _prof.lap('actor97.txt patch')
     # Map thumbnails showed "?": the game picks <name>_1080p.png / <name>_1440p.png by screen

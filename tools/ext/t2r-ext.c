@@ -1766,6 +1766,11 @@ static void apply_level(uint64_t weapon, int row, int from, int to) {
 // on the other players' puppets by upgsync (below), so what we see on their gun is what they see on theirs. Keyed by the RAW weapon id (a '-supp' clone is its own row).
 // the revolver has its long barrel by default (visual only: the bundle's stat refs are emptied by dc_data_patches.patch_weapon_upgrades;
 // 2013 stats stay in WEAPON_STATS), its HUD / loadout icons are the game's revolver-brl.png.
+#define LONG_BARREL_BUNDLE "new-grip-longer-barrel"
+static int gm_no_long_barrel(int slot);     // gun_models.c: that player (-1 = we) picked the revolver with the short barrel
+static void gm_install(void);
+static void gm_net_send(uint8_t to);
+static void gm_net_recv(uint32_t slot, const uint8_t *buf, uint64_t len);
 static const struct { const char *weapon, *bundle; } FREE_BUNDLES[] = {
     {FREE_SCOPE_WEAPON, "scope"}, {FREE_SCOPE_WEAPON "-supp", "scope"},
     {"rifle-milsniper", "scope"},          // the Military Sniper (the hunting rifle's clone)
@@ -2662,7 +2667,10 @@ static void upgrades_after_spawn(void) {
         int row = upgrade_row_of(g_upg[k].weapon);
         if (row >= 0) apply_level(g_upg[k].weapon, row, 1, g_upg[k].level);
     }
-    for (size_t k = 0; k < sizeof FREE_BUNDLES / sizeof *FREE_BUNDLES; k++) apply_bundle(fnv64(FREE_BUNDLES[k].weapon), FREE_BUNDLES[k].bundle);
+    for (size_t k = 0; k < sizeof FREE_BUNDLES / sizeof *FREE_BUNDLES; k++) {
+        if (!strcmp(FREE_BUNDLES[k].bundle, LONG_BARREL_BUNDLE) && gm_no_long_barrel(-1)) continue;      // the picked short barrel
+        apply_bundle(fnv64(FREE_BUNDLES[k].weapon), FREE_BUNDLES[k].bundle);
+    }
     // Glock: permanent 3-round burst (no toggle, as 2013's Burst Pistol): weapon-gameplay.bin.
 }
 
@@ -4745,11 +4753,13 @@ static void fl_send(void) {
     uint8_t b[FL_MSG_LEN];
     if (g_send_tramp && fl_core_msg(&g_fl, b)) g_send_tramp(MSG_FACTION_LOOK, b, sizeof b, 0xff);
     cz_net_send(0xff);           // the CUSTOMIZE outfit rides along (customize_compose.c)
+    gm_net_send(0xff);           // and the picked gun models (gun_models.c)
 }
 static void fl_send_to(uint32_t to) {      // peer resync: our current look state to ONE slot (a newcomer / after a migration)
     uint8_t b[FL_MSG_LEN];
     if (g_send_tramp && fl_core_msg(&g_fl, b)) g_send_tramp(MSG_FACTION_LOOK, b, sizeof b, (uint8_t)to);
     cz_net_send((uint8_t)to);
+    gm_net_send((uint8_t)to);
 }
 static void faction_set_str(char *dst, const char *look, const char *who, uint32_t slot) {
     if (!strcmp(dst, look)) return;
@@ -18959,6 +18969,7 @@ static uint64_t recv_hook_body(uint64_t slot, uint64_t type, uint8_t *buf, uint6
     if ((uint8_t)type == 0xAC /* MSG_WEATHER, weather.c */) { wx_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: the host's blizzard strength
     if ((uint8_t)type == 0x9D /* MSG_HELPCALL, helpcall.c */) { hc_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: a downed teammate was pinged / calls for help
     if ((uint8_t)type == MSG_FACTION_LOOK) { faction_look_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours
+    if ((uint8_t)type == 0x5A /* MSG_GUN_MODELS */) { gm_net_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: that player's gun models (gun_models.c)
     if ((uint8_t)type == 0x59 /* MSG_CUSTOM_LOOK */) { cz_net_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: that player's CUSTOMIZE outfit (customize_compose.c)
     if ((uint8_t)type == 0x60 /* MSG_INTERROGATE */) { int_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours
     if ((uint8_t)type == 0x7A /* MSG_GLASS */) { glass_recv((uint32_t)(uint8_t)slot, buf, len); return 0; }   // ours: glass.c, a window broke on their screen
@@ -71988,9 +71999,10 @@ static void feature_rifle_scope(void) {
         static uint64_t rvl, rvl_life;
         if (!rvl) rvl = fnv64("pistol-revolver-taurus");
         if (w == rvl && rvl_life != g_spawned_frame + 1) {
-            apply_bundle(held, "new-grip-longer-barrel");
+            const int brl = !gm_no_long_barrel(-1);
+            if (brl) apply_bundle(held, LONG_BARREL_BUNDLE);
             rvl_life = g_spawned_frame + 1;
-            xlog("upgsync: revolver held - long barrel applied on our gun (once per life)");
+            xlog("upgsync: revolver held - long barrel %s (once per life)", brl ? "applied on our gun" : "left off (the short barrel is picked)");
         }
     }
 }
@@ -74485,7 +74497,7 @@ static void upgsync_tick(void) {
         uint64_t r = 0;
         if (!same)
             for (size_t k = 0; k < sizeof FREE_BUNDLES / sizeof *FREE_BUNDLES; k++)
-                if (fnv64(FREE_BUNDLES[k].weapon) == w) { if (apply_bundle_proc(pid, FREE_BUNDLES[k].bundle, &r)) ok++; else bad++; }
+                if (fnv64(FREE_BUNDLES[k].weapon) == w && !(!strcmp(FREE_BUNDLES[k].bundle, LONG_BARREL_BUNDLE) && gm_no_long_barrel((int)s))) { if (apply_bundle_proc(pid, FREE_BUNDLES[k].bundle, &r)) ok++; else bad++; }
         for (int l = from; l <= lv && row >= 0; l++) {
             const char *const *b = l == 1 ? UPGRADES[row].l1 : UPGRADES[row].l2;
             for (int j = 0; j < 3 && b[j]; j++) { if (apply_bundle_proc(pid, b[j], &r)) ok++; else bad++; }

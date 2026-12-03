@@ -23,10 +23,16 @@ floor 0.3 m behind the camera: the task really spawns a player there. In game th
 camera itself (feature_menu_cam: a log showed the game's menu camera elsewhere than the
 spawner), so these spawner poses matter less than t2r-ext's MS_POSE (keep both the same).
 """
+import json
 import math
 import os
+import re
 import struct
+import subprocess
+import sys
 
+import bench_places
+import gun_models
 from dcfile import DcFile, fnv
 
 MENU_SRC_PAK = "to1-main-menu-ingame.pak"
@@ -47,6 +53,14 @@ POSE_ACTORS = ["rogue-mode-poses"]
 # sp-common anim packs that are in no MP level (13.9 + 22.9 MB), loaded with the scene like the send-off actors. No script native loads an
 # actor (A/B: load-actor / is-actor-loaded? do not exist), so the scene's actor list is the only way. customize_stage.c spose lines.
 POSE_ANIM_ACTORS = ["anim-npc-m-buddy-ambi", "anim-npc-ambi-caps"]
+
+# CUSTOMIZE | WEAPONS (customize_weapons.c): the workbench and the guns it shows. The bench is No Return's (world-rogue.psarc, an archive
+# the MP menu never mounts: build_dll ships the pak with the mod, as POSE_ACTORS); the guns are the MP level's own actors.
+BENCH_ACTORS = bench_places.actors()         # (bench_places.json: the level editor's placer can name another bench)
+BENCH_GUN_ACTORS = ["pistol-base", "rifle-base", "pistol-beretta", "pistol-deagle-mp", "rifle-m14-dark", "rifle-mpx5", "rifle-brst",
+                    "rifle-remington-bolt", "rifle-marlin-lever", "shotgun-pump-stock-black", "pistol-revolver-taurus", "rifle-bolt-scar",
+                    "shotgun-remington-pump", "shotgun-dbl-barrel-abby", "bow-base", "bow-ellie"]
+BENCH_GUN_ACTORS += [a for a in gun_models.bench_actors() if a not in BENCH_GUN_ACTORS]      # the other models (T2R_GUN_MODELS=1)
 
 MENU_SCENES = [
     {   # no clan yet / no side: Ellie's Seattle day 1 opening, the forest ride with Dina
@@ -80,7 +94,7 @@ MENU_SCENES = [
                    "fob-stadium-audio", "fob-stadium-main", "fob-stadium-stands", "sky-act2-day-1-fob-stadium"],
         # menu send-off (re/menu-sendoff-impl-1115.md): the bird actors for the ext's flock after the horn
         # (no FlockingBird data anywhere near the stadium)
-        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS, "symbols": SENDOFF_SYMBOLS,
+        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS + BENCH_ACTORS + BENCH_GUN_ACTORS, "symbols": SENDOFF_SYMBOLS,
     },
     {   # Seraphites: "an outward look on the Haven island" (reference scarmenu.png, Abby day 3): the
         # forest trail on the Scar island's west coast looking across the strait at the capital (the
@@ -104,7 +118,7 @@ MENU_SCENES = [
                    # menu send-off: the trail's script level = the game's own pigeon flocks (61 FlockingBird
                    # spawners flee-sle-bird-lookout-* / -forest-* with their splines; the ext force-flees them after the horn)
                    "sle-scar-island-forest-trail-script"],   # (VRAM: no landing main / logging camp / blockmesh)
-        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS, "symbols": SENDOFF_SYMBOLS,
+        "actors": SENDOFF_ACTORS + POSE_ACTORS + POSE_ANIM_ACTORS + BENCH_ACTORS + BENCH_GUN_ACTORS, "symbols": SENDOFF_SYMBOLS,
     },
 ]
 
@@ -183,6 +197,132 @@ def _entries(f):
 
 def _cstr(f, o):
     return f.data[o:f.data.index(b"\0", o)].decode("latin1")
+
+
+def seen_from_everywhere(pak):
+    """A level that moved is drawn only while the camera stands in one of its visibility records (VIS_INFO_1), and those stayed at the level's old
+    place: outside all of them the engine draws nothing of the level (exe+17bc140: no record = the default "visible" is cleared). One record whose every cell sees everything gets planes and a box that hold any camera."""
+    root = os.environ.get("T2R_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    maps = os.environ.get("T2R_MAPS_TOOLS") or os.path.join(root, "tools", "maps")
+    if maps not in sys.path:
+        sys.path.insert(0, maps)
+    import prefab_level
+    level_edit, ndpak = prefab_level.le, prefab_level.ndpak
+    p = ndpak.Pak(pak)
+    v = level_edit.VisInfo(p)
+    cells = {}
+    for k, _nd, off, _lo, _hi, base in v.leaves():
+        r = v.decode(off, base)
+        cells.setdefault(k, []).append(-1 if r is None else bin(int.from_bytes(r[0], "little")).count("1"))
+    full = [k for k, c in cells.items() if min(c) == v.nbytes * 8 and v.planes(k)]
+    assert full, (pak, "no visibility record that sees everything")
+    k = full[0]
+    e, _prio, _box = v.rec(k)
+    d = bytearray(p.d)
+    pp = v.ptr(e + 8)
+    for i in range(len(v.planes(k))):
+        struct.pack_into("<f", d, pp + 16 * i + 12, -1.0e6)       # inside = n . p + d <= 0
+    struct.pack_into("<6f", d, e + 0x18, -1.0e5, -1.0e5, -1.0e5, 1.0e5, 1.0e5, 1.0e5)
+    open(pak, "wb").write(d)
+    w = level_edit.VisInfo(ndpak.Pak(pak))
+    for at in ((0.0, 0.0, 0.0), (-38.0, -6.0, 1038.0), (4000.0, 500.0, -4000.0)):
+        assert bin(w.bitset_at(at)).count("1") == v.nbytes * 8, (pak, "not seen from", at)
+
+
+def boxes_follow(pak, prefab):
+    """A level's draw calls are found through box trees (one per pass: 28 byte nodes = box, u32 = count << 16 | first item, or the second child of an
+    inner node whose first child is the next node; u16 items = submeshes). A move changes the object's matrix and not these boxes, so the engine
+    looked for the bench at its old place and never drew it. The leaves that held the kept pieces get the pieces' new box,
+    their parents too; every other node gets an empty spot far below."""
+    maps = os.environ.get("T2R_MAPS_TOOLS")
+    if maps and maps not in sys.path:
+        sys.path.insert(0, maps)
+    import numpy as np
+    import prefab_level
+    le, ndpak = prefab_level.le, prefab_level.ndpak
+    meta = json.load(open(os.path.join(prefab_level.OUT, prefab, "prefab.json")))
+    kept = {int(x, 16) for x in meta["kept"]}
+
+    def boxes(f):
+        return {i.pak_off: (np.array(i.wlo, float), np.array(i.whi, float)) for i in le.find_instances(ndpak.Pak(f)) if i.pak_off in kept}
+
+    old, new = boxes(os.path.join(prefab_level.OUT, prefab, meta["level_name"] + ".pak")), boxes(pak)
+    assert set(old) == set(new) == kept, (pak, len(old), len(new), len(kept))
+    lo = np.min([b[0] for b in new.values()], 0) - 0.05
+    hi = np.max([b[1] for b in new.values()], 0) + 0.05
+    p = ndpak.Pak(pak)
+    v = le.VisInfo(p)
+    d = bytearray(p.d)
+    done = []
+    for a in sorted(v.vfix):
+        if a + 8 not in v.vfix or a + 16 in v.vfix:
+            continue
+        n, k, z = struct.unpack_from("<HHI", d, a + 16)
+        nd, it = v.ptr(a), v.ptr(a + 8)
+        if n < 3 or k < 2 or z or nd + 28 * n > len(d) or it + 2 * k > len(d):
+            continue
+        node = [struct.unpack_from("<6fI", d, nd + 28 * i) for i in range(n)]
+        end = 0
+        for first, cnt in sorted((x[6] & 0xFFFF, x[6] >> 16) for x in node if x[6] >> 16):
+            end = end + cnt if first == end else -1 << 30
+        if end != k:                                        # not a tree: its leaves must cover the items once
+            continue
+
+        def mark(i):
+            x = node[i]
+            if x[6] >> 16:
+                hit = any((np.array(x[:3]) < o[1]).all() and (np.array(x[3:6]) > o[0]).all() for o in old.values())
+            else:
+                assert i + 1 < n and i < x[6] < n, (pak, "bad tree", hex(a))
+                hit = mark(i + 1) | mark(x[6])
+            if hit:
+                struct.pack_into("<6f", d, nd + 28 * i, *lo, *hi)
+            else:
+                struct.pack_into("<6f", d, nd + 28 * i, 0.0, -9001.0, 0.0, 1.0, -9000.0, 1.0)
+            return hit
+
+        done.append(mark(0))
+    assert done and any(done), (pak, "no box tree holds the bench", done)
+    open(pak, "wb").write(d)
+    return len(done), sum(done)
+
+
+def bench_levels(stage, paths, order, scenes):
+    """the workbenches that are cut out of a level (bench_places.py): one more level per scene. Returns scenes with it. Made by the level editor's
+    bench_models.py (T2R_BENCH_TOOLS = its folder, else <T2R_ROOT>/tools/local/SceneEditor/sdk; it needs T2R_MAPS_TOOLS, prefab_level.py's)"""
+    want = bench_places.levels()
+    if not want:
+        return scenes
+    root = os.environ.get("T2R_ROOT") or os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    tool = os.path.join(os.environ.get("T2R_BENCH_TOOLS") or os.path.join(root, "tools", "local", "SceneEditor", "sdk"), "bench_models.py")
+    if not os.path.exists(tool):
+        raise SystemExit("bench_places.json names a bench that is a level (%s), but there is no %s (T2R_BENCH_TOOLS)" % (want, tool))
+    out = []
+    reg = os.path.join(stage, "pak68.txt")
+    for sc in scenes:
+        if sc["name"] not in want:
+            out.append(sc)
+            continue
+        name, pos, yaw = want[sc["name"]]
+        lvl = "t2r-bench-" + sc["name"]
+        r = subprocess.run([sys.executable, tool, "place", name] + ["%.4f" % x for x in pos] + ["%.4f" % yaw, os.path.join(stage, "pak68"), lvl],
+                           capture_output=True, text=True)
+        pak = os.path.join(stage, "pak68", lvl + ".pak")
+        blk = [ln.strip() for ln in r.stdout.split("\n") if re.match(r"(level-name|level-id|package|particle-module|actor|symbol) ", ln)]
+        if r.returncode or not os.path.exists(pak) or "level-name " + lvl not in blk:
+            raise SystemExit("bench level %s: %s\n%s" % (name, r.stdout[-400:], r.stderr[-800:]))
+        seen_from_everywhere(pak)
+        boxes_follow(pak, name)
+        lines = open(reg, encoding="latin1").read().rstrip("\n").split("\n")
+        if "level-name " + lvl not in lines:
+            open(reg, "w", encoding="latin1", newline="\n").write("\n".join(lines + blk) + "\n")
+        p = "pak68/" + lvl + ".pak"
+        for lst in (paths, order):
+            if p not in lst:
+                lst.insert(lst.index("pak68/" + MENU_SRC_PAK) + 1, p)
+        print("menu scene %s: bench %s as level %s (%.1f MB)" % (sc["name"], name, lvl, os.path.getsize(pak) / 1e6))
+        out.append(dict(sc, levels=sc["levels"] + [lvl]))
+    return out
 
 
 def patch_level_sets(path, scenes=MENU_SCENES):
@@ -292,6 +432,7 @@ def patch_registry(path, scenes=MENU_SCENES):
 def apply(stage, paths, order, scenes=MENU_SCENES):
     """Everything on the staged mod tree. Returns level-sets-test.bin's new size (modules.bin)."""
     check_tasks(os.path.join(stage, "bin", "dc1", "test-tasks.bin"), scenes)
+    scenes = bench_levels(stage, paths, order, scenes)
     src = open(os.path.join(stage, "pak68", MENU_SRC_PAK), "rb").read()   # (the default scene rewrites it)
     for sc in scenes:
         pak = sc["pak"] + "-ingame.pak"

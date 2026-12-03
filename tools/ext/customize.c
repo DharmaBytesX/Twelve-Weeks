@@ -9,6 +9,9 @@
 // on the other model = SWITCH FACTION (the front model in the spotlight is the outfit being edited), U / pad L3 / a click on the
 // tab bar's toggle = UNLOCKED ONLY (every category lists its unlocked items only; saved). BACK / Esc closes.
 // Items whose parts are not in the MP data yet (customize_items tier 2 / 3) can be looked at but not equipped.
+// WEAPONS (TAB / pad View / a click on the header switch; the workbench view, customize_weapons.c) is a mode of this same page: every gun of
+// gun_models.h is one more category (CZ_NCAT + its number), its models are the items. The tab bar shows the guns, the rest of the page (grid,
+// hover, EQUIP, the requirement card, UNLOCKED ONLY, ZOOM, CHALLENGES) is the one code; SWITCH FACTION becomes FLIP WEAPON there.
 // First slice: the page, the lists and the saved choice. Not yet: the two live 3D models, wearing the outfit in a match,
 // MSG_CUSTOM_LOOK (customize_core.h has the format; the send stays off until receivers can compose the look) - see the doc.
 #include "customize_core.h"
@@ -21,8 +24,9 @@
 #define CZ_HEAD_X 146.0f
 #define CZ_HEAD_CY 166.0f
 #define CZ_HEAD_PT 66.0f
-#define CZ_HEAD_RULE_X1 3700.0f
-#define CZ_FAC_Y (CZ_HEAD_CY + 20.0f)       // the other-faction note's box = customize_widgets FAC_Y / FAC_H / FAC_PAD / FAC_W
+#define CZ_HEAD_RULE_X1 2760.0f              // = customize_widgets SW_RULE_X1 (the CHARACTER | WEAPONS switch stands right of it)
+#define CZ_FAC_X1 3700.0f
+#define CZ_FAC_Y (CZ_HEAD_CY + 76.0f)       // the other-faction note's box = customize_widgets FAC_Y / FAC_H / FAC_PAD / FAC_W
 #define CZ_FAC_H 72.0f
 #define CZ_FAC_PAD 32.0f
 #define CZ_FAC_W 1240.0f
@@ -47,7 +51,10 @@ static const char *const CZ_ICON[CZ_NCAT] = {"cz-hat", "cz-torso", "cz-lower", "
 // bar, but last of the wearables in the saved order (an older file's numbers keep their meaning)
 static const int CZ_TAB_ORDER[CZ_NCAT] = {CZ_HAT, CZ_MASK, CZ_TORSO, CZ_LOWER, CZ_BACKPACK, CZ_FACE, CZ_MELEE, CZ_SEX};
 static int cz_tab_pos(int cat) { for (int i = 0; i < CZ_NCAT; i++) if (CZ_TAB_ORDER[i] == cat) return i; return 0; }
-static int cz_tab_step(int cat, int d) { return CZ_TAB_ORDER[((cz_tab_pos(cat) + d) % CZ_NCAT + CZ_NCAT) % CZ_NCAT]; }
+#define CZ_NALL (CZ_NCAT + GM_NGUN_C)            // the categories of the page: the outfit's, then one per gun
+static int cz_gun(int cat) { return cat >= CZ_NCAT && cat < CZ_NALL ? cat - CZ_NCAT : -1; }      // the gun of a category, -1 = the outfit's
+static const char *cz_cat_label(int cat) { return cz_gun(cat) >= 0 ? GM_GUN[cz_gun(cat)].name : cat >= 0 && cat < CZ_NCAT ? CZ_CAT_LABEL[cat] : "?"; }
+static int cz_tab_step(int cat, int d) { if (cz_gun(cat) >= 0) return CZ_NCAT + ((cz_gun(cat) + d) % GM_NGUN_C + GM_NGUN_C) % GM_NGUN_C; return CZ_TAB_ORDER[((cz_tab_pos(cat) + d) % CZ_NCAT + CZ_NCAT) % CZ_NCAT]; }
 static const char *const CZ_LOGO[CZ_NFAC] = {"streaming/photo-mode/logos/wlf-wolf-logo.png", "streaming/photo-mode/logos/scar-logo.png"};
 static const char *const CZ_FAC_NAME[CZ_NFAC] = {"WLF", "SERAPHITES"};
 
@@ -57,7 +64,7 @@ static struct {
     int up, quiet, closing, back_f;
     uint64_t enter_ms;
     int fac;                                     // the faction whose outfit is in front (being edited)
-    int cat, foc[CZ_NCAT], off[CZ_NCAT];
+    int cat, foc[CZ_NALL], off[CZ_NALL];        // cat >= CZ_NCAT: the WEAPONS mode (cz_gun)
     int hv_card, hv_tab, hv_back, hv_sel, hv_sw, hv_f, hv_b, hv_q, hv_e;
     int h_sel, h_u, h_d, h_l, h_r, h_back, h_esc, h_pv, h_nx, h_act, h_q, h_e, h_f, h_c, h_x;
     int hv_ch, hv_tip;                           // the CHALLENGES prompt / the tip's CONTINUE under the cursor
@@ -69,6 +76,7 @@ static struct {
     uint64_t deny_until;                        // a locked item was pressed: the requirement card blinks until this tick
 } CZ;
 
+static int cz_wp(void) { return cz_gun(CZ.cat) >= 0; }          // the page is in its WEAPONS mode
 static uint64_t cz_page_id(void) { static uint64_t id; if (!id) id = page_id("customize"); return id; }
 static int cz_enabled(void) {
     static int v = -1; static uint64_t t;
@@ -192,34 +200,56 @@ static int cz_tier_hidden(const cz_item_t *it) {
     if (show < 0) show = GetFileAttributesA("t2r-cz-show-tier.txt") != INVALID_FILE_ATTRIBUTES;
     return it->tier > 1 && !show;
 }
+// the rows of the page's categories: the outfit lists (customize_items.h), a gun's models as items of the same kind (free: no challenge)
+static int gm_model_loaded(int g, int m);        // gun_models.c
+static const cz_item_t *cz_pitem(int fac, int sex, int cat, int k) {
+    static cz_item_t it[GM_NGUN_C][GM_NMODEL];
+    static char pic[GM_NGUN_C][GM_NMODEL][64];
+    const int g = cz_gun(cat);
+    if (g < 0) return cat >= 0 && cat < CZ_NCAT ? cz_item(fac, sex, cat, k) : NULL;
+    if (k < 0 || k >= GM_GUN[g].n) return NULL;
+    if (!it[g][k].label) {                       // (the card: a 3D render of the model, tools/models/gun_cards.py)
+        snprintf(pic[g][k], sizeof pic[g][k], "czw-%s-%s", GM_GUN[g].weapon, GM_GUN[g].m[k].key);
+        it[g][k].tier = 1; it[g][k].pic = pic[g][k]; it[g][k].label = GM_GUN[g].m[k].label;
+    }
+    return &it[g][k];
+}
+static int cz_pcount(int fac, int sex, int cat) { const int g = cz_gun(cat); return g >= 0 ? GM_GUN[g].n : cz_count(fac, sex, cat); }
+static int cz_worn(int fac, int sex, int cat) {  // table index of what is worn / the gun's model
+    const int g = cz_gun(cat);
+    if (g >= 0) return g_cz.gun[g] < GM_GUN[g].n ? g_cz.gun[g] : 0;
+    return g_cz.it[fac][sex < CZ_NSEX ? sex : 0][cat];
+}
+static int cz_clash(int fac, int sex, int cat, int k) { return cat < CZ_NCAT && cat != CZ_SEX ? cz_conflict_cat(fac, sex, g_cz.it[fac][sex], cat, k) : -1; }
 static int cz_unlisted(const cz_item_t *it) { return !it || (it->hid && !cz_is_kellie()) || cz_tier_hidden(it); }
 // UNLOCKED ONLY (U / pad L3 / a click on the tab bar's toggle; saved as profile flag uonly): every category's grid leaves out the
 // locked rows. The worn item always stays listed (the grid never loses its check), SEX is never filtered.
 static int cz_locked(int fac, int sex, int cat, int k);
 static int cz_row_out(int fac, int sex, int cat, int k) {
-    if (cz_unlisted(cz_item(fac, sex, cat, k))) return 1;
+    if (cz_gun(cat) >= 0 && k > 0 && !gm_model_loaded(cz_gun(cat), k)) return 1;      // (a build without this model's pak)
+    if (cz_unlisted(cz_pitem(fac, sex, cat, k))) return 1;
     if (!(g_cz.flags & CZF_UONLY) || cat == CZ_SEX) return 0;
-    if (k == g_cz.it[fac][sex < CZ_NSEX ? sex : 0][cat]) return 0;
+    if (k == cz_worn(fac, sex, cat)) return 0;
     return cz_locked(fac, sex, cat, k);
 }
 static int cz_listed(int fac, int sex, int cat) {
-    int n = 0, c = cz_count(fac, sex, cat);
+    int n = 0, c = cz_pcount(fac, sex, cat);
     for (int k = 0; k < c; k++) n += !cz_row_out(fac, sex, cat, k);
     return n;
 }
 static int cz_r2k(int fac, int sex, int cat, int r) {          // row position -> table index (-1: past the listed rows)
-    int c = cz_count(fac, sex, cat);
+    int c = cz_pcount(fac, sex, cat);
     if (r < 0) return -1;
     for (int k = 0; k < c; k++) if (!cz_row_out(fac, sex, cat, k) && r-- == 0) return k;
     return -1;
 }
 static int cz_k2r(int fac, int sex, int cat, int k) {          // table index -> row position (an unlisted index: row 0)
-    int r = 0, c = cz_count(fac, sex, cat);
+    int r = 0, c = cz_pcount(fac, sex, cat);
     for (int i = 0; i < c && i < k; i++) r += !cz_row_out(fac, sex, cat, i);
     return k >= 0 && k < c && !cz_row_out(fac, sex, cat, k) ? r : 0;
 }
 static int cz_rows(void) { return cz_listed(CZ.fac, cz_sex(), CZ.cat); }
-static int cz_equipped(int cat) { return cat == CZ_SEX ? cz_sex() : g_cz.it[CZ.fac][cz_sex()][cat]; }      // table index
+static int cz_equipped(int cat) { return cat == CZ_SEX ? cz_sex() : cz_worn(CZ.fac, cz_sex(), cat); }      // table index
 static int cz_eq_row(int cat) { return cz_k2r(CZ.fac, cz_sex(), cat, cz_equipped(cat)); }                    // its row position
 static void cz_note(const char *m) { snprintf(CZ.msg, sizeof CZ.msg, "%s", loc_tr(m)); CZ.msg_until = GetTickCount64() + 2500; CZ.key = 0; }
 
@@ -233,7 +263,7 @@ static void cz_note(const char *m) { snprintf(CZ.msg, sizeof CZ.msg, "%s", loc_t
 //   safes:                    the enemy safe our team cracked in Interrogation (cz_career_safe, from int_lockbox_open)
 // (Client-side counts: a server-side career op can replace them later - re/customize-1117.md "Unlocks".)
 static uint32_t g_cz_gen;                        // bumped when progress changes (the page refills)
-static const cz_item_t *cz_it(int fac, int sex, int cat, int k) { return cz_item(fac, sex, cat, k); }
+static const cz_item_t *cz_it(int fac, int sex, int cat, int k) { return cz_pitem(fac, sex, cat, k); }
 static int g_cz_test_open;          // test file "unlock 1" (dev builds): every row counts as unlocked for this run - in-game checks of locked rows
 static int cz_locked(int fac, int sex, int cat, int k) {
 #ifndef T2R_RELEASE
@@ -608,17 +638,24 @@ static void cz_open_check(void) {
 }
 
 // ------------------------------------------------------------------ hover (canvas geometry = the widget file)
+static int czw_bar_at(float cx, float cy);        // customize_weapons.c: the category of the gun of the bar under the cursor, -1 = none
+static int czw_more(int dir);
 static void cz_scan(void) {
     float cx, cy;
     CZ.hv_card = CZ.hv_tab = -1; CZ.hv_back = CZ.hv_sel = CZ.hv_sw = CZ.hv_f = CZ.hv_b = CZ.hv_q = CZ.hv_e = 0;
     if (!ui_cursor_canvas(&cx, &cy)) return;
     if (cy >= CZ_BAR_CY - 55.0f && cy < CZ_BAR_CY + 55.0f)          // the tab bar: one cell per icon (centre +- half a cell + gap)
-        for (int i = 0; i < CZ_NCAT; i++) {
+        for (int i = 0; i < CZ_NCAT && !cz_wp(); i++) {
             float x = CZ_BAR_IC_X0 + CZ_BAR_CELL / 2.0f + i * (CZ_BAR_CELL + CZ_BAR_GAP);        // (i = the place on the bar)
             if (cx >= x - (CZ_BAR_CELL + CZ_BAR_GAP) / 2.0f && cx < x + (CZ_BAR_CELL + CZ_BAR_GAP) / 2.0f) CZ.hv_tab = CZ_TAB_ORDER[i];
         }
+    if (cz_wp()) CZ.hv_tab = czw_bar_at(cx, cy);                     // the guns of the bar (WEAPONS mode)
     CZ.hv_q = ui_mouse_over("anim-group.tabs.tabQHit", 1);
     CZ.hv_e = ui_mouse_over("anim-group.tabs.tabEHit", 1);
+    if (cz_wp()) {                                                   // < and >: more guns that way
+        CZ.hv_q |= czw_more(-1) && ui_mouse_over("anim-group.tabs.tabGnLHit", 1);
+        CZ.hv_e |= czw_more(1) && ui_mouse_over("anim-group.tabs.tabGnRHit", 1);
+    }
     if (cx >= CZ_X0 && cy >= CZ_GRID_Y) {
         int col = (int)((cx - CZ_X0) / (CZ_CARD_W + CZ_GAP)), row = (int)((cy - CZ_GRID_Y) / (CZ_CARD_H + CZ_GAP));
         float ix = cx - CZ_X0 - col * (CZ_CARD_W + CZ_GAP), iy = cy - CZ_GRID_Y - row * (CZ_CARD_H + CZ_GAP);
@@ -627,8 +664,10 @@ static void cz_scan(void) {
     CZ.hv_back = ui_mouse_over("anim-group.pBackHit", 1);
     CZ.hv_sel = ui_mouse_over("anim-group.pSelHit", 1);
     CZ.hv_sw = ui_mouse_over("anim-group.pSwHit", 1);
-    CZ.hv_f = ui_mouse_over("anim-group.czHitF", 1);
-    CZ.hv_b = ui_mouse_over("anim-group.czHitB", 1);
+    if (!cz_wp()) {                                                  // (the two models are not on the stage in the WEAPONS mode)
+        CZ.hv_f = ui_mouse_over("anim-group.czHitF", 1);
+        CZ.hv_b = ui_mouse_over("anim-group.czHitB", 1);
+    }
     CZ.hv_ch = ui_mouse_over("anim-group.pChHit", 1);
     CZ.hv_zm = ui_mouse_over("anim-group.pZmHit", 1);            // (a page built before the prompt existed: no widget, 0)
     { const int o = CZ.hv_uo; CZ.hv_uo = ui_mouse_over("anim-group.tabs.tabUoHit", 1); if (o != CZ.hv_uo) CZ.key = 0; }   // (its brightness: a refill)
@@ -647,13 +686,16 @@ static int g_cz_zoom;
 #define CZ_ZOOM_MAX 2.2f
 static float g_cz_zoom_u = 1.0f;
 static int czc_click_hit(void);
+static int czw_switch_over(void);                 // customize_weapons.c
+static void czw_bar_fill(void);
+static void czw_switch_fill(void);
 static uint64_t czc_page_id(void);
 static int cz_click_hit(void) {
     if (top_page() == czc_page_id()) return czc_click_hit();
     if (!CZ.up || CZ.quiet) return 0;
     cz_scan();
     if (g_czc_tip) return CZ.hv_tip;
-    return CZ.hv_card >= 0 || CZ.hv_tab >= 0 || CZ.hv_back || CZ.hv_sel || CZ.hv_sw || CZ.hv_b || CZ.hv_q || CZ.hv_e || CZ.hv_ch || CZ.hv_zm || CZ.hv_uo;
+    return CZ.hv_card >= 0 || CZ.hv_tab >= 0 || CZ.hv_back || CZ.hv_sel || CZ.hv_sw || CZ.hv_b || CZ.hv_q || CZ.hv_e || CZ.hv_ch || CZ.hv_zm || CZ.hv_uo || czw_switch_over();
 }
 
 // ------------------------------------------------------------------ text width / rules / card names
@@ -704,16 +746,18 @@ static void cz_fill(void) {
     const int hv = CZ.hv_card;
     uint64_t now = GetTickCount64();
     int msg = now < CZ.msg_until;
-    uint64_t key = (uint64_t)fac | (uint64_t)sex << 2 | (uint64_t)cat << 4 | (uint64_t)(foc & 0xff) << 8 | (uint64_t)(off & 0xff) << 16 | (uint64_t)(eq & 0xff) << 24 |
+    uint64_t key = (uint64_t)fac | (uint64_t)sex << 2 | (uint64_t)(foc & 0xff) << 8 | (uint64_t)(off & 0xff) << 16 | (uint64_t)(eq & 0xff) << 24 |
                    (uint64_t)(cur + 1) << 32 | (uint64_t)(hv + 1 & 0x1f) << 34 | (uint64_t)msg << 40 | (uint64_t)(g_pad_mode & 1) << 41 | (uint64_t)(g_cz_gen & 0xff) << 42 | (uint64_t)(g_cz_zoom & 1) << 50 | 1ULL << 63;
 #ifdef T2R_ACH_PROGRESS
     key ^= (uint64_t)(uint32_t)g_ach_ver * 0x9E3779B97F4A7C15ULL;   // a new achievements table: the achievement bars redraw
 #endif
+    key ^= ((uint64_t)cat << 8 | (uint64_t)(CZ.hv_tab + 1) << 16 | (uint64_t)(CZ.hv_q | CZ.hv_e << 1) << 24) * 0xC2B2AE3D27D4EB4FULL;      // (more categories than the key has bits for)
     if (key == CZ.key) return;
     CZ.key = key;
+    const int wp = cz_wp();
     char p[96], b[256];          // (b: an image path; a 128 byte one cut a long card name short and the tile kept another tile's picture)
     {   // header: CUSTOMIZE | <category> + rule, placed from the drawn widths (the stock flow group: 65 apart)
-        const char *t = loc_tr("CUSTOMIZE"), *sub = loc_tr(CZ_CAT_LABEL[cat]);
+        const char *t = loc_tr("CUSTOMIZE"), *sub = loc_tr(cz_cat_label(cat));
         float x = CZ_HEAD_X + cz_text_w(t, CZ_HEAD_PT) + 65.0f;
         uint64_t w;
         if ((w = ui_w("anim-group.titleDiv"))) w_pivot(w, x - 1.0f, CZ_HEAD_CY - 25.0f);
@@ -723,11 +767,12 @@ static void cz_fill(void) {
         x += cz_text_w(sub, CZ_HEAD_PT) + 65.0f;
         cz_rule("anim-group.titleRule", x, CZ_HEAD_CY - 1.0f, CZ_HEAD_RULE_X1, CZ_HEAD_RULE_X1 - 1240.0f);
     }
+    czw_bar_fill();                              // the WEAPONS mode's own widgets (the guns of the bar, the black behind them), on or off
     for (int i = 0; i < CZ_NCAT; i++) {          // the open tab white, a hovered one half, the rest at the stock fader alpha
-        snprintf(p, sizeof p, "anim-group.tabs.tabIc%d", i); w_alpha(ui_w(p), i == cat ? 1.0f : i == CZ.hv_tab ? 0.6f : CZ_TAB_A_OFF);
+        snprintf(p, sizeof p, "anim-group.tabs.tabIc%d", i); ui_visible(p, !wp); if (!wp) w_alpha(ui_w(p), i == cat ? 1.0f : i == CZ.hv_tab ? 0.6f : CZ_TAB_A_OFF);
     }
     const int fk = cz_r2k(fac, sex, cat, foc);       // (rows -> table: hidden rows are not in the page)
-    const cz_item_t *fi = fk >= 0 ? cz_item(fac, sex, cat, fk) : NULL;
+    const cz_item_t *fi = fk >= 0 ? cz_pitem(fac, sex, cat, fk) : NULL;
     {   // item row: the focused item's name + its rule from just past the name
         const char *nm = fi ? loc_tr(fi->label) : "";
         ui_text("anim-group.secName", nm);
@@ -735,12 +780,12 @@ static void cz_fill(void) {
     }
     for (int i = 0; i < CZ_NCARD; i++) {
         const int k = cz_r2k(fac, sex, cat, off + i);
-        const cz_item_t *it = k >= 0 ? cz_item(fac, sex, cat, k) : NULL;
+        const cz_item_t *it = k >= 0 ? cz_pitem(fac, sex, cat, k) : NULL;
         snprintf(p, sizeof p, "anim-group.grid.cd%d", i); ui_visible(p, it != NULL);
         if (!it) continue;
         const int f = off + i == foc, h = i == hv, lk = cz_locked(fac, sex, cat, k);
-        const int cf = cat != CZ_SEX && cz_conflict_cat(fac, sex, g_cz.it[fac][sex], cat, k) >= 0;      // (cannot be worn with a worn item: dimmed)
-        const char *ic = cat == CZ_MELEE ? (k ? "cz-knife" : "cz-fists") : cat == CZ_SEX ? (k ? "cz-female" : "cz-male") : CZ_ICON[cat];
+        const int cf = cz_clash(fac, sex, cat, k) >= 0;      // (cannot be worn with a worn item: dimmed)
+        const char *ic = cat == CZ_MELEE ? (k ? "cz-knife" : "cz-fists") : cat == CZ_SEX ? (k ? "cz-female" : "cz-male") : wp ? "cz-melee" : CZ_ICON[cat];
         // (the engine's image setter ends the game without a crash report on a 224 character path - a six-pak item's card
         // name; customize_items.CARD_SLUG_MAX keeps the names under 96, a longer one here shows the category icon instead)
         const char *pic = it->pic && strlen(it->pic) <= 96 ? it->pic : NULL;
@@ -774,7 +819,7 @@ static void cz_fill(void) {
     }
     ui_image("anim-group.logoF", CZ_LOGO[fac]); ui_image("anim-group.logoB", CZ_LOGO[!fac]);
     {   // zoomed in: the faction marks drawn over the models' feet would lie across the framed part
-        const int zm = g_cz_zoom && cat != CZ_SEX;
+        const int zm = wp || (g_cz_zoom && cat != CZ_SEX);       // (and the WEAPONS mode has no models)
         ui_visible("anim-group.logoF", !zm); ui_visible("anim-group.logoB", !zm); ui_visible("anim-group.mdlName", !zm);
         ui_visible("anim-group.chkF", cur == fac && !zm); ui_visible("anim-group.chkB", cur == !fac && !zm);
     }
@@ -787,9 +832,9 @@ static void cz_fill(void) {
     ui_text("anim-group.mdlName", CZ_FAC_NAME[fac]);
     {   // EQUIP applies to the focused row only when cz_equip would put it on: listed, not worn already, unlocked, in multiplayer, no clash
         const int sk = cz_r2k(fac, sex, cat, foc);
-        const cz_item_t *si = sk >= 0 ? cz_item(fac, sex, cat, sk) : NULL;
+        const cz_item_t *si = sk >= 0 ? cz_pitem(fac, sex, cat, sk) : NULL;
         g_cz_en_sel = si && sk != eq && !cz_locked(fac, sex, cat, sk) && si->tier <= 1 &&
-                      !(cat != CZ_SEX && cz_conflict_cat(fac, sex, g_cz.it[fac][sex], cat, sk) >= 0);
+                      cz_clash(fac, sex, cat, sk) < 0;
         g_cz_en_zm = cat != CZ_SEX;                                 // (the stage frames nothing for the body type row: cz_fill's zm)
     }
     if (ui_w("anim-group.pZmTx")) {
@@ -799,13 +844,14 @@ static void cz_fill(void) {
     }
     cz_prompt_text("pSel", loc_tr("EQUIP"), g_cz_en_sel);
     w_alpha(ui_w("anim-group.pSelIc"), g_cz_en_sel ? 1.0f : 0.4f);
-    ui_text("anim-group.pSwTx", loc_tr("SWITCH FACTION"));
+    ui_text("anim-group.pSwTx", loc_tr(wp ? "FLIP WEAPON" : "SWITCH FACTION"));
     ui_text("anim-group.pChKt", g_pad_mode ? "Y" : "C");
+    czw_switch_fill();
     ui_text("anim-group.pChTx", loc_tr("CHALLENGES"));
-    ui_text("anim-group.pHint", msg ? CZ.msg : g_pad_mode ? loc_tr("RIGHT STICK  TURN") : "");                // a refusal / note (the requirement card steps aside for it)
+    ui_text("anim-group.pHint", msg ? CZ.msg : g_pad_mode && !wp ? loc_tr("RIGHT STICK  TURN") : "");                // a refusal / note (the requirement card steps aside for it)
     // - a page built before the widget existed has none
     if (ui_w("anim-group.facBox")) {             // the note on its dark, framed box, as wide as the text (customize_widgets FAC_*)
-        const char *nt = cur >= 0 && cur != fac ? loc_tr("NOT YOUR CURRENT FACTION - WORN ONCE YOU SWITCH SIDES") : "";
+        const char *nt = !wp && cur >= 0 && cur != fac ? loc_tr("NOT YOUR CURRENT FACTION - WORN ONCE YOU SWITCH SIDES") : "";      // (a gun's model is both factions')
         ui_text("anim-group.facBox.facNote", nt);
         w_alpha(ui_w("anim-group.facBox"), nt[0] ? 1.0f : 0.0f);
         if (nt[0]) {
@@ -814,7 +860,7 @@ static void cz_fill(void) {
             // (build #14: the box came out 13 % wider than the line - 688 px of estimate for 607 px of text at 1080p; the kill
             // feed's glyph estimate is generous for this face at 30 pt. The text is centred in the box, so what is left of the
             // error is equal padding on both sides.)
-            const float x1 = CZ_HEAD_RULE_X1, x0 = x1 - ((cz_text_w(nt, 30.0f) + 2.0f * (float)nch) * 0.88f + 2.0f * CZ_FAC_PAD);
+            const float x1 = CZ_FAC_X1, x0 = x1 - ((cz_text_w(nt, 30.0f) + 2.0f * (float)nch) * 0.88f + 2.0f * CZ_FAC_PAD);
             uint64_t w;
             cz_rule("anim-group.facBox.facBg", x0, CZ_FAC_Y, x1, CZ_FAC_W);
             cz_rule("anim-group.facBox.facFrT", x0, CZ_FAC_Y, x1, CZ_FAC_W);
@@ -823,7 +869,7 @@ static void cz_fill(void) {
             if ((w = ui_w("anim-group.facBox.facNote"))) w_pivot(w, (x0 + x1) * 0.5f, CZ_FAC_Y + CZ_FAC_H * 0.5f);      // (centred text, pivot at its middle)
         }
     } else if (ui_w("anim-group.facNote"))       // (a page built before the box: the plain line)
-        ui_text("anim-group.facNote", cur >= 0 && cur != fac ? loc_tr("NOT YOUR CURRENT FACTION - WORN ONCE YOU SWITCH SIDES") : "");
+        ui_text("anim-group.facNote", !wp && cur >= 0 && cur != fac ? loc_tr("NOT YOUR CURRENT FACTION - WORN ONCE YOU SWITCH SIDES") : "");
     cz_req_fill(fac, sex, cat, fk, fi && !msg && !g_czc_tip);     // how to unlock the focused item (the card under the grid; the
                                                                     // CHALLENGES tip hides it, cz_fill runs every tick)
 }
@@ -838,13 +884,12 @@ static void cz_keep_visible(void) {
     else if (row >= top + CZ_ROWS) *off = (row - CZ_ROWS + 1) * CZ_COLS;
 }
 static void cz_set_cat(int c, const char *why) {
-    c = (c % CZ_NCAT + CZ_NCAT) % CZ_NCAT;
-    if (c == CZ.cat) return;
+    if (c < 0 || c >= CZ_NALL || c == CZ.cat) return;
     CZ.cat = c;
     CZ.foc[c] = cz_eq_row(c);              // a tab opens on what is worn
     cz_keep_visible();
     ui_sfx("sfx-cycle");
-    xlog("customize: category %s (%s)", CZ_CAT_LABEL[c], why);
+    xlog("customize: category %s (%s)", cz_cat_label(c), why);
 }
 static void cz_set_fac(int f, const char *why) {
     if (f == CZ.fac) return;
@@ -860,10 +905,10 @@ static void cz_set_uonly(int on, const char *why) {
     on = on != 0;
     if (on == ((g_cz.flags & CZF_UONLY) != 0)) return;
     const int fac = CZ.fac, sex = cz_sex();
-    int fk[CZ_NCAT];
-    for (int c = 0; c < CZ_NCAT; c++) fk[c] = cz_r2k(fac, sex, c, CZ.foc[c]);
+    int fk[CZ_NALL];
+    for (int c = 0; c < CZ_NALL; c++) fk[c] = cz_r2k(fac, sex, c, CZ.foc[c]);
     if (on) g_cz.flags |= CZF_UONLY; else g_cz.flags &= ~CZF_UONLY;
-    for (int c = 0; c < CZ_NCAT; c++) {
+    for (int c = 0; c < CZ_NALL; c++) {
         CZ.foc[c] = fk[c] >= 0 && !cz_row_out(fac, sex, c, fk[c]) ? cz_k2r(fac, sex, c, fk[c]) : cz_eq_row(c);
         CZ.off[c] = 0;
     }
@@ -871,22 +916,23 @@ static void cz_set_uonly(int on, const char *why) {
     cz_save();
     CZ.key = 0;
     ui_sfx("sfx-cycle");
-    xlog("customize: unlocked only %s (%s; %s: %d of %d rows)", on ? "on" : "off", why, CZ_CAT_LABEL[CZ.cat], cz_rows(), cz_count(fac, sex, CZ.cat));
+    xlog("customize: unlocked only %s (%s; %s: %d of %d rows)", on ? "on" : "off", why, cz_cat_label(CZ.cat), cz_rows(), cz_pcount(fac, sex, CZ.cat));
 }
 static void cz_net_changed(void);                 // customize_compose.c: the outfit changed (next MSG_CUSTOM_LOOK carries a new counter)
+static void gm_changed(void);                     // gun_models.c: the picked models changed (the next MSG_GUN_MODELS)
 static void cz_equip(int r, const char *why) {                // r: the ROW position on the page
-    const int fac = CZ.fac, sex = cz_sex(), cat = CZ.cat, k = cz_r2k(fac, sex, cat, r);
-    const cz_item_t *it = k >= 0 ? cz_item(fac, sex, cat, k) : NULL;
+    const int fac = CZ.fac, sex = cz_sex(), cat = CZ.cat, k = cz_r2k(fac, sex, cat, r), gun = cz_gun(cat);
+    const cz_item_t *it = k >= 0 ? cz_pitem(fac, sex, cat, k) : NULL;
     if (!it) return;
     if (cz_locked(fac, sex, cat, k)) {             // still locked: the card stays and blinks
         char t[128]; cz_lock_text(fac, sex, cat, k, t, sizeof t);
         CZ.deny_until = GetTickCount64() + CZ_DENY_MS;
-        xlog("customize: %s %s refused (locked: %s)", CZ_CAT_LABEL[cat], it->label, t);
+        xlog("customize: %s %s refused (locked: %s)", cz_cat_label(cat), it->label, t);
         return;
     }
-    if (it->tier > 1) { cz_note("NOT IN MULTIPLAYER YET"); xlog("customize: %s %s refused (tier %d)", CZ_CAT_LABEL[cat], it->label, it->tier); return; }
+    if (it->tier > 1) { cz_note("NOT IN MULTIPLAYER YET"); xlog("customize: %s %s refused (tier %d)", cz_cat_label(cat), it->label, it->tier); return; }
     {   // (the Seraphite hood rows are locked out while the worn top has no hood - customize_core.h cz_conflict_cat)
-        const int cc = cat != CZ_SEX ? cz_conflict_cat(fac, sex, g_cz.it[fac][sex], cat, k) : -1;
+        const int cc = cz_clash(fac, sex, cat, k);
         const cz_item_t *w = cc >= 0 ? cz_item(fac, sex, cc, g_cz.it[fac][sex][cc]) : NULL;
         if (w) {
             const char *tp = loc_tr("CONFLICTS WITH %s"), *at = strstr(tp, "%s");
@@ -896,6 +942,15 @@ static void cz_equip(int r, const char *why) {                // r: the ROW posi
             xlog("customize: %s %s refused (conflicts with the worn %s %s)", CZ_CAT_LABEL[cat], it->label, CZ_CAT_LABEL[cc], w->label);
             return;
         }
+    }
+    if (gun >= 0) {
+        if (g_cz.gun[gun] == k) return;
+        g_cz.gun[gun] = (uint8_t)k; CZ.key = 0;
+        cz_save();
+        gm_changed();
+        ui_sfx("sfx-select");
+        xlog("customize: %s = %s (%s; from the next gun of a match)", GM_GUN[gun].weapon, GM_GUN[gun].m[k].key, why);
+        return;
     }
     if (cat == CZ_SEX) {
         if (g_cz.sex[fac] == k) return;
@@ -916,6 +971,7 @@ static void czc_tip_show(int on);                 // customize_challenges.c
 static void czc_tip_done(const char *how);
 static void czc_open(const char *why);
 static int g_czc_tip;
+static void czw_reset(void);                      // customize_weapons.c
 static void cz_enter(void) {
     memset(&CZ, 0, sizeof CZ);
     cz_load();
@@ -925,8 +981,9 @@ static void cz_enter(void) {
     CZ.t_u = CZ.t_d = CZ.t_l = CZ.t_r = ~0ULL;
     int cur = cz_cur_side();
     CZ.fac = cur >= 0 ? cur : 0;                 // the faction the player plays as stands in front first
-    CZ.cat = CZ_TORSO;
-    for (int c = 0; c < CZ_NCAT; c++) CZ.foc[c] = cz_eq_row(c);
+    CZ.cat = CZ_TORSO;                           // (a visit starts on the CHARACTER side)
+    czw_reset();
+    for (int c = 0; c < CZ_NALL; c++) CZ.foc[c] = cz_eq_row(c);
     cz_keep_visible();
     w_alpha(ui_w("anim-group"), 0.0f);
     xlog("customize: page up (editing %s, side %d)", CZ_FAC_NAME[CZ.fac], cur);
@@ -941,11 +998,14 @@ static void cz_close(const char *how) {
     if (strcmp(how, "menu-back") && top_page() == cz_page_id()) { pop_page(); CZ.closing = 1; CZ.back_f = 0; }
 }
 #include "customize_compose.c"       // the outfit worn in a match (t2r-cz-* records, spawn hooks, MSG_CUSTOM_LOOK)
+#include "gun_models.c"              // the picked gun models in a match (MSG_GUN_MODELS, the weapon set-up hook)
 #include "customize_challenges.c"   // CUSTOMIZE | CHALLENGES + the first-visit tip (uses CZ / g_cz / cz_* above)
 #include "customize_stage.c"         // the stage: fade, two live models, the exchange, rotate (re/customize-1117.md "The stage")
+#include "customize_weapons.c"       // the WEAPONS mode: the header switch, the guns of the bar, the workbench view (uses CZ / CZS)
 // dev (A/B without input, not in release builds): t2r-cz-test.txt next to the exe = ONE command, the file is removed after it runs.
 //   open             MP menu: open CUSTOMIZE (the menu row's push)
-//   cat <0..6>       CUSTOMIZE: show that category          fac <0|1>   CUSTOMIZE: edit WLF / Seraphites
+//   mode <0|1>       CUSTOMIZE: CHARACTER / WEAPONS          flip        WEAPONS: FLIP WEAPON
+//   cat <n>          CUSTOMIZE: show that category (a gun: its number)          fac <0|1>   CUSTOMIZE: edit WLF / Seraphites
 //   equip <k>        CUSTOMIZE: equip item k of the shown category (a locked one shows its refusal note)
 //   chal             open CHALLENGES                         tip         dismiss the first-visit tip
 //   unlock <0|1>     CUSTOMIZE: every row unlocked for this run (nothing saved as unlocked)
@@ -976,8 +1036,10 @@ static void cz_test_tick(uint64_t top) {
     if (!strcmp(cmd, "pad")) { if (v >= 0 && v < (int)(sizeof PADC / sizeof *PADC)) xlog("customize: test pad press %s -> %s", PADC[v], padinj_press(PADC[v], 150) ? "queued on the pad" : "NOT queued (input bit not learned)"); }
     else if (!strcmp(cmd, "probe")) probing = 1;
     else if (!strcmp(cmd, "tip")) { if (g_czc_tip) czc_tip_done("test file"); }
-    else if (on_cz && !g_czc_tip && !strcmp(cmd, "cat")) cz_set_cat(v, "test file");
-    else if (on_cz && !g_czc_tip && !strcmp(cmd, "fac")) cz_set_fac(v ? 1 : 0, "test file");
+    else if (on_cz && !g_czc_tip && !strcmp(cmd, "cat")) { if (cz_wp() ? v >= 0 && v < GM_NGUN_C : v >= 0 && v < CZ_NCAT) cz_set_cat(cz_wp() ? CZ_NCAT + v : v, "test file"); }
+    else if (on_cz && !g_czc_tip && !strcmp(cmd, "mode")) { if (!cz_wp() == !!v) czw_go(v ? 1 : -1, "test file"); }
+    else if (on_cz && !g_czc_tip && !strcmp(cmd, "flip")) { if (cz_wp()) czw_flip("test file"); }
+    else if (on_cz && !g_czc_tip && !strcmp(cmd, "fac")) { if (!cz_wp()) cz_set_fac(v ? 1 : 0, "test file"); }
     else if (on_cz && !g_czc_tip && !strcmp(cmd, "equip")) { if (v >= 0 && v < cz_rows()) { CZ.foc[CZ.cat] = v; cz_keep_visible(); cz_equip(v, "test file"); } }
     else if (on_cz && !g_czc_tip && !strcmp(cmd, "chal")) czc_open("test file");
     else if (on_cz && !strcmp(cmd, "unlock")) { g_cz_test_open = v != 0; CZ.key = 0; }
@@ -1052,10 +1114,13 @@ static void cz_match_found_close(uint64_t top) {
     xlog("customize: match found - closing %s before the map load (%s)", page_name(top), counting ? "session matched: the countdown starts" : "lobby phase 2");
 }
 static void feature_customize(void) {
+    gm_install();
     uint64_t top = top_page();
     cz_test_tick(top);
     cz_back_gate(top);
     cz_match_found_close(top);
+    czw_go_tick(GetTickCount64());
+    top = top_page();
     czs_tick(top && (top == cz_page_id() || top == czc_page_id()) && !CZ.closing && !CZ.quiet, CZ.fac);
     if (top && top == czc_page_id()) {               // the CHALLENGES page (pushed over CUSTOMIZE)
         czc_tick();
@@ -1105,6 +1170,11 @@ static void feature_customize(void) {
     { WORD pb = 0; BYTE l, r; SHORT lx, ly; l3_now = pad_ui(&pb, &l, &r, &lx, &ly) && (pb & 0x0040) && !(pb & 0x0080); }
     int uonly = (uk_now && !CZ.h_uk) || (l3_now && !CZ.h_l3);
     CZ.h_uk = uk_now; CZ.h_l3 = l3_now;
+    const int wsw = czw_switch_key();
+    if (czw_going() || CZWS.show_at > now) {               // a switch to / from WEAPONS runs: no page input (the other side fills under the black)
+        if (!czw_going() && !g_czc_tip && !CZ.quiet) { cz_keep_visible(); cz_fill(); cz_prompt_fx(); }
+        goto fade;
+    }
     if (g_czs_fc) {                                  // the stage freecam flies (customize_stage.c): no page input at all
         CZ.h_esc = 1;                                // (the Esc that ends the flight must not close the page on its release frame)
         goto fade;
@@ -1114,8 +1184,11 @@ static void feature_customize(void) {
         if (!back && !esc) { sel = 0; click = 0; chal = 0; wn = 0; up = down = left = right = tab_l = tab_r = sw = uonly = 0; }
         if (!back && !esc) goto fade;
     }
+    if (wsw || (click && czw_switch_over())) {
+        if (!g_czc_tip && !CZ.quiet) { czw_go(cz_wp() ? -1 : 1, wsw ? "TAB / View" : "switch clicked"); goto fade; }
+    }
     if (chal || (click && CZ.hv_ch)) { czc_open(chal ? (x_now ? "pad Y / Triangle" : "C") : "CHALLENGES clicked"); return; }
-    {   // the stage light, live: [ darker, ] brighter (held: repeats)
+    if (!cz_wp()) {   // the stage light, live: [ darker, ] brighter (held: repeats)
         static uint64_t t_rep;
         const int dn = (GetAsyncKeyState(VK_OEM_4) & 0x8000) != 0, br = (GetAsyncKeyState(VK_OEM_6) & 0x8000) != 0;
         if (game_focused() && (dn || br) && now >= t_rep) {
@@ -1125,7 +1198,7 @@ static void feature_customize(void) {
             CZ.msg_until = now + 2500; CZ.key = 0;
         }
     }
-    {   // the lighting setups: L = the next one for the stage on screen (customize_stage.c CZS_CINE; 0 = the layout's own lights)
+    if (!cz_wp()) {   // the lighting setups: L = the next one for the stage on screen (customize_stage.c CZS_CINE; 0 = the layout's own lights)
         static int was;
         const int dn = game_focused() && (GetAsyncKeyState('L') & 0x8000) != 0;
         if (dn && !was) {
@@ -1151,7 +1224,7 @@ static void feature_customize(void) {
         g_cz_zoom = !g_cz_zoom; click = 0;
         g_cz_zoom_u = 1.0f;
         ui_sfx("sfx-cycle");
-        xlog("customize: zoom %s (%s, category %s)", g_cz_zoom ? "in" : "out", zoom ? (r3_now ? "pad R3" : "Z") : "ZOOM clicked", CZ_CAT_LABEL[CZ.cat]);
+        xlog("customize: zoom %s (%s, category %s)", g_cz_zoom ? "in" : "out", zoom ? (r3_now ? "pad R3" : "Z") : "ZOOM clicked", cz_cat_label(CZ.cat));
     }
     if (back || esc || (click && CZ.hv_back)) { cz_close(esc ? "Esc" : back ? "menu-back" : "BACK clicked"); }
     if (CZ.back_f && g_frame >= (uint64_t)CZ.back_f + 6) {
@@ -1194,7 +1267,8 @@ static void feature_customize(void) {
     { static int lhv = -2; if (CZ.hv_card != lhv) { lhv = CZ.hv_card; if (CZ.hv_card >= 0 && g_pad_mode == 0) { *foc = CZ.off[CZ.cat] + CZ.hv_card; } } }   // hover = focus (mouse)
     if (sel && now - CZ.enter_ms > 300) cz_equip(CZ.foc[CZ.cat], "select");
     // (no second switch until the exchange on the stage is over, so there are no accidental double switches)
-    if (sw && now - CZ.enter_ms > 300 && !(CZS.on && (CZS.swap_t0 || CZS.front != CZ.fac))) cz_set_fac(!CZ.fac, CZ.hv_b ? "back model clicked" : "switch");
+    if (sw && cz_wp()) { if (now - CZ.enter_ms > 300) czw_flip(CZ.hv_sw && click ? "FLIP WEAPON clicked" : "F / pad X"); }
+    else if (sw && now - CZ.enter_ms > 300 && !(CZS.on && (CZS.swap_t0 || CZS.front != CZ.fac))) cz_set_fac(!CZ.fac, CZ.hv_b ? "back model clicked" : "switch");
     cz_fill();
     cz_prompt_fx();
     cz_deny_tick();
@@ -1203,6 +1277,9 @@ fade:
         const uint64_t t0 = g_cz_show_at > CZ.enter_ms && g_cz_show_at - CZ.enter_ms < 3000 ? g_cz_show_at : CZ.enter_ms;
         float f = now <= t0 ? 0.0f : (float)(now - t0) / (t0 == CZ.enter_ms ? 220.0f : 320.0f);
         if (f > 1.0f) f = 1.0f;
+        const float vis = czw_vis(now);
+        if (!CZWS.glide) f *= vis;                   // (near: the page stays up, czw_parts)
+        czw_parts(now, vis);
         static int lq = -1; int q = (int)(f * 24.0f + 0.5f);
         if (now - CZ.enter_ms < 40) lq = -1;
         if (q != lq) { lq = q; w_alpha(ui_w("anim-group"), (float)q / 24.0f); }

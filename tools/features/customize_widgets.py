@@ -17,6 +17,7 @@ Widget space 3840 x 2160. python customize_widgets.py <extracted widget dir> <ou
 import copy
 import json
 import os
+import re
 import t2guid
 
 from clan_widgets import Builder, _templates
@@ -53,9 +54,14 @@ BAR_IC = 76                         # icon box
 BAR_E_X = 1336 + 122                # (+ one cell + gap: the eighth tab, MASK)
 BAR_LR = (1224 + 122, 1290 + 122)
 TAB_A_OFF = 84                      # the stock fader alpha of a closed tab's icon
-FAC_Y, FAC_H, FAC_PAD = HEAD_CY + 20, 72, 32       # the other-faction note's box (top right, under the header rule) = customize.c CZ_FAC_*
+FAC_Y, FAC_H, FAC_PAD = HEAD_CY + 76, 72, 32       # the other-faction note's box (top right, under the header rule) = customize.c CZ_FAC_*
 FAC_W = 1240                        # its laid-out width (the English note at 30 pt + the padding); customize.c fits it to the text
 FAC_LINE_A = 110
+# the CHARACTER | WEAPONS switch at the header's right end (the rule ends before it, = customize.c CZ_HEAD_RULE_X1): key box, two names
+SW_RULE_X1 = 2760
+SW_KEY_X, SW_KEY_W = 2820, 116
+SW_C_X, SW_C_W = 2976, 340
+SW_W_X, SW_W_W = 3400, 300
 ITEM_X, ITEM_CY, ITEM_PT = 191, 497, 56
 ITEM_RULE_X1 = 1310
 GRID_X, GRID_Y, CARD_W, CARD_H, GAP = 205, 615, 300, 275, 32
@@ -151,6 +157,36 @@ def req_demo(by, title, desc, n, N, unlocked):
     by["reqBF"]["visible"] = int(n > 0)
 
 
+# ------------------------------------------------------------------ the WEAPONS mode of the page (customize_weapons.c): the guns of the bar
+WP_BAR_X0, WP_CELL, WP_GAP, WP_NSLOT = 420, 150, 24, 5      # = CZW_BAR_*: the bar shows this many of the guns
+WP_PIC_H = 84
+WP_L_X, WP_R_X = 390, WP_BAR_X0 + WP_NSLOT * (WP_CELL + WP_GAP) - WP_GAP + 30    # < and >: more guns that way
+SOFT = ICONS + "cz-soft.png"         # customize_icons.soft: black that fades over 1/5 of its width and 2/5 of its height on each side
+# both modes: the dim left side (one picture, so it has no strips) and a little black behind the switch and the prompts (user 12-03)
+FADES = {"bgLeft": (-2560, -9000, 4600, 20000, 150), "bgSwitch": (2400, -54, 1700, 440, 120), "bgPrompts": (1080, 1782, 3000, 440, 120)}
+
+
+def wp_guns():
+    """(weapon id, shown name, HUD picture, its models (label, card picture)): tools/ext/gun_models.h GM_GUN"""
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ext", "gun_models.h"), encoding="utf-8").read()
+    src = src.replace('GM_IC "', '"streaming/t2r/icons/').replace('GM_HUD "', '"hud/weapons/guns/')
+    out = []
+    for line in src.split(chr(10)):
+        m = re.match(r'    \{"([^"]+)", "([^"]+)", "([^"]+)", (\d+), \{', line)
+        if m:
+            out.append((m.group(1), m.group(2), m.group(3), []))
+            continue
+        m = re.match(r'        \{"([^"]+)", "([^"]+)", "([^"]+)", [-0-9.]', line)
+        if m and out:             # the card's picture: a 3D render of the model (tools/models/gun_cards.py)
+            out[-1][3].append((m.group(2), ICONS + "czw-%s-%s.png" % (out[-1][0], m.group(1))))
+    return out
+
+
+def wp_window(gun, n):
+    """the first gun the bar shows: the chosen one in the middle, except near the ends (= customize_weapons.c czw_off)"""
+    return max(0, min(gun - WP_NSLOT // 2, n - WP_NSLOT))
+
+
 def tab_cx(i):
     return BAR_IC_X0 + BAR_CELL / 2 + i * (BAR_CELL + BAR_GAP)
 
@@ -170,6 +206,21 @@ def prompt_boxes():
     return out
 
 
+def build_switch(b, a):
+    """The CHARACTER | WEAPONS switch at the right end of the header (customize_weapons.c): TAB / pad View or a click on the other name.
+    Nothing in it moves in game: each name is centred over its own underline, so a translation of any length up to the box stays put;
+    the key text (TAB / VIEW), the names' colour and which underline shows are written."""
+    g = b.group("sw", a, b.tl(0, 0, 3840, 2160))["guid"]
+    b.rect("swKb", g, b.tl(SW_KEY_X, HEAD_CY - CH_KEY / 2, SW_KEY_W, CH_KEY), 0xFFE6E6E6, 255)
+    b.text("swKt", g, b.tl(SW_KEY_X, HEAD_CY - CH_KEY / 2, SW_KEY_W, CH_KEY), "TAB", 34, 0xFF141414, align=1, tracking=1)
+    for k, (nm, tx, x, w) in enumerate((("swC", "CHARACTER", SW_C_X, SW_C_W), ("swW", "WEAPONS", SW_W_X, SW_W_W))):
+        b.text(nm + "Tx", g, b.ctr(x + w / 2, HEAD_CY, w + 60, 80), tx, PROMPT_PT, WHITE, align=1, tracking=2)
+        b.rect(nm + "Ul", g, b.tl(x, HEAD_CY + 44, w, 4), WHITE, 255, visible=int(k == 0))
+        b.rect(nm + "Hit", g, b.tl(x - 20, HEAD_CY - 55, w + 40, 110), WHITE, HIT_A)
+    b.rect("swDiv", g, b.tl((SW_C_X + SW_C_W + SW_W_X) / 2 - 1, HEAD_CY - 25, 2, 50), WHITE, LINE_A * 2)
+    return g
+
+
 def build_page(main):
     t, root0, anim0 = _templates(main)
     b = Builder(t)
@@ -177,16 +228,16 @@ def build_page(main):
     anim = copy.deepcopy(anim0); anim.update(guid=t2guid.guid(), parent=root["guid"])
     b.items += [root, anim]
     a = anim["guid"]
-    # the left shade: the stock page dims the whole scene; here the right half shows the live models, so the shade fades out
-    # towards them in steps (no hard edge)
-    b.rect("bgLeft", a, b.tl(-1920, -1080, 1920 + 1300, 2160 * 2), 0xFF000000, 150)
-    for k in range(8):
-        b.rect(f"bgFade{k}", a, b.tl(1300 + k * 60, -1080, 60, 2160 * 2), 0xFF000000, int(150 * (1 - (k + 1) / 9)))
+    # the left shade: the stock page dims the whole scene; here the right half shows the live models (the bench), so it fades out
+    bg = b.group("bg", a, b.tl(0, 0, 3840, 2160))["guid"]
+    for n, (x, y, gw, gh, al) in FADES.items():
+        b.image(n, bg, b.tl(x, y, gw, gh), SOFT, 0xFFFFFFFF, al)
     # ------------------------------------------------------------ header: CUSTOMIZE | <category> + rule
     b.text("title", a, tlm(HEAD_X, HEAD_CY - 45, 440, 90), "CUSTOMIZE", HEAD_PT, PREV, tracking=2)
     b.rect("titleDiv", a, b.tl(HEAD_DIV_X - 1, HEAD_CY - 25, 2, 50), WHITE, LINE_A * 2)
     b.text("titleSub", a, tlm(HEAD_SUB_X, HEAD_CY - 45, 900, 90), "TORSO", HEAD_PT, WHITE, tracking=2)
-    b.rect("titleRule", a, b.tl(HEAD_RULE_X0, HEAD_CY - 1, RIGHT_X - HEAD_RULE_X0, 2), WHITE, LINE_A)
+    b.rect("titleRule", a, b.tl(HEAD_RULE_X0, HEAD_CY - 1, SW_RULE_X1 - HEAD_RULE_X0, 2), WHITE, LINE_A)
+    build_switch(b, a)
     # ------------------------------------------------------------ tab bar: Q - icons - E
     tabs = b.group("tabs", a, b.tl(0, 0, 3840, 2160))["guid"]
     b.image("tabQ", tabs, b.ctr(BAR_Q_X, BAR_CY, GLYPH, GLYPH), "menu:prev", WHITE)
@@ -196,6 +247,15 @@ def build_page(main):
         x = tab_cx(TAB_ORDER.index(c))
         b.image(f"tabIc{i}", tabs, b.ctr(x, BAR_CY, BAR_IC, BAR_IC), ICONS + f"cz-{c}.png", WHITE, TAB_A_OFF, scaleMode="StretchAspect")
         b.rect(f"tabHit{i}", tabs, b.ctr(x, BAR_CY, BAR_CELL + BAR_GAP, 110), WHITE, HIT_A)
+    # the WEAPONS mode's bar, between the same two lines: the guns, < and > (customize_weapons.c czw_bar_fill)
+    guns = wp_guns()
+    for i in range(WP_NSLOT):
+        x = WP_BAR_X0 + i * (WP_CELL + WP_GAP) + WP_CELL / 2
+        b.image(f"tabGn{i}", tabs, b.ctr(x, BAR_CY, WP_CELL, WP_PIC_H), guns[i][2], WHITE, TAB_A_OFF, scaleMode="StretchAspect", visible=0)
+        b.rect(f"tabGn{i}Hit", tabs, b.ctr(x, BAR_CY, WP_CELL + WP_GAP, 110), WHITE, HIT_A)
+    for n, x, t2 in (("tabGnL", WP_L_X, "<"), ("tabGnR", WP_R_X, ">")):
+        b.text(n, tabs, b.ctr(x, BAR_CY - 10, 60, 90), t2, 56, WHITE, align=1, visible=0)
+        b.rect(n + "Hit", tabs, b.ctr(x, BAR_CY, 50, 110), WHITE, HIT_A)
     b.line("tabLineR", tabs, BAR_LR[0], BAR_CY, BAR_LR[1], BAR_CY, WHITE, LINE_A * 2, 2.0)
     b.image("tabE", tabs, b.ctr(BAR_E_X, BAR_CY, GLYPH, GLYPH), "menu:next", WHITE)
     b.rect("tabEHit", tabs, b.ctr(BAR_E_X, BAR_CY, 100, 100), WHITE, HIT_A)
@@ -316,7 +376,7 @@ def build_page(main):
 
 
 def add_customize_page(wdir):
-    """to1/customize + to1/customize-challenges (customize_challenges_widgets.py) -> how many pages were written."""
+    """to1/customize + to1/customize-challenges -> how many pages were written."""
     import customize_challenges_widgets as CCW
     main = json.load(open(os.path.join(wdir, "to1", "main-menu.widget.json"), encoding="utf-8"))
     json.dump(build_page(main), open(os.path.join(wdir, "to1", PAGE + ".widget.json"), "w", encoding="utf-8"), indent=4)
@@ -378,7 +438,7 @@ def demo(page, fac="wlf", sex="m", cat=1, foc=4, eq=10, off=0, cur_fac="wlf", pr
         by[f"tabIc{i}"]["color.a"] = 255 if i == cat else TAB_A_OFF
     by["titleSub"]["text"] = CI.CAT_LABEL[c]
     rx = HEAD_SUB_X + len(CI.CAT_LABEL[c]) * 56 + 65                   # (t2r-ext measures; the preview estimates)
-    by["titleRule"]["pivotAs.x"], by["titleRule"]["rectSizeDelta.width"] = rx, RIGHT_X - rx
+    by["titleRule"]["pivotAs.x"], by["titleRule"]["rectSizeDelta.width"] = rx, SW_RULE_X1 - rx
     by["secName"]["text"] = items[foc]["label"]
     x0 = ITEM_X + len(items[foc]["label"]) * 36 + 60                  # (t2r-ext measures the name; the preview estimates)
     by["secRule"]["pivotAs.x"] = x0
@@ -424,6 +484,47 @@ def demo(page, fac="wlf", sex="m", cat=1, foc=4, eq=10, off=0, cur_fac="wlf", pr
     return w
 
 
+def demo_weapons(page, gun=0, foc=0, eq=0, zoomed=False):
+    """The page in its WEAPONS mode, filled as customize.c fills it."""
+    guns = wp_guns()
+    w = copy.deepcopy(page)
+    by = {i["name"]: i for i in w["items"]}
+    models = guns[gun][3]
+    for i in range(len(CATS)):
+        by[f"tabIc{i}"]["visible"] = 0
+    off = wp_window(gun, len(guns))
+    for i in range(WP_NSLOT):
+        by[f"tabGn{i}"].update(visible=1, path=guns[off + i][2])
+        by[f"tabGn{i}"]["color.a"] = 255 if off + i == gun else TAB_A_OFF
+    by["tabGnL"]["visible"], by["tabGnR"]["visible"] = int(off > 0), int(off + WP_NSLOT < len(guns))
+    by["swCTx"]["text"], by["swWTx"]["text"] = "<font color=\"#8E8A84\">CHARACTER</font>", "WEAPONS"
+    by["swCUl"]["visible"], by["swWUl"]["visible"] = 0, 1
+    by["titleSub"]["text"] = guns[gun][1]
+    rx = HEAD_SUB_X + len(guns[gun][1]) * 46 + 65
+    by["titleRule"]["pivotAs.x"], by["titleRule"]["rectSizeDelta.width"] = rx, SW_RULE_X1 - rx
+    by["secName"]["text"] = models[foc][0]
+    x0 = ITEM_X + len(models[foc][0]) * 36 + 60
+    by["secRule"]["pivotAs.x"], by["secRule"]["rectSizeDelta.width"] = x0, ITEM_RULE_X1 - x0
+    for i in range(NCARD):
+        g = by[f"cd{i}"]
+        g["visible"] = int(i < len(models))
+        if i >= len(models):
+            continue
+        f = i == foc
+        by[f"cdIc{i}"]["visible"], by[f"cdPic{i}"]["visible"] = 0, 1
+        by[f"cdPic{i}"]["path"], by[f"cdNm{i}"]["text"] = models[i][1], card_label(models[i][0])
+        by[f"cdFill{i}"]["visible"] = by[f"cdTop{i}"]["visible"] = by[f"cdBot{i}"]["visible"] = int(f)
+        by[f"cdPic{i}"]["color.a"] = 255 if f else 180
+        by[f"cdNm{i}"]["tint.start"] = by[f"cdNm{i}"]["tint.end"] = 0xFFE6E6E6 if f else DIM
+        by[f"cdEq{i}"]["visible"] = int(i == eq)
+    for n in ("logoF", "logoB", "chkF", "chkB", "mdlName", "facBg", "facFrT", "facFrB", "facFrL", "facFrR", "facNote"):
+        by[n]["visible"] = 0
+    by["pSwTx"]["text"] = "FLIP WEAPON"
+    by["pZmTx"]["text"] = "ZOOM OUT" if zoomed else "ZOOM IN"
+    by["pHint"]["text"] = ""
+    return w
+
+
 def stage_bg(fac, out_png):
     """Preview backdrop: a black model-viewer stage with a soft spotlight pool on the front model and the faction figure art as
     STAND-INS for the live 3D models (re/figures fig-*.png; in game they are the real characters, see the doc)."""
@@ -454,6 +555,24 @@ def stage_bg(fac, out_png):
     return out_png
 
 
+def shaded(im):
+    """the page's black areas over a 1920 x 1080 picture (the preview draws no picture that starts off the screen)"""
+    import customize_icons
+    from PIL import Image
+    soft = customize_icons.soft()
+    for x, y, gw, gh, al in FADES.values():
+        part = soft.transform((1920, 1080), Image.AFFINE, (2 * soft.width / gw, 0, -x * soft.width / gw, 0, 2 * soft.height / gh, -y * soft.height / gh), Image.BILINEAR)
+        part.putalpha(part.getchannel("A").point(lambda v, al=al: v * al // 255))
+        im.alpha_composite(part)
+    return im
+
+
+def soft_off(w):
+    for i in w["items"]:
+        if i["name"] in FADES:
+            i["visible"] = 0
+
+
 def preview(wdir, out_dir):
     import sys
     import tempfile
@@ -461,6 +580,7 @@ def preview(wdir, out_dir):
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "models"))
     import real_icons
     import customize_icons
+    from PIL import Image
     main = json.load(open(os.path.join(wdir, "to1", "main-menu.widget.json"), encoding="utf-8"))
     page = build_page(main)
     os.makedirs(out_dir, exist_ok=True)
@@ -488,8 +608,22 @@ def preview(wdir, out_dir):
     out = []
     for name, kw in views:
         tmp = os.path.join(tempfile.gettempdir(), f"t2r-customize-{name}.widget.json")
-        json.dump(demo(page, **kw), open(tmp, "w", encoding="utf-8"))
+        w = demo(page, **kw)
+        soft_off(w)
+        json.dump(w, open(tmp, "w", encoding="utf-8"))
         bg = stage_bg(kw["fac"], os.path.join(tempfile.gettempdir(), f"cz-bg-{kw['fac']}.png"))
+        shaded(Image.open(os.environ.get("T2R_CZ_STAGE_BG") or bg).convert("RGBA").resize((1920, 1080))).convert("RGB").save(bg)
+        out.append(widget_preview.render(tmp, os.path.join(out_dir, f"customize-{name}.png"), bg=bg))
+    back = os.environ.get("T2R_CZ_BENCH_BG")         # a picture of the bench (the game draws it there)
+    for name, kw in (("weapons-9mm", dict(gun=0, foc=1)), ("weapons-enforcer", dict(gun=2, foc=1)), ("weapons-pump", dict(gun=10, foc=2, eq=2))):
+        w = demo_weapons(page, **kw)
+        im = Image.open(back).convert("RGBA").resize((1920, 1080)) if back else Image.new("RGBA", (1920, 1080), (74, 64, 54, 255))
+        im = shaded(im)
+        soft_off(w)
+        bg = os.path.join(tempfile.gettempdir(), "cz-weapons-bg.png")
+        im.convert("RGB").save(bg)
+        tmp = os.path.join(tempfile.gettempdir(), f"t2r-customize-{name}.widget.json")
+        json.dump(w, open(tmp, "w", encoding="utf-8"))
         out.append(widget_preview.render(tmp, os.path.join(out_dir, f"customize-{name}.png"), bg=bg))
     return out
 

@@ -1643,6 +1643,10 @@ static const loc_ent_t LOC_PL[] = {
     {"CHASE", "POŚCIG"},
     {"SUPERMARKET", "SUPERMARKET"},
     {"CHALLENGES", "WYZWANIA"},
+    {"CHARACTER", "POSTAĆ"},
+    {"STANDARD", "STANDARD"},
+    {"DRAG TO TURN", "PRZECIĄGNIJ, ABY OBRÓCIĆ"},
+    {"VIEW", "VIEW"},
     {"COMPLETED", "UKOŃCZONE"},
     {"UNLOCKED", "ODBLOKOWANE"},
     {"Completing <font color=\"#ffffff\">Challenges</font> will permanently unlock new outfits, headwear, faces and more.", "Ukończenie <font color=\"#ffffff\">Wyzwań</font> na stałe odblokowuje nowe stroje, nakrycia głowy, twarze i nie tylko."},
@@ -1653,6 +1657,17 @@ static const loc_ent_t LOC_PL[] = {
     {"EARN THE ACHIEVEMENT ROBIN HOOD", "ZDOBĄDŹ OSIĄGNIĘCIE ROBIN HOOD"},
     {"EARN THE ACHIEVEMENT WOLF PACK", "ZDOBĄDŹ OSIĄGNIĘCIE WILCZA WATAHA"},
     {"EARN THE ACHIEVEMENT SAFECRACKER", "ZDOBĄDŹ OSIĄGNIĘCIE KASIARZ"},
+    {"CZ75", "CZ75"},
+    {"1911 SILVER", "1911 SREBRNY"},
+    {"1911 DARK", "1911 CIEMNY"},
+    {"SHORT BARREL", "KRÓTKA LUFA"},
+    {"LONG BARREL", "DŁUGA LUFA"},
+    {"MODEL 81", "MODEL 81"},
+    {"MINI-14", "MINI-14"},
+    {"M24", "M24"},
+    {"FULL STOCK", "PEŁNA KOLBA"},
+    {"SAWED-OFF", "OBRZYN"},
+    {"OVER-UNDER", "BOCK"},
     {"PRIVATE MATCH", "MECZ PRYWATNY"},
     {"PRIVATE MATCHES ARE OFF", "MECZE PRYWATNE SĄ WYŁĄCZONE"},
     {"START MATCH", "ROZPOCZNIJ MECZ"},
@@ -2149,7 +2164,7 @@ static const loc_ent_t LOC_PL[] = {
     {"Your dodge is ready again 15% sooner.", "Twój unik jest gotowy o 15% szybciej."},
     {"Your dodge is ready again 20% sooner.", "Twój unik jest gotowy o 20% szybciej."},
 };
-#define LOC_PL_N 2141
+#define LOC_PL_N 2156
 static const loc_probe_t LOC_PL_PROBES[] = {
     {0x0023d491ee35c696ULL, "CONTINUE", "KONTYNUUJ"},
     {0x002b6346c1218c0cULL, "Cast Shadows", "Cienie"},
