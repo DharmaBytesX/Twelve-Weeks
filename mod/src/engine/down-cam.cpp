@@ -16,6 +16,8 @@
 #include "loader/boot.hpp"
 #include "net/game/player-status.hpp"
 #include "net/match/downed-state.hpp"
+#include "net/match/net-player.hpp"
+#include "net/protocol/net-protocol.hpp"
 
 #include <safetyhook.hpp>
 #include <windows.h>
@@ -23,7 +25,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <array>
 #include <iterator>
+#include <vector>
 
 namespace engine::down_cam {
 namespace {
@@ -428,20 +432,67 @@ namespace {
         float root[3] = { loc[0], loc[1] + 0.15f, loc[2] };
         float top[3] = { head[0], head[1] + core::kBodyMarginM, head[2] };
         struct Capsule { const float *a, *b; float r; };
-        const Capsule cap[4] = {
+        std::vector<Capsule> caps = {
             { head,  top,   0.17f + core::kBodyMarginM },
             { chest, head,  0.25f + core::kBodyMarginM },
             { pel,   chest, 0.25f + core::kBodyMarginM },
             { root,  pel,   0.28f + core::kBodyMarginM }
         };
+
+        // build-202 (mvid1126 / dlg_filter): other players' bodies within 3 m of our upper body
+        // also push the lens out; opt-out t2r-down-lens-others-old.txt restores the old guard.
+        // `S` is our upper body. Require readable pelvis / chest / head joints on the other body.
+        // Collect storage first, then point capsules at it (no reallocation while referencing).
+        std::vector<std::array<float, 3>> extra;
+        if (!engine::flag::Present("t2r-down-lens-others-old.txt")) {
+            for (int s = 0; s < kMaxNetPlayers; ++s) {
+                NetPlayer& p = NetPlayers::BySlot(s);
+                if (!p.Exists() || !p.npcSid || p.npcSid == SID("player") || p.dead) continue;
+                float plw[8];
+                if (!engine::object::EntityWorld(p.npcSid, plw)) continue;
+                float pl[3] = { plw[0], plw[1], plw[2] };
+                if (!Finite3(pl)) continue;
+                // skip our own body
+                if ((pl[0] - loc[0]) * (pl[0] - loc[0]) + (pl[2] - loc[2]) * (pl[2] - loc[2])
+                        < 0.05f * 0.05f
+                    && std::fabs(pl[1] - loc[1]) < 0.05f)
+                    continue;
+                // within 3 m of our upper body (S = chest)
+                float sx = pl[0] - S[0], sy = pl[1] - S[1], sz = pl[2] - S[2];
+                if (sx * sx + sy * sy + sz * sz > 3.0f * 3.0f) continue;
+                float opel[3], ochest[3], ohead[3];
+                if (!engine::object::JointLocator(p.npcSid, "pelvis", opel, nullptr)) continue;
+                if (!engine::object::JointLocator(p.npcSid, "spined", ochest, nullptr)) continue;
+                if (!engine::object::JointLocator(p.npcSid, "headb", ohead, nullptr)) continue;
+                if (!Finite3(opel) || !Finite3(ochest) || !Finite3(ohead)) continue;
+                // joints readable sanity (as for our own body)
+                float hx2 = ohead[0] - pl[0], hy2 = ohead[1] - pl[1], hz2 = ohead[2] - pl[2];
+                if (hx2 * hx2 + hy2 * hy2 + hz2 * hz2 > 2.5f * 2.5f) continue;
+                std::array<float, 3> oroot = { pl[0], pl[1] + 0.15f, pl[2] };
+                std::array<float, 3> op = { opel[0], opel[1], opel[2] };
+                std::array<float, 3> oc = { ochest[0], ochest[1], ochest[2] };
+                std::array<float, 3> oh = { ohead[0], ohead[1], ohead[2] };
+                std::array<float, 3> otop = { ohead[0], ohead[1] + core::kBodyMarginM, ohead[2] };
+                extra.push_back(oroot); extra.push_back(op); extra.push_back(oc);
+                extra.push_back(oh);    extra.push_back(otop);
+            }
+            // append other-player capsules now that `extra` storage is stable
+            for (size_t base = 0; base + 5 <= extra.size(); base += 5) {
+                caps.push_back({ &extra[base + 0].data()[0], &extra[base + 1].data()[0], 0.28f + core::kBodyMarginM });
+                caps.push_back({ &extra[base + 1].data()[0], &extra[base + 2].data()[0], 0.25f + core::kBodyMarginM });
+                caps.push_back({ &extra[base + 2].data()[0], &extra[base + 3].data()[0], 0.25f + core::kBodyMarginM });
+                caps.push_back({ &extra[base + 3].data()[0], &extra[base + 4].data()[0], 0.17f + core::kBodyMarginM });
+            }
+        }
+
         float dir[3] = { Cd[0] - chest[0], Cd[1] - chest[1], Cd[2] - chest[2] };
         float dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
         if (dl > 1e-3f) {
             for (int i = 0; i < 3; ++i) dir[i] /= dl;
             for (int it = 0; it < 24; ++it) {
                 bool inside = false;
-                for (int i = 0; i < 4; ++i)
-                    if (core::SegmentDistance(Cd, cap[i].a, cap[i].b) < cap[i].r) { inside = true; break; }
+                for (const Capsule& c : caps)
+                    if (core::SegmentDistance(Cd, c.a, c.b) < c.r) { inside = true; break; }
                 if (!inside) break;
                 for (int i = 0; i < 3; ++i) Cd[i] += dir[i] * 0.05f;
             }

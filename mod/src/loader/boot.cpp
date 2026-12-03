@@ -57,6 +57,7 @@
 #include "net/audio/intvox.hpp"
 #include "net/audio/footsteps.hpp"
 #include "net/audio/sp-parity.hpp"
+#include "net/audio/voipspike.hpp"
 #include "net/audio/vintage.hpp"
 #include "net/audio/voxchar.hpp"
 #include "net/audio/vox-effort.hpp"
@@ -372,6 +373,7 @@ namespace boot {
 		static void Audio(uint64_t now)
 		{
 			net::audio::sp_parity::Tick(now); // SP foley / Agility quiet / sound census / reload vox (before footsteps)
+			net::audio::voipspike::Tick(now); // VOIP stage-2 spike: runtime PCM through the game audio engine (dev, t2r-voip-spike.txt)
 			net::audio::voxchar::Tick(now); // missing head voice -> faction group (safetyhook, ext yields)
 			net::audio::vintage::Tick(); // Vintage Rifle shot from Part I PCM or the stock hunting rifle event
 			net::audio::shivsting::Tick();  // shiv victim shock sting + drums (ported from tools/ext/shiv_sting.c)

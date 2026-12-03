@@ -35,6 +35,7 @@
 #include "net/match/kick-state.hpp"
 #include "net/match/dedicated.hpp"
 #include "net/audio/voice.hpp"
+#include "net/audio/voipspike.hpp"
 #include "net/match/melee-bridge.hpp"
 #include "net/match/melee-pullout-bridge.hpp"
 #include "net/gift/gift.hpp"
@@ -2589,6 +2590,7 @@ namespace net::replication {
             net::audio::explus::Reset();
             net::audio::footsteps::Reset();
             net::audio::sp_parity::Reset();
+            net::audio::voipspike::Reset();
             net::audio::vintage::Reset();
             net::audio::voxchar::Reset();
             net::audio::effort::Reset();

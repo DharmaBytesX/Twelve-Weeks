@@ -424,8 +424,14 @@ namespace net::audio::sp_parity::core {
     // ext's once-per-process bag-foley NOP check. p points at exe+0x38b3df.
     inline bool BagGateBytes(const uint8_t* p, bool& alreadyPatched) noexcept
     {
+        // build-202 reference `T2R_EXE_L` (tlou-ii-l.exe review; private asset): exe-l wants 0x58.
+#ifdef T2R_EXE_L
+        static const uint8_t want[9] = { 0x40, 0x84, 0xf6, 0x0f, 0x84,
+                                         0x58, 0x2b, 0x00, 0x00 };
+#else
         static const uint8_t want[9] = { 0x40, 0x84, 0xf6, 0x0f, 0x84,
                                          0x57, 0x2b, 0x00, 0x00 };
+#endif
         static const uint8_t nop6[6] = { 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00 };
         alreadyPatched = false;
         if (!p)

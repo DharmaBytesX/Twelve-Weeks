@@ -829,7 +829,14 @@ namespace net::match::bloodbuild {
                 return;
             uint8_t* exe = reinterpret_cast<uint8_t*>(GetModuleHandleW(nullptr));
             static const uint8_t pro[8] = { 0x48, 0x89, 0x5c, 0x24, 0x10, 0x57, 0x48, 0x83 };
-            if (std::memcmp(exe + 0x20803a0, pro, 8) || std::memcmp(exe + 0x2080430, pro, 8)) {
+            // build-202 `T2R_EXE_L` (tlou-ii-l.exe; private asset): exe-l thunk jmp target differs.
+#ifdef T2R_EXE_L
+            static const uint8_t kThunk[9] = { 0x48, 0x8b, 0x49, 0x70, 0xe9, 0x07, 0x4e, 0x53, 0x00 };
+#else
+            static const uint8_t kThunk[9] = { 0x48, 0x8b, 0x49, 0x70, 0xe9, 0x57, 0x5f, 0x52, 0x00 };
+#endif
+            if (std::memcmp(exe + 0x20803a0, pro, 8) || std::memcmp(exe + 0x2080430, pro, 8)
+                || std::memcmp(exe + 0x1b5a440, kThunk, 9)) {   // 141b5a440: mov rcx,[rcx+70]; jmp 1420803a0
                 g_bbPinBad = true;
                 TO1_LOG("[BLOOD] particle module pool code differs - mud / wipe modules not held\n");
                 return;
