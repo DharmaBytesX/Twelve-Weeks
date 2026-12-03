@@ -374,6 +374,14 @@ public partial class MainWindow
 			all.Add(sl);
 			all.Add(BLine("Width", "degrees", BenchBox(() => _bench?.Lamps[i].Cone ?? 0f, v => BenchEdit(p => p.Lamps[i].Cone = Math.Clamp(v, 5f, 160f)), "0.0")));
 		}
+		Button Times(string t, float k) => BBtn(t, () => BenchEdit(p =>
+		{
+			for (int i = 0; i < 3; i++)
+			{
+				p.Lamps[i].Intensity = MathF.Round(p.Lamps[i].Intensity * k, 3);
+			}
+		}), "Changes the strength of all three lamps together. A pale table or a place in the sun needs weaker lamps.");
+		all.Add(BEven(Times("All lamps darker", 0.8f), Times("All lamps brighter", 1.25f)));
 		UIElement far = BenchNums("Long guns, move", () => _bench?.Move ?? default, v => BenchEdit(p => p.Move = v), "The lamps move this far for the longest gun.");
 		((FrameworkElement)far).Margin = new Thickness(0, 16, 0, 0);
 		all.Add(far);

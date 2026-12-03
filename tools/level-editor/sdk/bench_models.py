@@ -226,6 +226,56 @@ def build(tsv, guns):
     print(len(out), "models")
 
 
+def drop_hidden(le, f, kept):
+    """The triangles that only the hidden objects use become zeros: the file keeps its size and layout, but packs much smaller.
+    -> bytes cleared"""
+    p = le.ndpak.Pak(f)
+    use = set()
+    for it in le.find_instances(p):
+        if it.pak_off in kept:
+            for _, ids in it.names:
+                use |= set(ids)
+    if not use:
+        raise SystemExit("no shown meshes in " + f)
+    def ranges(sm):
+        yield sm["index"], sm["index"] + 2 * sm["icount"]
+        for st in sm["streams"]:
+            if st["buf"]:
+                yield st["buf"], st["buf"] + st["size"]
+    d = bytearray(p.d)
+    keep = bytearray(len(d))                                  # 1 = something shown reads it, or no mesh at all
+    for i, sm in enumerate(p.submeshes):
+        if i in use:
+            for a, b in ranges(sm):
+                a, b = max(0, a - 64), min(len(d), b + 64)    # (the bit reader looks a little past the end)
+                keep[a:b] = b"" * (b - a)
+    n = 0
+    for i, sm in enumerate(p.submeshes):
+        if i not in use:
+            for a, b in ranges(sm):
+                if a <= 0 or b > len(d):
+                    continue
+                while a < b:                                   # (the parts nothing shown reads)
+                    while a < b and keep[a]:
+                        a += 1
+                    e = keep.find(1, a, b)
+                    e = b if e < 0 else e
+                    d[a:e] = bytes(e - a)
+                    n += e - a
+                    a = e
+    # nothing that is not mesh data may change: every page pointer, and the shown meshes
+    q = le.ndpak.Pak.__new__(le.ndpak.Pak)
+    open(f + ".tmp", "wb").write(d)
+    q.__init__(f + ".tmp")
+    assert q.fix == p.fix and len(q.submeshes) == len(p.submeshes) and all(q.q(o) == p.q(o) for o in p.fix), "a pointer was cleared"
+    for i in use:
+        for a, b in ranges(p.submeshes[i]):
+            assert q.d[a:b] == p.d[a:b], "a shown mesh was cleared"
+    assert [x[:3] for x in q.items] == [x[:3] for x in p.items], "an item was cleared"
+    os.replace(f + ".tmp", f)
+    return n
+
+
 def place(name, pos, yaw, out, lvl=None):
     """-> (level name, pak68.txt lines) of a copy moved so that the prefab's pivot stands at pos"""
     import prefab_level as P
@@ -241,6 +291,7 @@ def place(name, pos, yaw, out, lvl=None):
     os.makedirs(out, exist_ok=True)
     f = os.path.join(out, lvl + ".pak")
     le.apply_plans(le.plan_edits([e], p, None), open(os.path.join(src, base + ".pak"), "rb").read(), None, f, None, lambda *a: None, p)
+    drop_hidden(le, f, {x.pak_off for x in le.find_instances(le.ndpak.Pak(f)) if x.pak_off in {int(k, 16) for k in meta["kept"]}})
     return lvl, [ln.replace(base, lvl) if ln.endswith(" " + base) else ln for ln in meta["pak68"]]
 
 
