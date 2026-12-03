@@ -248,7 +248,7 @@ def drop_hidden(le, f, kept):
         if i in use:
             for a, b in ranges(sm):
                 a, b = max(0, a - 64), min(len(d), b + 64)    # (the bit reader looks a little past the end)
-                keep[a:b] = b"" * (b - a)
+                keep[a:b] = bytes([1]) * (b - a)
     n = 0
     for i, sm in enumerate(p.submeshes):
         if i not in use:
