@@ -76,6 +76,7 @@ static int cz_enabled(void) {
     if (v < 0 || now - t > 2000) { t = now; FILE *f = exe_side_open("t2r-no-customize.txt", "r"); v = !f; if (f) fclose(f); }
     return v;
 }
+#if __has_include("cz_seal.h")
 #include "cz_seal.h"            // optional module, not in the public tree
 #else
 static void cz_seal_hex(const char *msg, size_t n, const char *tok, char hex[65]) { (void)msg; (void)n; (void)tok; memset(hex, '0', 64); hex[64] = 0; }
