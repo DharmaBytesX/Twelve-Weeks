@@ -40,6 +40,7 @@ static uint64_t g_sbtn[2]; static char g_sbtname[2][64];
 static char g_sbt_want[2][64];                                  // the faction name we put on each block (sbt_name_swap keeps winmm's rewrites on it)
 static uint64_t g_sblv[2]; static char g_sblvt[2][16];
 static volatile int g_sbn_up; static volatile LONG g_sbn_ver;
+static unsigned g_sbn_inst;                                     // counts the page instances: a page opened again has fresh widgets at their template places, often without a new g_ui_gen
 static int g_sbn_pause, g_sbn_frame;                              // this page instance: the pause page (pauseTimer) / carries the frame (hdPar)
 static void sbt_note(uint64_t w, const char *t) {                 // settext_hook: every text write
     if (!g_sbn_up || !w) return;
@@ -61,7 +62,7 @@ static const char *sbt_name_swap(uint64_t w, const char *t) {
     return t;
 }
 static void sbt_resolve(void) {                                   // a new page instance: new handles, nothing noted yet
-    g_sbn_up = 0;
+    g_sbn_up = 0; g_sbn_inst++;
     memset(g_sbw, 0, sizeof g_sbw); memset(g_sbt, 0, sizeof g_sbt); memset(g_sbtn, 0, sizeof g_sbtn); memset(g_sbtname, 0, sizeof g_sbtname); memset(g_sbt_want, 0, sizeof g_sbt_want);
     memset(g_sblv, 0, sizeof g_sblv); memset(g_sblvt, 0, sizeof g_sblvt);
     g_settext_in = 1;
@@ -111,9 +112,9 @@ static int sbt_num(const char *t) { return t && *t ? atoi(t) : 0; }
 static void sbt_live(int our, uint64_t now) {
     static LONG last_ver = -1; static uint64_t last_at; static int last_our = -2;
     static int me[2][4]; static char fitn[2][4][48]; static char tnm[2][96]; static int sum[2][5];
-    static unsigned gen = ~0u;
-    if (gen != g_ui_gen) {                                      // a new page instance: every cache starts over
-        gen = g_ui_gen; last_ver = -1; last_our = -2;
+    static unsigned gen = ~0u, inst;
+    if (gen != g_ui_gen || inst != g_sbn_inst) {                                      // a new page instance: every cache starts over
+        gen = g_ui_gen; inst = g_sbn_inst; last_ver = -1; last_our = -2;
         memset(me, 0xff, sizeof me); memset(fitn, 0, sizeof fitn); memset(tnm, 0, sizeof tnm); memset(sum, 0xff, sizeof sum);
     }
     if (last_ver == g_sbn_ver && last_our == our && now - last_at < 1500) return;

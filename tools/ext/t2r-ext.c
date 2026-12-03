@@ -4709,11 +4709,17 @@ static int fl_hud_team(void) {
 // team1_name the other - as if row 0 were always our team. With the clan side answer both screens showed the same rows (both
 // players WLF, "why is WLF Bravo in both?": row 0 = Bravo's team read WLF on A too, where Alpha's own team was labelled SERAPHITES).
 // Here our own row wears our clan side and the other row the other faction (2013: your team is your faction, the enemy the other one).
+// The answer also picks the PLAYERS of the blocks: winmm fills block 0 with the players of team <answer> and block 1 with the others (v1.08 0x180062ff7,
+// the source winmm's FillScoreboardTeam). With the answer above, a Seraphite of team 0 and a WLF of team 1 saw their own team under THE ENEMY. sbteam.c places,
+// names and tags the blocks by the team index, so the answer is always 0 = block <t> holds team <t>.
 static int team_of_slot(uint32_t slot);
+static int sbt_off(void);
 static int fl_sb_team(void) {
     int raw = ((int (*)(void))VMA(0x1800589E0))();
     int side = clan_side_now();
-    if ((raw != 0 && raw != 1) || !side) return raw;
+    if (raw != 0 && raw != 1) return raw;
+    if (!sbt_off()) return 0;
+    if (!side) return raw;
     uint32_t me = *(uint32_t *)VMA(0x180138090);
     int row = me < T2R_MAX_PEERS ? team_of_slot(me) : 0;      // our scoreboard row (team index)
     int ours = side == 1;                                       // 1 = WLF
