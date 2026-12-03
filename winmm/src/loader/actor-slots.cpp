@@ -1,4 +1,4 @@
-// Actor lines per level: 512 -> 768, set at winmm's DLL_PROCESS_ATTACH before the engine reads the level list.
+// Actor lines per level: 512 -> 896, set at winmm's DLL_PROCESS_ATTACH before the engine reads the level list.
 //
 // Why: LevelDef::ReadTxtFile (exe+1ff2030) reads pak68.txt and stops the game at boot when one level lists more than 512 actors
 // ("Level %s references too many actor packs"). All additions of the mod are in one level, which is full.
@@ -6,7 +6,7 @@
 // What: the limit belongs to the reader alone. It collects a level's actors in two arrays of 512 on its stack and then makes the
 // level's own list in its exact size. LevelMgr, LoadRegistry and Level walk that list by its count; their tables hold 1194 levels and
 // actors together (106 + 1088), the package table 3000.
-// The two arrays move into a gap of the stack frame: rsp goes down by 0x3080 more, rbp and everything that hangs on it stays, so the
+// The two arrays move into a gap of the stack frame: rsp goes down by 0x3900 more, rbp and everything that hangs on it stays, so the
 // new room lies between the rsp locals and the rbp locals. 12 constants of the code and 2 of its unwind data change, no code moves.
 //
 // actor-slots-sites.inc holds the sites of the four game exes, written by tools/winmm_abi/actor_slots_sites.py.

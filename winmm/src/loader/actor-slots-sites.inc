@@ -1,14 +1,14 @@
 // written by tools/winmm_abi/actor_slots_sites.py from the four game exes. Do not edit by hand.
-constexpr uint32_t kActorsStock = 512, kActors = 768;
+constexpr uint32_t kActorsStock = 512, kActors = 896;
 constexpr Kind kKinds[] = {   // stock constant, new constant, bytes
-	{ 0x200, 0x300, 4 },
-	{ 0x418, 0xFFFFCF00, 4 },
-	{ 0xC20, 0x1230, 2 },
-	{ 0xC2A, 0x123A, 2 },
-	{ 0x1000, 0x1840, 4 },
-	{ 0x1418, 0xFFFFE740, 4 },
-	{ 0x6100, 0x9180, 4 },
-	{ 0x6150, 0x91D0, 4 },
+	{ 0x200, 0x380, 4 },
+	{ 0x418, 0xFFFFC680, 4 },
+	{ 0xC20, 0x1340, 2 },
+	{ 0xC2A, 0x134A, 2 },
+	{ 0x1000, 0x1C80, 4 },
+	{ 0x1418, 0xFFFFE300, 4 },
+	{ 0x6100, 0x9A00, 4 },
+	{ 0x6150, 0x9A50, 4 },
 };
 constexpr Site kSitesSteam[] = {   // 14 sites: RVA of the constant, kind
 	{ 0x1FF2049, 6 }, { 0x1FF2552, 0 }, { 0x1FF25A5, 0 }, { 0x1FF2616, 5 }, { 0x1FF2649, 0 }, { 0x1FF269C, 0 },

@@ -1,4 +1,4 @@
-"""actor_slots_sites.py - the patch sites of winmm/src/loader/actor-slots.cpp (actor lines per level 512 -> 768).
+"""actor_slots_sites.py - the patch sites of winmm/src/loader/actor-slots.cpp (actor lines per level 512 -> 896).
 
     python tools/winmm_abi/actor_slots_sites.py <Steam tlou-ii.exe> <Steam tlou-ii-l.exe> <Epic tlou-ii.exe> <Epic tlou-ii-l.exe> [--check]
 
@@ -17,8 +17,8 @@ from geo_slots_sites import Exe
 HERE = os.path.dirname(os.path.abspath(__file__))
 INC = os.path.join(os.path.dirname(os.path.dirname(HERE)), "winmm", "src", "loader", "actor-slots-sites.inc")
 
-OLD, NEW = 0x200, 0x300
-ROOM = 0x308                       # entries of each new array: the engine's check lets index NEW through
+OLD, NEW = 0x200, 0x380
+ROOM = 0x390                       # entries of each new array: the engine's check lets index NEW through
 GROW = 2 * ROOM * 8                # bytes the frame grows by, both arrays live there
 assert GROW % 0x80 == 0
 
