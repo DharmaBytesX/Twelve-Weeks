@@ -234,6 +234,11 @@ namespace net::ui::death_ui {
             { "shotgun-tactical", "TACTICAL SHOTGUN", "streaming/t2r/icons/tac-shotgun.png" },
             { "rifle-m14-semi", "SEMI-AUTO RIFLE", "streaming/t2r/icons/m14.png" },
             { "rifle-burst", "BURST RIFLE", "streaming/t2r/icons/burst-rifle.png" },
+            // rifle-vz58 (Twelve-Weeks-Main Client 202): Combat Rifle. `rifle-vz58` is a
+            // game asset (a Vepr clone); the icon streaming/t2r/icons/vz58.png may be
+            // out-of-tree. Fail-closed: SetImage no-ops on a null / missing image and the
+            // icon is only shown when found, so no fake art is introduced.
+            { "rifle-vz58", "COMBAT RIFLE", "streaming/t2r/icons/vz58.png" },
             { "pistol-cz75-enforcer", "ENFORCER", "streaming/t2r/icons/cz75.png" },
             { "pistol-el-diablo", "EL DIABLO", "streaming/t2r/icons/el-diablo.png" },
             { "shotgun-shorty", "SHORTY", "streaming/t2r/icons/shorty.png" },
@@ -712,9 +717,49 @@ namespace net::ui::death_ui {
     // is consumed once. HpState needs no note (the hp / Death edge is always read).
     void NoteEdge(core::EdgeKind kind, uint64_t atMs, int killerSlot, uint64_t weapon);
 
+    // ext R-5Z22 `was_down` (Twelve-Weeks-Main Client 202, du_track_self). hp lost
+    // while downed, or on the bleed-out frame (downed_ms refreshed every frame we lie
+    // downed; native keeps the down-start stamp), is NEVER our own explosive: the
+    // hp-loss check is `&& !was_down`, so the card falls through to the downer
+    // (molotov case). This returns `was_down`. Native has no own-explosive
+    // du_track_self; `!WasDown(...)` is the guard to apply. Native net::match::downed supplies the ext's g_downed /
+    // downed_ms; `nowMs` is the same monotonic clock; window = kProtectMs (ext 1000).
+    bool WasDown(uint64_t nowMs) noexcept;
+
     // Living, watchable teammate slots (ext DuMates). Drives the spectate offer and
     // the switch prompt; the native glue also uses them to cycle the lobby target.
     void NoteSpectateOptions(const int* slots, int count);
+
+    // ---- respawn watchdog (Twelve-Weeks-Main Client 202 `du_respawn_watch`) ------
+    // ext hooks death_check_hook (0x18003482a, player-in-state?(Death)) to replay the
+    // rising death edge when the engine's countdown (wave_timer_start) never started.
+    // Native has no such hook on PLAYER::IS_IN_STATE; `RespawnWatch` is applied to the
+    // native dead answer (net::match::...::tick::LocalDeath `dead`) instead.
+    //
+    // `real` is the engine's own answer (or, with t2r-test-no-death-edge.txt, forced
+    // off). Requires: match live (match_substate == 6 / net::match::liveness::Live()),
+    // phase==1, seenDead, !final, ~1.5 s seen dead, hp<=0, lives, lobby readable.
+    // `g_resp_timer_ms`/lobby +0x2bf8 + lobby +0x2ca4 in ext map to native
+    // respawnTimer.Running()/NoteRespawn + engine::lobby + engine::ptr::Readable.
+    // Returns the (possibly forced) dead answer. Off: t2r-no-respawn-watch.txt.
+    // Dev: t2r-test-no-death-edge.txt. Native `g_rw_*`.
+    bool RespawnWatch(bool real, uint64_t nowMs) noexcept;
+
+    // Lobby offsets the ext reads (engine::lobby::Object + engine::ptr::Readable).
+    inline constexpr size_t kRespTimerOff   = 0x2bf8;   // respawn timer; +8 = running
+    inline constexpr size_t kRespRunningOff = 0x2bf8 + 8;
+    inline constexpr size_t kMatchOverOff   = 0x2ca4;   // engine::lobby match-over byte
+    // team lives native equivalent: net::match::Get().BlueLives() (ext VMA lives fn).
+    inline constexpr uint64_t kRespawnWatchDelayMs   = 1500; // seen dead before forcing
+    inline constexpr int      kRespawnWatchMaxTicks  = 400;  // ext max ~400 forced ticks
+    inline constexpr int      kNoReinforcementsFloor = -1000;// ext lives>-1000
+
+    // Native `g_rw` (not in tree; ported). Read-only for tests / diagnostics.
+    struct RespawnWatchState {
+        uint64_t t0 = 0;   // == core::State.t0 for this death
+        int      step = 0; // 0 none, 1 replayed edge once, 3 done / countdown running
+        int      n = 0;    // forced ticks
+    };
 
     bool Active() noexcept;
 

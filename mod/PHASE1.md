@@ -44,7 +44,7 @@ ext gate was flipped and no wire opcode was renumbered.
 | 10 | Localisation | `loc.c` / `loc_pl.h` (lookup + language detection every 2 s) | **ported** — `engine/locale.*` (language registry + table-driven lookup, exact / `%d`-`%s` templates / `{1}` captures / `{N|…}` plurals / rich-text split / diacritic fold), `engine/loc_table_pl.hpp` (ported Polish table), `net/social/friends-state.*` (`Tr` uses the active table) | engine text-lookup probe for `auto` detection is not wired in mod/ yet (auto resolves to English); only the Polish table ships, other languages resolve to English until their generated table is added |
 | 11 | Tabbed page frame / composed outfits (build 191) | `nrui.c` (`nr_style.py`), `customize_compose.c` (`MSG_CUSTOM_LOOK`, `cz_body_*`) | **partial** — the CUSTOMIZE owners drive the nrui frame/prompts on generated `anim-group.*` paths and reserve `NEVT_CUSTOM_LOOK` 0x59 with its fixed 18-byte body; no composed `look2` consumer | needs §3 widgets, the composer/mannequin seam and `mod/widgets/`; no cutover |
 | 12 | Built-header guard (build 191) | `build_ext.py check_built_headers()`, `__has_include("vintage_bolt_built.h")`, `T2R_EXT_NO_BUILT_H=1` | **partial** — `T2R_DATA_*` compile gates and stub strategy exist | wire a mod build-time presence check for generated headers |
-| 13 | Remote-puppet playout (netsmooth) | `netsmooth.c`: msg 5/7 pairing, jitter buffer, adaptive delay + playout clock, lerp/slerp + extrapolation, error correction, 10 s `net stats:`; winmm apply/alpha/compose hooks + pinned VAs | **ported (live apply)** — `net/game/net-smooth.*` pure core + `net-smooth-bridge.*` native clock/stats; feeds in `net-session.cpp`, locator cutover in `net-replication.cpp` with an unprimed fallback | ext fixed-VA patches / winmm hooks / send cap / relay dedup / host-bw / root-vec4 / anim-clock advisory have no native equivalent; no live game A/B yet |
+| 13 | Remote-puppet playout (netsmooth) | `netsmooth.c`: msg 5/7 pairing, jitter buffer, adaptive delay + playout clock, lerp/slerp + extrapolation, error correction, 10 s `net stats:`; winmm apply/alpha/compose hooks + pinned VAs | **ported (live apply)** — `net/game/net-smooth.*` pure core + `net-smooth-bridge.*` native clock/stats; feeds in `net-session.cpp`, locator cutover in `net-replication.cpp` with an unprimed fallback; build 202 `NsSendGate` in `SendPhase()` and `NsClockSrc` in `UpdatePlayClock()` replace the reference's shared send cap and anim-clock patches | relay dedup / host-bw / root-vec4 and the dev netsim have no native equivalent; no live game A/B yet |
 | 14 | Chat / friend messages (build 199–201) | `chat.c` + pure `chat.h` (`MSG_CHAT 0xC7`, typed-key catcher), `friends13.c` MESSAGES tab (`0xD8` sub `14` `S_CHAT`, subs `15..19` for chat, `S_PSAY` / `S_PCHAT`), `padact.h` activity for AFK | **ported** — `net/chat/chat-core.hpp` (UTF-8 clean, slur filter, 0xC7 v1/v2 packet build / parse, party reply reader) + `tests/chat_core_test.cpp`; `net/chat/chat.cpp` (four stores, editor, 0/150/450 ms peer resend, 420-byte 0xD8 chat subs 14..19, HUD / ESC / MP panels via `engine::widget`); `engine/text-input.hpp/.cpp` is the one shared sampler + typing gate (native keyboard hook / raw-input pair when ext is absent, friends13 shares it); `engine/pad-act.hpp` feeds the existing `net/match/afk.cpp` Tick; the LOBBY tab reads requeue's persistent-lobby latch (`TicketHeld()`, the 0xBD `rqb` / `rqp` counters) and own-name colour reads the 0xE1 clan `ro` (`OwnRole()`), others the 0xBF table | chat widget definitions are not in this repo, so panel writes stay inert until a GUI pak carries `chat_widgets.py`; no live A/B; no second AFK path, no chat-specific settext / keyboard hook (the shared native pair installs only without ext) and no ext toggle / wire change |
 
 ---
@@ -967,12 +967,17 @@ State and AnimCmd share `g_myStateSeq`, so the ext's msg-5/msg-7 pairing is pres
 fallback while the ring is unprimed / a sender clock changes. `replication::Tick()` rolls the
 stats window and `ResetRuntime()` clears all slots.
 
-**Out of scope (no native equivalent, need a live exe):** the winmm apply/alpha/compose hooks
-and fixed-VA code patches (`+0x68/+0x74/+0xc5`, time ring `+0x2820/38/3c`, reset bit
-`+0x77e4`, anim clock `+0x74c8`), the anim-clock advisory `g_nsAnim`, the send cap / relay
-dedup / host-bw LOD, the five root-vec4 interpolation (not present in `PlayerNetState`) and
-the dev netsim. The native anim layer keeps its own 25 ms play clock; this port does not couple
-to it.
+**Native seams (build 202, `5c1f540`).** The reference's winmm hook sites are unnecessary
+here because this tree owns both ends of the path. `net-session.cpp::SendPhase()` calls
+`NsSendGate()` once per frame and skips the State + AnimCmd pair when it returns 0 (default
+every frame; `t2r-net-sendcap.txt` is re-read every 5 s), and
+`anim-rx.cpp::UpdatePlayClock()` calls `NsClockSrc()` so a primed slot uses the netsmooth
+replay target instead of the local 25 ms target. The msg-5 apply / msg-7 recv hooks and fixed
+VAs (`+0x68/+0x74/+0xc5`, time ring `+0x2820/38/3c`, reset bit `+0x77e4`, anim clock
+`+0x74c8`) have no native equivalent because there is no winmm layout to patch.
+
+**Out of scope (no native equivalent, need a live exe):** relay dedup / host-bw LOD, the five
+root-vec4 interpolation (not present in `PlayerNetState`) and the dev netsim.
 
 **Verification.** `mod/tests/netsmooth_core_test.cpp` is a standalone C++17 harness (feeds +
 sampling, pairing, teleport detection, dequantisation, sender-clock rebase, msg-7 loss,
@@ -1087,7 +1092,7 @@ surfaces; the ext changes do not move their gates or wire bytes.
 
 Honest gate (same as §12): no cutover, no `t2r-*.txt` toggle flipped in-repo, no ext wire opcode
 renumbered. The four module surfaces above are now native but untested in-game; the remaining
-ext work (team-move rejoin, netsmooth's winmm / fixed-VA hooks, GUI pak widgets) stays ext-owned.
+ext work (team-move rejoin, netsmooth's relay dedup / host-bw, GUI pak widgets) stays ext-owned.
 
 **Native-owner bridges (2026-11-25 batch `gunlimit` / `helpcall` / `interrogation` /
 `interrogation_hud` / `intwarp`).** Four new `net/` owners, each with a pure `*-core.hpp` and a
@@ -1116,6 +1121,65 @@ seam): lockbox props / safe-dial pose / SP clips, `world_prompt`, lockbox spin +
 winmm match-end `0x180062B00`, `ach_note`, `cz_career_safe`, helpcall mark-button latch
 `0x18013A7D0` + `Mark()` consumer + voice lines, intwarp animation-speed signal + `iw_tick` clock
 pull, gunlimit spawn-kit hook; `Mark()` exposed no consumer; `Mark()`/world-marker inert.
+
+---
+
+## 15. Build 202 — net-smooth / chat / death UI / net-direct (ported)
+
+`main` build-202 (`5c1f540`, `16585c8`) reworks four already-ported modules. They are now
+native owners with no address indirection and no reference-winmm patch layer:
+
+- **`netsmooth.c`** — the shared msg-5/msg-7 send cap and the animation replay clock are
+  ordinary native code: `net-session.cpp::SendPhase()` calls `NsSendGate()` (one decision per
+  frame, 0 skips State + AnimCmd) and `anim-rx.cpp::UpdatePlayClock()` calls `NsClockSrc()`.
+  `t2r-net-sendcap.txt` is re-read every 5 s; the native default is every frame (no pose-ring
+  advertisement), the reference's 30 Hz default keyed off `.t2r8`.
+- **`chat.c`** — admin purple lines (S_ACHAT 22), per-line team tags and MATCH copies, repeat
+  note refresh, scrolled-back rows, server mute (S_MUTE 20), lobby chat during the countdown,
+  REPORT PLAYER stand-down and per-match/per-peer dedupe resets. The native stores / editor
+  remain in `net/chat/chat.cpp`; widget JSON stays out of tree and fails closed.
+- **`death_ui.c`** — `rifle-vz58` melee-attack next (`t2r-du-switch-melee-old.txt`), the
+  `WasDown` guard and the respawn watchdog (`t2r-no-respawn-watch.txt`,
+  `t2r-test-no-death-edge.txt`). Producers are `net::match::downed`, lobby `+0x2bf8/+0x2ca4`
+  and `engine::local_player::Health`; `vz58.png` fails closed when absent.
+- **`netdirect.c`** — dedicated voice-only helper path, `t2r-voice.txt helper=<port>`
+  (default 7777), kind-4 voice in/out, a ping loop from slot 0 and the 700-byte helper buffer.
+  `DED_OP_CAPS_REPLY` is removed; `Dedicated()` is `net::match::dedicated::IsDedicated()`;
+  `net::direct::SendVoice` emits kind-4 out, the kind-4 sink is `net::voice::Receive`; no wire change.
+
+`chat_core_test`, `death_ui_core_test` and `netsmooth_core_test` pass standalone; there is no
+local game build, so the live A/B remains outstanding. The native owners yield to a loaded
+`t2r-ext.dll` and do not flip any ext toggle.
+
+### Dedicated match server + voice (build-202 `dedicated.c` / `voice.c`, ported)
+
+- **`dedicated.c`** -> `net/match/dedicated-core.hpp` + `dedicated.{hpp,cpp}`
+  (`net::match::dedicated::`). Pure core (standalone `dedicated_core_test`): IPv4/region lookup,
+  `MSG_SRVSPN` 0xA1 op1/op2 spawn frames, `kDedicatedCaps` 0xC4 / `kDedicatedCapsReply` 0xC5 +
+  `NEVT_SRVSPN` 0xA1 pins, matchd carrier-State marker `(0,-10000,0)` + repeated-sequence drop,
+  ping median. Owner: per-session latch once role leaves `None` using `MatchInfo.relayIp/port`
+  against the daemon region list (`g_ded`/`g_ded_latched` kept for netdirect), slot-0 `JoinGameRelay`
+  (`net::session::JoinGameRelay`, no code patched), carrier skip + event read in
+  `net::session::HandleState`, `note_accepted` per slot. Menu region report every 15 s (5 min with
+  no region) on a worker: `net::daemon::{Addr,Rpc,MarkAlive,AliveWithin}`, token `net::account::Token()`,
+  `t2r-no-dedicated.txt`, `t2r-dedicated.txt pref=0..3`, no region pings when off, stop after 3
+  old-daemon failures, 3-ping UDP to matchd. Tick `net::match::dedicated::Tick()` first thing in
+  `NetTick`; reset `net::replication::ResetRuntime`. **Residual:** `MSG_SRVSPN` op1/op2 not sent —
+  no native world spawner enumeration (wire ported; `SetSpawnerTable` seam; fails closed).
+- **`voice.c`** -> `net/audio/voice-core.hpp` + `voice.{hpp,cpp}` (`net::voice::`). Pure core
+  (standalone `voice_core_test`): IMA ADPCM 16 kHz 163 B / 8 kHz 83 B 20 ms self-contained frames,
+  `MSG_VOICE` 0xD0 + `NEVT_VOICE` 0xD0 pin, packet `[0x10|codec][u16 seq][u8 nf][u8 flags]`, 2-frame
+  packets, jitter ring 48 kHz + 16k→48k linear + 3x + gap silence + late drop + end-of-spurt,
+  80-frame/s flood cap, mic spam detector (20 s window, duty≥0.90 dips≤0.10, two hits → 60 s cut +
+  server strike seam), AGC, knee, team/prox falloff. Owner: waveIn (system winmm, 16 kHz mono, 20 ms,
+  `kNCap`, `WAVE_MAPPER`, mic `t2r-voice.txt`), push-to-talk / open-mic + VAD, `t2r-no-voice.txt` /
+  `t2r-voice.txt` / `t2r-voice-mute.txt`, voice bans (`VbanSet` from S_MUTE in chat), transport order
+  matchd voice socket `[05][sid][src][dst][pkt]`+`[06]` (dedicated) → netdirect kind 4 → reliable
+  `NEVT_VOICE`; playback `engine::pcm`. tick `net::voice::Tick()`; reset `ResetRuntime`. **Residuals:**
+  seamless streaming playback (ext external-tone grain 0x38 + patched `VC_POOL` sfx-info + spawn wrapper
+  + callback) has no native callback → chunked `engine::pcm::PlayRaw`; matchd lobby-helper voice;
+  push-to-talk pad / test source / pan-distance debug; death-cut uses native dead; no voice pool PCM.
+  Server voice-banned name list (`vban`/`vbn`) not yet parsed by chat-core.
 
 ---
 

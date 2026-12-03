@@ -1035,4 +1035,50 @@ namespace engine::pad {
         return 1;
     }
 
+
+    // ---- build-202: padinj_bot_stick / padinj_fin_diag ----------------------
+
+    bool BotStick(float* x, float* y)
+    {
+#ifdef TO1_RELEASE
+        (void)x; (void)y; return false;
+#else
+        // ext t2r-bot-stick-read-off.txt = none; 2 s cached presence.
+        static int offV = -1; static uint64_t offAt = 0;
+        const uint64_t n = GetTickCount64();
+        if (offV < 0 || n - offAt > 2000) {
+            offAt = n; offV = engine::flag::Present("t2r-bot-stick-read-off.txt", 120) ? 1 : 0;
+        }
+        if (offV || g_state.load(std::memory_order_relaxed) != 1
+            || !g_noFocusSet.load(std::memory_order_relaxed)
+            || n >= g_stickUntil.load(std::memory_order_relaxed)) return false;
+        const float lx = g_stick[0].load(std::memory_order_relaxed);
+        const float ly = g_stick[1].load(std::memory_order_relaxed);
+        const float rx = g_stick[2].load(std::memory_order_relaxed);
+        const float ry = g_stick[3].load(std::memory_order_relaxed);
+        const bool swap = g_stickSwap.load(std::memory_order_relaxed) != 0;
+        if (x) *x = swap ? rx : lx;
+        if (y) *y = swap ? ry : ly;
+        return true;
+#endif
+    }
+
+    void FinDiag(int* blk, int* botMel)
+    {
+        const uint64_t now = GetTickCount64();
+        CommandWatch* w = Watch("melee-attack");
+        const uint64_t m = w ? w->mask.load(std::memory_order_relaxed) : 0;
+        if (blk) *blk = m && g_blockUntil.load(std::memory_order_relaxed)
+            && now < g_blockUntil.load(std::memory_order_relaxed)
+            && (g_blockMask.load(std::memory_order_relaxed) & m) != 0;
+        int bot = 0;
+        if (m) {
+            for (int i = 0; i < kMaxSlots; ++i) {
+                if ((g_slots[i].mask.load(std::memory_order_relaxed) & m)
+                    && g_slots[i].blockable) { bot = 1; break; }
+            }
+        }
+        if (botMel) *botMel = bot;
+    }
+
 }

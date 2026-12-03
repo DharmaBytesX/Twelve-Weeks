@@ -14,10 +14,15 @@
 // This is the PURE CORE: the sample ring, msg-5/msg-7 pairing, jitter/loss/delay estimation,
 // playout clock, interpolation / extrapolation / correction, stutter metrics and statistics.
 // It is engine-free and single-threaded (all feeds run on the game thread), using a double
-// millisecond timeline supplied by the caller (native bridge: engine::frame::NowMs()). The
-// ext's fixed-VA engine patches, winmm apply/alpha/compose hooks, send cap, relay dedup,
-// host-bw gating, anim-clock target and root-vec4 interpolation have no native equivalent and
-// are NOT ported; the native anim layer already owns its own 25 ms play clock.
+// millisecond timeline supplied by the caller (native bridge: engine::frame::NowMs()).
+//
+// The pure core itself stays engine-free. On top of it, Twelve-Weeks-Main commit 5c1f540
+// (tools/ext/netsmooth.c) is ported NATIVELY in the second half of this header: the shared
+// msg-5/msg-7 send gate is applied directly in net-session's SendPhase(), and the anim-clock
+// target is read by anim-rx's UpdatePlayClock(). The reference's winmm apply/recv/SendRaw
+// hooks are unnecessary here because this tree owns the network stack and feeds the core
+// straight from net-session (OnState/OnAnim). Relay dedup, host-bw gating and root-vec4
+// interpolation are NOT ported.
 //
 // Wire format is unchanged: this reads the pos/quat already decoded from PlayerNetState and
 // the sendMs already decoded from AnimCmdPayload. No ext wire ID or packet layout is touched.
@@ -49,10 +54,10 @@ namespace net::netsmooth {
     inline constexpr double kDqQ         = 15.625; // NS_DQ_Q: Windows timer tick
     inline constexpr float  kStutterMps  = 3.0f;   // NS_STUTTER_MPS
     inline constexpr double kLeadK       = 0.5;    // ext g_nsLeadK
-    inline constexpr double kLeadMaxMs   = 60.0;   // ext g_ns_lead_max
+    inline constexpr double kLeadMaxMs   = 60.0;   // ext g_nsLeadMax
     inline constexpr double kLogEveryMs  = 10000.0;
 
-    // The locator the caller writes (ext ns_vec_interp's final pos/quat).
+    // The locator the caller writes (ext NsVecInterp's final pos/quat).
     struct Transform {
         float pos[3]{ 0.0f, 0.0f, 0.0f };
         float quat[4]{ 0.0f, 0.0f, 0.0f, 1.0f };
@@ -103,5 +108,49 @@ namespace net::netsmooth {
     void ResetStats(uint8_t slot);
     bool Primed(uint8_t slot) noexcept;
     bool Enabled(uint8_t slot) noexcept;   // synced && primed (ext !g_nsOff && !R_ok guard)
+
+    // =====================================================================================
+    // Twelve-Weeks-Main commit 5c1f540 -- native send cap + anim-clock target.
+    //
+    // The reference patched winmm's msg-5/msg-7 send decision and its animation replay clock.
+    // This tree owns the network stack, so both are applied as ordinary native code:
+    //   * net-session's SendPhase() calls NsSendGate() once per frame; 0 skips the State +
+    //     AnimCmd pair, exactly the reference's shared gate.
+    //   * anim-rx's UpdatePlayClock() asks NsClockSrc() for the netsmooth target when primed,
+    //     falling back to its own (newest - 25 ms) target otherwise.
+    // No winmm patching, no address table, no site slots.
+    //
+    // `t2r-net-sendcap.txt` = Hz; 0/absent = every frame; 1..19 clamps to 20; negative = 0;
+    // unreadable/invalid = 0. Re-read every 5 s from bridge::Tick().
+    // =====================================================================================
+
+    inline constexpr int kSendCapMinHz      = 20;                  // ext: hz 1..19 -> 20
+    inline constexpr int kSendCapDefaultHz  = 30;                  // reference parity value
+    inline constexpr int kSendCapPeriodMs   = 5000;                // ext re-read every 5 s
+    inline constexpr const char* kSendCapFile = "t2r-net-sendcap.txt";
+
+    extern volatile int      g_nsCapHz;                            // effective Hz; 0 = every frame
+    extern volatile uint32_t g_nsCapOk;                            // frames sent through the gate
+    extern volatile uint32_t g_nsCapSkip;                          // frames skipped by the gate
+    extern double            g_nsNextSend;
+    extern int               g_capLogged;
+
+    double   NsNowMs();                                            // QPC / steady_clock
+    int      NsSendGate();                                         // shared msg-5 + msg-7 decision
+    int      NsSendGateAt(double nowMs);                           // same decision with injected time
+    int      NsDefaultSendCapHz();                                 // native default (0 = every frame)
+    int      NsSendCapHz();                                        // g_nsCapHz
+    uint32_t NsCapOk();                                            // g_nsCapOk
+    uint32_t NsCapSkip();                                          // g_nsCapSkip
+    int      NsClampSendCapHz(int hz);                             // hz>0&&hz<20 -> 20; hz<0 -> 0
+    void     NsSetSendCapHz(int hz);                               // clamped store
+    void     NsSetSendCapHzDefault();                              // NsDefaultSendCapHz()
+    void     NsReadSendCapFile(const char* path);                  // pure-core file read
+
+    // ---- anim replay clock target, produced by Sample() and consumed by anim-rx -----------
+    struct NsAnimT { volatile float tgt = 0.0f; volatile int valid = 0; };
+    extern NsAnimT g_nsAnim[kSlots];
+    // slot in range && valid ? target : caller's default (native anim-rx 25 ms target).
+    float NsClockSrc(int slot, float def);
 
 } // namespace net::netsmooth

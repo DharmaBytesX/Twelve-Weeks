@@ -15,6 +15,7 @@
 #include "net-account.hpp"
 #include "net-debug.hpp"
 #include "net/game/net-smooth-bridge.hpp"
+#include "dedicated.hpp"
 
 namespace net::session {
 
@@ -469,15 +470,24 @@ namespace net::session {
             st.eventBytes = 0;
 
         NetPlayer& p = NetPlayers::BySlot(hdr.senderSlot);
-        if (!p.active && !p.isLocal)
+
+        // dedicated match: matchd's carrier State (marker body or a repeated sequence) is
+        // not a real player pose. Drop the body before the puppet/row/team path (and do not
+        // mark a free slot active), but keep reading its event block below (that is how a
+        // lone player receives server events).
+        const bool carrierSkip = net::match::dedicated::CarrierSkip(hdr.senderSlot, st.posX, st.posY, st.posZ, hdr.sequence);
+        if (!carrierSkip && !p.active && !p.isLocal)
             p.active = true;
 
-        p.PushState(st, hdr.sequence, now);
+        if (!carrierSkip) {
+            p.PushState(st, hdr.sequence, now);
+            net::match::dedicated::NoteAccepted(hdr.senderSlot, hdr.sequence);
 
-        // netsmooth: stamp this state on the sender's timeline. The AnimCmd (msg 7) packet
-        // carries the matching sender clock; either packet may arrive first and the core
-        // pairs them by sequence.
-        net::netsmooth::bridge::OnState(hdr.senderSlot, hdr.sequence, &st.posX, &st.rotX);
+            // netsmooth: stamp this state on the sender's timeline. The AnimCmd (msg 7) packet
+            // carries the matching sender clock; either packet may arrive first and the core
+            // pairs them by sequence.
+            net::netsmooth::bridge::OnState(hdr.senderSlot, hdr.sequence, &st.posX, &st.rotX);
+        }
 
         if (st.eventBytes > 0 && linkChan) {
             linkChan->ReadBlock(st.eventBuf, st.eventBytes,
@@ -666,7 +676,10 @@ namespace net::session {
         else if (s_haveLastGood) myState = s_lastGood;
 
         bool canSend = IsConnected() && (captured || s_haveLastGood);
-        if (canSend)
+        // Shared msg-5 + msg-7 send gate (netsmooth, commit 5c1f540): one decision per frame;
+        // 0 skips the State + AnimCmd pair. Default is every frame; t2r-net-sendcap.txt opts in.
+        const bool sendState = canSend && net::netsmooth::NsSendGate() != 0;
+        if (sendState)
             g_myStateSeq++;
 
         static AnimCmdPayload s_anim;
@@ -682,14 +695,16 @@ namespace net::session {
             if (!peer.active) continue;
 
             if (canSend) {
-                myState.eventBytes = static_cast<uint16_t>(
-                    peer.chan.WriteBlock(myState.eventBuf, sizeof(myState.eventBuf), now));
-                SendRaw(peer, NetPacketType::State, static_cast<uint8_t>(g_mySlot), g_myStateSeq,
-                    &myState, NetStateWireSize(myState.eventBytes));
+                if (sendState) {
+                    myState.eventBytes = static_cast<uint16_t>(
+                        peer.chan.WriteBlock(myState.eventBuf, sizeof(myState.eventBuf), now));
+                    SendRaw(peer, NetPacketType::State, static_cast<uint8_t>(g_mySlot), g_myStateSeq,
+                        &myState, NetStateWireSize(myState.eventBytes));
 
-                if (s_anim.bits)
-                    SendRaw(peer, NetPacketType::AnimCmd, static_cast<uint8_t>(g_mySlot),
-                        g_myStateSeq, &s_anim, NetAnimCmdWireSize(s_anim.bits));
+                    if (s_anim.bits)
+                        SendRaw(peer, NetPacketType::AnimCmd, static_cast<uint8_t>(g_mySlot),
+                            g_myStateSeq, &s_anim, NetAnimCmdWireSize(s_anim.bits));
+                }
             }
             else if (now - peer.lastSend > 1.0f) {
                 if (g_role == NetRole::Client) {

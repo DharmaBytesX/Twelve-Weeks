@@ -872,7 +872,7 @@ namespace net::ui::customize {
 
     bool StoryMasksShown()
     {
-#if defined(TO1_RELEASE) || defined(T2R_RELEASE)
+#if defined(TO1_RELEASE)
         return false;
 #else
         return engine::flag::Present("t2r-cz-story-masks.txt");

@@ -1,13 +1,24 @@
 #include "net-smooth.hpp"
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <initializer_list>
+
+#ifdef _WIN32
+#   ifndef WIN32_LEAN_AND_MEAN
+#       define WIN32_LEAN_AND_MEAN
+#   endif
+#   include <windows.h>
+#endif
 
 // Line-for-line behavioural port of the pure half of tools/ext/netsmooth.c. Function names
 // below carry their ext originals in comments so the two can be diffed against each other.
-// Everything engine-dependent in the ext (NsRebaseClearRing / the winmm time ring, the
-// alpha/apply/compose hooks, the send cap, relay dedup, host bw, NsNoteVec/root-vec4, the
-// anim-clock target) is deliberately absent: see the header comment in net-smooth.hpp.
+// The engine-dependent ext pieces that belong to a winmm patch (alpha/apply/compose hooks,
+// SendRaw, relay dedup, host bw, NsNoteVec/root-vec4) are absent because this tree owns the
+// network stack: net-session feeds OnState/OnAnim directly. The send cap and the anim-clock
+// target are native code here and are consumed by net-session / anim-rx respectively.
 
 namespace net::netsmooth {
 namespace {
@@ -57,7 +68,7 @@ namespace {
         Stats    st;
     };
 
-    // ext keeps g_nsLastraw / g_ns_cand_* and g_nsDq outside NsSlot, so NsReset() does not
+    // ext keeps g_nsLastRaw / g_nsCand* and g_nsDq outside NsSlot, so NsReset() does not
     // disturb them. Mirror that here: Reset() clears only Slot, ResetAll() clears all three.
     struct RebaseState {
         uint32_t lastRaw = 0, candLast = 0;
@@ -467,6 +478,7 @@ namespace {
             s.Rok = false;
             s.outOk = false;
             s.ours = false;
+            g_nsAnim[slot].valid = 0;   // ext `if (!ret) g_nsAnim[slot].valid = 0`
             return false;
         }
 
@@ -651,7 +663,11 @@ namespace {
             s.st.lagN++;
         }
 
-        if (!Finite(O, 3) || !Finite(OQ, 4)) return false;
+        // ext anim replay clock target: same timeline (+ one frame: replay trails target by a frame).
+        // if g_nsRebase { g_nsAnim[slot] = { (float)(s.R + s.fdt), 1 }; }  (native always rebases)
+        g_nsAnim[slot].tgt = (float)(s.R + s.fdt);
+        g_nsAnim[slot].valid = 1;
+        if (!Finite(O, 3) || !Finite(OQ, 4)) { g_nsAnim[slot].valid = 0; return false; }   // ext `if (!ret) valid=0`
 
         std::memcpy(out.pos, O, 12);
         std::memcpy(out.quat, OQ, 16);
@@ -680,7 +696,7 @@ namespace {
     void Reset(uint8_t slot)
     {
         EnsureInit();
-        if (slot < kSlots) ResetSlot(g_slot[slot]);
+        if (slot < kSlots) { ResetSlot(g_slot[slot]); g_nsAnim[slot].valid = 0; }
     }
 
     void ResetAll()
@@ -689,6 +705,7 @@ namespace {
         for (auto& s : g_slot) s = Slot{};
         for (auto& r : g_rb)  r = RebaseState{};
         for (auto& d : g_dq)  d = DqState{};
+        for (auto& a : g_nsAnim) { a.tgt = 0.0f; a.valid = 0; }
     }
 
     void OnState(uint8_t slot, uint32_t seq, const float pos[3], const float quat[4], double nowMs)
@@ -733,5 +750,96 @@ namespace {
     }
 
     bool Enabled(uint8_t slot) noexcept { return Primed(slot); }
+
+// ============================================================================================
+// Twelve-Weeks-Main commit 5c1f540 (tools/ext/netsmooth.c): native send cap + anim-clock target.
+// The reference patched winmm; this tree owns the network stack, so the same decisions are
+// ordinary code called from net-session SendPhase() and anim-rx UpdatePlayClock().
+// ============================================================================================
+
+// ---- send cap -------------------------------------------------------------------------
+volatile int      g_nsCapHz    = 0;    // effective Hz; 0 = every frame
+volatile uint32_t g_nsCapOk    = 0;    // frames sent through the gate
+volatile uint32_t g_nsCapSkip  = 0;    // frames skipped by the gate
+double            g_nsNextSend = 0.0;
+int               g_capLogged  = 0;
+
+// ---- anim replay clock target (produced by Sample(), read by anim-rx) ------------------
+NsAnimT g_nsAnim[kSlots] = {};
+
+// ---- ext NsNowMs -----------------------------------------------------------------------
+double NsNowMs()
+{
+#ifdef _WIN32
+    static LARGE_INTEGER f = {};
+    LARGE_INTEGER c;
+    if (!f.QuadPart) QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&c);
+    return f.QuadPart ? (double)c.QuadPart * 1000.0 / (double)f.QuadPart : 0.0;
+#else
+    return (double)std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch()).count() / 1.0e6;
+#endif
+}
+
+// ---- send cap decision (ext NsSendGate + NsReadSwitches send-cap half) -----------------
+// Native protocol has no pose-ring advertisement, so the default is every frame; the
+// sidecar file still opts into a cap. (The reference's 30 Hz default keyed off .t2r8.)
+int NsDefaultSendCapHz() { return 0; }
+int NsSendCapHz()         { return g_nsCapHz; }
+uint32_t NsCapOk()        { return g_nsCapOk; }
+uint32_t NsCapSkip()      { return g_nsCapSkip; }
+
+int NsClampSendCapHz(int hz)
+{
+    if (hz > 0 && hz < kSendCapMinHz) hz = kSendCapMinHz;   // ext: hz 1..19 -> 20
+    if (hz < 0) hz = 0;
+    return hz;
+}
+
+void NsSetSendCapHz(int hz) { g_nsCapHz = NsClampSendCapHz(hz); }
+void NsSetSendCapHzDefault() { g_nsCapHz = NsDefaultSendCapHz(); }
+
+// Shared msg-5 + msg-7 decision, called once per frame from net-session SendPhase().
+// 0 = skip this frame.
+int NsSendGateAt(double nowMs)
+{
+    const int hz = g_nsCapHz;
+    if (hz <= 0) { g_nsCapOk = g_nsCapOk + 1; return 1; }
+    const double iv = 1000.0 / hz;
+    if (nowMs >= g_nsNextSend - 1.5) {
+        g_nsNextSend = nowMs - g_nsNextSend > iv ? nowMs + iv : g_nsNextSend + iv;
+        g_nsCapOk = g_nsCapOk + 1;
+        return 1;
+    }
+    g_nsCapSkip = g_nsCapSkip + 1;
+    return 0;
+}
+
+int NsSendGate() { return NsSendGateAt(NsNowMs()); }
+
+// ext NsReadSwitches send-cap half (t2r-net-sendcap.txt, re-read every 5 s by the caller).
+// absent file = default; opened-but-invalid body = hz 0 (every frame); clamps; no logging.
+void NsReadSendCapFile(const char* path)
+{
+    int hz = NsDefaultSendCapHz();
+    if (path) {
+        if (std::FILE* f = std::fopen(path, "r")) {
+            if (std::fscanf(f, "%d", &hz) != 1) hz = 0;       // ext: invalid body -> hz=0
+            if (hz > 0 && hz < kSendCapMinHz) hz = kSendCapMinHz;
+            if (hz < 0) hz = 0;
+            std::fclose(f);
+        }
+    }
+    g_nsCapHz = hz;
+}
+
+// ---- anim replay clock target (ext NsClockSrc) -----------------------------------------
+// Sample() stores the rebased target for each primed slot; anim-rx uses it when valid and
+// otherwise keeps its own (newest - 25 ms) clock.
+float NsClockSrc(int slot, float def)
+{
+    return (unsigned)slot < kSlots && g_nsAnim[slot].valid ? g_nsAnim[slot].tgt : def;
+}
 
 } // namespace net::netsmooth

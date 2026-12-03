@@ -4,6 +4,9 @@
 
 #include "melee-tell.hpp"
 
+#include "engine/pad.hpp"
+#include "engine/window.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -13,6 +16,31 @@ namespace gameplay::melee_dodge {
 
         Sink* g_sink = nullptr;
         WindowOverrides g_overrides;
+
+        // ext mdg_stick_dir. kb -> pad-engine -> XInput -> (dev #ifndef TO1_RELEASE padinj_bot_stick).
+        // out sx,sy; returns 0 up/W,1 left/A,2 right/D,3 back/S or stick<0.3.
+        int MdgStickDir(float* sx, float* sy)
+        {
+            float x = 0.0f, y = 0.0f;
+            if (engine::window::Focused()) {
+                x = float((engine::window::KeyDown('D') ? 1 : 0) - (engine::window::KeyDown('A') ? 1 : 0));
+                y = float((engine::window::KeyDown('W') ? 1 : 0) - (engine::window::KeyDown('S') ? 1 : 0));
+            }
+            float ex = 0.0f, ey = 0.0f;
+            if (x == 0.0f && y == 0.0f && engine::window::Focused()
+                && engine::pad::LeftStick(ex, ey) && ex * ex + ey * ey >= 0.3f * 0.3f) { x = ex; y = ey; }
+            // XInput pad_state fallback: engine::pad raw left stick already covered by LeftStick.
+#ifndef TO1_RELEASE
+            if (x == 0.0f && y == 0.0f && engine::pad::NofocusOn()) {
+                float bx = 0.0f, by = 0.0f;
+                if (engine::pad::BotStick(&bx, &by) && bx * bx + by * by >= 0.3f * 0.3f) { x = bx; y = by; }
+            }
+#endif
+            if (sx) *sx = x; if (sy) *sy = y;
+            if (x * x + y * y < 0.3f * 0.3f) return 3;
+            if (std::fabs(x) > std::fabs(y)) return x > 0 ? 2 : 1;
+            return y > 0 ? 0 : 3;
+        }
 
         struct Swing {
             uint64_t ms = 0;       // ext g_mdg.sw[s].ms (arrival of the swing announce)

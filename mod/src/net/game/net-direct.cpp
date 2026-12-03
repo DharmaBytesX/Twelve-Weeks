@@ -7,6 +7,7 @@
 
 #include "log.hpp"
 #include "net-protocol.hpp"
+#include "engine/exe_side.hpp"
 #include "engine/flag.hpp"
 #include "engine/frame.hpp"
 #include "net-transport.hpp"
@@ -14,7 +15,10 @@
 #include "net-gui2.hpp"
 #include "net-player.hpp"
 #include "net-replication.hpp"
+#include "dedicated.hpp"
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace net::direct {
@@ -32,6 +36,54 @@ namespace net::direct {
         constexpr uint8_t  kKindMessage = 1;
         constexpr uint8_t  kKindPing   = 2;
         constexpr uint8_t  kKindPong   = 3;
+        constexpr uint8_t  kKindVoice  = 4;   // voice.c voice packet (kind 4 in/out; never gated by voiceOnly)
+
+        // ---- dedicated match (commit 5c1f540; tools/ext/dedicated.c rel202, NOT ported in this tree) ----
+        //
+        // In a dedicated match the game's relay is the region's matchd, not the Steam helper. The daemon
+        // still sends the helpers the slot table (0xF2), so the path opens to the helper's own port for
+        // VOICE ONLY when not a Steam-helper match: pings from slot 0 too (slot 0 is a player there),
+        // kind-4 voice in and out, no melee copies either way. Voice stays P2P over Steam, never matchd.
+        int Dedicated()        // tools/ext/netdirect.c nd_dedicated
+        {
+            return net::match::dedicated::IsDedicated() ? 1 : 0;
+        }
+
+        // ---- voice.c (NOT ported in this tree): minimal hooks, no voice fabrication ----
+        //
+        // kind 4 = a voice packet (any role: the host opens the path too). Upstream voice.c consumes
+        // it into per-talker jitter rings; we forward to the registered sink (net::voice::Receive).
+        // Nothing here fabricates a voice packet.
+        VoiceSink g_voiceSink = nullptr;
+        void VoiceReceive(uint32_t src, const uint8_t* b, int n, int path)
+        {
+            if (g_voiceSink) g_voiceSink(src, b, n, path);
+        }
+
+        // t2r-voice.txt next to the exe: `helper=<port>` = the Steam helper's loopback port.
+        // Default kDefaultVoiceHelperPort (7777); only 1..65535 accepted; missing file -> default.
+        constexpr int kDefaultVoiceHelperPort = 7777;   // voice.c vc_helper_port
+        constexpr const char* kVoiceFile = "t2r-voice.txt";
+        constexpr const char* kVoiceHelperKey = "helper";
+        int VoiceHelperPort()
+        {
+            int port = kDefaultVoiceHelperPort;
+            if (std::FILE* f = engine::exe_side::Open(kVoiceFile, "r")) {
+                char ln[512];
+                while (std::fgets(ln, sizeof ln, f)) {
+                    ln[std::strcspn(ln, "\r\n")] = 0;
+                    char* v = std::strchr(ln, '=');
+                    if (v) *v++ = 0;
+                    if (std::strcmp(ln, kVoiceHelperKey) == 0 && v) {
+                        const int pt = std::atoi(v);
+                        if (pt > 0 && pt < 65536)
+                            port = pt;
+                    }
+                }
+                std::fclose(f);
+            }
+            return port;
+        }
 
         constexpr uint64_t kOpenMs     = 2000;   // ext: retry the helper every 2 s
         constexpr uint64_t kHelloMs    = 1000;   // ...every 1 s until it answers
@@ -49,6 +101,7 @@ namespace net::direct {
 
         struct State {
             int     off = -1, up = 0, delivering = 0;
+            int     voiceOnly = 0;   // dedicated match: the helper carries voice only (no melee, slot 0 is a player)
             SOCKET  s = INVALID_SOCKET;
             uint64_t nextOpen = 0, nextHello = 0, nextPing = 0;
             float   rtt[kMaxNetPlayers]{};
@@ -177,8 +230,19 @@ namespace net::direct {
         void Open()
         {
             sockaddr_in a{};
-            if (!net::transport::RelayEndpoint(&a))
-                return;                          // not a Steam-helper match
+            int vo = 0;
+            // not a Steam-helper match (ip != 127.0.0.1 || !port): a server-relay match has nothing,
+            // EXCEPT a dedicated match, where voice still goes direct to the helper's own port.
+            const bool steamHelper = net::transport::RelayEndpoint(&a) && ntohs(a.sin_port) != 0;
+            if (!steamHelper) {
+                if (!Dedicated() || VoiceHelperPort() <= 0)
+                    return;                      // not a Steam-helper match / dedicated voice off
+                a = sockaddr_in{};
+                a.sin_family = AF_INET;
+                a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);   // 127.0.0.1
+                a.sin_port = htons(static_cast<uint16_t>(VoiceHelperPort()));
+                vo = 1;                          // voice only: no melee either way
+            }
             if (net::EnsureWinsock() != 0)
                 return;
 
@@ -194,7 +258,10 @@ namespace net::direct {
             g_nd.s = s;
             g_nd.up = 0;
             g_nd.nextHello = 0;
-            TO1_LOG("direct melee path: socket to the helper on 127.0.0.1:%u\n",
+            g_nd.voiceOnly = vo;
+            TO1_LOG(vo
+                    ? "direct path (dedicated match, voice only): socket to the helper on 127.0.0.1:%u\n"
+                    : "direct melee path: socket to the helper on 127.0.0.1:%u\n",
                 static_cast<unsigned>(ntohs(a.sin_port)));
         }
 
@@ -224,8 +291,8 @@ namespace net::direct {
 
             const int src = b[1];
             const uint8_t kind = b[2];
-            if (src <= 0 || src >= kMaxNetPlayers || src == net::session::MySlot())
-                return;
+            if (src >= kMaxNetPlayers)
+                return;   // ext accepts slot 0 too: voice is direct from every role
 
             if (kind == kKindPing && n >= 11) {
                 Raw(src, kKindPong, b + 3, 8);
@@ -243,7 +310,8 @@ namespace net::direct {
                 }
                 return;
             }
-            if (kind == kKindMessage && n >= 5) {
+            if (kind == kKindVoice && n > 3) { VoiceReceive(static_cast<uint32_t>(src), b + 3, n - 3, 1); return; }   // kind 4 voice
+            if (kind == kKindMessage && n >= 5 && !g_nd.voiceOnly) {   // no melee copies in a voice-only match
                 const uint8_t type = b[3];
                 const uint8_t len = static_cast<uint8_t>(n - 4);
                 if (!Eligible(type, b + 4, len))
@@ -277,8 +345,10 @@ namespace net::direct {
             return;
 
         const uint64_t now = GetTickCount64();
+        // voice-1124: substate==6 && role != 0 - the host too (voice packets go direct from every
+        // player); nd_out (melee) stays client-only. (was role == Client)
         const bool inMatch = net::gui2::InMatch()
-            && net::session::Role() == NetRole::Client;
+            && net::session::Role() != NetRole::None;
         if (!inMatch) {
             if (g_nd.s != INVALID_SOCKET)
                 Close();
@@ -301,13 +371,13 @@ namespace net::direct {
             g_nd.nextPing = now + kPingMs;
             double t = engine::frame::NowMs();
             const int me = net::session::MySlot();
-            for (int s = 1; s < kMaxNetPlayers; s++)
+            for (int s = g_nd.voiceOnly ? 0 : 1; s < kMaxNetPlayers; s++)   // slot 0 is a player in a dedicated match
                 if (s != me)
                     Raw(s, kKindPing, reinterpret_cast<const uint8_t*>(&t), 8);
         }
 
         for (int k = 0; k < 64; k++) {
-            uint8_t b[400];
+            uint8_t b[700];   // kind-4 voice packets are larger than melee (was 400)
             const int n = recv(g_nd.s, reinterpret_cast<char*>(b), sizeof b, 0);
             if (n <= 0)
                 break;
@@ -331,7 +401,7 @@ namespace net::direct {
 
     void OnSend(uint8_t type, const void* data, uint8_t size, uint8_t targetSlot)
     {
-        if (!g_nd.up || g_nd.delivering || !data)
+        if (!g_nd.up || g_nd.voiceOnly || g_nd.delivering || !data)   // voice-only match: no melee copies
             return;
         if (!Eligible(type, static_cast<const uint8_t*>(data), size))
             return;
@@ -354,11 +424,33 @@ namespace net::direct {
 
     bool RelayIn(uint8_t senderSlot, uint8_t type, const uint8_t* data, uint8_t size)
     {
-        if (!g_nd.up || g_nd.delivering)
+        if (!g_nd.up || g_nd.voiceOnly || g_nd.delivering || !data)   // voice-only match: no melee copies
             return false;
         if (!Eligible(type, data, size))
             return false;
         return Dup(senderSlot, type, data, size, 0);
     }
+
+    void SendVoice(uint8_t dst, const uint8_t* pl, int plen)
+    {
+        constexpr int kVoiceWire = 700;   // voice packets are larger than melee (ext uint8_t m[700])
+        if (g_nd.s == INVALID_SOCKET || !pl || plen < 0 || plen > kVoiceWire - 3)
+            return;
+        uint8_t m[kVoiceWire];
+        m[0] = kData;
+        m[1] = dst;
+        m[2] = kKindVoice;
+        if (plen)
+            memcpy(m + 3, pl, static_cast<size_t>(plen));
+        send(g_nd.s, reinterpret_cast<const char*>(m), 3 + plen, 0);
+    }
+
+    bool VoiceDirectOk(uint8_t slot)
+    {
+        if (!g_nd.up || g_nd.s == INVALID_SOCKET || slot >= kMaxNetPlayers) return false;
+        return g_nd.pongMs[slot] != 0 && GetTickCount64() - g_nd.pongMs[slot] < kPongFreshMs;
+    }
+
+    void SetVoiceSink(VoiceSink sink) { g_voiceSink = sink; }
 
 }

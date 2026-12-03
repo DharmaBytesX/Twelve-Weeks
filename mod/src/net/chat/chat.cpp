@@ -8,6 +8,15 @@
 //     and net::ui::settext_hook owns the native menu / HUD twins when ext absent;
 //   - no second AFK / pad path, no ext toggle gate (only the ext's t2r-no-chat.txt
 //     opt-out is read, through engine::flag);
+//   - no tools/ext ktdedupe.h (ktd_drop, the WH_KEYBOARD_LL + raw-input producer
+//     dedupe, gearup13.c kt_push, 5c1f540): engine::text_input owns one merged key
+//     queue and eats a hooked key from raw input itself; the per-peer SEQ dedupe
+//     (g_ch_seen) is core::Receiver::MarkSeen, reset per match; nothing is faked.
+//     There is no mouse-wheel / d-pad scroll seam for the chat panel either, so
+//     scrolled-back (5c1f540 CED_UP/DOWN/PGUP/PGDN + wheel + d-pad) ports the
+//     keyboard keys only; S_MUTE server mute needs a daemon that answers op 20 and
+//     sbteam / rankbadge row tinting stays net::rank_badge (honest gaps);
+//     REPORT PLAYER stand-down is net::report::Active (5c1f540 !g_rp_up);
 //   - no winmm / net-smooth / send-gate / root-vec4 patch;
 //   - no engine state write: the native death screen and escscore keep their authority.
 //
@@ -32,9 +41,11 @@
 #include "net-player.hpp"
 #include "net-session.hpp"
 #include "net/online/requeue.hpp"
+#include "net/report/report.hpp"
 #include "net/online/clan-state.hpp"
 #include "net/ui/net-gui2.hpp"
 #include "net/match/match-liveness.hpp"
+#include "net/audio/voice.hpp"
 #include "net/social/friends-state.hpp"
 #include "net/social/friends13.hpp"
 #include "net/social/rank-badge.hpp"
@@ -68,6 +79,14 @@ namespace net::chat {
         constexpr size_t kArgCap     = kLineBytes + 4;
         constexpr size_t kReplyCap   = 24000;
         constexpr size_t kQueueCap   = 6;
+        constexpr uint64_t kMutePollMs = 60000;   // S_MUTE "am I muted" once a minute
+
+        // Admin lines typed from the admin site into this match: ADMIN PURPLE, forced
+        // (no role lookup; the name is "Server" or an admin's, a rank could recolour
+        // it). Taken colours: OG #f2c14e, admin role #2ecc71, dev #206694, lead dev
+        // #ff537d, team #48A8D8, enemy #E04848, own / party #D9D86A, lobby #8FB0C8,
+        // default #E6E6E6 - nothing else uses purple. (Twelve-Weeks-Main 5c1f540 CH_ADMIN_COL.)
+        const char* const kAdminCol = "#B070E0";
 
         const char* const kTabEn[kChannels] = { "MATCH", "TEAM", "PARTY", "LOBBY" };
         const char* const kTabPl[kChannels] = { "MECZ", "DRUŻYNA", "GRUPA", "LOBBY" };
@@ -99,6 +118,7 @@ namespace net::chat {
             char     text[kLineBytes]{};
             const char* col = "#E6E6E6";
             uint64_t ms = 0;
+            int      team = 0;   // the tab a line shown on MATCH too came from (kTeam / kParty), 0 = its own
         };
 
         struct Store {
@@ -112,7 +132,14 @@ namespace net::chat {
 
         Store g_store;
 
-        void AddLine(int channel, const char* who, const char* col, const char* text, uint64_t now)
+        // Admin lines (5c1f540 CH_S_ACHAT): last admin line id seen; the server is too
+        // old for admin lines (no more polls this match); next admin poll.
+        int      g_adminLast = 0;
+        bool     g_adminOff  = false;
+        uint64_t g_adminNext = 0;
+
+        void AddLineX(int channel, const char* who, const char* col, const char* text,
+                      uint64_t now, int team)
         {
             if (channel < 0 || channel >= kChannels || !text || !text[0]) return;
             if (g_store.n[channel] >= kKeep) {
@@ -127,8 +154,56 @@ namespace net::chat {
             core::Censor(l.text);
             l.col = col ? col : "#E6E6E6";
             l.ms = g_store.lastMs[channel] = now;
-            if (channel != g_store.tab) g_store.dot[channel] = 1;
+            l.team = team;
+            // no dot for a MATCH copy of a TEAM / PARTY line while its own tab is picked
+            if (channel != g_store.tab && !(team && g_store.tab == team)) g_store.dot[channel] = 1;
             g_store.gen++;
+        }
+
+        void AddLine(int channel, const char* who, const char* col, const char* text, uint64_t now)
+        {
+            AddLineX(channel, who, col, text, now, 0);
+        }
+
+        // A system note (no name) that repeats the newest row of its tab refreshes that
+        // row instead of stacking a copy (5c1f540 ch_note; e.g. a burst of refused
+        // lines saying the same thing, "NOT SENT - THE LOBBY IS OVER").
+        void Note(int channel, const char* text)
+        {
+            const uint64_t now = Now();
+            if (channel >= 0 && channel < kChannels && text && g_store.n[channel] > 0) {
+                Line& l = g_store.lines[channel][g_store.n[channel] - 1];
+                if (!l.who[0] && !std::strcmp(l.text, text)) {
+                    l.ms = g_store.lastMs[channel] = now;
+                    g_store.gen++;
+                    return;
+                }
+            }
+            AddLine(channel, "", nullptr, text ? text : "", now);
+        }
+
+        // The `(TEAM CHAT)` / `(CZAT DRUŻYNY)` / `(PARTY)` / `(GRUPA)` tag a MATCH copy
+        // of a team / party line carries (5c1f540 ch_team_tag).
+        const char* TeamTag(int src)
+        {
+            if (src == Channel::kParty) return Pl() ? "(GRUPA)" : "(PARTY)";
+            return Pl() ? "(CZAT DRUŻYNY)" : "(TEAM CHAT)";
+        }
+
+        // A TEAM line - ours or a teammate's - goes to TEAM and to MATCH (on MATCH the
+        // name carries the tag in the TEAM tab's colour). The enemy never gets it.
+        void AddTeam(const char* who, const char* col, const char* text, uint64_t now)
+        {
+            AddLine(Channel::kTeam, who, col, text, now);
+            AddLineX(Channel::kMatch, who, col, text, now, Channel::kTeam);
+        }
+
+        // A party line goes to PARTY and, when it has a name, to MATCH with the tag;
+        // the server's notes (no name) stay on PARTY.
+        void AddParty(const char* who, const char* col, const char* text, uint64_t now)
+        {
+            AddLine(Channel::kParty, who, col, text, now);
+            if (who && who[0]) AddLineX(Channel::kMatch, who, col, text, now, Channel::kParty);
         }
 
         void ClearMatchLines()
@@ -137,6 +212,11 @@ namespace net::chat {
             g_store.dot[Channel::kMatch] = g_store.dot[Channel::kTeam] = 0;
             g_store.lastMs[Channel::kMatch] = g_store.lastMs[Channel::kTeam] = 0;
             g_store.gen++;
+            // the admin lines are per match: a new match asks from the start
+            // (5c1f540 ch_clear_match resets g_ch_alast / g_ch_aoff / g_ch_anext)
+            g_adminLast = 0;
+            g_adminOff = false;
+            g_adminNext = 0;
         }
 
         const char* NameColor(const char* who, bool own, const char* base)
@@ -164,8 +244,13 @@ namespace net::chat {
 
         int LineRows(const Line& l, float maxw, float pt, Row* out)
         {
-            char pre[64] = "";
-            if (l.who[0]) std::snprintf(pre, sizeof pre, "%s: ", l.who);
+            // 5c1f540 ch_line_rows: `pre` is `name: ` or `name TAG: `; a MATCH copy of
+            // a TEAM / PARTY line draws `name<c name> tag<c CH_COL[team]>:</font>`.
+            char pre[96] = "";
+            if (l.who[0]) {
+                if (l.team) std::snprintf(pre, sizeof pre, "%s %s: ", l.who, TeamTag(l.team));
+                else        std::snprintf(pre, sizeof pre, "%s: ", l.who);
+            }
             const char* t = l.text;
             const int n = static_cast<int>(std::strlen(t));
             int at = 0, nr = 0;
@@ -186,7 +271,12 @@ namespace net::chat {
                         while (end < n && (static_cast<unsigned char>(t[end]) & 0xC0) == 0x80) end++;
                     }
                 }
-                if (!nr && l.who[0])
+                if (!nr && l.who[0] && l.team)
+                    std::snprintf(out[nr], kRowBytes,
+                        "<font color=%c%s%c>%s</font> <font color=%c%s%c>%s:</font> %.*s",
+                        34, l.col, 34, l.who, 34, kCol[l.team], 34, TeamTag(l.team),
+                        end - at, t + at);
+                else if (!nr && l.who[0])
                     std::snprintf(out[nr], kRowBytes,
                         "<font color=%c%s%c>%s:</font> %.*s", 34, l.col, 34, l.who,
                         end - at, t + at);
@@ -197,7 +287,11 @@ namespace net::chat {
                 while (at < n && t[at] == ' ') at++;
             }
             if (!nr) {
-                if (l.who[0]) std::snprintf(out[0], kRowBytes,
+                if (l.who[0] && l.team)
+                    std::snprintf(out[0], kRowBytes,
+                        "<font color=%c%s%c>%s</font> <font color=%c%s%c>%s:</font>",
+                        34, l.col, 34, l.who, 34, kCol[l.team], 34, TeamTag(l.team));
+                else if (l.who[0]) std::snprintf(out[0], kRowBytes,
                     "<font color=%c%s%c>%s:</font>", 34, l.col, 34, l.who);
                 else out[0][0] = 0;
                 nr = 1;
@@ -205,16 +299,35 @@ namespace net::chat {
             return nr;
         }
 
-        void TabRows(int tab, float maxw, float pt, Row* rows, int nrows)
+        // The tab's newest rows, bottom aligned: rows[nrows - 1] = the newest line's
+        // last row; rows above the oldest shown one are "". `off` scrolls back from
+        // the newest row; returns `off` clamped to what the tab holds (the oldest row
+        // reaches the top, never past it). (5c1f540 ch_tab_rows_off.)
+        int TabRowsOff(int tab, float maxw, float pt, Row* rows, int nrows, int off)
         {
             for (int k = 0; k < nrows; k++) rows[k][0] = 0;
             Row local[kRows];
-            int k = nrows;
+            if (off > 0) {
+                int total = 0;
+                for (int idx = 0; idx < g_store.n[tab]; idx++)
+                    total += LineRows(g_store.lines[tab][idx], maxw, pt, local);
+                if (off > total - nrows) off = total - nrows;
+            }
+            if (off < 0) off = 0;
+            int k = nrows, skip = off;
             for (int idx = g_store.n[tab] - 1; idx >= 0 && k > 0; idx--) {
                 const int m = LineRows(g_store.lines[tab][idx], maxw, pt, local);
-                for (int r = m - 1; r >= 0 && k > 0; r--)
+                for (int r = m - 1; r >= 0 && k > 0; r--) {
+                    if (skip > 0) { skip--; continue; }
                     std::memcpy(rows[--k], local[r], kRowBytes);
+                }
             }
+            return off;
+        }
+
+        void TabRows(int tab, float maxw, float pt, Row* rows, int nrows)
+        {
+            TabRowsOff(tab, maxw, pt, rows, nrows, 0);
         }
 
         void TabsText(char out[kTabCount][96])
@@ -240,7 +353,7 @@ namespace net::chat {
         }
 
         // ---- the one editor --------------------------------------------------------------
-        enum class EditResult { None, Send, Cancel, Tab };
+        enum class EditResult { None, Send, Cancel, Tab, Up, Down, PgUp, PgDn };   // CED_* + 5c1f540 CED_UP/DOWN/PGUP/PGDN
 
         struct Editor {
             bool     on = false;
@@ -251,6 +364,22 @@ namespace net::chat {
 
         int g_where = 0;      // 1 HUD, 2 ESC menu, 3 FIND MATCH / MP menu
         Editor g_ed;
+
+        // Rows the open box is scrolled back (0 = the newest at the bottom); only while
+        // typing, every box starts at the newest (5c1f540 g_ch_scroll). The top is
+        // clamped by the row builder (TabRowsOff). Scrolled-back keys Up / Down a row,
+        // Page Up / Down a box (CED_*). The ext's mouse-wheel / d-pad scrolling has no
+        // native seam here (no wheel_notches / pad_state in engine::window / engine::pad
+        // for this panel) - keyboard only; honest gap, not faked.
+        int g_scroll = 0;
+
+        void ScrollBy(int d)
+        {
+            const int was = g_scroll;
+            g_scroll += d;
+            if (g_scroll < 0) g_scroll = 0;
+            if (g_scroll != was) g_store.gen++;
+        }
 
         int PrevCh(const Editor& e, int i)
         {
@@ -327,6 +456,7 @@ namespace net::chat {
             }
             engine::text_input::Key key;      // keys before the field opened are dropped
             while (engine::text_input::Next(key)) {}
+            g_scroll = 0;                     // every box starts at the newest
             g_store.dot[g_store.tab] = 0;
             g_store.gen++;
             TO1_LOG("chat: typing (%s, tab %s)\n",
@@ -339,6 +469,7 @@ namespace net::chat {
             if (!g_ed.on) return;
             g_ed.on = false;
             g_where = 0;
+            g_scroll = 0;
             engine::text_input::End(engine::text_input::Owner::Chat);
             g_store.gen++;
             TO1_LOG("chat: typing closed (%s)\n", why);
@@ -348,6 +479,7 @@ namespace net::chat {
         {
             g_store.tab = (g_store.tab + kTabCount + dir) % kTabCount;
             g_store.dot[g_store.tab] = 0;
+            g_scroll = 0;
             g_store.gen++;
             Sfx("sfx-cycle");
         }
@@ -453,10 +585,15 @@ namespace net::chat {
             // ext chat.c: requeue's held ticket (`g_rq_back + g_rq_post > 0`), or
             // the FIND MATCH page with session state 3 (searching). Both readers
             // are shared now -- no second lobby latch and no new wire read.
+            // Session state 4 = matched (the STARTING MATCH IN countdown): typing in
+            // the lobby chat stays allowed - the lobby stays the same until the level
+            // loads; the server keys a launched lobby's match to the lobby's chat
+            // (5c1f540 ch_in_lobby; engine::lobby::PartyStatus 3 searching / 4 in match).
             const bool onFindMatch = engine::widget::TopPage()
                 == engine::widget::PageId("find-match-menu");
+            const int st = engine::lobby::PartyStatus();
             return net::requeue::TicketHeld()
-                || (onFindMatch && engine::lobby::PartyStatus() == 3);
+                || (onFindMatch && (st == 3 || st == 4));
         }
 
         void LobbyLines(const core::PartyReply& d, uint64_t now)
@@ -480,6 +617,90 @@ namespace net::chat {
             if (d.last > g_lobbyLast) g_lobbyLast = d.last;
         }
 
+        // ---- server mute (5c1f540 CH_S_MUTE / social.py S_MUTE 20; admin site mutes,
+        // social.py mutes.txt): every server chat reply can carry "mute" (0 / -1 = for
+        // good / seconds left) + "why"; while muted Enter does not open the typing
+        // line, a line typed before the mute came is not sent, and the picked tab gets
+        // YOU ARE MUTED (+ time left and the reason). The server refuses a muted
+        // player's party / lobby lines on its own. The native daemon seam is
+        // `NetDaemonChatSub::kMute` (20); a daemon without S_MUTE never answers and
+        // nothing changes. Voice bans ride the same answer: `net::voice::VbanSet(m, why)`
+        // (our own ban; the server's voice-banned name list `vban`/`vbn` is not yet parsed
+        // by chat-core - documented residual).
+        // -------------------------------------------------------------------------
+        int      g_mute = 0;           // 0 = not muted, -1 = for good, else seconds left at g_muteMs
+        uint64_t g_muteMs = 0, g_mutePollAt = 0;
+        char     g_muteWhy[256]{};
+        bool     g_muteShown = false;  // this mute's YOU ARE MUTED line is already in the chat
+
+        int MuteLeft()                 // 0 = may chat, -1 = muted for good, else seconds left
+        {
+            if (g_mute <= 0) return g_mute;
+            const int64_t left = static_cast<int64_t>(g_mute)
+                - static_cast<int64_t>((Now() - g_muteMs) / 1000);
+            return left > 0 ? static_cast<int>(left) : 0;
+        }
+
+        void MuteNote(int tab);        // defined below (needs Sfx)
+
+        // A new mute puts YOU ARE MUTED - <time left>: <reason> into the chat by
+        // itself, once, as soon as the answer carrying the reason is in; a mute first
+        // seen on another reply asks S_MUTE at once instead of at the next poll.
+        void MuteSet(int m, const char* why)
+        {
+            const int was = g_mute;
+            if (m != 0 && g_mute == 0)
+                TO1_LOG("chat: muted by the server (%d s)%s%s\n", m,
+                    why && why[0] ? ": " : "", why ? why : "");
+            else if (m == 0 && g_mute != 0) TO1_LOG("chat: mute over\n");
+            g_mute = m;
+            g_muteMs = Now();
+            // voice bans ride the same server answer (ext vc_vban_set); voice.c reads it.
+            net::voice::VbanSet(m, why ? why : "");
+            if (!m) { g_muteWhy[0] = 0; g_muteShown = false; return; }
+            if (why) std::snprintf(g_muteWhy, sizeof g_muteWhy, "%s", why);
+            if (!why && was == 0) g_mutePollAt = 0;
+            if (why && !g_muteShown) { g_muteShown = true; MuteNote(g_store.tab); }
+        }
+
+        void MuteNote(int tab)         // the line Enter shows instead of the typing line
+        {
+            const int left = MuteLeft();
+            char t[360], tl[48];
+            if (left < 0) std::snprintf(tl, sizeof tl, "%s", Pl() ? "NA ZAWSZE" : "FOR GOOD");
+            else if (left >= 3600)
+                std::snprintf(tl, sizeof tl, Pl() ? "JESZCZE %dH %02dMIN" : "%dH %02dM LEFT", left / 3600, left % 3600 / 60);
+            else std::snprintf(tl, sizeof tl, Pl() ? "JESZCZE %d MIN" : "%d MIN LEFT", left / 60 + 1);
+            std::snprintf(t, sizeof t, "%s - %s%s%s", Pl() ? "JESTEŚ WYCISZONY" : "YOU ARE MUTED",
+                tl, g_muteWhy[0] ? ": " : "", g_muteWhy);
+            AddLine(tab, "", "#E04848", t, Now());
+            Sfx("sfx-menu-error");
+        }
+
+        // ---- admin lines of this match (5c1f540 CH_S_ACHAT / social.py S_ACHAT 22) ----
+        // Lines an admin typed into our match: MATCH only, name in ADMIN PURPLE
+        // (forced - no role lookup; the name is "Server" or an admin's). The first
+        // poll of a match skips lines older than 30 s (typed before we joined).
+        void AdminLines(const core::PartyReply& d, uint64_t now)
+        {
+            if (!d.adminHas) {   // an answer without "achat" = an older server (off for this match); a failed request just tries again
+                if (d.ok) { g_adminOff = true; TO1_LOG("chat: admin lines off for this match (the server has no achat)\n"); }
+                return;
+            }
+            const bool first = g_adminLast == 0;
+            int top = g_adminLast;
+            for (int i = 0; i < d.adminN; i++) {
+                const core::PartyLine& l = d.admin[i];
+                if (l.id > top) top = l.id;
+                if (l.id <= g_adminLast) continue;
+                if (first && l.age > 30) continue;
+                AddLine(Channel::kMatch, l.name, kAdminCol, l.text, now);
+                TO1_LOG("chat: admin line %d from %s\n", l.id, l.name);
+            }
+            if (d.adminLast > top) top = d.adminLast;
+            if (top > g_adminLast) g_adminLast = top;
+        }
+
         void PartyLines(const core::PartyReply& d, uint64_t now)
         {
             for (int i = 0; i < d.n; i++) {
@@ -488,7 +709,8 @@ namespace net::chat {
                 char me[40];
                 const bool own = l.me != 0;
                 if (own) OwnName(me, sizeof me);
-                AddLine(Channel::kParty, own ? me : l.name,
+                // PARTY + MATCH for named lines; the server's notes (no name) stay on PARTY (5c1f540 ch_add_party)
+                AddParty(own ? me : l.name,
                     NameColor(l.name, own, own ? kCol[Channel::kParty] : "#E6E6E6"),
                     l.text, now);
             }
@@ -504,13 +726,35 @@ namespace net::chat {
                     const uint8_t sub = g_job.sub;
                     const bool lobby = sub == static_cast<uint8_t>(NetDaemonChatSub::kLSay)
                                     || sub == static_cast<uint8_t>(NetDaemonChatSub::kLChat);
+                    const bool adminSub = sub == static_cast<uint8_t>(NetDaemonChatSub::kACHAT);
+                    // every server chat reply can carry "mute" (+ "why" on S_MUTE); a
+                    // line typed just before the mute reached us is refused "muted"
+                    if (d.muteHas)
+                        MuteSet(d.mute, sub == static_cast<uint8_t>(NetDaemonChatSub::kMute) ? d.why : nullptr);
+                    if (!d.ok && !std::strcmp(d.err, "muted")) {
+                        if (!d.muteHas) MuteSet(-1, nullptr);
+                        if (sub != static_cast<uint8_t>(NetDaemonChatSub::kMLog))
+                            MuteNote(lobby ? Channel::kLobby : Channel::kParty);
+                        d.err[0] = 0;   // not also reported as a generic refusal
+                    }
+                    // The LOBBY tab shows while we search, but the server has a lobby
+                    // only after a match (the requeue lobby): a line typed during a
+                    // fresh search is refused "nolobby" too. Before any lobby: "no
+                    // lobby yet"; after the one we had closed: "is over". Repeats
+                    // refresh the newest note (ch_note).
                     if (lobby && !d.ok && d.err[0]) {
                         const bool rate = !std::strcmp(d.err, "rate");
-                        AddLine(Channel::kLobby, "", nullptr,
+                        const bool had = g_lobbyKey != 0;
+                        if (!std::strcmp(d.err, "nolobby")) g_lobbyKey = 0;
+                        Note(Channel::kLobby,
                             rate ? Tr("TOO MANY MESSAGES - WAIT A MOMENT", "ZA DUŻO WIADOMOŚCI - POCZEKAJ CHWILĘ")
-                                 : Tr("NOT SENT - THE LOBBY IS OVER", "NIE WYSŁANO - LOBBY SIĘ SKOŃCZYŁO"), now);
+                                 : had ? Tr("NOT SENT - THE LOBBY IS OVER", "NIE WYSŁANO - LOBBY SIĘ SKOŃCZYŁO")
+                                 : Tr("NOT SENT - THE LOBBY OPENS ONCE A MATCH IS FOUND",
+                                      "NIE WYSŁANO - LOBBY POWSTAJE PO ZNALEZIENIU MECZU"));
                     }
-                    if (lobby) {
+                    if (adminSub) {
+                        AdminLines(d, now);
+                    } else if (lobby) {
                         if (d.has) LobbyLines(d, now);
                     } else if (!d.ok && d.err[0]) {
                         TO1_LOG("chat: server refused sub %u: %s\n", static_cast<unsigned>(sub), d.err);
@@ -520,7 +764,7 @@ namespace net::chat {
                                 : !std::strcmp(d.err, "noparty")
                                 ? Tr("YOU ARE NOT IN A PARTY", "NIE MASZ GRUPY")
                                 : Tr("NOT SENT", "NIE WYSŁANO");
-                            AddLine(Channel::kParty, "", nullptr, msg, now);
+                            Note(Channel::kParty, msg);
                         }
                     }
                     if (d.has && !lobby) PartyLines(d, now);
@@ -536,11 +780,23 @@ namespace net::chat {
                 }
                 return;
             }
+            // am I muted: once a minute (at once on a new match / on a first-seen mute)
+            if ((inMatch || g_menuUp) && now >= g_mutePollAt) {
+                g_mutePollAt = now + kMutePollMs;
+                if (Request(static_cast<uint8_t>(NetDaemonChatSub::kMute), "")) return;
+            }
             if (g_menuUp && !inMatch && InLobby() && now >= g_lobbyPollAt) {
                 g_lobbyPollAt = now + kPollMs;
                 char a[16];
                 std::snprintf(a, sizeof a, "%d", g_lobbyLast < 0 ? 0 : g_lobbyLast);
                 if (Request(static_cast<uint8_t>(NetDaemonChatSub::kLChat), a)) return;
+            }
+            // the admin lines of this match, every 2 s (before the party poll)
+            if (inMatch && !g_adminOff && now >= g_adminNext) {
+                g_adminNext = now + kPollMs;
+                char a[16];
+                std::snprintf(a, sizeof a, "%d", g_adminLast);
+                if (Request(static_cast<uint8_t>(NetDaemonChatSub::kACHAT), a)) return;
             }
             if ((inMatch || g_menuUp) && InParty() && now >= g_pollAt) {
                 g_pollAt = now + kPollMs;
@@ -569,7 +825,10 @@ namespace net::chat {
             if (!n) return;
             char me[40];
             OwnName(me, sizeof me);
-            AddLine(channel, me, NameColor(me, true, kCol[Channel::kParty]), text, now);
+            // own line shown at once (the broadcast never comes back to us); a TEAM
+            // line goes to TEAM + MATCH (5c1f540 ch_add_team)
+            if (channel == Channel::kTeam) AddTeam(me, NameColor(me, true, kCol[Channel::kParty]), text, now);
+            else AddLine(channel, me, NameColor(me, true, kCol[Channel::kParty]), text, now);
             if (!net::match::liveness::Live()) {
                 TO1_LOG("chat: %s line kept local (no match session)\n", kTabEn[channel]);
                 return;
@@ -589,6 +848,8 @@ namespace net::chat {
             char clean[kLineBytes];
             if (core::Clean(text, std::strlen(text), clean, sizeof clean,
                             static_cast<int>(core::kMaxChars)) <= 0) return;
+            // a line typed before the mute came is not sent; say so instead (5c1f540 ch_send)
+            if (MuteLeft()) { MuteNote(tab); TO1_LOG("chat: line not sent (muted)\n"); return; }
             if (tab == Channel::kLobby) {
                 Queue(static_cast<uint8_t>(NetDaemonChatSub::kLSay), clean);
                 g_lobbyPollAt = now + kPollMs;
@@ -621,6 +882,10 @@ namespace net::chat {
                 case VK_RETURN: result = EditResult::Send; break;
                 case VK_ESCAPE: result = EditResult::Cancel; break;
                 case VK_TAB:    result = EditResult::Tab; break;
+                case VK_UP:     result = EditResult::Up; break;     // scroll back a row
+                case VK_DOWN:   result = EditResult::Down; break;   // scroll forward a row
+                case VK_PRIOR:  result = EditResult::PgUp; break;   // scroll back a box
+                case VK_NEXT:   result = EditResult::PgDn; break;   // scroll forward a box
                 case VK_BACK:
                     if (ctrl) {
                         int to = g_ed.caret;
@@ -655,11 +920,17 @@ namespace net::chat {
                 StopEditor("Esc");
                 return true;
             }
+            // scrolled-back (5c1f540): Up / Down a row, Page Up / Down a box
+            if (r == EditResult::Up) ScrollBy(1);
+            else if (r == EditResult::Down) ScrollBy(-1);
+            else if (r == EditResult::PgUp) ScrollBy(4);
+            else if (r == EditResult::PgDn) ScrollBy(-4);
             if (r == EditResult::Tab) {
                 if (g_where != 3) SwitchTab(engine::text_input::Down(VK_SHIFT) ? -1 : 1);
                 else if (InParty() && InLobby()) {
                     g_store.tab = g_store.tab == Channel::kLobby ? Channel::kParty : Channel::kLobby;
                     g_store.dot[g_store.tab] = 0;
+                    g_scroll = 0;
                     g_store.gen++;
                     Sfx("sfx-cycle");
                 }
@@ -875,7 +1146,10 @@ namespace net::chat {
 
             const int nl = typing ? 5 : 3;
             Row rows[5];
-            TabRows(tab, kHLineW * kFit, kHLinePt, rows + 5 - nl, nl);
+            {   // scrolled back g_scroll rows while typing; clamps g_scroll to what the tab holds
+                const int off = TabRowsOff(tab, kHLineW * kFit, kHLinePt, rows + 5 - nl, nl, typing ? g_scroll : 0);
+                if (typing) g_scroll = off;
+            }
             for (int k = 2; k < 5; k++) {
                 const float y = kHRowY0 + kHRowDy * static_cast<float>(k)
                     + (typing ? 0.0f : kHIdleDy);
@@ -988,7 +1262,10 @@ namespace net::chat {
                 PageVisible(p, c == tab);
             }
             Row rows[4];
-            TabRows(tab, kPLineW * kFit, kPLinePt, rows, 4);
+            {   // scrolled back g_scroll rows while typing
+                const int off = TabRowsOff(tab, kPLineW * kFit, kPLinePt, rows, 4, typing ? g_scroll : 0);
+                if (typing) g_scroll = off;
+            }
             for (int k = 0; k < 4; k++) g_pauseTwin[k].Text(rows[k]);
             if (typing) {
                 char b[kLineBytes + 96];
@@ -1059,10 +1336,14 @@ namespace net::chat {
                 else if (!foc) StopEditor("game lost focus");
                 else if (!party && !lobby) StopEditor("not in a party or a lobby any more");
                 else HandleEditor(now);
-            } else if (enter && (party || lobby)) {
+            // (not under REPORT PLAYER - its keys are the box's; 5c1f540 !g_rp_up;
+            // native seam net::report::Active)
+            } else if (enter && (party || lobby) && !net::report::Active()) {
                 g_store.tab = g_menuTab == Channel::kLobby && lobby ? Channel::kLobby
                     : party ? Channel::kParty : Channel::kLobby;
-                StartEditor(3, now);
+                // muted: the line says so, the typing line never opens (5c1f540)
+                if (MuteLeft()) MuteNote(g_store.tab);
+                else StartEditor(3, now);
             }
             if (!g) { g_menuGrp = 0; return; }
 
@@ -1109,7 +1390,10 @@ namespace net::chat {
 
             const bool typing = g_ed.on && g_where == 3;
             Row rows[4];
-            TabRows(g_menuTab, kMLineW * kFit, kMLinePt, rows, 4);
+            {   // scrolled back g_scroll rows while typing
+                const int off = TabRowsOff(g_menuTab, kMLineW * kFit, kMLinePt, rows, 4, typing ? g_scroll : 0);
+                if (typing) g_scroll = off;
+            }
             for (int k = 0; k < 4; k++) g_menuTwin[k].Text(rows[k]);
             PageVisible("anim-group.mnChat.mcFu", typing);
             if (typing) {
@@ -1154,8 +1438,9 @@ namespace net::chat {
         if (inMatch != wasIn) {
             wasIn = inMatch;
             if (inMatch) {
-                ClearMatchLines();
-                g_receiver.Reset();
+                ClearMatchLines();        // (also resets the admin-line state per match)
+                g_receiver.Reset();       // per-peer seq / fragment dedupe (ktdedupe-style; `g_ch_seen` memset)
+                g_mutePollAt = 0;         // am I muted: at once on a new match (5c1f540)
             } else {
                 if (g_where == 3) StopEditor("match over");
             }
@@ -1192,10 +1477,14 @@ namespace net::chat {
             if (!foc) StopEditor("game lost focus");
             else if ((g_where == 1 && !hud) || (g_where == 2 && !onPause)) StopEditor("page changed");
             else HandleEditor(now);
-        } else if (enter && (hud || onPause)) {
-            StartEditor(hud ? 1 : 2, now);
+        // (not under REPORT PLAYER - its keys are the box's; 5c1f540 !g_rp_up;
+        // native seam net::report::Active)
+        } else if (enter && (hud || onPause) && !net::report::Active()) {
+            // muted: YOU ARE MUTED in the box, the typing line never opens (5c1f540)
+            if (MuteLeft()) MuteNote(g_store.tab);
+            else StartEditor(hud ? 1 : 2, now);
         }
-        if (onPause && !g_ed.on && foc) {
+        if (onPause && !g_ed.on && foc && !net::report::Active()) {   // (not under REPORT PLAYER; 5c1f540 !g_rp_up)
             const bool p = engine::text_input::TakeEdge('P');
             if (p && !engine::text_input::Down('E') && net::friends13::Enabled()) {
                 Sfx("sfx-select");
@@ -1220,8 +1509,12 @@ namespace net::chat {
         char name[40];
         core::Clean(p.name[0] ? p.name : "PLAYER", std::strlen(p.name[0] ? p.name : "PLAYER"),
             name, sizeof name, 24);
-        AddLine(line.channel, name, NameColor(name, false, mate ? "#48A8D8" : "#E04848"),
-            line.text, Now());
+        // (a teammate's TEAM line: TEAM + MATCH; 5c1f540 ch_add_team)
+        if (line.channel == Channel::kTeam)
+            AddTeam(name, NameColor(name, false, "#48A8D8"), line.text, Now());
+        else
+            AddLine(line.channel, name, NameColor(name, false, mate ? "#48A8D8" : "#E04848"),
+                line.text, Now());
         TO1_LOG("chat: %s line from slot %u (%s)\n", kTabEn[line.channel],
             static_cast<unsigned>(slot), name);
     }
@@ -1243,7 +1536,9 @@ namespace net::chat {
         g_receiver.Reset();
         g_resend.Reset();
         g_seq = 0;
-        g_partyLast = g_lobbyLast = g_lobbyKey = -1;
+        g_partyLast = -1;
+        g_lobbyLast = -1;
+        g_lobbyKey = 0;   // no lobby yet (5c1f540 g_ch_lobby_lk = 0)
         g_pollAt = g_lobbyPollAt = 0;
         g_busy.store(0);
         g_have.store(0);
@@ -1254,6 +1549,14 @@ namespace net::chat {
         g_queueN = 0;
         g_menuUp = false;
         g_menuTab = Channel::kParty;
+        g_scroll = 0;
+        g_adminLast = 0;
+        g_adminOff = false;
+        g_adminNext = 0;
+        g_mute = 0;
+        g_muteMs = g_mutePollAt = 0;
+        g_muteWhy[0] = 0;
+        g_muteShown = false;
         ClearCaches();
     }
 

@@ -12,6 +12,7 @@
 #include "menu/net-menu.hpp"
 #include "kill-feed.hpp"
 #include "net-debug.hpp"
+#include "dedicated.hpp"
 
 bool multiplayer = false;
 
@@ -180,6 +181,7 @@ void NetTick()
     net::matchmaking::Tick();
     net::tamper::Tick();
     net::match::Get().TickRelayHandoff();
+    net::match::dedicated::Tick();   // dedicated latch / carrier gate / menu region report
 
     if (!multiplayer || !net::session::IsRunning())
         return;

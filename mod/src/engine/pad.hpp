@@ -92,6 +92,17 @@ namespace engine::pad {
     bool Press(const char* name, int ms);
     bool BotPress(const char* name, int ms);
 
+    // ---- build-202 (Twelve-Weeks-Main) additions -----------------------------------
+    // ext padinj_bot_stick (#ifndef TO1_RELEASE): the left stick a dev bot holds
+    // (Stick / padinj_stick), ONLY in the unfocused test mode (NofocusOn), not past
+    // the stick deadline. `t2r-bot-stick-read-off.txt` (2 s cache) => false.
+    // *x,*y = st_swap ? right : left. Consumer: melee_dodge `mdg_stick_dir`.
+    bool BotStick(float* x, float* y);
+
+    // ext padinj_fin_diag (ctxdown finrel probe, log only): is our melee block
+    // (SetBlock on melee-attack) armed, and is a dev bot's melee press injected now.
+    void FinDiag(int* blk, int* botMel);
+
     // Stick axes in -1..1 for `ms`, refreshed by the caller while steering. `swap` is
     // for engines whose pad order is right-then-left. StickOff clears it immediately.
     void Stick(float lx, float ly, float rx, float ry, int ms, bool swap = false);

@@ -7,6 +7,23 @@
 // panels. The pure packet / filter / reply core lives in chat-core.hpp (and its own
 // standalone test); this file owns the engine seams.
 //
+// Twelve-Weeks-Main 5c1f540 (tools/ext/chat.c) ported on top:
+//   - ADMIN PURPLE (#B070E0) admin lines of the match (server S_ACHAT 22, per-match
+//     id reset, first-poll skips lines older than 30 s; name forced, no role lookup);
+//   - per-line `team` tag: a TEAM / PARTY line shown on MATCH too carries
+//     (TEAM CHAT)/(CZAT DRUŻYNY) or (PARTY)/(GRUPA) in the source tab's colour;
+//     TEAM goes to TEAM + MATCH, PARTY to PARTY + MATCH (named); no unread dot for
+//     a MATCH copy while its own tab is picked;
+//   - repeat system notes refresh the newest identical row (Note, `ch_note`);
+//   - scrolled-back rows: TabRowsOff + g_scroll, Up/Down/PgUp/PgDn while typing
+//     (CED_*; the ext's wheel / d-pad has no native seam);
+//   - server mute (S_MUTE 20, `muted`/`mute`/`why`; typing line stays closed and
+//     the tab gets YOU ARE MUTED); server-admin + slur rework in chat-core;
+//   - LOBBY chat during the countdown (session state 4); `nolobby` reset;
+//   - REPORT PLAYER stand-down (net::report::Active, `g_rp_up`);
+//   - per-match + per-peer dedupe resets (core::Receiver; ktdedupe-style key
+//     dedupe ported pure in core::KtDedupe, honestly unwired).
+//
 // Wire: peer chat is NEVT_CHAT_C7 (0xC7, pinned in net-protocol.hpp) through the one
 // net::session event channel. Server chat / the report-log copy are 0xD8 sub-ops 14..19
 // through net::daemon::Rpc with a chat-sized 420-byte argument (friends13 keeps its own

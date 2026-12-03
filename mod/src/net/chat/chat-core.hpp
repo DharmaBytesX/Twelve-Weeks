@@ -98,15 +98,44 @@ namespace net::chat::core {
             && cp != '<' && cp != '>' && cp != '|';
     }
 
+    // Cyrillic / Greek letters that look like a Latin one -> that letter (slurs.py _LOOK,
+    // upper case too); 0 = none. Twelve-Weeks-Main 5c1f540 chat.h ch_look.
+    inline uint32_t Look(uint32_t cp)
+    {
+        static const uint16_t kTable[][2] = {
+            {0x430, 'a'}, {0x435, 'e'}, {0x43E, 'o'}, {0x456, 'i'}, {0x441, 'c'}, {0x440, 'p'}, {0x445, 'x'}, {0x443, 'y'}, {0x43A, 'k'}, {0x43D, 'h'}, {0x433, 'r'},
+            {0x438, 'u'}, {0x432, 'b'}, {0x442, 't'}, {0x43C, 'm'}, {0x3B1, 'a'}, {0x3B5, 'e'}, {0x3BF, 'o'}, {0x3B9, 'i'}, {0x3BA, 'k'}, {0x3BD, 'v'}, {0x3C1, 'p'},
+            {0x3C4, 't'}, {0x3C5, 'u'}, {0x410, 'A'}, {0x415, 'E'}, {0x41E, 'O'}, {0x406, 'I'}, {0x421, 'C'}, {0x420, 'P'}, {0x425, 'X'}, {0x423, 'Y'}, {0x41A, 'K'},
+            {0x41D, 'H'}, {0x412, 'B'}, {0x422, 'T'}, {0x41C, 'M'}, {0x391, 'A'}, {0x395, 'E'}, {0x39F, 'O'}, {0x399, 'I'}, {0x39A, 'K'}, {0x39D, 'N'}, {0x3A1, 'P'},
+            {0x3A4, 'T'}, {0x3A5, 'Y'}, {0x392, 'B'}, {0x397, 'H'}, {0x3A7, 'X'}, {0x39C, 'M'}, {0x396, 'Z'}
+        };
+        for (const auto& e : kTable)
+            if (e[0] == cp) return e[1];
+        return 0;
+    }
+
+    inline bool Lat(int c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+
+    // The rest of a word (up to a space) has a Latin letter.
+    inline bool HasLat(const unsigned char* p, size_t n)
+    {
+        for (size_t i = 0; i < n && p[i] && p[i] != ' ' && p[i] != '\t' && p[i] != '\n' && p[i] != '\r'; i++)
+            if (Lat(p[i])) return true;
+        return false;
+    }
+
     // Copy only drawable characters into out: no controls or markup, collapsed spaces,
     // trimmed, at most maxc characters. Returns the number of characters kept.
+    // A Cyrillic / Greek look-alike inside a word that also has Latin letters becomes
+    // its Latin twin ("сhink" reads "chink" to the slur filter); a word in those
+    // scripts alone is still dropped, as before (chat.h ch_clean, 5c1f540).
     inline int Clean(const char* in, size_t n, char* out, size_t cap, int maxc)
     {
         if (!out || cap == 0) return 0;
         out[0] = 0;
         if (!in || maxc <= 0) return 0;
         size_t k = 0;
-        int kept = 0, space = 0;
+        int kept = 0, space = 0, wlat = 0;
         const unsigned char* s = reinterpret_cast<const unsigned char*>(in);
         while (n && *s) {
             int l = 0;
@@ -118,6 +147,12 @@ namespace net::chat::core {
             if (cp == 0x2018 || cp == 0x2019) cp = '\'';
             else if (cp == 0x201C || cp == 0x201D) cp = '"';
             else if (cp == 0x2013 || cp == 0x2014) cp = '-';
+            if (cp == ' ') wlat = 0;
+            else if (cp < 0x80 && Lat(static_cast<int>(cp))) wlat = 1;
+            else if (cp >= 0x370) {
+                const uint32_t m = Look(cp);
+                if (m && (wlat || HasLat(s, n))) { cp = m; wlat = 1; }
+            }
             if (!Drawable(cp)) continue;
             if (cp == ' ') {
                 space = kept > 0;
@@ -139,124 +174,234 @@ namespace net::chat::core {
         return kept;
     }
 
-    enum SlurMode {
-        kSlurWord  = 1,
-        kSlurStart = 2,
-        kSlurAny   = 3,
-        kSlurRaw   = 4,
+    // ---- ktdedupe.h key dedupe (Twelve-Weeks-Main 5c1f540, pure logic) ---------------
+    // One physical key = one character in the chat line / rename box. Two producers
+    // push keys (native engine::text_input: the WH_KEYBOARD_LL hook thread and the
+    // raw-input gate; the ext's gearup13 kt_push). On Windows a key the hook ate
+    // never reaches raw input; under Wine / Proton both see it ("HHeelloo cchhaatt").
+    // Shared per-vk record: each producer counts its pushes and stamps the time; a
+    // producer whose count is behind the other's, with the other's last push
+    // < kKtWinMs old, is looking at the same key event: drop it. Stale unmatched
+    // counts are cleared at the next push. Native note: engine::text_input already
+    // eats a hooked key from raw input itself, so no producer in chat calls KtDrop;
+    // the pure rule is ported for parity and tested standalone.
+    constexpr uint64_t kKtWinMs = 250;   // the raw gate runs once a frame; held-key repeats pair by count, not by time
+    struct KtDedupe {
+        uint32_t n[2][256]{};
+        uint64_t t[2][256]{};
+        // 1 = a duplicate of what the other producer pushed: do not push; `src` 0 = hook, 1 = raw input
+        bool Drop(int src, int vk, uint64_t now)
+        {
+            const int o = src ^ 1;
+            vk &= 255;
+            if (n[o][vk] > n[src][vk] && now - t[o][vk] < kKtWinMs) { n[src][vk]++; return true; }
+            if (n[o][vk] > n[src][vk]) n[o][vk] = n[src][vk];   // the other's push was never seen here: forget it
+            n[src][vk]++;
+            t[src][vk] = now;
+            return false;
+        }
     };
 
-    struct Slur {
-        const char* word;
-        int mode;
-    };
+    // ---- slur filter (Twelve-Weeks-Main 5c1f540 chat.h; same rules as slurs.py) -------
+    // How a line is read:
+    //   1. Every character is read as a letter or as nothing: upper case lowered, Latin
+    //      accents dropped (NFKD base letter, kLat), look-alike digits / symbols read as
+    //      letters (0 o, 1 i, 3 e, 4 a, 5 s, 7 t, 8 b, 9 g, @ a, $ s, ! i, | i, + t;
+    //      a '!' at a word's edge is punctuation). A word is the run between spaces;
+    //      inside it every non-letter is dropped ("n.i.g.g.e.r" is one word).
+    //      Cyrillic / Greek look-alikes in a word with Latin letters are already Latin
+    //      here (Clean).
+    //   2. A run of single-letter words is joined, and glued to the word before / after;
+    //      every pair of neighbouring words is also tried joined ("nig ger"), against
+    //      the long anywhere-patterns at the start only.
+    //   3. Each word is matched as typed (whole words) and with repeated letters made
+    //      one ("niiigggaaa" -> "niga", "faggot" -> "fagot").
+    //   A word on the allow list (Niger, snigger, niggle, ...) never matches; short
+    //   patterns only match whole words, so "spice", "skiing" and "raccoon" stay.
+    // The words that matched are drawn with one '*' per letter (punctuation stays:
+    // "kike!" -> "****!"). Censor applies it to every shown line (ours, received,
+    // party, admin) and friends13 to friend messages, so older lines are filtered too.
+    // The lists below = slurs.py's _ANY / _EDGE / _WORD / _ALLOW, plus the on-screen
+    // extras (CH_SL_START, dyke, the Polish words).
+    constexpr size_t kMaxWords = 128;
 
-    // chat.h's CH_BAD table. Kept byte-for-byte so old lines are filtered the same way
-    // on receiving and on display (friends13 uses the ext's copy for its own lines).
-    inline const Slur* Slurs(size_t* n)
+    // U+00C0..U+024F -> the base letter ('.' = not a letter): unicodedata NFKD.
+    inline const char* kLatTable()
     {
-        static const Slur table[] = {
-            { "nigg",     kSlurStart | kSlurRaw }, { "coon",   kSlurWord  | kSlurRaw },
-            { "niga",     kSlurStart }, { "fag", kSlurStart },
-            { "dyke",     kSlurWord  }, { "trany", kSlurStart },
-            { "tranie",   kSlurStart }, { "retard", kSlurStart },
-            { "chink",    kSlurWord  }, { "gok", kSlurWord },
-            { "spic",     kSlurWord  }, { "spick", kSlurWord },
-            { "kike",     kSlurWord  }, { "wetback", kSlurStart },
-            { "beaner",   kSlurStart }, { "paki", kSlurWord },
-            { "raghead",  kSlurAny   }, { "towelhead", kSlurAny },
-            { "czarnuch", kSlurStart }, { "ciota", kSlurWord },
-        };
-        if (n) *n = sizeof(table) / sizeof(table[0]);
-        return table;
+        return
+            "aaaaaa.ceeeeiiii.nooooo..uuuuy..aaaaaa.ceeeeiiii.nooooo..uuuuy.y"
+            "aaaaaaccccccccdd..eeeeeeeeeegggggggghh..iiiiiiiii.iijjkk.lllllll"
+            "l..nnnnnn...oooooo..rrrrrrsssssssstttt..uuuuuuuuuuuuwwyyyzzzzzzs"
+            "................................oo.............uu..............."
+            "....dddlllnnnaaiioouuuuuuuuuu.aaaa....ggkkoooo..jdddgg..nnaa...."
+            "aaaaeeeeiiiioooorrrruuuusstt..hh......aaeeooooooooyy............"
+            "................";
     }
 
-    inline bool WordChar(unsigned char c)
-    {
-        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-            || (c >= '0' && c <= '9') || c == '@' || c == '$' || c >= 0x80;
+    namespace sltab {
+        inline constexpr const char* kAny[] = {
+            "niger", "nigah", "fagot", "wetback", "raghead", "towelhead", "sandniger", "porchmonkey", "junglebuny", "jigabo",
+            "zipperhead", "spearchucker", "chinkie", "beaner", "czarnuch" };
+        inline constexpr const char* kEdge[] = { "niga", "nigaz", "nigas" };
+        inline constexpr const char* kWord[] = {
+            "nig", "nigs", "chink", "chinks", "chinky", "spic", "spics", "kike", "kikes", "kyke", "gook", "gooks", "coon", "coons",
+            "paki", "pakis", "fag", "fags", "faggy", "tranny", "trannies", "trannys", "darkie", "darky", "darkies", "golliwog", "wog", "wogs", "nignog", "dothead",
+            "camelfucker", "dyke", "dykes", "ciota", "cioty", "ciote", "ciotami" };
+        inline constexpr const char* kStart[] = { "retard", "trany", "tranie" };
+        inline constexpr const char* kAllow[] = {
+            "niger", "nigeria", "nigerian", "nigerians", "nigerien", "snigger", "sniggers", "sniggered", "sniggering", "sniggerer",
+            "niggle", "niggles", "niggled", "niggling", "niggly", "fagot", "fagots", "beanery", "negroni", "negronis" };
     }
+    constexpr size_t kSlAnyN = sizeof(sltab::kAny) / sizeof(sltab::kAny[0]);
+    constexpr size_t kSlEdgeN = sizeof(sltab::kEdge) / sizeof(sltab::kEdge[0]);
+    constexpr size_t kSlWordN = sizeof(sltab::kWord) / sizeof(sltab::kWord[0]);
+    constexpr size_t kSlStartN = sizeof(sltab::kStart) / sizeof(sltab::kStart[0]);
+    constexpr size_t kSlAllowN = sizeof(sltab::kAllow) / sizeof(sltab::kAllow[0]);
 
-    inline char Leet(unsigned char c)
+    // The letter a character is read as, 0 = none.
+    inline char SlLetter(uint32_t cp)
     {
-        if (c >= 'A' && c <= 'Z') return static_cast<char>(c + 32);
-        switch (c) {
-        case '0': return 'o';
-        case '1': return 'i';
-        case '3': return 'e';
-        case '4': return 'a';
-        case '5': return 's';
-        case '7': return 't';
-        case '@': return 'a';
-        case '$': return 's';
-        default:  return static_cast<char>(c);
+        if (cp >= 'A' && cp <= 'Z') return static_cast<char>(cp + 32);
+        if (cp >= 'a' && cp <= 'z') return static_cast<char>(cp);
+        switch (cp) {
+        case '0': return 'o'; case '1': return 'i'; case '3': return 'e'; case '4': return 'a';
+        case '5': return 's'; case '7': return 't'; case '8': return 'b'; case '9': return 'g';
+        case '@': return 'a'; case '$': return 's'; case '!': return 'i'; case '|': return 'i';
+        case '+': return 't';
+        default: break;
         }
+        if (cp >= 0xC0 && cp < 0x250) {
+            const char* lat = kLatTable();
+            if (lat[cp - 0xC0] != '.') return lat[cp - 0xC0];
+        }
+        return 0;
     }
 
-    inline bool SlurHit(const char* t, const Slur& b)
+    inline bool SlIn(const char* w, const char* const* l, size_t n)
     {
-        const size_t n = std::strlen(t), wl = std::strlen(b.word);
-        switch (b.mode & 3) {
-        case kSlurWord:
-            return !std::strncmp(t, b.word, wl)
-                && (n == wl || (n == wl + 1 && t[wl] == 's')
-                    || (n == wl + 2 && t[wl] == 'e' && t[wl + 1] == 's'));
-        case kSlurStart:
-            return !std::strncmp(t, b.word, wl);
-        default:
-            return std::strstr(t, b.word) != nullptr;
-        }
+        for (size_t i = 0; i < n; i++) if (!std::strcmp(w, l[i])) return true;
+        return false;
+    }
+    inline bool SlStarts(const char* w, const char* p) { return !std::strncmp(w, p, std::strlen(p)); }
+    inline bool SlEnds(const char* w, const char* p)
+    {
+        const size_t a = std::strlen(w), b = std::strlen(p);
+        return a >= b && !std::strcmp(w + a - b, p);
     }
 
-    inline bool BadWord(const char* w, size_t n)
+    // slurs.py _hit: true = the word (letters only) matches.
+    inline bool SlHit(const char* w, bool joined)
     {
-        char raw[64], collapsed[64];
-        if (n >= sizeof(raw)) return false;
-        size_t k = 0, c = 0;
-        for (size_t i = 0; i < n; i++) {
-            const char x = Leet(static_cast<unsigned char>(w[i]));
-            raw[k++] = x;
-            if (!c || collapsed[c - 1] != x) collapsed[c++] = x;
+        char c[kLineBytes + 1], cx[kLineBytes + 1];
+        size_t k = 0;
+        if (std::strlen(w) > kLineBytes || SlIn(w, sltab::kAllow, kSlAllowN)) return false;
+        for (size_t i = 0; w[i]; i++) if (!k || c[k - 1] != w[i]) c[k++] = w[i];
+        c[k] = 0;
+        if (joined) {   // (joined words: the long patterns at the start only: "go ok" is not "gook")
+            for (size_t i = 0; i < kSlAnyN; i++) if (SlStarts(c, sltab::kAny[i])) return true;
+            return false;
         }
-        raw[k] = 0;
-        collapsed[c] = 0;
-        size_t count = 0;
-        const Slur* table = Slurs(&count);
-        for (size_t i = 0; i < count; i++)
-            if (SlurHit((table[i].mode & kSlurRaw) ? raw : collapsed, table[i]))
-                return true;
+        if (SlIn(w, sltab::kWord, kSlWordN) || SlIn(c, sltab::kWord, kSlWordN)) return true;
+        for (size_t i = 0; i < kSlAnyN; i++) if (std::strstr(c, sltab::kAny[i])) return true;
+        for (size_t i = 0; i < kSlStartN; i++) if (SlStarts(c, sltab::kStart[i])) return true;
+        size_t a = 0, b = k;                       // "xXniggaXx"
+        while (a < b && c[a] == 'x') a++;
+        while (b > a && c[b - 1] == 'x') b--;
+        std::memcpy(cx, c + a, b - a); cx[b - a] = 0;
+        for (size_t i = 0; i < kSlEdgeN; i++) {
+            const char* p = sltab::kEdge[i];
+            if (SlStarts(c, p) || SlEnds(c, p) || SlStarts(cx, p) || SlEnds(cx, p)) return true;
+        }
         return false;
     }
 
-    // In-place filter. Returns the number of starred words.
+    // In-place filter. Returns the number of starred words. (Scratch space is a plain
+    // local here; the ext's "game thread only" static-buffer rule does not apply.)
     inline int Censor(char* s)
     {
         if (!s) return 0;
-        char out[kLineBytes + 96];
         const size_t n = std::strlen(s);
-        if (n >= sizeof(out)) return 0;
-        size_t k = 0;
-        int hits = 0;
-        for (size_t i = 0; i < n;) {
-            if (!WordChar(static_cast<unsigned char>(s[i]))) {
-                out[k++] = s[i++];
-                continue;
+        if (!n || n > kLineBytes) return 0;
+
+        struct Tok { size_t s, e; int w, len; };   // words with at least one letter: bytes s..e, letters in pool + w
+        Tok  tk[kMaxWords];
+        char pool[kLineBytes * 2 + kMaxWords];
+        uint8_t mark[kMaxWords]{};
+        char tmp[kLineBytes * 2 + 4];
+
+        int nt = 0;
+        size_t pk = 0;
+        for (size_t i = 0; i < n && nt < static_cast<int>(kMaxWords);) {
+            if (s[i] == ' ') { i++; continue; }
+            size_t j = i, a = i;
+            while (j < n && s[j] != ' ') j++;
+            size_t b = j;
+            while (a < b && s[a] == '!') a++;       // a '!' at the edge of a word is punctuation, inside it is an 'i'
+            while (b > a && s[b - 1] == '!') b--;
+            const int w = static_cast<int>(pk);
+            const unsigned char* sp = reinterpret_cast<const unsigned char*>(s);
+            for (size_t q = a; q < b;) {
+                int l = 0;
+                const uint32_t cp = Utf8Next(sp + q, b - q, &l);
+                if (l <= 0) break;
+                const char x = SlLetter(cp);
+                if (x) pool[pk++] = x;
+                q += static_cast<size_t>(l);
             }
-            size_t j = i;
-            while (j < n && WordChar(static_cast<unsigned char>(s[j]))) j++;
-            if (BadWord(s + i, j - i)) {
-                for (size_t q = i; q < j; q++)
-                    if ((static_cast<unsigned char>(s[q]) & 0xC0) != 0x80)
-                        out[k++] = '*';
-                hits++;
-            } else {
-                std::memcpy(out + k, s + i, j - i);
-                k += j - i;
+            if (static_cast<int>(pk) > w) {
+                pool[pk++] = 0;
+                tk[nt].s = a; tk[nt].e = b; tk[nt].w = w; tk[nt].len = static_cast<int>(pk) - w - 1;
+                nt++;
             }
             i = j;
         }
+        if (!nt) return 0;
+
+        for (int i = 0; i < nt; i++) if (SlHit(pool + tk[i].w, false)) mark[i] = 1;
+        for (int i = 0, at = 0, run = 0; i <= nt; i++) {   // runs of single letters: "n i g g e r" (3+), glued to the word before / after (2+)
+            if (i < nt && tk[i].len == 1) { if (!run) at = i; run++; continue; }
+            if (run >= 2) {
+                size_t k = 0;
+                for (int q = at; q < at + run; q++) tmp[k++] = pool[tk[q].w];
+                tmp[k] = 0;
+                if (run >= 3 && SlHit(tmp, false)) for (int q = at; q < at + run; q++) mark[q] = 1;
+                k = 0;
+                if (at > 0) { const size_t l = static_cast<size_t>(tk[at - 1].len); std::memcpy(tmp, pool + tk[at - 1].w, l); k = l; }
+                for (int q = at; q < at + run; q++) tmp[k++] = pool[tk[q].w];
+                if (i < nt) { const size_t l = static_cast<size_t>(tk[i].len); std::memcpy(tmp + k, pool + tk[i].w, l); k += l; }
+                tmp[k] = 0;
+                if (SlHit(tmp, true)) { for (int q = at > 0 ? at - 1 : at; q < at + run; q++) mark[q] = 1; if (i < nt) mark[i] = 1; }
+            }
+            run = 0;
+        }
+        for (int i = 0; i + 1 < nt; i++) {             // neighbouring words joined: "porch monkey", "nig ger"
+            const char* a = pool + tk[i].w;
+            const char* b = pool + tk[i + 1].w;
+            if (SlIn(a, sltab::kAllow, kSlAllowN) || SlIn(b, sltab::kAllow, kSlAllowN)) continue;
+            std::snprintf(tmp, sizeof tmp, "%s%s", a, b);
+            if (SlHit(tmp, true)) mark[i] = mark[i + 1] = 1;
+        }
+
+        int hits = 0;
+        for (int i = 0; i < nt; i++) hits += mark[i];
+        if (!hits) return 0;
+
+        char out[kLineBytes + 4];
+        size_t k = 0;
+        int t = 0;
+        const unsigned char* sp = reinterpret_cast<const unsigned char*>(s);
+        for (size_t i = 0; i < n;) {
+            while (t < nt && tk[t].e <= i) t++;
+            const bool in = t < nt && mark[t] && i >= tk[t].s;
+            int l = 0;
+            const uint32_t cp = Utf8Next(sp + i, n - i, &l);
+            if (l <= 0) break;
+            if (in && SlLetter(cp)) out[k++] = '*';
+            else { std::memcpy(out + k, s + i, static_cast<size_t>(l)); k += static_cast<size_t>(l); }
+            i += static_cast<size_t>(l);
+        }
         out[k] = 0;
-        if (hits) std::memcpy(s, out, k + 1);
+        std::memcpy(s, out, k + 1);
         return hits;
     }
 
@@ -529,6 +674,19 @@ namespace net::chat::core {
         int  last = 0, lk = 0, n = 0;
         char err[16]{};
         PartyLine lines[kMaxLines]{};
+        // "achat": the admin lines of our match, same shape as pchat, separate id
+        // counter (Twelve-Weeks-Main 5c1f540 social.py S_ACHAT); `adminHas` = the
+        // reply had an "achat" key at all (an older server has none).
+        bool adminHas = false;
+        int  adminLast = 0, adminN = 0;
+        PartyLine admin[kMaxLines]{};
+        // server mute (5c1f540 social.py S_MUTE): `muteHas` = the reply had "mute";
+        // `mute` 0 = not muted, -1 = for good, else seconds left; `why` = the admin
+        // site's mute reason (120 chars). Voice bans reach net::voice::VbanSet; the server's
+        // voice-banned name list (`vban`/`vbn`) is not yet parsed here.
+        bool muteHas = false;
+        int  mute = 0;
+        char why[256]{};
     };
 
     namespace detail {
@@ -686,13 +844,23 @@ namespace net::chat::core {
         while (j.Key(key, sizeof key)) {
             if (!std::strcmp(key, "ok")) d.ok = j.Int() != 0;
             else if (!std::strcmp(key, "lk")) d.lk = j.Int();
+            else if (!std::strcmp(key, "mute")) { d.mute = j.Int(); d.muteHas = true; }
+            else if (!std::strcmp(key, "why")) {
+                char w[400];
+                j.Str(w, sizeof w);
+                Clean(w, std::strlen(w), d.why, sizeof d.why, 120);   // (the admin site's mute reason, 120 chars)
+            }
             else if (!std::strcmp(key, "err")) j.Str(d.err, sizeof d.err);
-            else if (!std::strcmp(key, "pchat")) {
+            else if (!std::strcmp(key, "pchat") || !std::strcmp(key, "achat")) {
+                const bool ac = key[0] == 'a';   // same shape; the admin block fills admin / adminN / adminLast
                 char k2[16];
                 if (!j.Eat('{')) { j.bad = true; break; }
-                d.has = true;
+                if (ac) d.adminHas = true; else d.has = true;
+                int& outN = ac ? d.adminN : d.n;
+                PartyLine* out = ac ? d.admin : d.lines;
+                int& outLast = ac ? d.adminLast : d.last;
                 while (j.Key(k2, sizeof k2)) {
-                    if (!std::strcmp(k2, "last")) d.last = j.Int();
+                    if (!std::strcmp(k2, "last")) outLast = j.Int();
                     else if (!std::strcmp(k2, "lines")) {
                         if (!j.Eat('[')) { j.bad = true; break; }
                         while (j.More()) {
@@ -715,8 +883,8 @@ namespace net::chat::core {
                             }
                             Clean(raw, std::strlen(raw), line.text, sizeof line.text,
                                 static_cast<int>(kMaxChars));
-                            if (line.text[0] && static_cast<size_t>(d.n) < kMaxLines)
-                                d.lines[d.n++] = line;
+                            if (line.text[0] && static_cast<size_t>(outN) < kMaxLines)
+                                out[outN++] = line;
                             if (j.bad) break;
                         }
                     } else j.Skip();

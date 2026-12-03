@@ -35,6 +35,11 @@
 #include "engine/exe_side.hpp"
 #include "net-gui2.hpp"
 #include "net/match/match-liveness.hpp"
+#include "net/match/downed-state.hpp"   // net::match::downed (ext g_downed / downed_ms)
+#include "net/match/match.hpp"          // net::match::Get() (team lives; ext VMA lives)
+#include "engine/ptr.hpp"               // engine::ptr::Readable (ext IsBadReadPtr)
+#include "engine/window.hpp"            // engine::window::Focused (ext GameFocused -> fg)
+#include "engine/pad.hpp"               // engine::pad (native pad; DC::Call joypad-command-active?)
 #include "net-session.hpp"
 #include "net/match/net-player.hpp"
 #include "net/anim/paired.hpp"
@@ -268,6 +273,9 @@ namespace net::ui::death_ui {
             if (!out.showSpecBar) g_lastSpec = -2;
             if (out.showSwitch != g_lastSwitch) {
                 g_lastSwitch = out.showSwitch;
+                // `gen:attack` glyph = the MELEE button (device aware); melee
+                // switches too unless t2r-du-switch-melee-old.txt (old fire-only).
+                UiText("t2rDeath.dSpecBar.dSwitch", "gen:attack");
                 UiVisible("t2rDeath.dSpecBar.dSwitch", out.showSwitch);
             }
         }
@@ -323,6 +331,33 @@ namespace net::ui::death_ui {
             }
         }
 
+        // ---- spectate switch producer (ext DuSwitchButton + R-U8CE melee) ----
+        // +1 next on a press edge. Native has no full keyboard/XInput duplicate of
+        // the ext; it reads the engine's device-aware command layer. Fire first;
+        // then, unless t2r-du-switch-melee-old.txt (old fire-only), the MELEE
+        // button switches too (`gen:attack` glyph = melee, device aware) when the
+        // game is focused. `fg` = engine::window::Focused (ext GameFocused()).
+        bool g_heldNext = false;   // ext held_n
+
+        int SpectateSwitchEdge(bool prime)
+        {
+            const bool fg = engine::window::Focused();
+
+            bool nx = false;
+            const uint64_t fire = DC::Call<"joypad-command-active?">(SID("fire-press"));
+            if (fire != ~0ULL && (fire & 0xffULL)) nx = true;   // ext fire-press
+
+            if (!nx && fg &&
+                !engine::flag::Present("t2r-du-switch-melee-old.txt")) {
+                const uint64_t m = DC::Call<"joypad-command-active?">(SID("melee-attack"));
+                if (m != ~0ULL && (m & 0xffULL)) nx = true;     // ext R-U8CE melee
+            }
+
+            const int d = prime ? 0 : (nx && !g_heldNext) ? 1 : 0;
+            g_heldNext = nx;
+            return d;
+        }
+
         // ---- spectate switch -----------------------------------------------
         // Cycle the lobby spectate target to the next / previous living
         // watchable teammate (ext DuMates + the camera owner's switch).
@@ -353,6 +388,16 @@ namespace net::ui::death_ui {
                 NoteSpectate(nextSlot, p.name);
             }
         }
+
+        // ---- respawn watchdog -------------------------------------------------
+        // ext du_respawn_watch + t2r-no-respawn-watch.txt / t2r-test-no-death-edge.txt.
+        // Native g_rw (not in tree); engine reads are readability-checked
+        // (engine::lobby::Object + engine::ptr::Readable = ext IsBadReadPtr);
+        // match live = net::match::liveness::Live() (ext match_substate()==6);
+        // g_resp_timer_ms -> native respawnRunning (NetTimer::Start = wave_timer_start);
+        // team lives -> net::match::Get() (ext VMA lives fn); respawn -> native
+        // net::replication::StartRespawnCountdown / wasDead edge, not a raw hook.
+        RespawnWatchState g_rw;
 
         // ---- apply ---------------------------------------------------------
         void Apply(const Outputs& out)
@@ -407,6 +452,68 @@ namespace net::ui::death_ui {
             }
         }
 
+        bool RespawnWatchImpl(bool real, uint64_t nowMs) noexcept
+        {
+            const bool off  = engine::flag::Present("t2r-no-respawn-watch.txt"); // ext g_rw_off
+            const bool test = engine::flag::Present("t2r-test-no-death-edge.txt"); // ext g_rw_test
+            if (test) real = false;
+
+            // ext: off / phase!=1 / !seen_dead / final -> step=0, return real.
+            // match live = match_substate()==6 -> net::match::liveness::Live().
+            if (off || !net::match::liveness::Live() ||
+                g_state.phase != 1 || !g_state.seenDead || g_state.final) {
+                g_rw.step = 0;
+                return real;
+            }
+
+            // ext g_rw.t0 tracks g_du.t0 for this death.
+            if (g_rw.t0 != g_state.t0) { g_rw.t0 = g_state.t0; g_rw.step = 0; g_rw.n = 0; }
+            if (g_rw.step == 3) return real;
+
+            // ext lobby_obj() + readability (IsBadReadPtr); engine::lobby::Object().
+            uint8_t* lc = engine::lobby::Object();
+            const uintptr_t base = reinterpret_cast<uintptr_t>(lc);
+            if (!lc ||
+                !engine::ptr::Readable(base + kRespTimerOff, 12) ||   // ext +0x2bf8 (12)
+                !engine::ptr::Readable(base + kMatchOverOff, 1))      // ext +0x2ca4 (1)
+                return real;
+
+            // ext lc[0x2bf8+8] || g_resp_timer_ms >= g_du.t0 -> countdown ran this
+            // death; native respawnTimer.Running()/NoteRespawn == wave_timer_start.
+            if (lc[kRespRunningOff] != 0 || g_notes.respawnRunning) {
+                if (g_rw.step != 0)
+                    TO1_LOG("[death-ui] respawn watchdog: respawn countdown started after %d forced tick(s) - off for this death\n", g_rw.n);
+                g_rw.step = 3;
+                return real;
+            }
+
+            // ext lc[0x2ca4] || local_hp() > 0 || now - t0 < 1500 -> real.
+            // hp via engine::local_player::Health(); native match-over byte +0x2ca4.
+            if (lc[kMatchOverOff] != 0 ||
+                engine::local_player::Health() > 0.0f ||
+                nowMs - g_state.t0 < kRespawnWatchDelayMs)
+                return real;
+
+            // ext lives=VMA(0x18004C120)(lc); lives<=0 && lives>-1000 -> real
+            // (no reinforcements: no countdown to start). Native team lives.
+            const int lives = net::match::Get().BlueLives();
+            if (lives <= 0 && lives > kNoReinforcementsFloor) return real;
+
+            if (g_rw.step == 0) {
+                // ext step1: replay winmm's death edge (not dead 1 tick, then dead).
+                g_rw.step = 1;
+                TO1_LOG("[death-ui] respawn watchdog: dead %llu ms (in Death %u, team lives %d) and no respawn countdown - replaying death edge (not dead 1 tick, then dead)\n",
+                        static_cast<unsigned long long>(nowMs - g_state.t0), real ? 1u : 0u, lives);
+                return false;
+            }
+            if (++g_rw.n > kRespawnWatchMaxTicks) {   // ext max ~400 forced ticks
+                TO1_LOG("[death-ui] respawn watchdog: no countdown after %d forced ticks - given up\n", g_rw.n);
+                g_rw.step = 3;
+                return real;
+            }
+            return true;
+        }
+
     } // namespace
 
     void NoteDeath(int killerSlot, uint64_t weaponSid, const char* killerName)
@@ -429,6 +536,21 @@ namespace net::ui::death_ui {
         Copy(g_notes.spectateName, sizeof g_notes.spectateName, targetName);
     }
 
+    bool WasDown(uint64_t nowMs) noexcept
+    {
+        // ext `was_down = g_downed || (downed_ms && now - downed_ms < 1000)`.
+        // Native net::match::downed: g_downed -> IsDown(); downed_ms -> DownMs()
+        // (native keeps the down-start stamp; ext refreshes it every downed frame);
+        // 1000 -> kProtectMs. In ext, `!was_down` guards the own-explosive hp-loss
+        // check (du_track_self): hp lost while downed / bleed-out frame is never
+        // own explosive; fall through to the downer; molotov case. Native has no
+        // own-explosive du_track_self; `!was_down` = `!WasDown(...)` is the guard.
+        const uint64_t downMs = net::match::downed::DownMs();
+        const uint64_t window = net::match::downed::kProtectMs;   // ext 1000
+        return net::match::downed::IsDown() ||
+               (downMs != 0 && nowMs - downMs < window);
+    }
+
     void NoteEdge(core::EdgeKind kind, uint64_t atMs, int killerSlot, uint64_t weapon)
     {
         g_notes.edgeSignalled = true;
@@ -437,6 +559,11 @@ namespace net::ui::death_ui {
         g_notes.edgeKillerSlot = killerSlot;
         g_notes.edgeWeapon = weapon;
         g_edgeMs = g_notes.edgeAtMs;
+    }
+
+    bool RespawnWatch(bool real, uint64_t nowMs) noexcept
+    {
+        return RespawnWatchImpl(real, nowMs);
     }
 
     void NoteSpectateOptions(const int* slots, int count)
@@ -554,7 +681,9 @@ namespace net::ui::death_ui {
         in.execEndNew = g_execEndNew;
         in.spectateCandidates = g_notes.spectateSlotCount;
         in.spectateButton = false;   // no native interact-edge producer yet
-        in.spectateSwitch = 0;       // no native switch-edge producer yet
+        // ext DuSwitchButton: +1 next press edge. Melee (`gen:attack`) switches too
+        // unless t2r-du-switch-melee-old.txt (old fire-only); fire already works.
+        in.spectateSwitch = SpectateSwitchEdge(/*prime=*/!g_state.spec);
         in.delayMsOverride = g_instantMode ? g_instantDelay : -1;
 
         Outputs out;

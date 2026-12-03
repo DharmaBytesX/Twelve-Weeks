@@ -33,6 +33,8 @@
 #include "jip-report.hpp"
 #include "requeue.hpp"
 #include "net/match/kick-state.hpp"
+#include "net/match/dedicated.hpp"
+#include "net/audio/voice.hpp"
 #include "net/match/melee-bridge.hpp"
 #include "net/match/melee-pullout-bridge.hpp"
 #include "net/gift/gift.hpp"
@@ -1666,7 +1668,13 @@ namespace net::replication {
 
         static void LocalDeath(float dt)
         {
-            const bool dead = PLAYER::IS_IN_STATE(SID("Death"));
+            // ext death_check_hook (0x18003482a) + du_respawn_watch: replay the
+            // rising death edge when the engine never answers Death / never starts
+            // its respawn countdown. Native has no hook on player-in-state?; the
+            // watchdog feeds `dead` here. t2r-no-respawn-watch.txt = off;
+            // t2r-test-no-death-edge.txt = winmm never sees our Death.
+            const bool realDead = PLAYER::IS_IN_STATE(SID("Death"));
+            const bool dead = net::ui::death_ui::RespawnWatch(realDead, ::GetTickCount64());
             const bool haveLives = TheMatch().BlueLives() > 0;
             const bool scoreboard = net::gui2::ScoreboardShowing();
             auto& L = LocalState();
@@ -1847,6 +1855,11 @@ namespace net::replication {
             net::chat::NotePeer(senderSlot, data, size);
             break;
         }
+
+        case NEVT_VOICE:
+            // reliable local fallback for voice; the direct path is netdirect kind 4.
+            net::voice::ReceiveEvent(senderSlot, data, size);
+            break;
 
         case NEVT_OPEN_DOOR: {
             DoorOpenEvent evt;
@@ -2529,6 +2542,7 @@ namespace net::replication {
             net::gift::Reset();
             net::match::skill_sync::Reset();
             net::netsmooth::bridge::ResetAll();
+            net::match::dedicated::Reset();
             net::match::liveness::Reset();
             net::clan::Reset();
             net::clan::page::Reset();

@@ -251,6 +251,14 @@ enum NetEventType : uint8_t {
     // 4-byte body; the host broadcasts it every second and clients go calm after 10 s.
     NEVT_WEATHER     = 0xAC,   // WeatherEvent
 
+    // ext MSG_SRVSPN 0xA1 (tools/ext/dedicated.c): matchd spawn report to slot 0
+    // (op 1 spawner table / op 2 visibility), parsed by net/match/dedicated-core.hpp.
+    NEVT_SRVSPN      = 0xA1,
+    // ext MSG_VOICE 0xD0 (tools/ext/voice.c): a voice packet
+    // [0x10|codec][u16 seq][u8 nf][u8 flags][frames], parsed by net/audio/voice-core.hpp.
+    // Sent direct (netdirect kind 4) on the Steam helper; this reliable event is the fallback.
+    NEVT_VOICE       = 0xD0,
+
     // ext MSG_SHOTRAY 0xAF: where the sender's shot actually flew (immersion.c whizz-bys).
     // Pinned to the ext's exact byte for cutover interop. NOTE: 0xAF is also a daemon tag inside
     // the 0xE3 report (NetDaemonOp::kAfkTrailer) -- a different wire, so there is no collision.
@@ -370,6 +378,10 @@ enum class NetDaemonOp : uint8_t {
     // key=value reply.
     kInterrogatReq = 0xDC,   // [64B token][u8 sub][u16 seq][u8 arg] -> kInterrogatRep
     kInterrogatRep = 0xDD,   // key=value reply, parsed by net/interrogation/interrogation-core.hpp
+    // Dedicated match client half (tools/ext/dedicated.c, op 0xC4 / 0xC5):
+    // [64B token][u8 canPlay][u8 n][n x (u8 index,u16 rtt)][u8 pref] -> kDedicatedCapsReply.
+    kDedicatedCaps      = 0xC4,
+    kDedicatedCapsReply = 0xC5,   // [u8 n][n x (u8 iplen, ip, u16 port)], parsed by dedicated-core.hpp
     kJipClockReport = 0xE3,
     kJipClockReply  = 0xE5,
 };
@@ -384,6 +396,8 @@ enum class NetDaemonChatSub : uint8_t {
     kMLog  = 17,  // CH_S_MLOG (server-side report-log copy)
     kLSay  = 18,  // CH_S_LSAY
     kLChat = 19,  // CH_S_LCHAT
+    kMute  = 20,  // CH_S_MUTE (Twelve-Weeks-Main 5c1f540 social.py S_MUTE): "am I muted"
+    kACHAT = 22,  // CH_S_ACHAT (5c1f540 social.py S_ACHAT): the admin lines of our match; arg = last id seen
 };
 
 enum class NetBackpackPayload : uint8_t {

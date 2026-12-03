@@ -45,6 +45,7 @@
 #include "net/audio/shivsting.hpp"
 #include "net/audio/music-hold-bridge.hpp"
 #include "net/audio/alertsting.hpp"
+#include "net/audio/voice.hpp"
 #include "net/audio/stun-tone.hpp"
 #include "net/audio/crossbow-hud.hpp"
 #include "net/audio/stun-cough.hpp"
@@ -356,6 +357,7 @@ namespace boot {
 			net::ui::killfeed::Tick(now);       // icon kill feed (hud-root widgets)
 			net::ui::sbteam::Tick(now);         // place-coloured scoreboard bands (no block swap)
 			net::direct::Tick();      // direct melee path via the Steam helper (ported from tools/ext/netdirect.c)
+			net::voice::Tick();         // in-game voice chat (ported from tools/ext/voice.c)
 			net::notice::Tick();      // server notices (ported from tools/ext/notice.c)
 			net::scopeglint::Tick();  // scope glint (ported from tools/ext/scopeglint.c)
 			net::notify::Tick();      // styled HUD notification (ported from tools/ext/notify.c)

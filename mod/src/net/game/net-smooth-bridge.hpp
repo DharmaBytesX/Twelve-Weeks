@@ -27,7 +27,16 @@ namespace net::netsmooth::bridge {
     bool Apply(uint8_t slot, const Transform& native, Transform& out, double onewayMs);
 
     // Rolls the 10 s per-slot stats window (mirrors the ext's "net stats:" log).
+    // Also re-reads the send cap every kSendCapPeriodMs (commit 5c1f540; ext NsReadSwitches 5 s).
     void Tick();
+
+    // Commit 5c1f540 send cap (ext NsReadSwitches send-cap half + `g_capLogged`):
+    // `t2r-net-sendcap.txt` next to the exe, Hz; re-read every 5 s from Tick(); 0 = every frame;
+    // invalid -> 0; 1..19 -> 20; negative -> 0; absent -> the native default of 0 (every
+    // frame; the reference defaulted to 30 Hz only when every peer advertised the pose ring).
+    // `xlog` -> TO1_LOG. msg 5 + msg 7 share one NsSendGate() decision in net-session
+    // SendPhase(). `g_capLogged` once.
+    void NsReadSendCap();
 
     void Reset(uint8_t slot);
     void ResetAll();

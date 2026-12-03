@@ -7,13 +7,20 @@
 // the Steam helper's loopback socket, and the relay copy still goes out. The receiver keeps the
 // first copy per (sender, type, payload) in an 800 ms window; a repeat on the SAME path is a
 // deliberate resend and is kept. Per-peer ping/pong over the same socket gates the path on a
-// fresh pong and a direct RTT below the relay's RTT. Only a client uses it (the host already
-// talks to everybody directly).
+// fresh pong and a direct RTT below the relay's RTT. Only melee is client-only; in a match the
+// host opens the path too (kind-4 voice packets go direct from every player), and a DEDICATED
+// match (nd_dedicated, net::match::dedicated::IsDedicated(); g_ded/g_ded_latched from
+// net/match/dedicated.cpp) opens a VOICE-ONLY socket to the helper's own port when the relay is
+// not the Steam helper: g_nd.voiceOnly, no melee either way, pings from slot 0 too (slot 0 is a
+// player), kind-4 voice in/out, never through matchd. Voice goes to net::voice::Receive
+// (net/audio/voice.*); `t2r-voice.txt helper=<port>` names the helper port, default
+// 7777 (VoiceHelperPort). `t2r-no-direct-melee.txt` turns the path off.
 //
 // Helper wire (release/client/steam/t2r-steam.h):
 //   [06]                    client hello
 //   [07]                    helper ack
-//   [05][slot][kind][...]   data; kind 1 [type][payload], 2 [f64 t] ping, 3 [f64 t] pong
+//   [05][slot][kind][...]   data; kind 1 [type][payload], 2 [f64 t] ping, 3 [f64 t] pong,
+//                           kind 4 voice (voice-only in a dedicated match; wire buffer 700)
 //
 // The helper address comes from net::transport::RelayEndpoint(), the mod's equivalent of the
 // ext's kNetCtx +0 (IP) / +0x10 (port). `t2r-no-direct-melee.txt` turns the path off.
@@ -52,5 +59,16 @@ namespace net::direct {
     // when that copy is a duplicate of one already delivered over the direct path, so the
     // caller skips local delivery (host forwarding of the relayed copy must still happen).
     bool RelayIn(uint8_t senderSlot, uint8_t type, const uint8_t* data, uint8_t size);
+
+    // ---- voice (voice.c kind 4) -------------------------------------------
+    // Send one voice packet to `dst` on the direct helper socket: [05][dst][4][pkt]. Unreliable;
+    // a packet bigger than the wire buffer is refused (not truncated). No-op while the path is down.
+    void SendVoice(uint8_t dst, const uint8_t* pl, int plen);
+    // g_nd.up && a recent pong for this peer (direct melee/voice path usable).
+    bool VoiceDirectOk(uint8_t slot);
+
+    // kind-4 sink: registered by net::voice. src slot, raw packet, length, path (1 direct, 2 winmm, 3 lobby).
+    using VoiceSink = void (*)(uint32_t, const uint8_t*, int, int);
+    void SetVoiceSink(VoiceSink sink);
 
 }

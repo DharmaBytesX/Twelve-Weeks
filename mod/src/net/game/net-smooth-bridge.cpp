@@ -1,5 +1,6 @@
 #include "net-smooth-bridge.hpp"
 
+#include "engine/exe_side.hpp"
 #include "engine/frame.hpp"
 #include "log.hpp"
 
@@ -15,6 +16,9 @@ namespace net::netsmooth::bridge {
 
         // ---- the ext's 10 s "net stats:" line (netsmooth.c:2104) ---------------------------
         double g_lastLogMs = 0.0;
+
+        // ---- send cap re-read (ext NsReadSwitches send-cap half; t2r-net-sendcap.txt) -------
+        double g_nsSwMs = 0.0;   // ext last_sw; re-read every kSendCapPeriodMs (5 s; ext 300 frames)
 
         void LogStats(double now)
         {
@@ -53,6 +57,25 @@ namespace net::netsmooth::bridge {
 
     } // namespace
 
+    // native send-cap sidecar: `t2r-net-sendcap.txt` next to the exe, re-read every 5 s.
+    void NsReadSendCap()
+    {
+        const int before = g_nsCapHz;
+        char path[512];
+        if (engine::exe_side::FullPath(kSendCapFile, path, static_cast<int>(sizeof path)))
+            NsReadSendCapFile(path);                         // default / absent / invalid / clamps
+        else
+            NsSetSendCapHzDefault();
+
+        if (!g_capLogged++)
+            TO1_LOG("net smooth: send cap default %s\n",
+                    NsDefaultSendCapHz() ? "30 Hz" : "off");
+        if (g_nsCapHz != before)                             // ext transition log
+            TO1_LOG("net smooth: state sends %s %d Hz (%s)\n",
+                    g_nsCapHz ? "capped at" : "every frame, cap was",
+                    g_nsCapHz ? g_nsCapHz : before, kSendCapFile);
+    }
+
     void OnState(uint8_t slot, uint32_t seq, const float pos[3], const float quat[4])
     {
         netsmooth::OnState(slot, seq, pos, quat, NowMs());
@@ -71,6 +94,11 @@ namespace net::netsmooth::bridge {
     void Tick()
     {
         const double now = NowMs();
+        // send cap re-read every 5 s (ext `if (!last_sw || g_frame - last_sw >= 300) NsReadSwitches();`)
+        if (g_nsSwMs <= 0.0 || now - g_nsSwMs >= kSendCapPeriodMs) {
+            g_nsSwMs = now;
+            NsReadSendCap();
+        }
         if (g_lastLogMs <= 0.0) {
             g_lastLogMs = now;
             return;
@@ -90,6 +118,7 @@ namespace net::netsmooth::bridge {
     {
         netsmooth::ResetAll();
         g_lastLogMs = 0.0;
+        g_nsSwMs = 0.0;
     }
 
 } // namespace net::netsmooth::bridge

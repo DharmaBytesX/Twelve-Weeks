@@ -11,6 +11,7 @@
 #include "anim.hpp"
 #include "anim-internal.hpp"
 #include "net-debug.hpp"
+#include "net/game/net-smooth.hpp"   // netsmooth anim-clock target (native seam)
 #include <intrin.h>            // _InterlockedExchange (publish received lists)
 #include <malloc.h>            // _aligned_malloc (pose-snapshot node buffers)
 
@@ -440,7 +441,9 @@ static void UpdatePlayClock(int slot, float dtMs) {
     const long n = rep.ringCount;
     if (n <= 0) return;
     const uint32_t newestMs = rep.ringMeta[rep.ringNewest].sendMs;
-    const float    target = (float)newestMs - kInterpBufferMs;
+    // Native seam for the reference's winmm animation-clock patch: once netsmooth has a
+    // primed target for this slot, use it; otherwise keep the local 25 ms interp target.
+    const float    target = net::netsmooth::NsClockSrc(slot, (float)newestMs - kInterpBufferMs);
 
     if (!rep.playInit) { rep.playClock = target; rep.playInit = 1; return; }
 
