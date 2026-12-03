@@ -373,6 +373,27 @@ CZ_API int cz_is_pushed(const char *n) {
     if (!strncmp(n, "t2ra", 4)) for (int i = 0; i < CZ_NPUSHED_FIT; i++) if (!strcmp(CZ_PUSHED_FIT[i][1], n)) return 1;
     return strstr(n, "-arm1-") || strstr(n, "-farm01-") || strstr(n, "-bp-armour") || strstr(n, "-pushed-");
 }
+// The Seraphite armour set (wolf headdress + steel plate, ARMOR row SERAPHITE ARMOR, parts 't2rsw-'): its plate was made to lie on the clothes as they
+// are, so under it only the heads, the bags and the few tops too thick for it wear their armour-fitted copies (the copies lie far deeper, under the
+// thick police carrier: the plate would stand off them). 1 = n takes its copy (out) under the set `wood`.
+static int cz_thick(const char *n) {
+    static const char *const T[] = {"-nomadp", "-brutefem-01-", "-isle1f-", "-elder2m-"};
+    for (int i = 0; i < 4; i++) if (strstr(n, T[i])) return 1;
+    return 0;
+}
+CZ_API int cz_wood_part(const char *helmet) { return helmet && !strncmp(helmet, "t2rsw-", 6); }
+CZ_API int cz_armour_copy(const char *n, int wood, char *out, int cap) {
+    if (wood && !strstr(n, "-head-") && !strstr(n, "backpack") && !strstr(n, "-bp-") && !cz_thick(n)) {
+        // a coat with a holster / machete / knife strap outside: the same coat without the strap (it would stand through the plate)
+        static const char *const S[] = {"-pistol-jacket-cloth", "-machete-jacket-cloth", "-knife-jacket-cloth"};
+        for (int i = 0; i < 3; i++) {
+            const char *at = strncmp(n, "scar-", 5) ? NULL : strstr(n, S[i]);
+            if (at && !at[strlen(S[i])]) { int k = snprintf(out, (size_t)cap, "%.*s-a-jacket-cloth", (int)(at - n), n); return k > 0 && k < cap; }
+        }
+        return 0;
+    }
+    return cz_pushed_name(n, out, cap);
+}
 static int cz_in(const char *const *l, const char *n) { for (; l && *l; l++) if (!strcmp(*l, n)) return 1; return 0; }
 // CONFLICT (hood options are locked out when wearing a piece without a hood): an item cannot be
 // worn while the worn item of ANOTHER category hides every one of its parts - it would be equipped and draw nothing. With the
@@ -453,9 +474,11 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
             if (!cz_take(sup, keep, n, *p, 0)) return -1;
         }
     }
+    const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
+    const int wood = cz_wood_part(ar && ar->parts ? ar->parts[0] : NULL);
     for (int i = 0; i < n; i++) {           // the pushed copies of the worn parts (the armour rig swaps them in under the vest / helmet)
         char q[0x40];
-        if (keep[i] && !cz_is_pushed(sup[i].name) && cz_pushed_name(sup[i].name, q, sizeof q)) cz_take(sup, keep, n, q, -1);
+        if (keep[i] && !cz_is_pushed(sup[i].name) && cz_armour_copy(sup[i].name, wood, q, sizeof q)) cz_take(sup, keep, n, q, -1);
     }
     for (int i = 0; i < n; i++) {
         const char *nm = sup[i].name;
@@ -478,12 +501,14 @@ CZ_API int cz_select_props(int fac, int sex, const uint8_t *it0, const char *con
     uint8_t it[CZ_NCAT];
     cz_effective(fac, sex, it0, it);
     memset(keep, 0, (size_t)n);
+    const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
+    const int wood = cz_wood_part(ar && ar->parts ? ar->parts[0] : NULL);
     int k = 0;
     for (int c = 0; c < CZ_NWEAR; c++) {
         const cz_item_t *x = cz_item(fac, sex, c, it[c]);
         for (const char *const *p = x ? x->props : NULL; p && *p; p++) {
             char q[0x40];
-            int pq = cz_no_pushed_props != 1 && cz_pushed_name(*p, q, sizeof q), only = 0;
+            int pq = cz_no_pushed_props != 1 && cz_armour_copy(*p, wood, q, sizeof q), only = 0;
             for (int i = 0; i < n && pq && cz_no_pushed_props == 2; i++) only |= !strcmp(names[i], q);
             for (int i = 0; i < n; i++)
                 if (!keep[i] && ((!only && !strcmp(names[i], *p)) || (pq && !strcmp(names[i], q)))) { keep[i] = 1; k++; }

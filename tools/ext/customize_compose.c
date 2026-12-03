@@ -267,16 +267,17 @@ static int cz_compose(int body, int fac, int sex, const uint8_t *it, char out[0x
         snprintf(B->pn[i][0], sizeof B->pn[i][0], "%s", o[i]); snprintf(B->pn[i][1], sizeof B->pn[i][1], "%s", c[i]);
         B->pair[i].orig = B->pn[i][0]; B->pair[i].copy = B->pn[i][1]; B->pair[i].mask = m[i];
     }
+    const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
+    const int wood = cz_wood_part(ar && ar->parts ? ar->parts[0] : NULL);
     for (int c2 = 0; c2 < CZ_NWEAR && !B->coat[0][0]; c2++) {        // the coat pair: a worn prop whose copy is in this record too
         const cz_item_t *x = cz_item(fac, sex, c2, it[c2]);
         for (const char *const *pp = x ? x->props : NULL; pp && *pp && !B->coat[0][0]; pp++) {
             char q[0x40];
-            if (!cz_pushed_name(*pp, q, sizeof q)) continue;
+            if (!cz_armour_copy(*pp, wood, q, sizeof q)) continue;
             for (uint32_t i = 0; i < s->pn; i++)
                 if (pkeep[i] && !strcmp(pnm[i], q)) { snprintf(B->coat[0], sizeof B->coat[0], "%s", *pp); snprintf(B->coat[1], sizeof B->coat[1], "%s", q); }
         }
     }
-    const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
     for (int i = 0; ar && ar->parts && i < 3 && ar->parts[i]; i++) snprintf(B->arm[i], sizeof B->arm[i], "%s", ar->parts[i]);
     const cz_item_t *hat = cz_item(fac, sex, CZ_HAT, it[CZ_HAT]);
     if (fac) {
@@ -319,6 +320,12 @@ static int cz_compose(int body, int fac, int sex, const uint8_t *it, char out[0x
         }
         snprintf(B->hair[B->nhair++], sizeof B->hair[0], "%s", *fp);
     }
+    // the wooden mask covers the face: a mask worn under it (gas mask, net, burlap) is off while the headdress shows, like the hair parts
+    // (by what the outfit draws: the burlap mask is another part per face)
+    const cz_item_t *mk = cz_item(fac, sex, CZ_MASK, it[CZ_MASK]);
+    for (uint32_t i = 0; wood && i < s->n && B->nhair < CZ_HAIR_CLASH_N; i++)
+        if (keep[i] && !sup[i].hidden && (cz_in(mk ? mk->parts : NULL, sup[i].name) || strstr(sup[i].name, "-burlap-") || strstr(sup[i].name, "-masknet-")))
+            snprintf(B->hair[B->nhair++], sizeof B->hair[0], "%s", sup[i].name);
     if (B->head_fit[0]) CZ_LOG("customize look: %s - under the helmet the stock head %s replaces the hat-fitted %s", name, B->head_stock, B->head_fit);
     B->on = 1; B->fac = fac; B->sex = sex; B->row_torso = rt; B->row_lower = rl; B->row_bag = rb;
     B->sid = fnv64(name);

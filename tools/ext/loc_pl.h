@@ -1392,6 +1392,7 @@ static const loc_ent_t LOC_PL[] = {
     {"ARMOR", "PANCERZ"},
     {"POLICE ARMOR", "PANCERZ POLICYJNY"},
     {"TACTICAL ARMOR", "PANCERZ TAKTYCZNY"},
+    {"SERAPHITE ARMOR", "PANCERZ SERAFITÓW"},
     {"GLOVES", "RĘKAWICE"},
     {"PADDED GLOVES", "RĘKAWICE OCHRONNE"},
     {"MANNY'S GLOVES", "RĘKAWICE MANNY'EGO"},
@@ -2220,7 +2221,7 @@ static const loc_ent_t LOC_PL[] = {
     {"Your dodge is ready again 15% sooner.", "Twój unik jest gotowy o 15% szybciej."},
     {"Your dodge is ready again 20% sooner.", "Twój unik jest gotowy o 20% szybciej."},
 };
-#define LOC_PL_N 2212
+#define LOC_PL_N 2213
 static const loc_probe_t LOC_PL_PROBES[] = {
     {0x0023d491ee35c696ULL, "CONTINUE", "KONTYNUUJ"},
     {0x002b6346c1218c0cULL, "Cast Shadows", "Cienie"},

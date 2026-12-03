@@ -3980,7 +3980,7 @@ static const char *const ARMOR_RIG_CLASH[ARMOR_RIG_N] = {      // part hidden wh
 typedef struct { const char *orig, *copy; int mask; } armor_body_t;
 static const armor_body_t *cz_body_pair(int idx, int k);     // customize_compose.c: a body wearing a composed outfit has its own pairs (NULL = not one)
 static const char *cz_body_clash(int idx, int look_i);
-#define CZ_HAIR_CLASH_N 4
+#define CZ_HAIR_CLASH_N 6
 static const char *cz_body_armor(int idx, int k);           // customize_compose.c: the k-th piece of the outfit's armour set, NULL = the Rattler piece
 static const char *cz_body_hair(int idx, int k);            // customize_compose.c: a composed body's separate hair parts (helmet on: hidden)
 static int cz_body_coat(int idx, const char **orig, const char **copy);   // customize_compose.c: a composed body's coat prop + its armour-fitted copy, -1 = not composed
@@ -4252,6 +4252,12 @@ static void armor_rig_body(int idx, uint64_t chr, int look_i, int want, const in
     }
 }
 static int armor_rig_failed(int idx, uint64_t key) { return g_rig[idx].key == key && g_rig[idx].fail >= 3; }
+// the body wears the Seraphite set (wolf headdress + wooden mask, ARMOR row SERAPHITE ARMOR): its helmet breaks like a plank, not like a glass face shield
+static int armor_wood(int idx) {
+    if (idx < 0 || idx > T2R_US || g_rig[idx].plain) return 0;
+    const char *h = cz_body_armor(idx, 0);
+    return h && !strncmp(h, "t2rsw-", 6);
+}
 // want = piece mask: bit 0 helmet, bit 1 vest (2013: separate pieces, each hidden when it breaks)
 static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int look_i) {
     typeof(g_rig[0]) *r = &g_rig[idx];
@@ -12386,6 +12392,7 @@ static void visor_bottle_fx(int who, uint64_t chr, const char *joint) {
                              joint, (unsigned long long)r, tinted ? "" : " NOT SPAWNED (group not loaded?)", scale, col[0], col[1], col[2], tinted ? "" : "");
 }
 static void helm_break_sfx(int who, uint64_t chr);      // TLOU2 helmet break sound (defined with the execution helmet layer)
+static void helm_wood_sfx(int who, uint64_t chr, const char *why);       // the Seraphite wooden mask / headdress breaking: a 2x4 plank snaps
 static void helm_visor_sfx(int who, uint64_t chr, const char *why);      // TLOU2 visor-destroy (glass) sound, 3D on the body
 // who: 0..3 = that slot's puppet, 4 = ourselves; piece 0 helmet / 1 vest
 static void armor_fx_on(int who, int piece, int broke) {
@@ -12403,8 +12410,9 @@ static void armor_fx_on(int who, int piece, int broke) {
         if (!chr) return;
     }
     if (piece == 0 && broke) {      // every client that runs this: the shooter, the victim, the bystanders
-        helm_break_sfx(who, chr);      // the helmet (hard shell: impact + rattle + strap) ...
-        if (!g_visor_broken[who]) { helm_visor_sfx(who, chr, "helmet shot off with its shield still whole"); visor_bottle_fx(who, chr, "headb"); }      // ... the glass is its own event (a shield already broken by an earlier hit has played it)
+        if (armor_wood(who)) helm_wood_sfx(who, chr, g_visor_broken[who] ? "headdress shot off" : "headdress shot off with its mask still whole");
+        else helm_break_sfx(who, chr);      // the helmet (hard shell: impact + rattle + strap) ...
+        if (!g_visor_broken[who] && !armor_wood(who)) { helm_visor_sfx(who, chr, "helmet shot off with its shield still whole"); visor_bottle_fx(who, chr, "headb"); }      // ... the glass is its own event (a shield already broken by an earlier hit has played it)
     }
     if (piece == 1 && broke) armor_break_sound(who == T2R_US ? 1.0f : 0.8f, chr);      // 3D on the wearer's body for the bystanders too (the 400 ms gate in armor_break_sound drops the duplicate on the victim / shooter)
     int k = piece * 2 + (broke ? 1 : 0);
@@ -12412,14 +12420,16 @@ static void armor_fx_on(int who, int piece, int broke) {
     if (piece == 0 && broke) g_visor_broken[who] = 0;      // the helmet is gone with its visor
     else if (piece == 0 && !g_visor_broken[who]) {      // a helmet hit that does not break the helmet breaks its FACE SHIELD first (TLOU2's glass-helmet squib = the visor shattering)
         g_visor_broken[who] = 1;
-        helm_visor_sfx(who, chr, "first helmet hit, helmet holds");
-        uint64_t r = armor_fx_spawn(fnv64("squib-character-glass-helmet"), chr, joint);
-        xlog("helmet visor: %s%d's face shield BROKE (first helmet hit, helmet holds) - squib-character-glass-helmet at %s -> %llx", who == T2R_US ? "own" : "slot ", who == T2R_US ? 0 : who, joint, (unsigned long long)r);
+        int wood = armor_wood(who);
+        if (wood) helm_wood_sfx(who, chr, "mask, first helmet hit");
+        else helm_visor_sfx(who, chr, "first helmet hit, helmet holds");
+        uint64_t r = armor_fx_spawn(fnv64(wood ? "squib-wood-pistol" : "squib-character-glass-helmet"), chr, joint);
+        xlog("helmet visor: %s%d's face shield BROKE (first helmet hit, helmet holds) - %s at %s -> %llx", who == T2R_US ? "own" : "slot ", who == T2R_US ? 0 : who, wood ? "wooden mask, squib-wood-pistol" : "squib-character-glass-helmet", joint, (unsigned long long)r);
         if (!r || r == ~0ULL) armor_fx_spawn(fnv64("squib-metal-pistol"), chr, joint);
-        visor_bottle_fx(who, chr, joint);
+        if (!wood) visor_bottle_fx(who, chr, joint);
     }
     for (int i = 0; i < g_armor_fx_n[k]; i++) {
-        uint64_t r = armor_fx_spawn(g_armor_fx[k][i], chr, joint);
+        uint64_t r = armor_fx_spawn(piece == 0 && armor_wood(who) ? fnv64("squib-wood-pistol") : g_armor_fx[k][i], chr, joint);      // (wood and hide: no sparks, no glass)
         if ((!r || r == ~0ULL) && g_armor_fx[k][i] == fnv64("squib-character-glass-helmet")) {      // its particle group is not loaded here: the metal squib instead
             uint64_t r2 = armor_fx_spawn(fnv64("squib-metal-pistol"), chr, joint);
             xlog("armour fx: squib-character-glass-helmet not available (%llx) - squib-metal-pistol instead -> %llx", (unsigned long long)r, (unsigned long long)r2);
@@ -33827,6 +33837,25 @@ static void helm_visor_sfx(int who, uint64_t chr, const char *why) {
     int ok = pcm_play_at2(t2m_blob + T2M_WAVE[w].off, (int)T2M_WAVE[w].n, master * 1.1f, T2M_RATE, chr, NULL);
     if (LOGCAP(nl, 100)) xlog("helmet visor sfx: %s%d's face shield (%s) -> TLOU2 visor-destroy glass wave %u (PCM, 3D at its head) -> %d", who == T2R_US ? "own" : "slot ", who == T2R_US ? 0 : who, why, w, ok);
 }
+// The Seraphite set's wooden mask or headdress breaks: TLOU2's own breaking 2x4 (sp-common wpn-melee-2x4 2x4-hit-break + wood cracks + splinters,
+// tools/rip_t2_melee.py "wood crack"), 3D at the head, on every screen that runs armor_fx_on. Same opt-out as the glass.
+static void helm_wood_sfx(int who, uint64_t chr, const char *why) {
+    static uint64_t last[T2R_MAX_PEERS + 1]; static unsigned rw; static int nl;
+    if (who < 0 || who > T2R_US || exh_off()) return;
+    uint64_t now = GetTickCount64();
+    if (now - last[who] < 400) return;
+    last[who] = now;
+    unsigned w = T2M_WOOD_CRACK[(rw++ * 3u + (unsigned)(now >> 5)) % 4u];
+    float master = 0.45f;
+    FILE *gf = exe_side_open("t2r-melee-sfx-gain.txt", "r");
+    if (gf) { int pc; if (fscanf(gf, "%d", &pc) == 1 && pc >= 0 && pc <= 400) master = pc / 100.0f; fclose(gf); }
+    int ok = pcm_play_at2(t2m_blob + T2M_WAVE[w].off, (int)T2M_WAVE[w].n, master * 1.7f, T2M_RATE, chr, NULL);
+    if (LOGCAP(nl, 100)) xlog("helmet wood sfx: %s%d's wooden mask / headdress (%s) -> 2x4 break wave %u (PCM, 3D at its head) -> %d", who == T2R_US ? "own" : "slot ", who == T2R_US ? 0 : who, why, w, ok);
+}
+static int exh_victim_idx(void) {      // the victim's body (peer slot / T2R_US), -1 = unknown
+    if (g_ex_third) return g_third_vic_slot < T2R_MAX_PEERS ? (int)g_third_vic_slot : -1;
+    return g_gx.role == 2 ? T2R_US : g_gx.role == 1 && g_gx.slot >= 0 && g_gx.slot < T2R_MAX_PEERS ? g_gx.slot : -1;
+}
 static void exh_head_impact(int label, const char *pair, int who) {
     const uint16_t *ids = T2M_HELM_HIT; float g = 1.0f; const char *kind = "hit";
     switch (label) {
@@ -33845,6 +33874,7 @@ static void exh_head_impact(int label, const char *pair, int who) {
     uint64_t now = GetTickCount64();
     if (now - last_ms < 80) return;      // two rows of one frame: one sound
     last_ms = now;
+    if (armor_wood(exh_victim_idx())) ids = ids == T2M_HELM_HEAVY ? T2M_WOOD_HEAVY : T2M_WOOD_KNOCK;      // wood and hide: no metal rattle, no glass
     unsigned w = ids[(rh++ * 3u + (unsigned)(now >> 5)) % 4u];
     float master = 0.45f;
     FILE *gf = exe_side_open("t2r-melee-sfx-gain.txt", "r");
