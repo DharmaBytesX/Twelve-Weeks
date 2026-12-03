@@ -37,7 +37,7 @@ static int apply_bundle_proc(uint64_t pid, const char *bundle, uint64_t *ret);  
 
 // where the bench stands in a menu scene (bench_places.py has the units): everything but the bench's own place is in the bench's frame
 // (x along it, y up, z towards the player)
-typedef struct { float pos[3], yaw; char actor[40]; float spot[3], lng[3], pitch, fov, near_m, far_m, scale, side; float lamp[3][12], lmove[3], lgain; uint8_t ok; } czw_place_t;
+typedef struct { float pos[3], yaw, off[3], turn; char actor[40]; float spot[3], lng[3], pitch, fov, near_m, far_m, scale, side; float lamp[3][12], lmove[3], lgain; uint8_t ok; } czw_place_t;
 static czw_place_t g_czw_place[3];               // by menu scene: 1 WLF, 2 Seraphites
 static struct {
     int bench;                                   // the stage shows the bench
@@ -143,9 +143,11 @@ static int czw_place_line(czw_place_t *T, const char *ln) {       // one line of
     const char *q = ln + at;
     float v[12];
     if (!strcmp(k, "bench")) {
-        char a[40];
-        if (sscanf(q, "%f %f %f %f %39s", v, v + 1, v + 2, v + 3, a) != 5) return 0;
-        memcpy(P->pos, v, 12); P->yaw = v[3] * CZW_RAD; snprintf(P->actor, sizeof P->actor, "%s", strcmp(a, "-") ? a : "");
+        char a[40];                              // (the last four, the model's own offset and turn, can be missing: 0)
+        const int n = sscanf(q, "%f %f %f %f %39s %f %f %f %f", v, v + 1, v + 2, v + 3, a, v + 4, v + 5, v + 6, v + 7);
+        if (n != 5 && n != 9) return 0;
+        if (n == 5) memset(v + 4, 0, 16);
+        memcpy(P->pos, v, 12); P->yaw = v[3] * CZW_RAD; memcpy(P->off, v + 4, 12); P->turn = v[7] * CZW_RAD; snprintf(P->actor, sizeof P->actor, "%s", strcmp(a, "-") ? a : "");
         P->ok = 1;
         return 1;
     }
@@ -446,8 +448,10 @@ static void czw_bench_tick(const float *fp, uint64_t now) {
     if (!moved && now - CZWS.t_place < 500) return;                   // (sent again twice a second: a fresh object takes its place late)
     const uint64_t t = CZWS.t_place; CZWS.t_place = now;
     if (CZWS.shown != gi || now - t >= 400) {
-        const float q[4] = {0, sinf(yaw * 0.5f), 0, cosf(yaw * 0.5f)};
-        if (CZWS.b_obj) czw_put(CZWS.b_obj, P->pos, q);
+        const float by = yaw + P->turn, q[4] = {0, sinf(by * 0.5f), 0, cosf(by * 0.5f)};
+        float bp[3];
+        czw_world(P->off[0], P->off[1], P->off[2], bp);
+        if (CZWS.b_obj) czw_put(CZWS.b_obj, bp, q);
         for (int i = 0; i < CZW_NOBJ; i++)
             if (i != gi && CZWS.g_obj[i]) { float o[3] = {fp[0], fp[1] + CZS_HIDE_Y + 2.0f * (float)i, fp[2]}; const float q0[4] = {0, 0, 0, 1}; czw_put(CZWS.g_obj[i], o, q0); }
     }

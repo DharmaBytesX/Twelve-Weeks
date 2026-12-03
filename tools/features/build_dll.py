@@ -1081,11 +1081,17 @@ def stage_modfs(salt=0):
             if _p not in lst:
                 anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in lst else "actor97/gui2-widgets.pak"
                 lst.insert(lst.index(anchor) + 1, _p)
-    # CUSTOMIZE | WEAPONS (menu_scenes.BENCH_ACTORS): the bench's pak sits only in world-rogue.psarc, as the NR crates above
-    _d, _ent, _bs, _bsz = dsar_list.open_files(os.path.join(os.environ.get("T2_GAME", "C:/Games/The Last of Us Part II Remastered"),
-                                                            "build", "pc", "main", "world-rogue.psarc"))
+    # CUSTOMIZE | WEAPONS (menu_scenes.BENCH_ACTORS): the benches bench_places.json names, shipped like the NR crates above. The usual one
+    # sits only in world-rogue.psarc; another one is taken from the first archive that has it
+    _main = os.path.join(os.environ.get("T2_GAME", "C:/Games/The Last of Us Part II Remastered"), "build", "pc", "main")
     for _a in menu_scenes.BENCH_ACTORS:
         _p = "actor97/" + _a + ".pak"
+        for _f in ["world-rogue.psarc"] + sorted(x for x in os.listdir(_main) if x.endswith(".psarc") and x != "world-rogue.psarc"):
+            _d, _ent, _bs, _bsz = dsar_list.open_files(os.path.join(_main, _f))
+            if _p in _ent:
+                break
+        else:
+            raise SystemExit("bench_places.json: no archive of the game has " + _p)
         os.makedirs(os.path.join(STAGE, "actor97"), exist_ok=True)
         open(os.path.join(STAGE, _p), "wb").write(dsar_list.extract(_d, _ent, _bs, _bsz, _p))
         for lst in (paths, order):

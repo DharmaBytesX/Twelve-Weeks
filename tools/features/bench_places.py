@@ -6,7 +6,10 @@ tools/ext/customize_weapons.c). The json is written by hand or by the level edit
     python tools/features/bench_places.py --lines    prints the lines (t2r-bench-places.txt next to the exe = a live test in dev builds)
 
 Frames: bench.pos = the bench model's origin in the level (metres, Y up), bench.yaw = degrees about +Y, 0 = the bench's front (+z) faces
-world +Z. Everything else is in the bench's frame: x along the bench, y up, z towards the player."""
+world +Z. Everything else is in the bench's frame: x along the bench, y up, z towards the player.
+bench.offset [x, y, z] and bench.turn (degrees) are optional: the bench MODEL alone is moved by offset (bench frame) and turned by turn; the
+gun, the lamps and the camera keep pos / yaw. bench.actor can be any bench of the game ("" = no model): menu_scenes lists it, build_dll ships
+its pak."""
 import json
 import os
 import sys
@@ -23,6 +26,12 @@ def _num(v, n, what):
     return " ".join("%.3f" % x for x in v)
 
 
+def actors():
+    """the bench models the json names"""
+    d = json.load(open(SRC, encoding="utf-8"))
+    return sorted({s["bench"]["actor"] for s in d["scenes"].values()} - {"", "-"})
+
+
 def lines(d):
     assert d.get("format") == 1, "format 1 expected"
     out = []
@@ -35,10 +44,12 @@ def lines(d):
                 "lamps_long": {"move", "gain"}}
         assert set(s) == set(want) | {"lamps"}, "%s: keys %s" % (name, sorted(s))
         for k, v in want.items():
-            assert set(s[k]) == v, "%s.%s: keys %s" % (name, k, sorted(s[k]))
+            assert set(s[k]) - ({"offset", "turn"} if k == "bench" else set()) == v, "%s.%s: keys %s" % (name, k, sorted(s[k]))
         b, g, c = s["bench"], s["gun"], s["camera"]
         assert not b["actor"] or (len(b["actor"]) < 40 and " " not in b["actor"]), "%s: actor %r" % (name, b["actor"])
-        out.append("bench %d %s %s" % (sc, _num(b["pos"] + [b["yaw"]], 4, name + ".bench"), b["actor"] or "-"))
+        own = b.get("offset", [0, 0, 0]) + [b.get("turn", 0)]
+        own = " " + _num(own, 4, name + ".bench offset / turn") if any(own) else ""
+        out.append("bench %d %s %s%s" % (sc, _num(b["pos"] + [b["yaw"]], 4, name + ".bench"), b["actor"] or "-", own))
         out.append("gun %d %s" % (sc, _num(g["spot"] + g["long"], 6, name + ".gun")))
         cam = [c[k] for k in ("pitch", "fov", "near", "far", "scale", "side")]
         _num(cam, 6, name + ".camera")

@@ -27,6 +27,7 @@ import math
 import os
 import struct
 
+import bench_places
 import gun_models
 from dcfile import DcFile, fnv
 
@@ -51,7 +52,7 @@ POSE_ANIM_ACTORS = ["anim-npc-m-buddy-ambi", "anim-npc-ambi-caps"]
 
 # CUSTOMIZE | WEAPONS (customize_weapons.c): the workbench and the guns it shows. The bench is No Return's (world-rogue.psarc, an archive
 # the MP menu never mounts: build_dll ships the pak with the mod, as POSE_ACTORS); the guns are the MP level's own actors.
-BENCH_ACTORS = ["t2r-hub-workbench"]
+BENCH_ACTORS = bench_places.actors()         # (bench_places.json: the level editor's placer can name another bench)
 BENCH_GUN_ACTORS = ["pistol-base", "rifle-base", "pistol-beretta", "pistol-deagle-mp", "rifle-m14-dark", "rifle-mpx5", "rifle-brst",
                     "rifle-remington-bolt", "rifle-marlin-lever", "shotgun-pump-stock-black", "pistol-revolver-taurus", "rifle-bolt-scar",
                     "shotgun-remington-pump", "shotgun-dbl-barrel-abby", "bow-base", "bow-ellie"]
