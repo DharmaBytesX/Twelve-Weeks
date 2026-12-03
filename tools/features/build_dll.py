@@ -1798,6 +1798,7 @@ def stage_modfs(salt=0):
     stage_hood_fit(paths, order)                        # (after the snow build: it widens the snow version of the hood)
     stage_gasmasks(paths, order)
     stage_scar_ports(paths, order)
+    stage_outfits(paths, order)
     stage_hats(paths, order)
     stage_kellie(paths, order)
     stage_halfmask(paths, order)
@@ -2275,6 +2276,34 @@ def stage_scar_ports(paths, order):
                 l.insert(l.index(anchor) + 1, p)
         tot += len(data)
     print(f"model: rebuilt Seraphite garments: {len(ci.PORTED_PAKS)} paks ({tot} bytes) from {ci.PORTS_DIR}")
+
+
+def stage_outfits(paths, order):
+    """actor97/<pak>.pak of customize_items.OUTFITS (story clothes, hats, heads: outfit_list.py) the rows wear, each checked against the list"""
+    import hashlib
+    import customize_items as ci
+    names = sorted(ci.outfit_paks("m") | ci.outfit_paks("f"))
+    if not names:
+        print(f"model: story outfits NOT shipped (T2R_CZ_OUTFITS=0, or {ci.OUTFIT_DIR} does not hold the files of {ci.OUTFIT_LIST})")
+        return
+    sys.path.insert(0, os.path.join(TOOLS, "models"))
+    import pak_validate
+    out97 = os.path.join(STAGE, "actor97")
+    adds = dc_data_patches.MP_LEVEL_ADDS + dc_data_patches.FEMALE_LEVEL_ADDS
+    tot = 0
+    for a in names:
+        data = open(os.path.join(ci.OUTFIT_DIR, a + ".pak"), "rb").read()
+        assert [len(data), hashlib.sha1(data).hexdigest()] == list(ci.OUTFITS[a]), f"{a}: {ci.OUTFIT_DIR} holds another file than the listed one (tools/models/outfit_list.py)"
+        assert "actor " + a in adds, f"{a}: staged but not in the level adds"
+        assert not pak_validate.check(data, a, False), f"{a}: pak_validate"
+        open(os.path.join(out97, a + ".pak"), "wb").write(data)
+        p = "actor97/" + a + ".pak"
+        for l in (paths, order):
+            if p not in l:
+                anchor = "actor97/gui2-widgets-pc.pak" if "actor97/gui2-widgets-pc.pak" in l else "actor97/gui2-widgets.pak"
+                l.insert(l.index(anchor) + 1, p)
+        tot += len(data)
+    print(f"model: story outfits: {len(names)} paks ({tot} bytes) from {ci.OUTFIT_DIR}")
 
 
 def stage_hats(paths, order):
