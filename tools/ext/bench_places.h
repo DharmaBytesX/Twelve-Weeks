@@ -1,6 +1,6 @@
 // written by tools/features/bench_places.py from bench_places.json. Do not edit by hand.
 static const char CZW_PLACES[] =
-    "bench 1 -35.226 -33.994 1042.416 174.530 t2r-hub-workbench\n"
+    "bench 1 -38.653 -9.048 1038.118 -0.785 t2r-hub-workbench\n"
     "gun 1 0.800 1.020 -0.300 0.100 0.000 -0.060\n"
     "cam 1 68.500 39.600 0.800 2.000 1.000 0.300\n"
     "lamp 1 0 0.670 1.950 -0.130 1.130 1.080 0.040 0.440 0.550 0.710 0.720 80.000 0.000\n"

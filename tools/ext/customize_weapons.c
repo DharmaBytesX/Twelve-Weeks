@@ -37,7 +37,9 @@ static int apply_bundle_proc(uint64_t pid, const char *bundle, uint64_t *ret);  
 
 // where the bench stands in a menu scene (bench_places.py has the units): everything but the bench's own place is in the bench's frame
 // (x along it, y up, z towards the player)
-typedef struct { float pos[3], yaw, off[3], turn; char actor[40]; float spot[3], lng[3], pitch, fov, near_m, far_m, scale, side; float lamp[3][12], lmove[3], lgain; uint8_t ok; } czw_place_t;
+// czw_own_t = what one model has of its own there: moved and turned (degrees; [0] on its first side, [1] flipped), its camera
+typedef struct { float mv[2][3], tn[2][3], pitch, yaw, fov, dist, side, at[3]; uint8_t pose, cam; } czw_own_t;
+typedef struct { float pos[3], yaw, off[3], turn; char actor[40]; float spot[3], lng[3], pitch, fov, near_m, far_m, scale, side; float lamp[3][12], lmove[3], lgain; uint8_t ok; czw_own_t own[CZW_NOBJ]; } czw_place_t;
 static czw_place_t g_czw_place[3];               // by menu scene: 1 WLF, 2 Seraphites
 static struct {
     int bench;                                   // the stage shows the bench
@@ -54,7 +56,8 @@ static struct {
     int flip; double flip_s; float flip_sent;    // FLIP WEAPON: 1 = on its other side, when the turn began (0 = none runs)
     float light, drop_h; int off, proc;
     char b_actor[40];                            // the bench object's actor
-    float cd, cth, cz; double cam_s;             // the camera's eased distance / tan of half its view / zoom, and when it last moved
+    float cd, cz; double cam_s;                  // the camera's eased distance (by the gun's length) / zoom, and when it last moved
+    float cv[8];                                 // the rest of it, eased: distance, tan of half its view, pitch, yaw off the bench's, side, at x y z
     int drop_gun; uint64_t drop_wait; double drop_s; float h_sent;   // the gun that fell, when its fall may begin, when it began (0 = waits out of sight)
 } CZWS = {.light = 1.0f, .drop_h = 0.14f, .proc = 1, .shown = -1, .drop_gun = -1, .ccat = CZ_TORSO};
 
@@ -169,6 +172,22 @@ static int czw_place_line(czw_place_t *T, const char *ln) {       // one line of
         memcpy(P->lamp[i], v, sizeof v);
         return 1;
     }
+    if (!strcmp(k, "gpos") || !strcmp(k, "gcam")) {               // one model's own place / camera: <weapon>/<model key>
+        char id[64]; int b = 0;
+        if (sscanf(q, "%63s%n", id, &b) < 1) return 0;
+        char *sl = strchr(id, '/');
+        if (!sl) return 0;
+        *sl = 0;
+        const int g = gm_gun_of(id), m = gm_model_of(g, sl + 1), nv = k[1] == 'p' ? 12 : 8;
+        if (m < 0) return 0;
+        q += b;
+        for (int n = 0; n < nv; n++) { char *e; v[n] = strtof(q, &e); if (e == q) return 0; q = e; }
+        czw_own_t *O = &P->own[g * GM_NMODEL + m];
+        if (nv == 12) { memcpy(O->mv[0], v, 12); memcpy(O->tn[0], v + 3, 12); memcpy(O->mv[1], v + 6, 12); memcpy(O->tn[1], v + 9, 12); O->pose = 1; return 1; }
+        if (v[0] < -89.0f || v[0] > 89.0f || v[2] < 5 || v[2] > 120 || v[3] < 0.1f) return 0;
+        O->pitch = v[0]; O->yaw = v[1]; O->fov = v[2]; O->dist = v[3]; O->side = v[4]; memcpy(O->at, v + 5, 12); O->cam = 1;
+        return 1;
+    }
     if (!strcmp(k, "long")) {
         if (sscanf(q, "%f %f %f %f", v, v + 1, v + 2, v + 3) != 4) return 0;
         memcpy(P->lmove, v, 12); P->lgain = v[3];
@@ -196,10 +215,13 @@ static void czw_places_load(int first) {
     next = now + 2000;
     FILE *f = exe_side_open("t2r-bench-places.txt", "r");
     if (!f) return;
-    czw_place_t T[3];
+    static czw_place_t T[3];
     memcpy(T, g_czw_place, sizeof T);
-    char ln[200]; int n = 0;
-    while (fgets(ln, sizeof ln, f)) n += czw_place_line(T, ln);
+    char ln[200]; int n = 0, sc, had[3] = {0};
+    while (fgets(ln, sizeof ln, f)) {            // (a scene the file has starts without any model's own place: a removed one goes away)
+        if (sscanf(ln, "%*7s %d", &sc) == 1 && (sc == 1 || sc == 2) && !had[sc]) { had[sc] = 1; memset(T[sc].own, 0, sizeof T[sc].own); }
+        n += czw_place_line(T, ln);
+    }
     fclose(f);
     if (memcmp(T, g_czw_place, sizeof T)) {
         memcpy(g_czw_place, T, sizeof T);
@@ -319,24 +341,31 @@ static double czw_now_s(void) {
 }
 static void czw_bench_cam(float *pose) {
     const czw_place_t *P = czw_pl();
-    const float yaw = P->yaw;
+    const czw_own_t *O = &P->own[czw_oi()];
     float mid[3], th, d = czw_dist(&th);
+    // where it goes: the one of all guns, or this model's own
+    const float V[8] = {O->cam ? O->dist : d * P->scale, O->cam ? tanf(O->fov * 0.5f * CZW_RAD) : th, O->cam ? O->pitch : P->pitch, O->cam ? O->yaw : 0,
+                        O->cam ? O->side : P->side, O->cam ? O->at[0] : 0, O->cam ? O->at[1] : 0, O->cam ? O->at[2] : 0};
+    float *C = CZWS.cv;
     const double s = czw_now_s();
     float dt = (float)(s - CZWS.cam_s);
     CZWS.cam_s = s;
     if (dt > 0.1f) dt = 0.1f;
-    if (CZWS.cd <= 0.0f) { CZWS.cd = d; CZWS.cth = th; CZWS.cz = 0; }                        // the view opens: there at once
+    if (CZWS.cd <= 0.0f) { CZWS.cd = d; CZWS.cz = 0; memcpy(C, V, sizeof V); }               // the view opens: there at once
     const float e = 1.0f - expf(-dt / 0.16f);
-    CZWS.cd += (d - CZWS.cd) * e; CZWS.cth += (th - CZWS.cth) * e; CZWS.cz += ((g_cz_zoom ? g_cz_zoom_u : 0.0f) - CZWS.cz) * e;
+    CZWS.cd += (d - CZWS.cd) * e; CZWS.cz += ((g_cz_zoom ? g_cz_zoom_u : 0.0f) - CZWS.cz) * e;
+    for (int i = 0; i < 8; i++) C[i] += (i == 3 ? remainderf(V[i] - C[i], 360.0f) : V[i] - C[i]) * e;       // (the yaw the short way round)
     czw_gun_mid(czw_far(CZWS.cd), 0.02f, 0, mid);
-    d = CZWS.cd * P->scale * powf(1.0f - CZW_ZOOM, CZWS.cz); th = CZWS.cth;
-    const float p = P->pitch * CZW_RAD, side = P->side * th * d;
+    const float sb = sinf(P->yaw), cb = cosf(P->yaw), yaw = P->yaw + C[3] * CZW_RAD;
+    mid[0] += C[5] * cb + C[7] * sb; mid[1] += C[6]; mid[2] += C[7] * cb - C[5] * sb;
+    d = C[0] * powf(1.0f - CZW_ZOOM, CZWS.cz); th = C[1];
+    const float p = C[2] * CZW_RAD, side = C[4] * th * d;
     pose[0] = mid[0] + sinf(yaw) * d * cosf(p) - cosf(yaw) * side;
     pose[1] = mid[1] + d * sinf(p);
     pose[2] = mid[2] + cosf(yaw) * d * cosf(p) + sinf(yaw) * side;
     pose[3] = yaw / CZW_RAD + 180.0f;
-    while (pose[3] > 180.0f) pose[3] -= 360.0f;
-    pose[4] = P->pitch; pose[5] = 2.0f * atanf(th) / CZW_RAD;
+    pose[3] = remainderf(pose[3], 360.0f);
+    pose[4] = C[2]; pose[5] = 2.0f * atanf(th) / CZW_RAD;
 }
 // the fall of a chosen gun: its height over the table t seconds after it was let go (fall, two bounces, rest). *over: it lies still
 #define CZW_DROP_G 6.0f                      // softer than real, so that the fall can be seen
@@ -402,6 +431,24 @@ static void czw_lie(const gm_model_t *g, float u, float f, float yaw, float *q, 
     *h = (c > 0.0f ? g->half * c : -g->half2 * c) + g->hy * s + 0.01f * s + 0.15f * u * s;
     *dz = bow ? 0.0f : 0.32f * g->len * s;       // (its far end swings past the shelves at the back of the bench)
 }
+// the model's own place and turn there (bench frame; B = about y by the bench's yaw): q = B E B' q, its middle moves by B mv. E = y, then x, then z.
+// f = the flip: between its two sides it goes evenly
+static void czw_own_lie(const czw_own_t *O, float f, float yaw, float *q, float *mid) {
+    if (!O->pose) return;
+    float m[3], a[3], s[3], c[3];
+    for (int i = 0; i < 3; i++) {
+        m[i] = O->mv[0][i] + (O->mv[1][i] - O->mv[0][i]) * f;
+        a[i] = (O->tn[0][i] + (O->tn[1][i] - O->tn[0][i]) * f) * CZW_RAD * 0.5f;
+        s[i] = sinf(a[i]); c[i] = cosf(a[i]);
+    }
+    const float qx[4] = {s[0], 0, 0, c[0]}, qy[4] = {0, s[1], 0, c[1]}, qz[4] = {0, 0, s[2], c[2]};
+    const float b[4] = {0, sinf(yaw * 0.5f), 0, cosf(yaw * 0.5f)}, bi[4] = {0, -b[1], 0, b[3]};
+    float t[4], u[4];
+    czw_qmul(b, qy, t); czw_qmul(t, qx, u); czw_qmul(u, qz, t); czw_qmul(t, bi, u);
+    czw_qmul(u, q, t); memcpy(q, t, sizeof t);
+    czw_rot(b, m, t);
+    for (int i = 0; i < 3; i++) mid[i] += t[i];
+}
 // every frame the bench is shown: the objects are made, the gun follows the page
 static void czw_bench_tick(const float *fp, uint64_t now) {
     if (CZWS.off) return;
@@ -460,6 +507,8 @@ static void czw_bench_tick(const float *fp, uint64_t now) {
         float th, q[4], lh, dz, mid[3], o[3]; const float c[3] = {0, g->yc, g->zc};
         const float u = czw_far(czw_dist(&th));
         czw_lie(g, u, f, yaw, q, &lh, &dz);
+        czw_gun_mid(u, lh, dz, mid);
+        czw_own_lie(&P->own[gi], f, yaw, q, mid);
         // in the air the muzzle points up a little: never so much that the other end is under the table
         float a = h >= CZS_HIDE_Y || (g->flags & GMF_BOW) ? 0.0f : 1.4f * h / g->len;
         if (a > 0.16f) a = 0.16f;
@@ -468,7 +517,7 @@ static void czw_bench_tick(const float *fp, uint64_t now) {
             const float qt[4] = {-cosf(y) * sinf(a * 0.5f), 0, sinf(y) * sinf(a * 0.5f), cosf(a * 0.5f)};
             float q1[4]; czw_qmul(qt, q, q1); memcpy(q, q1, sizeof q);
         }
-        czw_rot(q, c, o); czw_gun_mid(u, lh, dz, mid);
+        czw_rot(q, c, o);
         const float p[3] = {mid[0] - o[0], mid[1] - o[1] + h, mid[2] - o[2]};
         czw_put(CZWS.g_obj[gi], p, q);
     }

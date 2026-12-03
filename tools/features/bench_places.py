@@ -9,9 +9,13 @@ Frames: bench.pos = the bench model's origin in the level (metres, Y up), bench.
 world +Z. Everything else is in the bench's frame: x along the bench, y up, z towards the player.
 bench.offset [x, y, z] and bench.turn (degrees) are optional: the bench MODEL alone is moved by offset (bench frame) and turned by turn; the
 gun, the lamps and the camera keep pos / yaw. bench.actor can be any bench of the game ("" = no model): menu_scenes lists it, build_dll ships
-its pak."""
+its pak.
+guns (optional): what single models have of their own there, [{"gun": "<weapon>/<model key>" (gun_models.h), ...}]. move / turn = how far it is
+moved (bench frame, metres) and turned (degrees about x, y, z: y first, then x, then z) on its first side, move2 / turn2 = on its other side.
+camera = its own camera: pitch, yaw (off the bench's), fov (degrees, across), dist (metres), side, at (what it looks at, off the gun's middle)."""
 import json
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -32,6 +36,39 @@ def actors():
     return sorted({s["bench"]["actor"] for s in d["scenes"].values()} - {"", "-"})
 
 
+def gun_ids():
+    """<weapon>/<model key> of every model in tools/ext/gun_models.h"""
+    out, weapon = set(), None
+    for ln in open(os.path.join(os.path.dirname(HERE), "ext", "gun_models.h"), encoding="utf-8"):
+        m = re.match(r'    \{"([^"]+)", "', ln)
+        if m:
+            weapon = m.group(1)
+        m = re.match(r'        \{"([^"]+)", "', ln)
+        if m and weapon:
+            out.add(weapon + "/" + m.group(1))
+    return out
+
+
+def gun_lines(sc, name, guns):
+    out, ids, seen = [], gun_ids(), set()
+    for g in guns:
+        what = "%s.guns %s" % (name, g.get("gun"))
+        assert set(g) <= {"gun", "move", "turn", "move2", "turn2", "camera"}, "%s: keys %s" % (what, sorted(g))
+        assert g["gun"] in ids, "%s: no such gun in gun_models.h" % what
+        assert g["gun"] not in seen, "%s: twice" % what
+        seen.add(g["gun"])
+        own = [x for k in ("move", "turn", "move2", "turn2") for x in g.get(k, [0, 0, 0])]
+        _num(own, 12, what)
+        if any(own):
+            out.append("gpos %d %s %s" % (sc, g["gun"], _num(own, 12, what)))
+        if "camera" in g:
+            c = g["camera"]
+            assert set(c) == {"pitch", "yaw", "fov", "dist", "side", "at"}, "%s.camera: keys %s" % (what, sorted(c))
+            assert -89 <= c["pitch"] <= 89 and 5 <= c["fov"] <= 120 and c["dist"] >= 0.1, "%s.camera: %s" % (what, c)
+            out.append("gcam %d %s %s" % (sc, g["gun"], _num([c[k] for k in ("pitch", "yaw", "fov", "dist", "side")] + c["at"], 8, what)))
+    return out
+
+
 def lines(d):
     assert d.get("format") == 1, "format 1 expected"
     out = []
@@ -42,7 +79,7 @@ def lines(d):
         s = d["scenes"][name]
         want = {"bench": {"pos", "yaw", "actor"}, "gun": {"spot", "long"}, "camera": {"pitch", "fov", "near", "far", "scale", "side"},
                 "lamps_long": {"move", "gain"}}
-        assert set(s) == set(want) | {"lamps"}, "%s: keys %s" % (name, sorted(s))
+        assert set(s) - {"guns"} == set(want) | {"lamps"}, "%s: keys %s" % (name, sorted(s))
         for k, v in want.items():
             assert set(s[k]) - ({"offset", "turn"} if k == "bench" else set()) == v, "%s.%s: keys %s" % (name, k, sorted(s[k]))
         b, g, c = s["bench"], s["gun"], s["camera"]
@@ -60,6 +97,7 @@ def lines(d):
             assert set(l) == {"pos", "aim", "color", "intensity", "cone", "shadow"}, "%s lamp %d: keys %s" % (name, i, sorted(l))
             out.append("lamp %d %d %s" % (sc, i, _num(l["pos"] + l["aim"] + l["color"] + [l["intensity"], l["cone"], int(bool(l["shadow"]))], 12, "%s lamp %d" % (name, i))))
         out.append("long %d %s" % (sc, _num(s["lamps_long"]["move"] + [s["lamps_long"]["gain"]], 4, name + ".lamps_long")))
+        out += gun_lines(sc, name, s.get("guns", []))
     return out
 
 
