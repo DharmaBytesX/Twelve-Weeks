@@ -439,6 +439,12 @@ static int cz_take(const cz_part_t *sup, uint8_t *keep, int n, const char *name,
         if (!keep[i] && !strcmp(sup[i].name, name) && (hidden < 0 || sup[i].hidden == hidden)) { keep[i] = 1; return 1; }
     return 0;
 }
+// A part another worn row hides: kept (as its record hidden at spawn) only when something looks for it later - a head (the armour rig swaps it in under
+// the helmet) and the stock Seraphite hoods (mpsnow.c, the helmet). The rest is never shown: a character only gets its first 39-40 parts, the fitted
+// copies of the clothes are the last ones of a record, and 10-18 hidden hair / mask / hood shapes pushed them off (the plain coat through the vest).
+static int cz_hidden_used(const char *nm) {
+    return strstr(nm, "-head-") || (!strncmp(nm, "scar-", 5) && strncmp(nm, "scar-t2r-", 9) && strstr(nm, "-hood"));
+}
 // keep[i] = 1 for every part the outfit wears (one record per name). it[] = the worn index per category (CZ_NWEAR). The extras (holsters the
 // pool looks carry beside their clothes: second-sidearm holsters, chest rigs, the back holster) come from the pool looks whose clothes the
 // outfit matches: tx = the parts of the look with the chosen torso (its chest rig), lx = the look with the chosen lower (belt holsters).
@@ -470,7 +476,7 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
             int hid = 0;
             for (int h = 0; h < nh; h++) if (!strcmp(hide[h], *p)) hid = 1;
             if (c == CZ_ARMOR) { if (!cz_take(sup, keep, n, *p, 1)) return -1; continue; }      // (an armour piece: hidden at spawn, the armour rig shows it)
-            if (hid) { cz_take(sup, keep, n, *p, 1); continue; }     // (a hide-list part with no hidden record is left off)
+            if (hid) { if (cz_hidden_used(*p)) cz_take(sup, keep, n, *p, 1); continue; }     // (a hide-list part with no hidden record is left off)
             if (!cz_take(sup, keep, n, *p, 0)) return -1;
         }
     }
@@ -478,12 +484,16 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
     const int wood = cz_wood_part(ar && ar->parts ? ar->parts[0] : NULL);
     for (int i = 0; i < n; i++) {           // the pushed copies of the worn parts (the armour rig swaps them in under the vest / helmet)
         char q[0x40];
-        if (keep[i] && !cz_is_pushed(sup[i].name) && cz_armour_copy(sup[i].name, wood, q, sizeof q)) cz_take(sup, keep, n, q, -1);
+        if (!keep[i] || (sup[i].hidden && !strstr(sup[i].name, "-head-"))) continue;     // (a hidden part gets no armour pair: cz_armour_pairs)
+        if (!cz_is_pushed(sup[i].name) && cz_armour_copy(sup[i].name, wood, q, sizeof q)) cz_take(sup, keep, n, q, -1);
     }
-    for (int i = 0; i < n; i++) {
+    const int own = ar && ar->parts && ar->parts[0] && strncmp(ar->parts[0], "slaver-", 7);
+    for (int i = 0, hid; i < n; i++) {
         const char *nm = sup[i].name;
         if (keep[i] || cz_kept(sup, keep, n, nm)) continue;
-        if (!strncmp(nm, "slaver-", 7)) { keep[i] = 1; continue; }          // the armour pieces (hidden at spawn)
+        if (!strncmp(nm, "slaver-", 7)) { if (!own) keep[i] = 1; continue; }          // the armour pieces (hidden at spawn): the worn set's own, else the Rattler's
+        for (hid = 0; hid < nh && strcmp(hide[hid], nm); hid++) ;
+        if (hid < nh) continue;
         if (cz_is_pushed(nm) || cz_item_part(fac, sex, nm) || cz_is_slot_part(nm)) continue;
         if (strstr(nm, "-holster-")) continue;      // (a kit's chest harness / holster: only as an item's own part - the trousers rows wear the hip holster)
         if (cz_in(strstr(nm, "chestrig") ? tx : lx, nm)) keep[i] = 1;

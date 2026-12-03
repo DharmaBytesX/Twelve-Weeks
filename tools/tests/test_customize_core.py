@@ -409,10 +409,12 @@ def compose_checks(L, T):
     sup = superset("wlf", "m", ["wlf-t2r-bkkydex-m11", "wlf-t2r-bkkydex-m08"])
     k, kept, arr, keep = run("wlf", "m", it, sup, lx=["wlf-t2r-bkkydex-m11"])
     want = set()
-    # (a worn part that another worn row hides is kept as its HIDDEN record: the default face's hat-fitted hair under hat NONE)
+    # (a worn part that another worn row hides is left off, only a head is kept as its HIDDEN record: cz_hidden_used)
     hidden = {h for ci, c in enumerate(CI.CATS[:-1]) for h in T[("wlf", "m")][c][it[ci]].get("hide", ())}
     for ci, c in enumerate(CI.CATS[:-1]):
         for p in T[("wlf", "m")][c][it[ci]]["parts"]:
+            if p in hidden and "-head-" not in p:
+                continue
             want.add((p, 1 if p in hidden else 0))
             q = CI_pushed(p)
             if q and (q, 1) in sup:
