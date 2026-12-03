@@ -1826,8 +1826,8 @@ static const struct { const char *weapon; uint32_t def; int burst; int mag[3]; f
     {"shotgun-tactical", 0, 0, {3, 3, 4}, {1.0f, 0.95f, 0.9f}, {1, 1.2f, 1.2f}, {270, 255, 185}, {270, 255, 185}, {25, 20, 20}, 8},
     {"shotgun-shorty", 0, 0, {2, 2, 2}, {1.05f, 0.95f, 0.8f}, {1, 1.2f, 1.5f}, {230, 210, 180}, {230, 210, 180}, {20, 20, 20}, 6},
     // Frontier Rifle = 2013 rifle-short (net10 de874285): 1.1 s (no rate row), clip 4 / 5 / 6, reload x1 / .9 / 1.2, kick pitch
-    // 115 / 100 / 80, yaw +-10 (base; levels keep it), reserve cap 15 (ammo-rifle-short)
-    {"rifle-frontier", 0, 0, {4, 5, 6}, {0}, {1, 1.1f, 1.2f}, {115, 100, 80}, {115, 100, 80}, {10, 10, 10}, 15},   // reload I x1.1 (2013 decode x0.9 = slower than no upgrade; upgrades did not change reload)
+    // 115 / 100 / 80, yaw 10 / 9 / 7 (2013 v1.11), reserve cap 15 (ammo-rifle-short)
+    {"rifle-frontier", 0, 0, {4, 5, 6}, {0}, {1, 1.1f, 1.2f}, {115, 100, 80}, {115, 100, 80}, {10, 9, 7}, 15},   // reload I x1.1 (2013 decode x0.9 = slower than no upgrade; upgrades did not change reload)
     {"bow-ellie", 0, 0, {0}, {0}, {1, 1.5f, 1.75f}, {0}, {0}, {0}, 6},
     // Military Sniper (net10 rifle-mil-sniper, a purchasable: no upgrade rows): no level stats, the row gives it the crouch kick and the
     // reserve cap (its 2013 ammo max is not in the data we could resolve: 8 = two ammo buys of 4)
@@ -54640,7 +54640,7 @@ static const struct { const char *weapon; int rof, reload, dmg, acc; } GUN_STATS
     {"pistol-beretta", 7, 8, 3, 5}, {"pistol-glock", 7, 7, 3, 4}, {"pistol-revolver-taurus", 4, 4, 5, 6},
     {"rifle-m14-semi", 5, 5, 5, 8}, {"rifle-burst", 7, 6, 4, 4}, {VZ58_ID, 6, 5, 5, 7}, {"pistol-cz75-enforcer", 6, 7, 4, 7}, {"pistol-snubby", 6, 4, 4, 3}, {"shotgun-tactical", 2, 4, 8, 6},
     {"shotgun-shorty", 2, 3, 10, 1}, {"pistol-el-diablo", 2, 4, 9, 9},     // El Diablo 1.0 s (nerfed)
-    {"rifle-frontier", 1, 4, 9, 9},     // 1.29 s lever cycle (1.45, was 1.10), clip 4, reload x1, 66 dmg (2 body), the most accurate unscoped gun (spread 0.45 x 2013 rifle-short)
+    {"rifle-frontier", 1, 4, 9, 8},     // 1.29 s lever cycle (1.45, was 1.10), clip 4, reload x1, 66 dmg (2 body), accuracy 8 = the 2013 rifle-short spread
     {ASSAULT_ID, 9, 6, 3, 5},      // 2013 Assault Rifle: .125 s, clip 20, 22 dmg (5 body)
     {"rifle-galil", 10, 6, 2, 4},       // 2013 Specter: .10 s, clip 20, 17 dmg
     {VINTAGE_ID, 1, 4, 8, 5},           // Vintage Rifle: bolt 1.15 s (1 bar by the formula, like the Frontier's 1.29 s); the Frontier's reload, damage 8 (the Frontier's 66, falls off past 15 m), accuracy 5 (spread 1.25 x 2013 rifle-short, wider than the Frontier's 9)
