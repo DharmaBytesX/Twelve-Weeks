@@ -798,6 +798,12 @@ def card_spec(cat, it):
             spec = [(pk, "", "")]
         else:
             spec = [(paks[0], "", "")]
+    elif paks[0] in OUTFITS:
+        # our story clothes: the garments alone; NICK without the beanie: head + hair
+        spec = [(x, "", "") for x in paks if x in OUTFITS]
+        if cat == "face":
+            nk = next(x for x in OUTFIT_FACES["m"] if x["label"] == it["label"])
+            spec = [(x, "", "") for x in nk["bare"]]
     elif cat == "torso":
         spec = [(x, "", "head_grp") if x.endswith("-kit") else (x, "", "") for x in paks
                 if not (x.startswith(("scar-t2r-skn-", "scar-t2r-hand", "scar-t2r-masknet")) and x not in PORTED_SKIN_CARDS) and not (x in SERA and "hd-u" in x)]     # (a garment card: no arms in the sleeves)
@@ -1019,6 +1025,140 @@ for _r in FACEFIT:
     MP_PAKS_NOW.add(_r["pak"])
 
 
+# OUTFITS: story clothes, hats and one face as rows of the WLF lists (tools/models/outfit_port.py clothes + NICK, headwear_make.py pilot hat and
+# durags, head_hats.py camo cap). The finished paks lie in OUTFIT_DIR, OUTFIT_LIST holds their sizes + sha1 (tools/models/outfit_list.py writes it).
+# Every pak is one part of its own name. A row is in its list when every pak of it is listed and there.
+#   T2R_CZ_OUTFITS=1 turns the rows on (OFF by default: about 40 level actors + 22 heads, the level takes 512 in all); "m" / "f" = one sex only
+#   torso   the garments + the Seraphite kit's hands (PORTED handm / handf: they take the face's colour from the palette), so PORTS_ON is needed
+#   lower   the garments + the belt knife and the hip holster every WLF trousers row wears
+#   face    "cap" parts drawn under headwear that covers the crown, "bare" parts drawn with every other headwear row
+#   fits    "heads" of the list file: FACE row -> a copy of its stock head with the hair pressed under the TIGHT hats (tools/models/hat_fit.py "both"):
+#           a tight hat hides every other head / hair part of that FACE row, every other headwear row hides the copy
+OUTFIT_LIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models", "data", "outfits.json")
+OUTFIT_DIR = os.environ.get("T2R_CZ_OUTFITS_DIR", "")
+OUTFIT_SW = os.environ.get("T2R_CZ_OUTFITS", "0")
+OUTFIT_ROWS = {
+    "m": {"hat": (("PILOT HAT", "t2r-hw-m-aviator-001"), ("BLACK DURAG", "t2r-hw-m-durag-blk1"), ("PURPLE DURAG", "t2r-hw-m-durag-pur1"),
+                  ("CAMO CAP", "t2r-hw-mjc"), ("NICK'S BEANIE", "t2r-hw-nk")),
+          "torso": (("NICK'S JACKET AND VEST", "t2rnk-top", "t2rnk-vst-cloth"), ("SETH'S JACKET", "t2rot-m-seths-shirt", "t2rot-m-sethj-jacket-cloth"),
+                    ("ISAAC'S COAT", "t2rot-m-isaac-jacket-body", "t2rot-m-isaac-jacket-cloth"), ("JORDAN'S HOODIE", "t2rjo-mtopa", "t2rot-m-jrdan-string-cloth"),
+                    ("OWEN'S JACKET", "t2rot-m-owent-no-backpack-body")),
+          "lower": (("NICK'S PANTS", "t2rnk-low"), ("SETH'S PANTS", "t2rsth-lw"), ("ISAAC'S PANTS", "t2rot-m-isalo-jacket-body"),
+                    ("JORDAN'S PANTS", "t2rjo-mlowa"), ("OWEN'S PANTS", "t2rot-m-owenl-no-backpack-body")),
+          "backpack": (("OWEN'S BACKPACK", "t2rot-m-owenb-body", "t2rot-m-owenb-backpack-chains-cloth"),)},
+    "f": {"hat": (("PILOT HAT", "t2r-hw-f-aviator-001"), ("BLACK DURAG", "t2r-hw-f-durag-blk1"), ("PURPLE DURAG", "t2r-hw-f-durag-pur1"),
+                  ("CAMO CAP", "t2r-hw-fjc")),
+          "torso": (("LEAH'S VEST", "t2rle-top", "t2rle-vst-cloth"), ("WHITNEY'S JACKET", "t2rot-f-whitney-nogore-torso"),
+                    ("MARIA'S JACKET", "t2rot-f-mas", "t2rot-f-maja-cloth"), ("DINA'S JACKET", "t2rotf-dina-no-backpack-jacket", "t2rotf-dins-jacket-shirt"),
+                    ("ABBY'S JACKET", "t2rot-f-abby-nobackpack-jacket")),
+          "lower": (("LEAH'S PANTS", "t2rle-low"), ("WHITNEY'S PANTS", "t2rot-f-whitney-nogore-legs"), ("MARIA'S PANTS", "t2rot-f-map", "t2rot-fmab")),
+          "backpack": ()}}
+OUTFIT_FACES = {"m": (dict(label="NICK", cap=("t2rnkface",), bare=("t2rnkfac2", "t2rnk-hair-abbysbx-prisoner-head")),), "f": ()}
+OUTFIT_HALFMASK = {"NICK": "FACE 14"}          # (a face without a cloth of its own wears the cloth of this FACE row)
+OUTFIT_OWN_HOLSTER = ("JORDAN'S PANTS",)     # (a thigh holster of their own, at the place of the d-legs kit's)
+OUTFIT_TIGHT = ("PILOT HAT", "BLACK DURAG", "PURPLE DURAG")
+OUTFIT_SMALL_HATS = ("CAMO CAP", "BLACK DURAG", "PURPLE DURAG", "NICK'S BEANIE")      # (a gas mask's under-hat shape: not the big hats')
+OUTFIT_LIKE = {"CAMO CAP": "BALL CAP", "NICK'S BEANIE": "BEANIE", "PILOT HAT": "BEANIE", "BLACK DURAG": "BEANIE", "PURPLE DURAG": "BEANIE"}   # the hair parts of which hat row
+
+
+def _outfits():
+    """-> {pak: [bytes, sha1]} of the paks that are there, the list file"""
+    if OUTFIT_SW == "0" or not PORTS_ON or not os.path.exists(OUTFIT_LIST):
+        return {}, {}
+    import json
+    k = json.load(open(OUTFIT_LIST))
+    there = {a: v for a, v in k["paks"].items()
+             if os.path.exists(os.path.join(OUTFIT_DIR, a + ".pak")) and os.path.getsize(os.path.join(OUTFIT_DIR, a + ".pak")) == v[0]}
+    return there, k
+
+
+OUTFITS, OUTFIT_JSON = _outfits()
+
+
+def outfit_rows(sex, cat):
+    """the rows of one list whose paks are all there: (label, pak, ...)"""
+    if not OUTFITS or (OUTFIT_SW in ("m", "f") and OUTFIT_SW != sex):
+        return []
+    return [x for x in OUTFIT_ROWS[sex].get(cat, ()) if all(a in OUTFITS for a in x[1:])]
+
+
+def outfit_faces(sex):
+    if not OUTFITS or (OUTFIT_SW in ("m", "f") and OUTFIT_SW != sex):
+        return []
+    return [x for x in OUTFIT_FACES[sex] if all(a in OUTFITS for a in x["cap"] + x["bare"])]
+
+
+def outfit_fits(sex):
+    """{FACE label: (part, pak)} of the copies pressed under the tight hats; T2R_CZ_OUTFITS_FIT=0 = none"""
+    if os.environ.get("T2R_CZ_OUTFITS_FIT", "1") == "0" or not any(x[0] in OUTFIT_TIGHT for x in outfit_rows(sex, "hat")):
+        return {}
+    return {lb: tuple(v) for lb, v in OUTFIT_JSON["heads"][sex].items() if v[1] in OUTFITS}
+
+
+def outfit_paks(sex):
+    """the paks of OUTFITS the rows of this sex wear"""
+    out = {a for c in ("hat", "torso", "lower", "backpack") for x in outfit_rows(sex, c) for a in x[1:]}
+    return out | {a for x in outfit_faces(sex) for a in x["cap"] + x["bare"]} | {v[1] for v in outfit_fits(sex).values()}
+
+
+for _sx in SEXES:
+    _s = "male" if _sx == "m" else "female"
+    for _c, _t in (("hat", HAT_TEMPLATE[_sx]), ("torso", "militia-%s-04-torso" % _s), ("lower", "militia-%s-a-legs" % _s), ("backpack", "militia-%s-backpack-13" % _s)):
+        for _x in outfit_rows(_sx, _c):
+            for _a in _x[1:]:
+                MOD_PARTS[_a] = (_a, _t)
+    for _x in outfit_faces(_sx):
+        for _a in _x["cap"] + _x["bare"]:
+            MOD_PARTS[_a] = (_a, HAT_TEMPLATE[_sx] if "-hair-" in _a else "militia-%s-head-%s" % (_s, "14" if _sx == "m" else "04"))
+    for _lb, (_p, _a) in outfit_fits(_sx).items():
+        MOD_PARTS[_p] = (_a, "militia-%s-head-%s" % (_s, _lb[-2:]))
+    MP_PAKS_NOW |= outfit_paks(_sx)
+
+
+def _outfit_rows(T, sex):
+    """the rows at the end of the WLF lists"""
+    s = "male" if sex == "m" else "female"
+    hands, hkit = (_HANDM, "scar-t2r-handm-kit-kit") if sex == "m" else (_HANDF, "scar-t2r-handf-kit01-kit")
+    note = "story clothes (outfit_port.py)"
+    for x in outfit_rows(sex, "hat"):
+        T["hat"].append(item(x[0], x[1:], paks=x[1:], tier=_tier(x[1:]), note="headwear_make.py / outfit_port.py / head_hats.py"))
+    for x in outfit_rows(sex, "torso"):
+        T["torso"].append(item(x[0], list(x[1:]) + hands, paks=list(x[1:]) + [hkit], tier=_tier(x[1:]), note=note))
+    for x in outfit_rows(sex, "lower"):
+        own = x[0] in OUTFIT_OWN_HOLSTER
+        it = item(x[0], list(x[1:]) + ["militia-%s-1hmelee-holster" % s] + ([] if own else ["militia-%s-d-holster" % s]),
+                  paks=list(x[1:]) + ["militia-%s-1hmelee-holster" % s] + ([] if own else ["militia-%s-d-legs-kit" % s]), tier=_tier(x[1:]), note=note)
+        it["hip"] = not own
+        T["lower"].append(it)
+    for x in outfit_rows(sex, "backpack"):
+        T["backpack"].append(item(x[0], x[1:], paks=x[1:], tier=_tier(x[1:]), note=note))
+    for x in outfit_faces(sex):
+        ps = list(x["cap"] + x["bare"])
+        T["face"].append(item(x["label"], ps, paks=ps, tier=_tier(ps), note=note))
+
+
+def _outfit_hair(T, sex):
+    """which head parts every headwear row draws: NICK's two heads, the heads pressed under the tight hats"""
+    def hide(it, parts):
+        it["hide"] = list(it.get("hide", ())) + [x for x in parts if x not in it.get("hide", ())]
+    for x in outfit_faces(sex):
+        for it in T["hat"]:
+            hide(it, x["bare"] if covers_crown(it) else x["cap"])
+    for lb, (part, pak) in outfit_fits(sex).items():
+        row = next(it for it in T["face"] if it["label"] == lb)
+        others = list(row["parts"])
+        row["parts"] = others + [part]
+        row["paks"] = list(row["paks"]) + [pak]
+        row["tier"] = _tier(row["paks"])
+        for it in T["hat"]:
+            hide(it, others if it["label"] in OUTFIT_TIGHT else [part])
+
+
+def covers_crown(it):
+    """a headwear row that covers the crown: a hat part, or the raised hood"""
+    return any("-hat-" in p or p.startswith("t2r-hw-") for p in it["parts"]) or any(h.endswith("-hooddown") for h in it.get("hide", ()))
+
+
 # Rows held out of the lists until they are right in game (final labels). The first time the rebuilt Seraphite tops were worn
 # in game: the SP coat cuts (holster strap / machete sling / knife strap cloth paks) draw MISSING MATERIAL or another colour than the
 # kit - their own kits are not in the level. (The tops with skin_tint.py paks were held too until mesh_replace wrote the skin block's
@@ -1047,6 +1187,8 @@ def table():
                 if r["sex"] == sex:
                     T["hat"].append(item(r["label"], [r["part"]], paks=[r["pak"]], tier=_tier([r["pak"]]),
                                          src="%s out of a head part (tools/models/head_hats.py)" % r["code"]))
+            if fac == "wlf" and OUTFITS:
+                _outfit_rows(T, sex)
             for r in (KELLIE["rows"] if KELLIE else ()):          # last in their lists (hidden rows must be)
                 if (r["fac"], r["sex"]) == (fac, sex):
                     it = item(r["label"], r["parts"], r.get("props", ()), r["paks"], tier=_tier(r["paks"]), hide=r.get("hide", ()))
@@ -1074,7 +1216,7 @@ def table():
                 _all = [_hg["bare"], _hg["masked"]] + [_set[g] for g in _set] + [_setm[g] for g in _setm]
                 _grp = {lab: g for g, labs in _hg["hats"].items() for lab in labs}
                 for it in T["hat"]:
-                    g = _grp.get(it["label"])
+                    g = _grp.get(it["label"]) or (_grp.get(OUTFIT_LIKE.get(it["label"])) if fac == "wlf" and OUTFITS else None)
                     if g is not None:
                         _add(it, [x for x in _all if x not in (_set[g], _setm[g])])
                     else:
@@ -1113,17 +1255,21 @@ def table():
                 crown = any("-hat-" in p or p.startswith("t2r-hw-") for p in it["parts"]) or any(h.endswith("-hooddown") for h in it.get("hide", ()))
                 hd = []
                 for bare, hat, per_hat, face in hsets:
+                    like = it["label"] if it["label"] in per_hat or not OUTFITS else OUTFIT_LIKE.get(it["label"])
                     if per_hat and crown:
-                        assert it["label"] in per_hat, "hair_parts.json: %s %s %s has no per-hat hair for the crown row %r" % (fac, sex, face, it["label"])
-                    own = per_hat.get(it["label"], []) if crown else []
+                        assert like in per_hat, "hair_parts.json: %s %s %s has no per-hat hair for the crown row %r" % (fac, sex, face, it["label"])
+                    own = per_hat.get(like, []) if crown else []
                     hd += (bare if crown else hat) + [x for v in per_hat.values() for x in v if x not in own]
                 it["hide"] = list(it.get("hide", ())) + [x for x in hd if x not in it.get("hide", ())]
+            if fac == "wlf" and OUTFITS:
+                _outfit_hair(T, sex)
             if HALFMASK and T.get("mask"):             # PER-FACE HALF MASK: each FACE row wears its own cloth (hidden unless HALF MASK is picked)
                 rows = HALFMASK["rows"].get("%s-%s" % (fac, sex), {})
                 hm = []
                 for it in T["face"]:
-                    assert it["label"] in rows, "halfmask_faces.json: no cloth for %s %s %s" % (fac, sex, it["label"])
-                    a, prt = rows[it["label"]]
+                    hmf = OUTFIT_HALFMASK.get(it["label"], it["label"]) if OUTFITS else it["label"]
+                    assert hmf in rows, "halfmask_faces.json: no cloth for %s %s %s" % (fac, sex, it["label"])
+                    a, prt = rows[hmf]
                     it["parts"].append(prt)
                     if a not in it["paks"]:
                         it["paks"].append(a)
@@ -1147,7 +1293,7 @@ def table():
                 gas = [it for it in T["mask"] if it.get("under")]
                 for it in T["hat"]:
                     crown = any("-hat-" in p or p.startswith("t2r-hw-") for p in it["parts"]) or any(h.endswith("-hooddown") for h in it.get("hide", ()))
-                    small = any("-hat-" in p or (p.startswith("t2r-hw-") and p[9:11] in ("c1", "c2")) for p in it["parts"])
+                    small = any("-hat-" in p or (p.startswith("t2r-hw-") and p[9:11] in ("c1", "c2")) for p in it["parts"]) or (bool(OUTFITS) and it["label"] in OUTFIT_SMALL_HATS)
                     cls = None if not crown else MASK_UNDER[0] if len(MASK_UNDER) == 1 else "s" if small else "b"
                     hd = [u for g in gas for c, u in g["under"].items() if c != cls] + ([g["parts"][0] for g in gas] if crown else [])
                     if crown:
@@ -1464,6 +1610,14 @@ U_ADDED = {"WAXED RAINCOAT": ("downs-bow", 5), "NOMAD PONCHO": ("weeks", 8), "BU
            "WORN BUCK HEAD PACK": ("exec-bow", 5), "NOMAD GAS MASK": ("molotov-downs", 5), "BURLAP MASK": ("shiv-kills", 4),
            "GREEN ROBE": ("special-executions", 5), "GREY ROBE": ("shiv-kills", 3), "BROWN ROBE": ("survivors", 4), "OLIVE BELTED COAT": ("streak", 4),
            "DARK BELTED COAT": ("long-range-downs", 5), "PLUM BELTED COAT": ("last-one-standing", 4), "CORD BELTED COAT": ("exec-hunting-rifle", 4)}
+# the rows of OUTFITS: a feat of their own (feat, level), off the ladder (a row on it moves the feats of every row behind it)
+U_OUTFITS = {"PILOT HAT": ("long-range-downs", 6), "BLACK DURAG": ("rapid-kills", 4), "PURPLE DURAG": ("rapid-kills", 6), "CAMO CAP": ("downs-hunting-rifle", 4),
+             "NICK'S BEANIE": ("marks", 4), "NICK'S JACKET AND VEST": ("exec-9mm", 6), "SETH'S JACKET": ("weeks", 5), "ISAAC'S COAT": ("executions", 8),
+             "JORDAN'S HOODIE": ("downs-9mm", 5), "OWEN'S JACKET": ("revives", 6), "NICK'S PANTS": ("assists", 4), "SETH'S PANTS": ("matches", 4),
+             "ISAAC'S PANTS": ("executions", 6), "JORDAN'S PANTS": ("downs-revolver", 4), "OWEN'S PANTS": ("gifts", 5), "OWEN'S BACKPACK": ("crafts", 6),
+             "NICK": ("shiv-kills", 6), "LEAH'S VEST": ("marks", 6), "WHITNEY'S JACKET": ("retaliations", 5), "MARIA'S JACKET": ("rank", 9),
+             "DINA'S JACKET": ("heals", 6), "ABBY'S JACKET": ("melee-downs", 8), "LEAH'S PANTS": ("assists", 5), "WHITNEY'S PANTS": ("downs-shorty", 4),
+             "MARIA'S PANTS": ("rank", 7)} if OUTFITS else {}
 
 
 # A row taken out of a list after release moves the ladder: every later row of that list (and the lists after it, which go on
@@ -1488,7 +1642,7 @@ def assign_unlocks(key, T):
             dflt = g[1]
         # the items wearable in MP today (tier 1) take the easy end of the ladder: the first unlocks are ones the player can put on
         rest = sorted((k for k in range(len(items)) if k != dflt and items[k]["label"] != "NONE" and items[k]["label"] not in U_EXCLUSIVE
-                       and items[k]["label"] not in U_ADDED),
+                       and items[k]["label"] not in U_ADDED and items[k]["label"] not in U_OUTFITS),
                       key=lambda k: (items[k]["tier"], k))   # (bare head: never a reward)
         turn = {}
         for it in items:
@@ -1530,6 +1684,8 @@ def assign_unlocks(key, T):
                 it["unlock"] = (U_EXCLUSIVE[it["label"]], 1, 0)
             elif it["label"] in U_ADDED:
                 it["unlock"] = (U_ADDED[it["label"]][0], U_CHAL[U_ADDED[it["label"]][0]][4][U_ADDED[it["label"]][1] - 1], 0)
+            elif it["label"] in U_OUTFITS:
+                it["unlock"] = (U_OUTFITS[it["label"]][0], U_CHAL[U_OUTFITS[it["label"]][0]][4][U_OUTFITS[it["label"]][1] - 1], 0)
         if real is not None:
             real["unlock"] = None                           # (the new default: free, its old ladder place stays used)
         _MAP_TURN[1][tk] = cur
@@ -1677,6 +1833,8 @@ def wlf_face_colour(sex, it):
     """the palette colour of a WLF list face (data/wlf_face_tint.json): its kit's head; KELLIE (a head built from kit 10) = 10's"""
     cols = HANDTINT["colours"][sex]
     hd = it["parts"][0] if it["parts"] else ""
+    if hd == "t2rnkface":                              # (measured as the list faces: data/outfits.json)
+        return OUTFIT_JSON["colour"]["NICK"], True
     kk = hd.split("-head-")[1][:2] if "-head-" in hd and not hd.startswith("t2r-kl-") else "10"
     return cols.get(kk, cols.get("10", [0.85, 0.78, 0.76])), kk in cols
 

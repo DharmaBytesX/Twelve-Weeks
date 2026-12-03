@@ -5845,7 +5845,8 @@ static const char *const BP_PARTS[] = {"scar-male-backpack", "scar-t2r-bp-rigged
     "militia-arm1-backpack-13", "militia-arm1-backpack-14",
     "scar-female-backpack", "scar-farm01-backpack", "militia-female-backpack-12", "militia-female-backpack-13",
     "militia-farm01-backpack-12", "militia-farm01-backpack-13",
-    "scar-t2r-bp-deerm1", "scar-t2r-bp-deerm2", "scar-t2r-bp-deerfem1", "scar-t2r-bp-deerfem2"};
+    "scar-t2r-bp-deerm1", "scar-t2r-bp-deerm2", "scar-t2r-bp-deerfem1", "scar-t2r-bp-deerfem2",
+    "t2rot-m-owenb-body", "t2rot-m-owenb-backpack-chains-cloth"};
 #define BP_NPARTS (int)(sizeof BP_PARTS / sizeof *BP_PARTS)
 static uint64_t g_bp_part_sid[BP_NPARTS];
 static uint8_t g_bp_present[BP_NPARTS], g_bp_was_vis[BP_NPARTS];
