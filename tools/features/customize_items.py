@@ -1015,7 +1015,7 @@ def table():
                     T["gloves"].append(item(r["label"], r["parts"], paks=[r["pak"]], tier=_tier([r["pak"]]), src="%s (tools/models/glove_port.py)" % r["id"]))
             T["armor"] = [item("POLICE ARMOR", tier=1)]
             for r in (ARMOR["rows"] if ARMOR else ()):
-                if r["sex"] == sex:
+                if r["sex"] == sex and r.get("fac", fac) == fac:
                     T["armor"].append(item(r["label"], r["parts"], paks=r["paks"], tier=_tier(r["paks"]), src="%s (tools/models/armor_set.py)" % r["id"]))
             for r in (KELLIE["rows"] if KELLIE else ()):          # last in their lists (hidden rows must be)
                 if (r["fac"], r["sex"]) == (fac, sex):

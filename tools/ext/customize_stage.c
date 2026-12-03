@@ -598,10 +598,12 @@ static int czs_arm_tab(int fac) { return CZ.up && CZ.fac == fac && CZ.cat == CZ_
 // an outfit with a cloth coat needs a model of its own for that (props have no hide flag: the coat's armour-fitted copy spawns in its place)
 static int czs_arm_coat(int fac, int sex, const uint8_t *it) {
     if (!czs_arm_tab(fac)) return 0;
+    const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
+    const int wood = cz_wood_part(ar && ar->parts ? ar->parts[0] : NULL);
     for (int c = 0; c < CZ_NWEAR; c++) {
         const cz_item_t *x = cz_item(fac, sex, c, it[c]);
         char q[0x40];
-        for (const char *const *p = x ? x->props : NULL; p && *p; p++) if (cz_pushed_name(*p, q, sizeof q)) return 1;
+        for (const char *const *p = x ? x->props : NULL; p && *p; p++) if (cz_armour_copy(*p, wood, q, sizeof q)) return 1;
     }
     return 0;
 }
