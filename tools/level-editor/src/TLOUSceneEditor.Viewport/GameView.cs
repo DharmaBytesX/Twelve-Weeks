@@ -73,7 +73,7 @@ public sealed partial class GameView : IDisposable
 		}
 	}
 
-	private static string Cache => Environment.GetEnvironmentVariable("T2R_GVCACHE") ?? Path.GetFullPath(Path.Combine(Folder, "..", "..", "gvcache"));
+	internal static string Cache => Environment.GetEnvironmentVariable("T2R_GVCACHE") ?? Path.GetFullPath(Path.Combine(Folder, "..", "..", "gvcache"));
 
 	internal static GameView? Start(NativeViewportHost host, string geometryDir, string mapName, string? gameMain)
 	{
@@ -299,6 +299,9 @@ public sealed partial class GameView : IDisposable
 		return Encoding.ASCII.GetString(b, 0, n < 0 ? 160 : n);
 	}
 
+	/// <summary>Plants and trees move in the wind (set from the settings).</summary>
+	public static bool Wind { get; set; } = true;
+
 	/// <summary>Every editor tick (UI thread): camera, visibility, moved and hidden objects.</summary>
 	public void Tick(Vector3 eye, Vector3 fwd, float fovDegrees, bool visible, IReadOnlyList<MapItem> items, IReadOnlyList<MapItem> selected)
 	{
@@ -324,6 +327,7 @@ public sealed partial class GameView : IDisposable
 		v.Write(40, fovDegrees);
 		v.Write(48, (long)_host.HostHwnd);
 		v.Write(12, visible ? 1u : 0u);
+		v.Write(60, Wind ? 2u : 0u);
 		if (_host.Overlay == IntPtr.Zero && Ready && v.ReadUInt32(84) != 0)
 		{
 			_host.Overlay = (IntPtr)v.ReadUInt32(84);

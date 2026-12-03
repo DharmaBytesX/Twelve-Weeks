@@ -38,6 +38,13 @@ public sealed class DccTexture
 		}
 	}
 
+	/// <summary>Runs an action (on any thread) once the picture is unpacked.</summary>
+	public void WhenReady(Action a)
+	{
+		_ = Ready;
+		_task!.ContinueWith(_ => a());
+	}
+
 	private void Unpack()
 	{
 		try

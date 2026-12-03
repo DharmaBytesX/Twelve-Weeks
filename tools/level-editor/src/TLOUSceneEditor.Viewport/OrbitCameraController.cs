@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Numerics;
 using System.Windows;
 using System.Windows.Input;
@@ -168,8 +169,20 @@ public class OrbitCameraController
 	private float _animToPitch;
 	private const float AnimSeconds = 0.25f;
 
+	/// <summary>T2R_EDITOR_CAMTRACE=1: who moves the scene camera.</summary>
+	private static readonly bool TraceOn = Environment.GetEnvironmentVariable("T2R_EDITOR_CAMTRACE") == "1";
+
+	private static void Trace(string what)
+	{
+		if (TraceOn)
+		{
+			TLOUSceneEditor.Core.Log.Info("camera: " + what + " from " + string.Join(" < ", new System.Diagnostics.StackTrace(2).GetFrames().Take(6).Select(f => f.GetMethod()?.Name)));
+		}
+	}
+
 	private void StartAnimation(Location toCenter, float toDistance, float toYawDeg, float toPitchDeg)
 	{
+		Trace("animate to " + toCenter + " distance " + toDistance);
 		_animFromCenter = _orbitCenter;
 		_animFromDistance = _distance;
 		_animFromYaw = _yaw.Degrees;
@@ -568,6 +581,7 @@ public class OrbitCameraController
 				}
 			}
 		}
+		Trace("place at " + position + " direction " + direction + " yaw " + bestYaw + " pitch " + bestPitch);
 		_animating = false;
 		_yaw = Angle.FromDegrees(bestYaw);
 		_pitch = Angle.FromDegrees(Math.Clamp(bestPitch, -89.9f, 89.9f));

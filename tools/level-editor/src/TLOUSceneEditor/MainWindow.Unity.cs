@@ -1304,6 +1304,9 @@ public partial class MainWindow
 		case Key.Escape when _stagePreview:
 			SetStagePreview(false);
 			return true;
+		case Key.Escape when _benchPicture:
+			SetBenchPicture(false);
+			return true;
 		case Key.F when ctrl && shift && _stage != null:
 			AlignStageCameraWithView();
 			return true;
@@ -2015,8 +2018,15 @@ public partial class MainWindow
 			ApplyGeoEditsToViewport();
 			if (_freshOpen)
 			{
-				LoadShippedEdges();
-				LoadSeals();
+				if (IsSpScene)
+				{
+					ApplySpContent();        // campaign part: its own edges / nav, no MP seals
+				}
+				else
+				{
+					LoadShippedEdges();
+					LoadSeals();
+				}
 				LoadSpReference();
 				_freshOpen = false;
 				_savedTop = _document.Undo.Top;
@@ -2101,7 +2111,7 @@ public partial class MainWindow
 	private void WritePackage(string path)
 	{
 		string tmp = path + ".saving";
-		List<Spawner> saved = _document.Spawners.Where(s => !s.SpawnerName.StartsWith("__slot-", StringComparison.Ordinal) && !IsSpName(s.SpawnerName)).ToList();   // temporary loot-slot editors are never saved
+		List<Spawner> saved = _document.Spawners.Where(s => !s.SpawnerName.StartsWith("__slot-", StringComparison.Ordinal) && !IsBenchMarker(s) && !IsSpName(s.SpawnerName)).ToList();   // temporary loot-slot editors are never saved
 		PackageWriter.BuildPackage(tmp, saved, _navDoc.HasMeshes ? _navDoc.Meshes : null, _regionDoc.HasRegions ? _regionDoc.Tree : null, _levelInfo.IsEmpty ? null : _levelInfo, _featureDoc.HasFeatures ? _featureDoc.Features : null);
 		File.Move(tmp, path, overwrite: true);
 		Pak68Generator.Generate(path, saved);

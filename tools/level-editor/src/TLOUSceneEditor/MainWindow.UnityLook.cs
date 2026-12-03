@@ -858,7 +858,8 @@ public partial class MainWindow
 			("Shaded", () => SetDrawMode(SceneDrawMode.Shaded), _viewport?.DrawMode == SceneDrawMode.Shaded && _viewport?.GameViewOn != true),
 			("Wireframe", () => SetDrawMode(SceneDrawMode.Wireframe), _viewport?.DrawMode == SceneDrawMode.Wireframe && _viewport?.GameViewOn != true),
 			("Textured", () => SetDrawMode(SceneDrawMode.Textured), _viewport?.DrawMode == SceneDrawMode.Textured && _viewport?.GameViewOn != true),
-			("Game (real shaders)", ToggleGameView, _viewport?.GameViewOn == true)), drop: true);
+			("Game (real shaders)", ToggleGameView, _viewport?.GameViewOn == true),
+			("Wind in Game view", ToggleGameViewWind, _settings.GameViewWind)), drop: true);
 		// "Textured + Lighting" taken out of the menu on user request (light values are guesses until an in-game capture);
 		// the mode code stays (ViewportHost.Lit.cs) and the drawtest can still reach it through T2R_EDITOR_DRAWSEQ.
 		right.Children.Add(_hiddenBtn);
@@ -941,8 +942,16 @@ public partial class MainWindow
 	}
 
 	/// <summary>Draw mode "Game": the open map with the game's own shaders and baked light (GameView.cs). Not remembered between sessions.</summary>
+	private void ToggleGameViewWind()
+	{
+		_settings.GameViewWind = !_settings.GameViewWind;
+		_settings.Save();
+		GameView.Wind = _settings.GameViewWind;
+	}
+
 	internal void ToggleGameView()
 	{
+		GameView.Wind = _settings.GameViewWind;
 		if (_viewport == null)
 		{
 			return;

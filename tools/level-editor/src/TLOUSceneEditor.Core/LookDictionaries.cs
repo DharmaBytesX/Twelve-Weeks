@@ -59,6 +59,9 @@ public static class LookDictionaries
 		}
 	}
 
+	/// <summary>Models that are not in the game archives: art name -> (pak on disk, the mesh group in it).</summary>
+	public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Pak, string Inner)> LocalArt = new(StringComparer.OrdinalIgnoreCase);
+
 	public static string? FindPackageByArtGroup(string targetInternalName)
 	{
 		if (_actorPackages == null || string.IsNullOrEmpty(targetInternalName))

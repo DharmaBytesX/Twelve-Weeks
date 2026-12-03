@@ -95,6 +95,15 @@ public static class CollisionCache
 	public static string? FindPhysPak(string levelStem, string? importedPakPath, bool baseOnly = false)
 	{
 		string name = levelStem + "-phys.pak";
+		// a campaign part (maps-edit/sp-x/geometry): the game's own collision from sp-x/phys, never the MP-edited one
+		if (!string.IsNullOrEmpty(importedPakPath) && Path.GetDirectoryName(Path.GetDirectoryName(importedPakPath)) is string partDir && Path.GetFileName(partDir).StartsWith("sp-", StringComparison.OrdinalIgnoreCase))
+		{
+			string raw = Path.Combine(partDir, "phys", name);
+			if (File.Exists(raw))
+			{
+				return raw;
+			}
+		}
 		List<string> candidates = new List<string>();
 		string? root = RepoRoot;
 		// the MP (edited) level collision: pipeline output of the main checkout and of the repo the editor applies into (marker-art.json "repo"), newest first

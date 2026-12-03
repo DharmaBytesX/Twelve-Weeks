@@ -647,7 +647,8 @@ public sealed class DccImportResult
 	{
 		public int Start, Count;
 		public Vector4 Color = Vector4.One;
-		public DccTexture? Tex;
+		public DccTexture? Tex, Normal, MetalRough, Glow, Occlusion;
+		public GltfDoc.Mat? Mat;
 		public float Rough = 0.9f, Metal;
 		public bool Cut;
 	}
@@ -662,7 +663,9 @@ public sealed class DccImportResult
 		public List<int> Idx = new List<int>();
 		public Vector4 Color = new Vector4(0.6f, 0.6f, 0.6f, 1f);
 		/// <summary>Texture coordinate of every vertex; the runs of Idx with one material.</summary>
-		public List<Vector2> Uvs = new List<Vector2>();
+		public List<Vector2> Uvs = new List<Vector2>(), Uvs1 = new List<Vector2>();
+		/// <summary>World-space normals; zero = the file has none for that vertex.</summary>
+		public List<Vector3> Normals = new List<Vector3>();
 		public List<Sub> Subs = new List<Sub>();
 		public Matrix4x4 World = Matrix4x4.Identity;
 		public JObject? Extras;
@@ -817,6 +820,7 @@ public static class DccImport
 			{
 				part.Art = DccNames.ArtOf(n.Name, n.Extras);
 			}
+			Matrix4x4 turn = Matrix4x4.Invert(w, out Matrix4x4 winv) ? Matrix4x4.Transpose(winv) : Matrix4x4.Identity;
 			foreach (GltfDoc.Prim p in gm.Prims)
 			{
 				int b = part.Verts.Count;
@@ -825,6 +829,9 @@ public static class DccImport
 					part.Verts.Add(Vector3.Transform(new Vector3(p.Pos[v], p.Pos[v + 1], p.Pos[v + 2]), w));
 					int t = v / 3 * 2;
 					part.Uvs.Add(p.Uv != null && t + 1 < p.Uv.Length ? new Vector2(p.Uv[t], p.Uv[t + 1]) : Vector2.Zero);
+					part.Uvs1.Add(p.Uv1 != null && t + 1 < p.Uv1.Length ? new Vector2(p.Uv1[t], p.Uv1[t + 1]) : Vector2.Zero);
+					Vector3 nv = p.Normal != null && v + 2 < p.Normal.Length ? Vector3.TransformNormal(new Vector3(p.Normal[v], p.Normal[v + 1], p.Normal[v + 2]), turn) : Vector3.Zero;
+					part.Normals.Add(nv.LengthSquared() > 1e-12f ? Vector3.Normalize(nv) : Vector3.Zero);
 				}
 				// a mirrored node (negative determinant) flips the winding
 				bool flip = w.GetDeterminant() < 0;
@@ -842,7 +849,13 @@ public static class DccImport
 					sub.Rough = gmat.Rough;
 					sub.Metal = gmat.Metal;
 					sub.Cut = gmat.AlphaMode != "OPAQUE";
-					sub.Tex = gmat.Image >= 0 && gmat.Image < tex.Length && tex[gmat.Image].HasData && p.Uv != null ? tex[gmat.Image] : null;
+					DccTexture? Pic(GltfDoc.TexRef? t) => t != null && t.Image >= 0 && t.Image < tex.Length && tex[t.Image].HasData && (t.Uv == 1 ? p.Uv1 : p.Uv) != null ? tex[t.Image] : null;
+					sub.Mat = gmat;
+					sub.Tex = Pic(gmat.Base);
+					sub.Normal = Pic(gmat.NormalTex);
+					sub.MetalRough = Pic(gmat.MetalRough);
+					sub.Glow = Pic(gmat.Glow);
+					sub.Occlusion = Pic(gmat.OcclusionTex);
 				}
 				sub.Count = part.Idx.Count - sub.Start;
 				part.Subs.Add(sub);

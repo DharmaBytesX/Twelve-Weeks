@@ -419,6 +419,9 @@ public sealed class SceneOverlayPanel : Window
 	/// <summary>False hides the panel (for example while the scene shows the stage camera preview).</summary>
 	public bool Wanted { get; set; } = true;
 
+	/// <summary>All panels step aside while the scene shows what the player sees.</summary>
+	public static bool PlayerPicture { get; set; }
+
 	public void Start()
 	{
 		Show();
@@ -429,7 +432,7 @@ public sealed class SceneOverlayPanel : Window
 	{
 		try
 		{
-			bool visible = Wanted && _target.IsVisible && Owner != null && Owner.WindowState != WindowState.Minimized && _target.ActualWidth > 80 && _target.ActualHeight > 80 && PresentationSource.FromVisual(_target) != null;
+			bool visible = Wanted && !PlayerPicture && _target.IsVisible && Owner != null && Owner.WindowState != WindowState.Minimized && _target.ActualWidth > 80 && _target.ActualHeight > 80 && PresentationSource.FromVisual(_target) != null;
 			if (!visible)
 			{
 				if (IsVisible)

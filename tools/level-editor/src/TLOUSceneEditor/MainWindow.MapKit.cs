@@ -1428,6 +1428,10 @@ public partial class MainWindow
 	/// took the user's removals into a stale checkout), then the repo override, then the collision cache's repo.</summary>
 	private string? FindApplyRepo()
 	{
+		if (IsSpScene)
+		{
+			return SpEditRoot();        // campaign part: edit lists stay in maps-edit/sp-x/edits
+		}
 		foreach (string r in new[] { _settings.ToolsRepo ?? "", MapKit.RepoOverride, CollisionCache.RepoRoot ?? "" })
 		{
 			if (r.Length > 0 && File.Exists(Path.Combine(r, "tools", "maps", "editor_apply.py")))
@@ -1447,6 +1451,11 @@ public partial class MainWindow
 		if (_savePath == null)
 		{
 			_checkWin.SetOutput("Open a maps-edit/<key>/<key>.pak first (File > Open): the scene has no file to save to.");
+			return;
+		}
+		if (IsSpScene)
+		{
+			_checkWin.SetOutput("This is a part of the campaign, not an MP map: there is nothing to apply to the build. Save (Ctrl+S) keeps your copy.");
 			return;
 		}
 		string? repo = FindApplyRepo();

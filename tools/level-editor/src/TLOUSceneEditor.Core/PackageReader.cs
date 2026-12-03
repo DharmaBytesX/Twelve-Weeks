@@ -1204,6 +1204,16 @@ public class PackageReader
 					{
 					case MeshBufferType.T2_PositionsF:
 					{
+						if (b2 == 16 && b3 == 16 && b4 == 16)   // four (or three) half floats a vertex: thin cables and the like
+						{
+							int step = b5 == 16 ? 8 : 6;
+							byte[] half = reader.ReadBytes((int)num3 * step);
+							for (int at = 0; at + step <= half.Length; at += step)
+							{
+								meshData.Vertices.Add(new Vector3((float)BitConverter.ToHalf(half, at), (float)BitConverter.ToHalf(half, at + 2), (float)BitConverter.ToHalf(half, at + 4)));
+							}
+							break;
+						}
 						for (int num7 = 0; num7 < num3; num7++)
 						{
 							meshData.Vertices.Add(new Vector3(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle()));
@@ -1230,14 +1240,14 @@ public class PackageReader
 						}
 						case MeshBufferType.T2_Uv0F:
 						{
-							if (_readMaterials == null || meshData.UVs != null || b2 != 32 || b3 != 32)
+							if (_readMaterials == null || meshData.UVs != null || b2 != b3 || (b2 != 32 && b2 != 16))
 							{
 								break;
 							}
 							List<Vector2> uvf = new List<Vector2>((int)num3);
 							for (int n = 0; n < num3; n++)
 							{
-								uvf.Add(new Vector2(reader.ReadSingle(), reader.ReadSingle()));
+								uvf.Add(b2 == 32 ? new Vector2(reader.ReadSingle(), reader.ReadSingle()) : new Vector2((float)BitConverter.UInt16BitsToHalf(reader.ReadUInt16()), (float)BitConverter.UInt16BitsToHalf(reader.ReadUInt16())));
 							}
 							meshData.UVs = uvf;
 							break;

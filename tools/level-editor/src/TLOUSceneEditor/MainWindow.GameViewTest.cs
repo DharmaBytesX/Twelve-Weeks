@@ -32,6 +32,17 @@ public partial class MainWindow
 		Matrix4x4 was = default;
 		(int, int, int) before = default;
 		List<Spawner> placed = new List<Spawner>();
+		Queue<string> files = new Queue<string>((Environment.GetEnvironmentVariable("T2R_EDITOR_GVFILES") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries));
+		int fileNo = 0;
+		const int many0 = 600;
+		float turn = 0f;
+		DispatcherTimer spin = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+		spin.Tick += (_, _) =>
+		{
+			turn += 0.01f;
+			Vector3 d = look - eye;
+			_viewport!.CameraController.PlaceAt(new Location(eye.X, eye.Y, eye.Z), new Vector3(d.X * MathF.Cos(turn) - d.Z * MathF.Sin(turn), d.Y, d.X * MathF.Sin(turn) + d.Z * MathF.Cos(turn)));
+		};
 		void Check(bool ok, string what)
 		{
 			rep.Add((ok ? "ok   " : "FAIL ") + what);
@@ -143,9 +154,14 @@ public partial class MainWindow
 						_document.NotifyChanged(q);
 					}
 					SetCollisionOverlay(true);
+					wait = 0;
 					step++;
 					break;
 				case 11:
+					if (g!.LiveMeshes <= before.Item2 && ++wait < 24)   // (the collision is read in the background)
+					{
+						break;
+					}
 					Check(g!.LiveMeshes > before.Item2, "the collision shows");
 					rep.Add($"     moved + collision: {g!.LiveModels} / {g.LiveMeshes} / {g.LiveLines}");
 					Log.Info("gameview test: shot live2");
@@ -185,17 +201,79 @@ public partial class MainWindow
 					step++;
 					break;
 				case 17:
+					if (files.Count == 0)
+					{
+						step = 20;
+						goto case 20;
+					}
+					string file = files.Dequeue();
+					DccImportResult im = Core.DccImport.ReadAny(file);
+					int subs = im.Parts.Sum(p => p.Subs.Count);
+					rep.Add($"     {Path.GetFileName(file)}: {im}");
+					rep.Add($"     {subs} materials: {im.Parts.Sum(p => p.Subs.Count(s => s.Tex != null))} with a picture, {im.Parts.Sum(p => p.Subs.Count(s => s.Normal != null))} with bumps, {im.Parts.Sum(p => p.Subs.Count(s => s.MetalRough != null))} with roughness, {im.Parts.Sum(p => p.Subs.Count(s => s.Mat?.Emissive != Vector3.Zero))} that glow");
+					Vector3 fd = Vector3.Normalize(new Vector3(look.X - eye.X, 0f, look.Z - eye.Z));
+					Vector3 lo = im.Parts.Select(p => p.Min).Aggregate(Vector3.Min), hi = im.Parts.Select(p => p.Max).Aggregate(Vector3.Max);
+					Vector3 to = new Vector3(eye.X, eye.Y + float.Parse(Environment.GetEnvironmentVariable("T2R_EDITOR_GVFLOOR") ?? "-1.6", CultureInfo.InvariantCulture), eye.Z) + fd * 5f - new Vector3((lo.X + hi.X) / 2f, lo.Y, (lo.Z + hi.Z) / 2f);
+					foreach (DccImportResult.Part p in im.Parts)
+					{
+						for (int i = 0; i < p.Verts.Count; i++)
+						{
+							p.Verts[i] += to;
+						}
+						p.World *= Matrix4x4.CreateTranslation(to);
+					}
+					Check(subs > 0, "the file has surfaces: " + Path.GetFileName(file));
+					_viewport.SetDccPreview(im);
+					step++;
+					break;
+				case 18:
+					Check(g!.LiveLit >= 3, $"surfaces of the file in the picture: {g.LiveLit}");
+					Log.Info("gameview test: shot file" + ++fileNo);
+					step++;
+					break;
+				case 19:
+					step = 17;
+					break;
+				case 20:
+					_viewport.EndDetach();
+					_viewport.ClearProjectMaterials();
+					DccImportResult many = ManyImports(eye, Vector3.Normalize(look - eye));
+					_viewport.SetDccPreview(many);
+					step++;
+					break;
+				case 21:
+					rep.Add($"     load test: {many0} surfaces asked, {g!.LiveLit} drawn, {g.LiveSyncMs:F2} ms to collect");
+					spin.Start();
+					step++;
+					break;
+				case 22:
+					spin.Stop();
+					rep.Add($"     with them, camera turning: {g!.FrameMs:F2} ms per frame");
+					Log.Info("gameview test: shot many");
+					step++;
+					break;
+				case 23:
+					_viewport.SetDccPreview(null);
+					spin.Start();
+					step++;
+					break;
+				case 24:
+					spin.Stop();
+					rep.Add($"     without them, camera turning: {g!.FrameMs:F2} ms per frame");
+					step++;
+					break;
+				case 25:
 					_viewport.SetDccPreview(null);
 					_viewport.EndDetach();
 					_viewport.ClearProjectMaterials();
 					step++;
 					break;
-				case 18:
+				case 26:
 					Check(g!.LiveLit == 0 && g.LivePieces == 0, $"all gone again: {g.LiveLit}, {g.LivePieces}");
 					Log.Info("gameview test: shot lit2");
 					step++;
 					break;
-				case 19:
+				case 27:
 					ToggleGameView();
 					Check(!_viewport.GameViewOn, "the game view stops");
 					Log.Info("gameview test: shot off");
@@ -227,6 +305,38 @@ public partial class MainWindow
 		return true;
 	}
 
+	private static DccImportResult ManyImports(Vector3 eye, Vector3 dir)
+	{
+		DccImportResult r = new DccImportResult();
+		Vector3 f = Vector3.Normalize(new Vector3(dir.X, 0f, dir.Z)), side = Vector3.Normalize(Vector3.Cross(f, Vector3.UnitY));
+		for (int n = 0; n < 600; n++)
+		{
+			Vector3 c = eye + f * (4f + n / 30 * 1.2f) + side * ((n % 30 - 15) * 0.7f) - new Vector3(0f, 1.2f, 0f);
+			DccImportResult.Part p = new DccImportResult.Part { Name = "ball" + n, Role = DccNames.Role.Render };
+			for (int y = 0; y <= 16; y++)
+			{
+				for (int x = 0; x <= 32; x++)
+				{
+					float a = x * MathF.PI / 16f, b = y * MathF.PI / 16f;
+					Vector3 q = new Vector3(MathF.Sin(b) * MathF.Cos(a), MathF.Cos(b), MathF.Sin(b) * MathF.Sin(a));
+					p.Verts.Add(c + q * 0.25f);
+					p.Normals.Add(q);
+					p.Uvs.Add(new Vector2(x / 32f, y / 16f));
+					if (x < 32 && y < 16)
+					{
+						int i = y * 33 + x;
+						p.Idx.AddRange(new[] { i, i + 1, i + 33, i + 1, i + 34, i + 33 });
+					}
+				}
+			}
+			p.Subs.Add(new DccImportResult.Sub { Count = p.Idx.Count, Color = new Vector4(n % 7 / 7f, n % 5 / 5f, n % 3 / 3f, 1f), Rough = n % 10 / 10f, Metal = n % 2 });
+			p.Min = c - new Vector3(0.25f);
+			p.Max = c + new Vector3(0.25f);
+			r.Parts.Add(p);
+		}
+		return r;
+	}
+
 	/// <summary>An imported file (textured box, plain ball, a game model by name), Project materials on a level object and on a barrel, a piece cut out of a level mesh.</summary>
 	private void PlaceImports(Vector3 eye, Vector3 dir, Action<bool, string> check)
 	{
@@ -246,6 +356,24 @@ public partial class MainWindow
 		d.Images.Add(new GltfDoc.Image { Name = "checks", Png = PngWriter.Encode(px, 64, 64) });
 		d.Materials.Add(new GltfDoc.Mat { Name = "checks", Image = 0 });
 		d.Materials.Add(new GltfDoc.Mat { Name = "red", BaseColor = new Vector4(0.5f, 0.03f, 0.03f, 1f) });
+		// bumps (rows of round studs), shiny / rough halves, a picture laid four times and turned, a glowing one
+		byte[] bump = new byte[64 * 64 * 4], mr = new byte[64 * 64 * 4];
+		for (int i = 0; i < 64 * 64; i++)
+		{
+			float bx = (i % 16 - 7.5f) / 6f, by = (i / 64 % 16 - 7.5f) / 6f, q = bx * bx + by * by;
+			Vector3 bn = q < 1f ? Vector3.Normalize(new Vector3(bx, -by, MathF.Sqrt(1f - q) + 0.3f)) : Vector3.UnitZ;
+			bump[4 * i] = (byte)(bn.X * 127f + 128f);
+			bump[4 * i + 1] = (byte)(bn.Y * 127f + 128f);
+			bump[4 * i + 2] = (byte)(bn.Z * 127f + 128f);
+			mr[4 * i] = 255;
+			mr[4 * i + 1] = (byte)(i % 64 < 32 ? 30 : 230);
+			mr[4 * i + 2] = (byte)(i / 64 < 32 ? 255 : 0);
+			bump[4 * i + 3] = mr[4 * i + 3] = 255;
+		}
+		d.Images.Add(new GltfDoc.Image { Name = "bump", Png = PngWriter.Encode(bump, 64, 64) });
+		d.Images.Add(new GltfDoc.Image { Name = "mr", Png = PngWriter.Encode(mr, 64, 64) });
+		d.Materials.Add(new GltfDoc.Mat { Name = "bumpy", BaseColor = new Vector4(0.4f, 0.4f, 0.4f, 1f), NormalTex = new GltfDoc.TexRef { Image = 1 }, MetalRough = new GltfDoc.TexRef { Image = 2 } });
+		d.Materials.Add(new GltfDoc.Mat { Name = "turned", Base = new GltfDoc.TexRef { Image = 0, Scale = new Vector2(2f, 2f), Rotation = 0.6f }, Emissive = new Vector3(0.6f, 0.25f, 0.05f), Glow = new GltfDoc.TexRef { Image = 0 } });
 		GltfDoc.Prim Box(int mat)
 		{
 			List<float> p = new List<float>(), uv = new List<float>();
@@ -276,11 +404,18 @@ public partial class MainWindow
 			d.Meshes.Add(m);
 			d.AddNode(new GltfDoc.Node { Name = "box" + mat, Mesh = d.Meshes.Count - 1, T = At(4.5f, mat == 0 ? -1.4f : mat == 1 ? 0f : 1.4f) });
 		}
+		for (int mat = 2; mat < 4; mat++)
+		{
+			GltfDoc.Mesh m = new GltfDoc.Mesh { Name = "box" + mat };
+			m.Prims.Add(Box(mat));
+			d.Meshes.Add(m);
+			d.AddNode(new GltfDoc.Node { Name = "box" + mat, Mesh = d.Meshes.Count - 1, T = At(4.3f, mat == 2 ? -1.4f : 0f) + new Vector3(0f, 1.15f, 0f) });
+		}
 		d.AddNode(new GltfDoc.Node { Name = "art_barrel-wood-hvk", T = At(4.5f, 2.6f) });
 		string glb = Path.Combine(ProjectStore.Root, "gv-import.glb");
 		d.Save(glb);
 		DccImportResult res = Core.DccImport.Read(glb);
-		check(res.Parts.Count(q => q.Subs.Any(s => s.Tex != null)) == 1, "the imported file keeps its picture: " + res);
+		check(res.Parts.Count(q => q.Subs.Any(s => s.Tex != null)) == 2 && res.Parts.Count(q => q.Subs.Any(s => s.Normal != null && s.MetalRough != null)) == 1, "the imported file keeps its picture: " + res);
 		_viewport!.SetDccPreview(res);
 		// a Project material (with a picture) on a placed barrel and on a level object in view
 		ViewportHost.ProjectMaterial pm = new ViewportHost.ProjectMaterial { Id = "gvtest", Pixels = px, Width = 64, Height = 64, FlatRgb = 0x805050 };

@@ -83,6 +83,7 @@ public sealed partial class ViewportHost
 	/// <summary>Draw mode changed / level meshes were rebuilt.</summary>
 	public void ReapplyProjectMaterials()
 	{
+		ApplyDccMaterials();
 		foreach (Spawner s in _spawnerMat.Keys.ToList())
 		{
 			if (_markers.TryGetValue(s, out MarkerEntry e))

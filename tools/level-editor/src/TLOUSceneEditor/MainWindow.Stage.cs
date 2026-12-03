@@ -127,6 +127,7 @@ public partial class MainWindow
 
 	private void StageOff()
 	{
+		BenchOff();
 		if (_stagePreview)
 		{
 			SetStagePreview(false);
@@ -213,6 +214,11 @@ public partial class MainWindow
 		{
 			UpdatePreviewCamera();
 		}
+		if (_bench != null)
+		{
+			BenchTick();
+			return;
+		}
 		if (_stageGuidesDirty && (DateTime.Now - _stageGuideAt).TotalMilliseconds > (_viewport.IsDragging ? 90 : 0))
 		{
 			_stageGuidesDirty = false;
@@ -286,7 +292,17 @@ public partial class MainWindow
 
 	// ------------------------------------------------------------------ camera preview
 
-	private void ToggleStagePreview() => SetStagePreview(!_stagePreview);
+	private void ToggleStagePreview()
+	{
+		if (_bench != null)
+		{
+			SetBenchPicture(!_benchPicture);
+		}
+		else
+		{
+			SetStagePreview(!_stagePreview);
+		}
+	}
 
 	private void SetStagePreview(bool on)
 	{
@@ -388,6 +404,11 @@ public partial class MainWindow
 			return;
 		}
 		OverlaySurface surf = _overlay.Surface;
+		if (_bench != null)
+		{
+			DrawBench(dc, w, h);
+			return;
+		}
 		if (surf.StagePreview)
 		{
 			float gv = MenuStage.GameVerticalFov(_stage.Fov, _settings.StageFovVertical);
@@ -597,6 +618,9 @@ public partial class MainWindow
 		MenuItem preview = new MenuItem { Header = "Camera preview (16:9 + page)", InputGestureText = "P", IsCheckable = true };
 		preview.Click += (_, _) => SetStagePreview(preview.IsChecked);
 		st.Items.Add(preview);
+		MenuItem benchItem = Item("Workbench placer...", "", ShowBench);
+		st.Items.Add(benchItem);
+		st.Items.Add(new Separator());
 		st.Items.Add(Item("Stage camera = this view", "Ctrl+Shift+F", AlignStageCameraWithView));
 		st.Items.Add(Item("Editor view = stage camera (free to move)", "", EditorViewAtStageCamera));
 		st.Items.Add(Item("Models face the camera", "", ModelsFaceCamera));
@@ -682,7 +706,7 @@ public partial class MainWindow
 			{
 				if (o is MenuItem mi && mi.Header is string)
 				{
-					mi.IsEnabled = on || ReferenceEquals(mi, vfov) || ReferenceEquals(mi, guides) || (mi.Header as string)!.StartsWith("UI overlay image", StringComparison.Ordinal);
+					mi.IsEnabled = on || ReferenceEquals(mi, vfov) || ReferenceEquals(mi, guides) || ReferenceEquals(mi, benchItem) || (mi.Header as string)!.StartsWith("UI overlay image", StringComparison.Ordinal);
 				}
 			}
 			preview.IsChecked = _stagePreview;

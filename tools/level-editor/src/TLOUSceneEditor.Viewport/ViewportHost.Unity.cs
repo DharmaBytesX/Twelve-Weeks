@@ -521,6 +521,15 @@ public sealed partial class ViewportHost
 			List<string> parts = LookDictionaries.GetLookParts(artGroup) ?? new List<string> { artGroup };
 			foreach (string part in parts)
 			{
+				if (LookDictionaries.LocalArt.TryGetValue(part, out (string Pak, string Inner) local))
+				{
+					PackageContent lc = PackageReader.ParsePackage(File.ReadAllBytes(local.Pak));
+					if (lc?.MeshGroups?.FirstOrDefault(x => x.Name.Replace("pmCollection0.", "") == local.Inner) is { } lg)
+					{
+						result.AddRange(lg.Meshes);
+					}
+					continue;
+				}
 				string pkg = LookDictionaries.FindPackageByArtGroup(part);
 				if (pkg == null)
 				{

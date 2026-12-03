@@ -68,74 +68,6 @@ public partial class MainWindow
 
 	private string SceneLabel => _savePath != null ? $"{Path.GetFileName(_savePath)}{(_sceneKey != null ? $"  [map {_sceneKey}]" : "")}" : "Untitled scene";
 
-	private void OpenMap_Click()
-	{
-		string root = MapsEditRoot;
-		List<(string Key, string Pak, int Geo)> maps = new List<(string, string, int)>();
-		if (Directory.Exists(root))
-		{
-			foreach (string d in Directory.GetDirectories(root).OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
-			{
-				string key = Path.GetFileName(d);
-				string pak = Path.Combine(d, key + ".pak");
-				if (File.Exists(pak))
-				{
-					string g = Path.Combine(d, "geometry");
-					maps.Add((key, pak, Directory.Exists(g) ? Directory.GetFiles(g, "*.pak").Length : 0));
-				}
-			}
-		}
-		Window w = new Window { Owner = this, Title = "Open Map", Width = 460, Height = 440, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-		WindowStyling.Apply(w);
-		ListBox lb = new ListBox { Margin = new Thickness(10), Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E)), Foreground = new SolidColorBrush(Color.FromRgb(0xDD, 0xDD, 0xDD)) };
-		foreach (var m in maps)
-		{
-			lb.Items.Add(new ListBoxItem { Content = $"{m.Key}   ({(m.Geo > 0 ? m.Geo + " geometry paks" : "geometry will be extracted")})", Tag = m.Pak });
-		}
-		string? chosen = null;
-		void Go()
-		{
-			if (lb.SelectedItem is ListBoxItem li)
-			{
-				chosen = (string)li.Tag;
-				w.DialogResult = true;
-			}
-		}
-		lb.MouseDoubleClick += (_, _) => Go();
-		Button open = new Button { Content = "Open", Padding = new Thickness(14, 4, 14, 4), Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
-		open.Click += (_, _) => Go();
-		Button browse = new Button { Content = "Browse for a .pak...", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(0, 0, 8, 0) };
-		browse.Click += (_, _) =>
-		{
-			OpenFileDialog d = new OpenFileDialog { Title = "Open scene file", Filter = "Naughty Dog Package (*.pak)|*.pak", InitialDirectory = Directory.Exists(root) ? root : "" };
-			if (d.ShowDialog(w) == true)
-			{
-				chosen = d.FileName;
-				w.DialogResult = true;
-			}
-		};
-		Button cancel = new Button { Content = "Cancel", Padding = new Thickness(10, 4, 10, 4), IsCancel = true };
-		StackPanel bar = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(10, 0, 10, 10), HorizontalAlignment = HorizontalAlignment.Right };
-		bar.Children.Add(open);
-		bar.Children.Add(browse);
-		bar.Children.Add(cancel);
-		DockPanel dp = new DockPanel();
-		DockPanel.SetDock(bar, Dock.Bottom);
-		dp.Children.Add(bar);
-		dp.Children.Add(new TextBlock { Text = "Opens the map as the scene (the current scene is cleared) and imports its geometry.", Margin = new Thickness(10, 10, 10, 0), Foreground = new SolidColorBrush(Color.FromRgb(0xAA, 0xAA, 0xAA)), TextWrapping = TextWrapping.Wrap });
-		DockPanel.SetDock(dp.Children[1], Dock.Top);
-		dp.Children.Add(lb);
-		w.Content = dp;
-		if (w.ShowDialog() == true && chosen != null)
-		{
-			if (!PrepareFromSource(chosen))
-			{
-				return;
-			}
-			OpenSceneFile(chosen);
-		}
-	}
-
 	private (int Code, string Out) RunEditorScript(string script, params string[] args)
 	{
 		string tools = _settings.ToolsRepo;
@@ -173,7 +105,7 @@ public partial class MainWindow
 	private bool PrepareFromSource(string path)
 	{
 		string? key = MarkerKey(path);
-		if (key == null || MenuStage.IsStageKey(key))
+		if (key == null || MenuStage.IsStageKey(key) || SpCampaign.IsKey(key))
 		{
 			return true;   // menu-* stages are made by tools/maps/editor_menu_stage.py prepare, not from map data
 		}
@@ -305,7 +237,7 @@ public partial class MainWindow
 	}
 
 	/// <summary>Clear the scene (asking to save), make `path` THE scene file, import it + its geometry, start the collision load.</summary>
-	private void OpenSceneFile(string path)
+	private void OpenSceneFile(string path, bool spMarkers = false)
 	{
 		if (IsDirty)
 		{
@@ -353,7 +285,7 @@ public partial class MainWindow
 		_freshOpen = true;
 		UpdateTitle();
 		Log.Info($"Open Map: {path} (map key {_sceneKey}).");
-		List<string> files = new List<string> { path };
+		List<string> files = SpCampaign.IsKey(_sceneKey) && !(spMarkers && File.Exists(path)) ? new List<string>() : new List<string> { path };   // an SP part: the game's levels, plus the saved copy only when asked
 		string? dir = Path.GetDirectoryName(path);
 		string geo = dir != null ? Path.Combine(dir, "geometry") : "";
 		bool haveGeo = Directory.Exists(geo) && Directory.GetFiles(geo, "*.pak").Length > 0;
@@ -371,7 +303,7 @@ public partial class MainWindow
 		{
 			NoticeKit($"No geometry for {_sceneKey}: run  python tools/maps/editor_menu_stage.py prepare {_sceneKey!.Substring(5)}  (in the customize checkout), then Open Map again.");
 		}
-		else if (!haveGeo && MarkerKey(path) != null)
+		else if (!haveGeo && MarkerKey(path) != null && !SpCampaign.IsKey(_sceneKey))
 		{
 			ExtractGeometry(_sceneKey!, geo);
 		}

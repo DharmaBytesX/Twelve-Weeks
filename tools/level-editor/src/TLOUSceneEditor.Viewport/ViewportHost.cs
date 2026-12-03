@@ -443,6 +443,7 @@ public sealed partial class ViewportHost : IDisposable
 			RenderingApi = renderingApi,
 			EnableVSync = _settings.VSync
 		});
+		PrivatePool.Install(_factory);
 		Log.Phase("viewport: factory created; creating scenes + camera");
 		_scene = _factory.SceneBuilder.CreateScene(ColorVect.FromRgb24(2303534), "Main Scene".AsSpan());
 		_overlayScene = _factory.SceneBuilder.CreateScene(null, "Gizmo Overlay Scene".AsSpan());
@@ -664,6 +665,7 @@ public sealed partial class ViewportHost : IDisposable
 				Log.Error("Ground grid creation failed: " + ex.Message);
 			}
 		}
+		FollowFeatureOverlay();
 		if (_pendingMapGroups.Count > 0 && _frameCount > 3)
 		{
 			ProcessPendingMapGroups();
@@ -861,7 +863,7 @@ public sealed partial class ViewportHost : IDisposable
 			_renderFailuresInRow++;
 			if (_renderFailuresInRow <= 3)
 			{
-				Log.Error("Render failed (frame skipped, editor stays up): " + ex.GetType().Name + ": " + ex.Message);
+				Log.Error("Render failed (frame skipped, editor stays up): " + ex);
 			}
 			if (_renderFailuresInRow >= 5)
 			{
@@ -1021,7 +1023,7 @@ public sealed partial class ViewportHost : IDisposable
 			_renderFailuresInRow++;
 			if (_renderFailuresInRow <= 3)
 			{
-				Log.Error("Render failed (frame skipped, editor stays up): " + ex.GetType().Name + ": " + ex.Message);
+				Log.Error("Render failed (frame skipped, editor stays up): " + ex);
 			}
 			if (_renderFailuresInRow >= 5)
 			{
@@ -3864,6 +3866,25 @@ public sealed partial class ViewportHost : IDisposable
 		};
 	}
 
+	private const int FeatureLineMax = 6000;
+	private bool _featureNear;
+	private Vector3 _featureEye;
+
+	private Vector3 CameraEye()
+	{
+		Location p = _camera.Position;
+		return new Vector3(p.X, p.Y, p.Z);
+	}
+
+	/// <summary>Too many climb edges to draw at once: the near ones follow the camera.</summary>
+	private void FollowFeatureOverlay()
+	{
+		if (_featureNear && !_featDragging && _frameCount % 30 == 0 && Vector3.DistanceSquared(CameraEye(), _featureEye) > 144f)
+		{
+			RebuildFeatureOverlay();
+		}
+	}
+
 	public void RebuildFeatureOverlay()
 	{
 		foreach (ScenePrimitive featurePrimitive in _featurePrimitives)
@@ -3876,18 +3897,22 @@ public sealed partial class ViewportHost : IDisposable
 		{
 			return;
 		}
-		foreach (CoverEdge edge in featureDbInfo.Edges)
+		// every line is rebuilt by the library each frame: tens of thousands (a campaign part) run it out of memory, so only the nearest ones are drawn then
+		_featureNear = featureDbInfo.Edges.Count * 2 + featureDbInfo.Posts.Count + featureDbInfo.Outlines.Count > FeatureLineMax;
+		_featureEye = CameraEye();
+		IEnumerable<T> Near<T>(List<T> all, Func<T, Vector3> at) => !_featureNear ? all : all.OrderBy(x => Vector3.DistanceSquared(at(x), _featureEye)).Take(FeatureLineMax / 6);
+		foreach (CoverEdge edge in Near(featureDbInfo.Edges, x => x.P0))
 		{
 			PrimitivePaintbrush brush = edge.IsGenerated ? ClimbGeneratedPaintbrush : (edge.Src == 4 ? ClimbUserPaintbrush : ClimbEdgePaintbrush);
 			Line(edge.P0, edge.P1, in brush, edge.Src == 0 ? 0.004f : 0.005f);
 			Vector3 vector = (edge.P0 + edge.P1) * 0.5f;
 			Line(vector, vector + edge.NFace * 0.15f, in brush, 0.0018f);
 		}
-		foreach (CoverPost post in featureDbInfo.Posts)
+		foreach (CoverPost post in Near(featureDbInfo.Posts, x => x.P0))
 		{
 			Line(post.P0, post.P1, in ClimbPostPaintbrush, 0.0028f);
 		}
-		foreach (CoverOutline outline in featureDbInfo.Outlines)
+		foreach (CoverOutline outline in Near(featureDbInfo.Outlines, x => x.P0))
 		{
 			Line(outline.P0, outline.P1, in ClimbOutlinePaintbrush, 0.0024f);
 		}

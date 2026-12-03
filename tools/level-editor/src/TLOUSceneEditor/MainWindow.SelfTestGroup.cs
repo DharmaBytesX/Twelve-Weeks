@@ -119,7 +119,15 @@ public partial class MainWindow
 		{
 			return;
 		}
+		if (MaybeRunBenchTest())   // T2R_EDITOR_SELFTEST=bench (MainWindow.BenchTest.cs)
+		{
+			return;
+		}
 		if (MaybeRunBakeLightTest())   // T2R_EDITOR_SELFTEST=bakelight (MainWindow.BakeLightTest.cs)
+		{
+			return;
+		}
+		if (MaybeRunOpenMapTest())   // T2R_EDITOR_SELFTEST=openmap (MainWindow.OpenMapTest.cs)
 		{
 			return;
 		}

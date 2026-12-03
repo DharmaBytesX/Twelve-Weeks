@@ -386,7 +386,10 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector
 			};
 			_viewport.MapGeometryCompleted += delegate
 			{
-				_viewport?.FrameAll();
+				if (!FrameSpStart())
+				{
+					_viewport?.FrameAll();
+				}
 				UpdateCounts();
 			};
 			_viewport.Initialize(SceneView, renderingApi);
@@ -1842,7 +1845,10 @@ public partial class MainWindow : Window, IComponentConnector, IStyleConnector
 			_settings.AddRecentPackage(fileName);
 			_settings.Save();
 			UpdateRecentMenu();
-			_viewport?.FrameAll();
+			if (!FrameSpStart())
+			{
+				_viewport?.FrameAll();
+			}
 			UpdateCounts();
 		}
 		catch (Exception ex)

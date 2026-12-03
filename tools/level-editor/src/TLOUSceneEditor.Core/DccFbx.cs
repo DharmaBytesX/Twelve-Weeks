@@ -77,6 +77,7 @@ public static class DccFbx
 	{
 		float usf = UnitScaleFactor(fbx) ?? 1f;   // FBX units are centimetres x UnitScaleFactor
 		Convert(fbx, glb, "glb2", 1f);
+		DccFbxTextures.Patch(fbx, glb);   // texture size / rotation / shift, which assimp drops
 		return usf / 100f;
 	}
 

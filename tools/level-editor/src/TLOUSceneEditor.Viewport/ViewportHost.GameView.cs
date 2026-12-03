@@ -149,6 +149,11 @@ public sealed partial class ViewportHost
 		return MathF.Max(depth, 0.05f) * 2f * MathF.Tan(_camera.VerticalFieldOfView.Radians * 0.5f) * _settings.GizmoSize;
 	}
 
+	private IReadOnlyList<float[]> _gameLamps = Array.Empty<float[]>();
+
+	/// <summary>Lamps the editor adds to the Game view (at most 8, 32 numbers each: BenchPlaces.GameLamp).</summary>
+	public void SetGameLamps(IReadOnlyList<float[]>? lamps) => _gameLamps = lamps ?? Array.Empty<float[]>();
+
 	private int _liveTick;
 	private readonly List<(Mirror.CpuMesh, uint, int, Matrix4x4)> _liveMeshes = new List<(Mirror.CpuMesh, uint, int, Matrix4x4)>();
 	private readonly HashSet<ModelInstance> _liveSkip = new HashSet<ModelInstance>();
@@ -254,6 +259,7 @@ public sealed partial class ViewportHost
 			(List<Vector3> V, List<int> I) e = _liveEdits.TryGetValue(item, out Dictionary<MeshData, (List<Vector3> V, List<int> I)>? d) && d.TryGetValue(m, out (List<Vector3> V, List<int> I) q) ? q : (m.Vertices, m.Indices);
 			g.Edit(item, m, e.V, e.I);
 		}
+		g.SendLamps(_gameLamps);
 		SyncItemMaterials(g);
 		SyncDcc(g);
 		SyncPieces(g);

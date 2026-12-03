@@ -128,8 +128,13 @@ public class App : Application
 			return;
 		}
 		StartupPackages.AddRange(e.Args.Where((string arg) => arg.EndsWith(".pak", StringComparison.OrdinalIgnoreCase) && File.Exists(arg)));
+		PoolWatch.Start();
 		base.DispatcherUnhandledException += delegate(object _, DispatcherUnhandledExceptionEventArgs args)
 		{
+			if (IsRenderWalkFailure(args.Exception))
+			{
+				Log.Info("WPF render-walk: " + args.Exception);
+			}
 			if (IsRenderWalkFailure(args.Exception) && TryRepairTextVisuals())
 			{
 				args.Handled = true;

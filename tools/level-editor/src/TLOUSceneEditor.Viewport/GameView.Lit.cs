@@ -11,7 +11,7 @@ namespace TLOUSceneEditor.Viewport;
 /// <summary>Game view: surfaces that are not the game's own (imported models, Project materials) and pieces cut out of level meshes.</summary>
 public sealed partial class GameView
 {
-	/// <summary>A mesh with texture coordinates. Verts = position, normal, uv (8 numbers each).</summary>
+	/// <summary>A mesh with texture coordinates. Verts = position, normal, uv, second uv (10 numbers each).</summary>
 	internal sealed class LitMesh
 	{
 		private static int _next = 1;
@@ -26,7 +26,7 @@ public sealed partial class GameView
 			Verts = verts;
 			Idx = idx;
 			Vector3 lo = new Vector3(float.MaxValue), hi = new Vector3(float.MinValue);
-			for (int i = 0; i + 2 < verts.Length; i += 8)
+			for (int i = 0; i + 2 < verts.Length; i += 10)
 			{
 				Vector3 p = new Vector3(verts[i], verts[i + 1], verts[i + 2]);
 				lo = Vector3.Min(lo, p);
@@ -37,22 +37,27 @@ public sealed partial class GameView
 		}
 
 		/// <summary>Null = nothing to draw.</summary>
-		public static LitMesh? From(IReadOnlyList<Vector3> pos, IReadOnlyList<Vector2>? uv, IReadOnlyList<int> idx)
+		public static LitMesh? From(IReadOnlyList<Vector3> pos, IReadOnlyList<Vector2>? uv, IReadOnlyList<int> idx, IReadOnlyList<Vector3>? normals = null, IReadOnlyList<Vector2>? uv1 = null)
 		{
 			if (pos.Count == 0 || idx.Count < 3)
 			{
 				return null;
 			}
-			float[] v = new float[pos.Count * 8];
+			float[] v = new float[pos.Count * 10];
 			for (int i = 0; i < pos.Count; i++)
 			{
-				v[8 * i] = pos[i].X;
-				v[8 * i + 1] = pos[i].Y;
-				v[8 * i + 2] = pos[i].Z;
+				v[10 * i] = pos[i].X;
+				v[10 * i + 1] = pos[i].Y;
+				v[10 * i + 2] = pos[i].Z;
 				if (uv != null && i < uv.Count)
 				{
-					v[8 * i + 6] = uv[i].X;
-					v[8 * i + 7] = uv[i].Y;
+					v[10 * i + 6] = uv[i].X;
+					v[10 * i + 7] = uv[i].Y;
+				}
+				if (uv1 != null && i < uv1.Count)
+				{
+					v[10 * i + 8] = uv1[i].X;
+					v[10 * i + 9] = uv1[i].Y;
 				}
 			}
 			int[] x = idx.Count % 3 == 0 ? idx.ToArray() : idx.Take(idx.Count / 3 * 3).ToArray();
@@ -61,15 +66,19 @@ public sealed partial class GameView
 				Vector3 a = pos[x[i]], n = Vector3.Cross(pos[x[i + 1]] - a, pos[x[i + 2]] - a);
 				for (int k = 0; k < 3; k++)
 				{
-					int o = 8 * x[i + k] + 3;
+					int o = 10 * x[i + k] + 3;
 					v[o] += n.X;
 					v[o + 1] += n.Y;
 					v[o + 2] += n.Z;
 				}
 			}
-			for (int i = 3; i < v.Length; i += 8)
+			for (int i = 3; i < v.Length; i += 10)
 			{
 				Vector3 n = new Vector3(v[i], v[i + 1], v[i + 2]);
+				if (normals != null && normals[i / 10].LengthSquared() > 0.25f)
+				{
+					n = normals[i / 10];
+				}
 				n = n.LengthSquared() > 1e-18f ? Vector3.Normalize(n) : Vector3.UnitY;
 				v[i] = n.X;
 				v[i + 1] = n.Y;
@@ -95,12 +104,31 @@ public sealed partial class GameView
 		}
 	}
 
+	/// <summary>The pictures of a surface (colour, normal, roughness + metal, glow, occlusion) and how they lie on it.</summary>
+	internal sealed class LitLook
+	{
+		public readonly LitTexture?[] Tex = new LitTexture?[5];
+		public readonly float[] Xf = new float[30];
+		public int UvSet;
+		public float Cutoff = 0.5f, Occlusion = 1f, NormalScale = 1f;
+		public Vector3 Emissive;
+
+		public LitLook(LitTexture? colour = null)
+		{
+			Tex[0] = colour;
+			for (int k = 0; k < 5; k++)
+			{
+				Xf[6 * k] = Xf[6 * k + 4] = 1f;
+			}
+		}
+	}
+
 	internal const int StylePaint = 1, StyleCut = 2;
 
 	internal static int Style(float rough, float metal, int flags) => flags | (int)(Math.Clamp(rough, 0f, 1f) * 255f) << 8 | (int)(Math.Clamp(metal, 0f, 1f) * 255f) << 16;
 
 	private const int MaxLit = 1024, MaxLitTextures = 1024, MaxLitMeshes = 4096, MaxPieces = 512;
-	private readonly List<(LitMesh Mesh, LitTexture? Tex, uint Rgba, int Style, Matrix4x4 World)> _lit = new List<(LitMesh, LitTexture?, uint, int, Matrix4x4)>();
+	private readonly List<(LitMesh Mesh, LitLook Look, uint Rgba, int Style, Matrix4x4 World)> _lit = new List<(LitMesh, LitLook, uint, int, Matrix4x4)>();
 	private readonly SlotTable _litMeshes = new SlotTable(MaxLitMeshes), _litTex = new SlotTable(MaxLitTextures);
 	private readonly Dictionary<object, (int Id, Model M, long Seen)> _pieces = new Dictionary<object, (int, Model, long)>();
 	private readonly Stack<int> _freePieces = new Stack<int>();
@@ -154,11 +182,13 @@ public sealed partial class GameView
 		}
 	}
 
-	internal void PlaceLit(LitMesh mesh, LitTexture? tex, uint rgba, int style, Matrix4x4 world)
+	internal void PlaceLit(LitMesh mesh, LitTexture? tex, uint rgba, int style, Matrix4x4 world) => PlaceLit(mesh, new LitLook(tex), rgba, style, world);
+
+	internal void PlaceLit(LitMesh mesh, LitLook look, uint rgba, int style, Matrix4x4 world)
 	{
 		if (_lit.Count < MaxLit)
 		{
-			_lit.Add((mesh, tex, rgba, style, world));
+			_lit.Add((mesh, look, rgba, style, world));
 		}
 	}
 
@@ -213,10 +243,11 @@ public sealed partial class GameView
 	{
 		LiveLit = _lit.Count;
 		HashCode h = default;
-		List<(int Mesh, int Tex, uint Rgba, int Style, Matrix4x4 World, Vector4 Ball)> o = new List<(int, int, uint, int, Matrix4x4, Vector4)>();
-		foreach ((LitMesh mesh, LitTexture? tex, uint rgba, int style, Matrix4x4 world) in _lit)
+		List<(int Mesh, int[] Tex, LitLook Look, uint Rgba, int Style, Matrix4x4 World, Vector4 Ball)> o = new List<(int, int[], LitLook, uint, int, Matrix4x4, Vector4)>();
+		foreach ((LitMesh mesh, LitLook look, uint rgba, int style, Matrix4x4 world) in _lit)
 		{
-			int ms = _litMeshes.Get(mesh.Id, out bool newMesh), ts = -1;
+			int ms = _litMeshes.Get(mesh.Id, out bool newMesh);
+			int[] ts = { -1, -1, -1, -1, -1 };
 			if (ms < 0)
 			{
 				continue;
@@ -226,20 +257,24 @@ public sealed partial class GameView
 				_later.Enqueue(Message(9, w =>
 				{
 					w.Write(ms);
-					w.Write(mesh.Verts.Length / 8);
+					w.Write(mesh.Verts.Length / 10);
 					w.Write(mesh.Idx.Length);
 					w.Write(MemoryMarshal.AsBytes(mesh.Verts.AsSpan()));
 					w.Write(MemoryMarshal.AsBytes(mesh.Idx.AsSpan()));
 				}));
 			}
-			if (tex != null)
+			for (int k = 0; k < 5; k++)
 			{
-				ts = _litTex.Get(tex.Id, out bool newTex);
-				if (newTex && ts >= 0)
+				if (look.Tex[k] is not LitTexture tex)
+				{
+					continue;
+				}
+				int slot = ts[k] = _litTex.Get(tex.Id, out bool newTex);
+				if (newTex && slot >= 0)
 				{
 					_later.Enqueue(Message(10, w =>
 					{
-						w.Write(ts);
+						w.Write(slot);
 						w.Write(tex.Width);
 						w.Write(tex.Height);
 						w.Write(tex.Rgba);
@@ -248,9 +283,17 @@ public sealed partial class GameView
 			}
 			float s = MathF.Sqrt(MathF.Max(world.M11 * world.M11 + world.M12 * world.M12 + world.M13 * world.M13, MathF.Max(world.M21 * world.M21 + world.M22 * world.M22 + world.M23 * world.M23, world.M31 * world.M31 + world.M32 * world.M32 + world.M33 * world.M33)));
 			Vector4 ball = new Vector4(Vector3.Transform(mesh.Center, world), mesh.Radius * s);
-			o.Add((ms, ts, rgba, style, world, ball));
+			o.Add((ms, ts, look, rgba, style, world, ball));
 			h.Add(mesh.Id);
-			h.Add(ts < 0 ? 0 : tex!.Id);
+			for (int k = 0; k < 5; k++)
+			{
+				h.Add(ts[k] < 0 ? 0 : look.Tex[k]!.Id);
+			}
+			foreach (float f in look.Xf)
+			{
+				h.Add(f);
+			}
+			h.Add(HashCode.Combine(look.UvSet, look.Cutoff, look.Occlusion, look.NormalScale, look.Emissive));
 			h.Add(rgba);
 			h.Add(style);
 			h.Add(world);
@@ -263,12 +306,23 @@ public sealed partial class GameView
 			_later.Enqueue(Message(11, w =>
 			{
 				w.Write(o.Count);
-				foreach ((int mesh, int tex, uint rgba, int style, Matrix4x4 world, Vector4 ball) in o)
+				foreach ((int mesh, int[] tex, LitLook look, uint rgba, int style, Matrix4x4 world, Vector4 ball) in o)
 				{
 					w.Write(mesh);
-					w.Write(tex);
 					w.Write(rgba);
 					w.Write(style);
+					w.Write((style & StyleCut) != 0 ? look.Cutoff : -1f);
+					foreach (int t in tex)
+					{
+						w.Write(t);
+					}
+					w.Write(look.UvSet);
+					w.Write(look.Occlusion);
+					w.Write(look.NormalScale);
+					w.Write(look.Emissive.X); w.Write(look.Emissive.Y); w.Write(look.Emissive.Z);
+					w.Write(0);
+					w.Write(MemoryMarshal.AsBytes(look.Xf.AsSpan()));
+					w.Write(0L);
 					Write(w, world);
 					w.Write(ball.X); w.Write(ball.Y); w.Write(ball.Z); w.Write(ball.W);
 				}

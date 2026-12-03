@@ -21,7 +21,7 @@ internal static class GameViewModels
 		Failed
 	}
 
-	private const string Version = "m1";   // MVER in export_map.py
+	private const string Version = "m3";   // MVER in export_map.py
 	private static readonly ConcurrentDictionary<string, State> States = new ConcurrentDictionary<string, State>(StringComparer.OrdinalIgnoreCase);
 	private static readonly BlockingCollection<string> Queue = new BlockingCollection<string>();
 	private static int _started;
@@ -89,7 +89,7 @@ internal static class GameViewModels
 	}
 
 	/// <summary>The files on disk a model is made of (models in the game archives never change).</summary>
-	private static IEnumerable<string> Source(string art)
+	internal static IEnumerable<string> Source(string art)
 	{
 		if (LevelPrefabs.IsArt(art))
 		{
@@ -105,7 +105,11 @@ internal static class GameViewModels
 		foreach (string part in LookDictionaries.GetLookParts(art) ?? new List<string> { art })
 		{
 			string extra = Path.Combine(AppPaths.ResourcesDirectory, "art-extra", part + ".pak");
-			if (LookDictionaries.FindPackageByArtGroup(part) is string pkg)
+			if (LookDictionaries.LocalArt.TryGetValue(part, out (string Pak, string Inner) local))
+			{
+				r.Add((local.Pak, local.Inner));
+			}
+			else if (LookDictionaries.FindPackageByArtGroup(part) is string pkg)
 			{
 				r.Add((pkg, part));
 			}

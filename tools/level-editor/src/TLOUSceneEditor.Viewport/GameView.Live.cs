@@ -84,16 +84,16 @@ public sealed partial class GameView
 		string? baked = BakedFolder(art, world);
 		if (!_models.TryGetValue(baked ?? art, out Model? m))
 		{
-			GameViewModels.State s = GameViewModels.Ask(art);
+			GameViewModels.State s = baked != null ? GameViewModels.State.Ready : GameViewModels.Ask(art);
 			if (s == GameViewModels.State.Reading)
 			{
 				return false;
 			}
-			_models[art] = m = new Model { Failed = s == GameViewModels.State.Failed || _nextModel >= 256 };
+			_models[baked ?? art] = m = new Model { Failed = s == GameViewModels.State.Failed || _nextModel >= 256 };
 			if (!m.Failed)
 			{
 				m.Id = _nextModel++;
-				string dir = GameViewModels.Dir(art);
+				string dir = baked ?? GameViewModels.Dir(art);
 				byte[] d = File.ReadAllBytes(Path.Combine(dir, "draws.bin"));
 				m.M = new Matrix4x4[BitConverter.ToInt32(d, 0)];
 				Matrix4x4 pivot = Matrix4x4.Identity;
@@ -161,6 +161,26 @@ public sealed partial class GameView
 		w.Write(t.M11); w.Write(t.M21); w.Write(t.M31); w.Write(t.M41);
 		w.Write(t.M12); w.Write(t.M22); w.Write(t.M32); w.Write(t.M42);
 		w.Write(t.M13); w.Write(t.M23); w.Write(t.M33); w.Write(t.M43);
+	}
+
+	private IReadOnlyList<float[]> _lamps = Array.Empty<float[]>();
+
+	/// <summary>The editor's own lamps: sent when they changed (message 12).</summary>
+	internal void SendLamps(IReadOnlyList<float[]> l)
+	{
+		if (l.Count == _lamps.Count && l.Zip(_lamps).All(p => p.First.AsSpan().SequenceEqual(p.Second)))
+		{
+			return;
+		}
+		_lamps = l.Select(x => (float[])x.Clone()).ToList();
+		_later.Enqueue(Message(12, w =>
+		{
+			w.Write(_lamps.Count);
+			foreach (float[] f in _lamps)
+			{
+				w.Write(MemoryMarshal.AsBytes(f.AsSpan()));
+			}
+		}));
 	}
 
 	/// <summary>Sends everything that changed since the last call.</summary>

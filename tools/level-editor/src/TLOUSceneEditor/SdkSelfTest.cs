@@ -43,6 +43,7 @@ public static class SdkSelfTest
 			LookDictionaries.InitActorDict(AppPaths.ActorDictPath);
 			SpinPreview.GameMain = gm;
 			Func<string, List<MeshData>> loader = art => TLOUSceneEditor.Viewport.ViewportHost.LoadArtMeshes(art, gm);
+			bool ui = Environment.GetEnvironmentVariable("T2R_SDK_UIONLY") == "1";   // only the window's pictures
 			SdkView view = new SdkView(480, 360);
 			byte[] px = new byte[view.W * view.H * 4];
 
@@ -53,7 +54,7 @@ public static class SdkSelfTest
 			{
 				Fail("no weapon list");
 			}
-			string[] pick = (Environment.GetEnvironmentVariable("T2R_SDK_WEAPONS") ?? "rifle-vepr,pistol-revolver-taurus,shotgun-remington-pump,bow-ellie").Split(',', StringSplitOptions.RemoveEmptyEntries);
+			string[] pick = (Environment.GetEnvironmentVariable("T2R_SDK_WEAPONS") ?? (ui ? "" : "rifle-vepr,pistol-revolver-taurus,shotgun-remington-pump,bow-ellie")).Split(',', StringSplitOptions.RemoveEmptyEntries);
 			foreach (string id in pick)
 			{
 				SdkAssetViewer.WeaponRow? w = weapons.FirstOrDefault(x => x.Id == id);
@@ -116,6 +117,10 @@ public static class SdkSelfTest
 
 			// ---- characters
 			string posesDir = string.IsNullOrWhiteSpace(st.StagePosesDir) ? StagePoses.DefaultRoot : st.StagePosesDir;
+			if (ui)
+			{
+				goto window;
+			}
 			StagePoses? poses = StagePoses.Load(posesDir, out string perr);
 			if (poses == null)
 			{
@@ -287,6 +292,7 @@ public static class SdkSelfTest
 				Fail("no waves decoded from " + bank);
 			}
 			// ---- the window itself (never shown): build it, drive each tab, render its content offscreen
+			window:
 			try
 			{
 				SdkAssetViewer win = new SdkAssetViewer(null, gm, posesDir, loader);
@@ -350,13 +356,13 @@ public static class SdkSelfTest
 		}
 		w.Content = null;
 		System.Windows.Controls.Border host = new System.Windows.Controls.Border { Background = w.Background, Child = c };
-		System.Windows.Size size = new System.Windows.Size(1180, 760);
+		System.Windows.Size size = new System.Windows.Size(1440, 880);
 		host.Measure(size);
 		host.Arrange(new System.Windows.Rect(size));
 		host.UpdateLayout();
 		Pump(300);
 		host.UpdateLayout();
-		RenderTargetBitmap rtb = new RenderTargetBitmap(1180, 760, 96, 96, PixelFormats.Pbgra32);
+		RenderTargetBitmap rtb = new RenderTargetBitmap(1440, 880, 96, 96, PixelFormats.Pbgra32);
 		rtb.Render(host);
 		PngBitmapEncoder enc = new PngBitmapEncoder();
 		enc.Frames.Add(BitmapFrame.Create(rtb));

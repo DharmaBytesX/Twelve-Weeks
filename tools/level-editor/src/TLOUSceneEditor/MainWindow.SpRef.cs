@@ -32,7 +32,7 @@ public partial class MainWindow
 	private readonly List<SpRow> _spRows = new List<SpRow>();
 	private readonly Dictionary<Spawner, SpRow> _spBy = new Dictionary<Spawner, SpRow>();
 	private readonly HashSet<string> _spShown = new HashSet<string> { "pickup", "chest" };
-	private static readonly string[] SpCats = { "pickup", "chest", "traversal", "cover", "door", "collectible", "other" };
+	private static readonly string[] SpCats = { "pickup", "chest", "traversal", "cover", "door", "collectible", "object", "character", "other" };
 
 	private static bool IsSpName(string n) => n.StartsWith("sp:", StringComparison.Ordinal);
 
@@ -140,7 +140,7 @@ public partial class MainWindow
 					pos = new Vector3((float)ed["pos"]![0]!, (float)ed["pos"]![1]!, (float)ed["pos"]![2]!);
 					q = new Quaternion((float)ed["quat"]![0]!, (float)ed["quat"]![1]!, (float)ed["quat"]![2]!, (float)ed["quat"]![3]!);
 				}
-				bool art = row.Cat is "pickup" or "chest" or "door";
+				bool art = row.Cat is "pickup" or "chest" or "door" or "object" or "character";
 				Spawner s = new Spawner { SpawnerName = $"sp:{idx}:{row.Name}", ProcessType = T2RProcessTypes.None, ArtGroup = art ? row.Art : "", Position = pos, AutoSpawn = true };
 				s.SourceRotationQuaternion = q;
 				s.SpawnerNotes = $"SP level {row.Level}: {row.Type} {row.Name} ({row.Cat}) - editable, saved as spedits";
@@ -265,7 +265,7 @@ public partial class MainWindow
 				pos = new Vector3((float)ed["pos"]![0]!, (float)ed["pos"]![1]!, (float)ed["pos"]![2]!);
 				q = new Quaternion((float)ed["quat"]![0]!, (float)ed["quat"]![1]!, (float)ed["quat"]![2]!, (float)ed["quat"]![3]!);
 			}
-			bool art = row.Cat is "pickup" or "chest" or "door";
+			bool art = row.Cat is "pickup" or "chest" or "door" or "object" or "character";
 			Spawner s = new Spawner { SpawnerName = $"sp:{i + 1}:{row.Name}", ProcessType = T2RProcessTypes.None, ArtGroup = art ? row.Art : "", Position = pos, AutoSpawn = true };
 			s.SourceRotationQuaternion = q;
 			s.SpawnerNotes = $"SP level {row.Level}: {row.Type} {row.Name} ({row.Cat}) - editable, saved as spedits";

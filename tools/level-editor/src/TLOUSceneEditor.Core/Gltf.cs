@@ -48,6 +48,8 @@ public sealed class GltfDoc
 		public float[] Pos = Array.Empty<float>();
 		/// <summary>uv per vertex (glTF convention: v down from the image top), null = none.</summary>
 		public float[]? Uv;
+		/// <summary>Second texture coordinates; normals (xyz per vertex), null = none in the file.</summary>
+		public float[]? Uv1, Normal;
 		public int[] Idx = Array.Empty<int>();
 		public int Material = -1;
 	}
@@ -58,6 +60,21 @@ public sealed class GltfDoc
 		public List<Prim> Prims = new List<Prim>();
 	}
 
+	/// <summary>A picture of a material: which image, which texture coordinates, how they are shifted / turned / scaled (KHR_texture_transform).</summary>
+	public sealed class TexRef
+	{
+		public int Image = -1, Uv;
+		public Vector2 Offset, Scale = Vector2.One;
+		public float Rotation;
+
+		/// <summary>u' = a u + b v + c, v' = d u + e v + f.</summary>
+		public float[] Matrix()
+		{
+			float s = MathF.Sin(Rotation), k = MathF.Cos(Rotation);
+			return new[] { k * Scale.X, s * Scale.Y, Offset.X, -s * Scale.X, k * Scale.Y, Offset.Y };
+		}
+	}
+
 	public sealed class Mat
 	{
 		public string Name = "";
@@ -66,7 +83,9 @@ public sealed class GltfDoc
 		/// <summary>"OPAQUE", "MASK" or "BLEND".</summary>
 		public string AlphaMode = "OPAQUE";
 		public bool DoubleSided;
-		public float Rough = 1f, Metal = 1f;
+		public float Rough = 1f, Metal = 1f, Cutoff = 0.5f, NormalScale = 1f, Occlusion = 1f;
+		public Vector3 Emissive;
+		public TexRef? Base, NormalTex, MetalRough, Glow, OcclusionTex;
 	}
 
 	public sealed class Image
@@ -234,6 +253,10 @@ public sealed class GltfDoc
 				{
 					attrs["TEXCOORD_0"] = FloatAccessor(p.Uv, 2, false);
 				}
+				if (p.Normal != null && p.Normal.Length == p.Pos.Length)
+				{
+					attrs["NORMAL"] = FloatAccessor(p.Normal, 3, false);
+				}
 				JObject jp = new JObject { ["attributes"] = attrs, ["indices"] = IndexAccessor(p.Idx, p.Pos.Length / 3), ["mode"] = 4 };
 				if (p.Material >= 0)
 				{
@@ -265,18 +288,37 @@ public sealed class GltfDoc
 			textures.Add(new JObject { ["source"] = i, ["sampler"] = 0 });
 		}
 
+		bool transforms = false;
 		JArray mats = new JArray();
 		foreach (Mat m in Materials)
 		{
 			JObject pbr = new JObject
 			{
 				["baseColorFactor"] = new JArray(m.BaseColor.X, m.BaseColor.Y, m.BaseColor.Z, m.BaseColor.W),
-				["metallicFactor"] = 0.0,
-				["roughnessFactor"] = 0.9
+				["metallicFactor"] = m.MetalRough != null ? m.Metal : 0.0,
+				["roughnessFactor"] = m.MetalRough != null ? m.Rough : 0.9
 			};
-			if (m.Image >= 0)
+			JObject Ref(TexRef t)
 			{
-				pbr["baseColorTexture"] = new JObject { ["index"] = m.Image };
+				JObject o = new JObject { ["index"] = t.Image };
+				if (t.Uv != 0)
+				{
+					o["texCoord"] = t.Uv;
+				}
+				if (t.Offset != Vector2.Zero || t.Scale != Vector2.One || t.Rotation != 0f)
+				{
+					o["extensions"] = new JObject { ["KHR_texture_transform"] = new JObject { ["offset"] = new JArray(t.Offset.X, t.Offset.Y), ["scale"] = new JArray(t.Scale.X, t.Scale.Y), ["rotation"] = t.Rotation } };
+					transforms = true;
+				}
+				return o;
+			}
+			if (m.Base != null || m.Image >= 0)
+			{
+				pbr["baseColorTexture"] = Ref(m.Base ?? new TexRef { Image = m.Image });
+			}
+			if (m.MetalRough != null)
+			{
+				pbr["metallicRoughnessTexture"] = Ref(m.MetalRough);
 			}
 			JObject jm = new JObject { ["name"] = m.Name, ["pbrMetallicRoughness"] = pbr };
 			if (m.AlphaMode != "OPAQUE")
@@ -290,6 +332,26 @@ public sealed class GltfDoc
 			if (m.DoubleSided)
 			{
 				jm["doubleSided"] = true;
+			}
+			if (m.NormalTex != null)
+			{
+				JObject o = Ref(m.NormalTex);
+				o["scale"] = m.NormalScale;
+				jm["normalTexture"] = o;
+			}
+			if (m.OcclusionTex != null)
+			{
+				JObject o = Ref(m.OcclusionTex);
+				o["strength"] = m.Occlusion;
+				jm["occlusionTexture"] = o;
+			}
+			if (m.Emissive != Vector3.Zero)
+			{
+				jm["emissiveFactor"] = new JArray(m.Emissive.X, m.Emissive.Y, m.Emissive.Z);
+				if (m.Glow != null)
+				{
+					jm["emissiveTexture"] = Ref(m.Glow);
+				}
 			}
 			mats.Add(jm);
 		}
@@ -354,6 +416,7 @@ public sealed class GltfDoc
 			["scenes"] = new JArray(scene),
 			["nodes"] = nodes
 		};
+		if (transforms) root["extensionsUsed"] = new JArray("KHR_texture_transform");
 		if (meshes.Count > 0) root["meshes"] = meshes;
 		if (mats.Count > 0) root["materials"] = mats;
 		if (images.Count > 0)
@@ -566,11 +629,44 @@ public sealed class GltfDoc
 				m.BaseColor = new Vector4((float)bc[0], (float)bc[1], (float)bc[2], (float)bc[3]);
 			}
 			m.Rough = (float?)jm["pbrMetallicRoughness"]?["roughnessFactor"] ?? 1f;
-			m.Metal = jm["pbrMetallicRoughness"]?["metallicRoughnessTexture"] != null ? 0f : (float?)jm["pbrMetallicRoughness"]?["metallicFactor"] ?? 1f;
-			if ((int?)jm["pbrMetallicRoughness"]?["baseColorTexture"]?["index"] is int ti && root["textures"] is JArray texs && ti >= 0 && ti < texs.Count)
+			m.Metal = (float?)jm["pbrMetallicRoughness"]?["metallicFactor"] ?? 1f;
+			TexRef? Tex(JToken? t)
 			{
-				m.Image = (int?)texs[ti]["source"] ?? (int?)texs[ti]["extensions"]?["EXT_texture_webp"]?["source"] ?? -1;
+				if ((int?)t?["index"] is not int ti || root["textures"] is not JArray texs || ti < 0 || ti >= texs.Count)
+				{
+					return null;
+				}
+				TexRef r = new TexRef { Image = (int?)texs[ti]["source"] ?? (int?)texs[ti]["extensions"]?["EXT_texture_webp"]?["source"] ?? -1, Uv = (int?)t["texCoord"] ?? 0 };
+				if (t["extensions"]?["KHR_texture_transform"] is JObject x)
+				{
+					r.Uv = (int?)x["texCoord"] ?? r.Uv;
+					r.Rotation = (float?)x["rotation"] ?? 0f;
+					r.Offset = x["offset"] is JArray f && f.Count == 2 ? new Vector2((float)f[0], (float)f[1]) : Vector2.Zero;
+					r.Scale = x["scale"] is JArray s && s.Count == 2 ? new Vector2((float)s[0], (float)s[1]) : Vector2.One;
+				}
+				return r;
 			}
+			JToken? spec = jm["extensions"]?["KHR_materials_pbrSpecularGlossiness"];   // older exporters
+			if (spec != null)
+			{
+				m.Base = Tex(spec["diffuseTexture"]);
+				m.BaseColor = spec["diffuseFactor"] is JArray df && df.Count == 4 ? new Vector4((float)df[0], (float)df[1], (float)df[2], (float)df[3]) : m.BaseColor;
+				m.Rough = 1f - ((float?)spec["glossinessFactor"] ?? 1f);
+				m.Metal = 0f;
+			}
+			m.Base ??= Tex(jm["pbrMetallicRoughness"]?["baseColorTexture"]);
+			m.MetalRough = Tex(jm["pbrMetallicRoughness"]?["metallicRoughnessTexture"]);
+			m.NormalTex = Tex(jm["normalTexture"]);
+			m.NormalScale = (float?)jm["normalTexture"]?["scale"] ?? 1f;
+			m.OcclusionTex = Tex(jm["occlusionTexture"]);
+			m.Occlusion = (float?)jm["occlusionTexture"]?["strength"] ?? 1f;
+			m.Glow = Tex(jm["emissiveTexture"]);
+			m.Cutoff = (float?)jm["alphaCutoff"] ?? 0.5f;
+			if (jm["emissiveFactor"] is JArray ef && ef.Count == 3)
+			{
+				m.Emissive = new Vector3((float)ef[0], (float)ef[1], (float)ef[2]) * ((float?)jm["extensions"]?["KHR_materials_emissive_strength"]?["emissiveStrength"] ?? 1f);
+			}
+			m.Image = m.Base?.Image ?? -1;
 			m.AlphaMode = (string?)jm["alphaMode"] ?? "OPAQUE";
 			m.DoubleSided = (bool?)jm["doubleSided"] ?? false;
 			d.Materials.Add(m);
@@ -591,6 +687,14 @@ public sealed class GltfDoc
 				if (attrs["TEXCOORD_0"] != null)
 				{
 					p.Uv = ReadAcc((int)attrs["TEXCOORD_0"]!).Select(x => (float)x).ToArray();
+				}
+				if (attrs["TEXCOORD_1"] != null)
+				{
+					p.Uv1 = ReadAcc((int)attrs["TEXCOORD_1"]!).Select(x => (float)x).ToArray();
+				}
+				if (attrs["NORMAL"] != null)
+				{
+					p.Normal = ReadAcc((int)attrs["NORMAL"]!).Select(x => (float)x).ToArray();
 				}
 				int n = pos.Length / 3;
 				int[] idx = jp["indices"] != null ? ReadAcc((int)jp["indices"]!).Select(x => (int)x).ToArray() : Enumerable.Range(0, n).ToArray();

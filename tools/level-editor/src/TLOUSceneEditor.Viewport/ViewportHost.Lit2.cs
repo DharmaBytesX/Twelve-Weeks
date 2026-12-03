@@ -12,7 +12,11 @@ namespace TLOUSceneEditor.Viewport;
 /// <summary>What the Game view gets besides the game's own objects: imported models with their pictures, Project materials, detached pieces.</summary>
 public sealed partial class ViewportHost
 {
-	private sealed record LitPart(GameView.LitMesh Mesh, DccTexture? Tex, uint Rgba, int Style);
+	private sealed record LitPart(GameView.LitMesh Mesh, DccImportResult.Sub Sub, uint Rgba, int Style)
+	{
+		public GameView.LitLook? Look;
+		public DccTexture?[] Pics => new[] { Sub.Tex, Sub.Normal, Sub.MetalRough, Sub.Glow, Sub.Occlusion };
+	}
 
 	private readonly Dictionary<DccImportResult.Part, List<LitPart>> _dccLit = new Dictionary<DccImportResult.Part, List<LitPart>>();
 	private readonly List<DccImportResult.Part> _dccArt = new List<DccImportResult.Part>();
@@ -38,7 +42,8 @@ public sealed partial class ViewportHost
 			{
 				Dictionary<int, int> map = new Dictionary<int, int>();
 				List<Vector3> v = new List<Vector3>();
-				List<Vector2> uv = new List<Vector2>();
+				List<Vector2> uv = new List<Vector2>(), uv1 = new List<Vector2>();
+				List<Vector3> nrm = new List<Vector3>();
 				List<int> x = new List<int>();
 				foreach (int t in cell)
 				{
@@ -50,11 +55,13 @@ public sealed partial class ViewportHost
 							map[i] = j = v.Count;
 							v.Add(p.Verts[i]);
 							uv.Add(i < p.Uvs.Count ? p.Uvs[i] : Vector2.Zero);
+							uv1.Add(i < p.Uvs1.Count ? p.Uvs1[i] : Vector2.Zero);
+							nrm.Add(i < p.Normals.Count ? p.Normals[i] : Vector3.Zero);
 						}
 						x.Add(j);
 					}
 				}
-				if (GameView.LitMesh.From(v, uv, x) is not GameView.LitMesh m)
+				if (GameView.LitMesh.From(v, uv, x, nrm, uv1) is not GameView.LitMesh m)
 				{
 					continue;
 				}
@@ -64,10 +71,53 @@ public sealed partial class ViewportHost
 					c = new Vector4(0.48f, 0.53f, 0.6f, 1f);   // no material: the same light grey as the normal view
 				}
 				static uint B(float l) => (uint)(255f * (l <= 0.0031308f ? l * 12.92f : 1.055f * MathF.Pow(Math.Clamp(l, 0f, 1f), 1f / 2.4f) - 0.055f) + 0.5f);
-				r.Add(new LitPart(m, s.Tex, B(c.X) | B(c.Y) << 8 | B(c.Z) << 16 | (uint)(Math.Clamp(c.W, 0f, 1f) * 255f) << 24, GameView.Style(s.Rough, s.Metal, s.Cut ? GameView.StyleCut : 0)));
+				r.Add(new LitPart(m, s, B(c.X) | B(c.Y) << 8 | B(c.Z) << 16 | (uint)(Math.Clamp(c.W, 0f, 1f) * 255f) << 24, GameView.Style(s.Rough, s.Metal, s.Cut ? GameView.StyleCut : 0)));
 			}
 		}
 		return r;
+	}
+
+	/// <summary>The pictures of an imported surface; made once all of them are unpacked (until then plain).</summary>
+	private GameView.LitLook LookOf(LitPart l)
+	{
+		if (l.Look != null)
+		{
+			return l.Look;
+		}
+		DccTexture?[] pics = l.Pics;
+		bool ready = true;
+		foreach (DccTexture? t in pics)
+		{
+			ready &= t == null || t.Ready;
+		}
+		GameView.LitLook k = new GameView.LitLook();
+		GltfDoc.Mat? m = l.Sub.Mat;
+		if (m != null)
+		{
+			k.Cutoff = m.Cutoff;
+			k.Occlusion = m.Occlusion;
+			k.NormalScale = m.NormalScale;
+			k.Emissive = m.Emissive;
+		}
+		if (ready)
+		{
+			GltfDoc.TexRef?[] refs = { m?.Base, m?.NormalTex, m?.MetalRough, m?.Glow, m?.OcclusionTex };
+			for (int i = 0; i < 5; i++)
+			{
+				if (pics[i]?.Rgba == null)
+				{
+					continue;
+				}
+				k.Tex[i] = _dccTex.GetValue(pics[i]!, t => new GameView.LitTexture(t.Rgba!, t.Width, t.Height));
+				if (refs[i] != null)
+				{
+					refs[i]!.Matrix().CopyTo(k.Xf, 6 * i);
+					k.UvSet |= refs[i]!.Uv == 1 ? 1 << i : 0;
+				}
+			}
+			l.Look = k;
+		}
+		return k;
 	}
 
 	private void SyncDcc(GameView g)
@@ -96,12 +146,7 @@ public sealed partial class ViewportHost
 					drawn = parts.Count > 0;
 					foreach (LitPart l in parts)
 					{
-						GameView.LitTexture? tex = null;
-						if (l.Tex != null && l.Tex.Ready)
-						{
-							tex = l.Tex.Rgba == null ? null : _dccTex.GetValue(l.Tex, t => new GameView.LitTexture(t.Rgba!, t.Width, t.Height));
-						}
-						g.PlaceLit(l.Mesh, tex, l.Rgba, l.Style, Matrix4x4.Identity);
+						g.PlaceLit(l.Mesh, LookOf(l), l.Rgba, l.Style, Matrix4x4.Identity);
 					}
 				}
 				ok[p] = drawn;

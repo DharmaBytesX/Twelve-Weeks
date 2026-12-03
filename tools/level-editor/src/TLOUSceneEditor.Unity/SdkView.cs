@@ -111,8 +111,9 @@ public sealed class SdkView
 		}
 	}
 
-	public readonly int W, H;
-	public readonly WriteableBitmap Bitmap;
+	public int W { get; private set; }
+	public int H { get; private set; }
+	public WriteableBitmap Bitmap { get; private set; }
 	public readonly Image Image;
 	public readonly Border Host;
 
@@ -133,6 +134,7 @@ public sealed class SdkView
 	private readonly object _gate = new object();
 	private Model? _model;
 	private bool _dirty = true;
+	private int _wantW, _wantH;   // the size of the picture area (AutoSize), taken over at the start of the next frame
 	private Thread? _thread;
 	private int _posted;
 	private bool _dragging;
@@ -146,7 +148,7 @@ public sealed class SdkView
 		Bitmap = new WriteableBitmap(W, H, 96, 96, PixelFormats.Pbgra32, null);
 		Image = new Image { Source = Bitmap, Stretch = Stretch.Uniform };
 		RenderOptions.SetBitmapScalingMode(Image, BitmapScalingMode.HighQuality);
-		Host = new Border { Background = new SolidColorBrush(Color.FromRgb(0x2B, 0x2B, 0x2B)), Child = Image, ClipToBounds = true, Focusable = true };
+		Host = new Border { Background = new RadialGradientBrush(Color.FromRgb(0x4A, 0x4C, 0x50), Color.FromRgb(0x1E, 0x1F, 0x21)) { Center = new Point(0.5, 0.42), GradientOrigin = new Point(0.5, 0.42), RadiusX = 0.75, RadiusY = 0.85 }, Child = Image, ClipToBounds = true, Focusable = true };
 		Point last = default;
 		MouseButton btn = MouseButton.Left;
 		Host.MouseDown += (_, e) =>
@@ -192,6 +194,26 @@ public sealed class SdkView
 		Host.MouseWheel += (_, e) =>
 		{
 			Zoom = Math.Clamp(Zoom * (e.Delta > 0 ? 1.15f : 1f / 1.15f), 0.1f, 40f);
+			Invalidate();
+		};
+	}
+
+	/// <summary>The picture always has the size of the area it is shown in (capped, it is drawn on the CPU).</summary>
+	public void AutoSize()
+	{
+		Host.SizeChanged += (_, _) =>
+		{
+			double d = VisualTreeHelper.GetDpi(Host).DpiScaleX, w = Host.ActualWidth * d, h = Host.ActualHeight * d;
+			if (w < 16 || h < 16)
+			{
+				return;
+			}
+			double k = Math.Min(1, Math.Sqrt(1.5e6 / (w * h)));
+			lock (_gate)
+			{
+				_wantW = (int)(w * k);
+				_wantH = (int)(h * k);
+			}
 			Invalidate();
 		};
 	}
@@ -258,6 +280,12 @@ public sealed class SdkView
 				}
 				_dirty = false;
 				m = _model;
+				if (_wantW > 0 && (_wantW != W || _wantH != H))
+				{
+					W = _wantW;
+					H = _wantH;
+					px = new byte[W * H * 4];
+				}
 			}
 			long t0 = _clock.ElapsedMilliseconds;
 			double now = _clock.Elapsed.TotalSeconds;
@@ -274,7 +302,7 @@ public sealed class SdkView
 				}
 				lastT = now;
 				RenderFrame(m, px, m?.Animate != null || _dragging);
-				Post(px, Time);
+				Post(px, Time, W, H);
 			}
 			catch (Exception ex)
 			{
@@ -292,10 +320,14 @@ public sealed class SdkView
 		}
 	}
 
-	private void Post(byte[] px, double time)
+	private void Post(byte[] px, double time, int w, int h)
 	{
 		if (Interlocked.CompareExchange(ref _posted, 1, 0) != 0)
 		{
+			lock (_gate)
+			{
+				_dirty = true;   // (the window is still busy with the last picture: draw this one again)
+			}
 			return;
 		}
 		byte[] copy = (byte[])px.Clone();
@@ -303,7 +335,12 @@ public sealed class SdkView
 		{
 			try
 			{
-				Bitmap.WritePixels(new Int32Rect(0, 0, W, H), copy, W * 4, 0);
+				if (Bitmap.PixelWidth != w || Bitmap.PixelHeight != h)
+				{
+					Bitmap = new WriteableBitmap(w, h, 96, 96, PixelFormats.Pbgra32, null);
+					Image.Source = Bitmap;
+				}
+				Bitmap.WritePixels(new Int32Rect(0, 0, w, h), copy, w * 4, 0);
 				Frame?.Invoke(time);
 			}
 			finally

@@ -24,14 +24,14 @@ internal static class Mirror
 		public GameView.LitMesh ToLit()
 		{
 			int n = Verts.Length / 6;
-			float[] v = new float[n * 8];
+			float[] v = new float[n * 10];
 			for (int i = 0; i < n; i++)
 			{
-				Array.Copy(Verts, 6 * i, v, 8 * i, 6);
+				Array.Copy(Verts, 6 * i, v, 10 * i, 6);
 				if (Uv != null)
 				{
-					v[8 * i + 6] = Uv[2 * i];
-					v[8 * i + 7] = Uv[2 * i + 1];
+					v[10 * i + 6] = Uv[2 * i];
+					v[10 * i + 7] = Uv[2 * i + 1];
 				}
 			}
 			return new GameView.LitMesh(v, Idx);
