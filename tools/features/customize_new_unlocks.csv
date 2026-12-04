@@ -1,0 +1,51 @@
+faction,category,item,body,challenge,count,task,title,old_name,note
+wlf,hat,CAMO CAP,both,downs-hunting-rifle,55,DOWN 55 ENEMIES WITH THE HUNTING RIFLE,ONE BREATH,,
+wlf,hat,PATCH BEANIE,male,marks,90,MARK 90 ENEMIES,EYES ON THEM,NICK'S BEANIE,
+wlf,torso,BOMBER JACKET,female,melee-downs,100,DOWN 100 ENEMIES IN MELEE,BARE KNUCKLES,ABBY'S JACKET,
+wlf,torso,CHORE COAT,female,rank,4,REACH RANK 4,VETERAN,MARIA'S JACKET,
+wlf,torso,DENIM JACKET,male,weeks,6,SURVIVE 6 WEEKS,THE LONG ROAD,SETH'S JACKET,
+wlf,torso,FIELD PARKA,male,executions,175,EXECUTE 175 ENEMIES,NO MERCY,ISAAC'S COAT,
+wlf,torso,HOODED PARKA,male,revives,50,REVIVE 50 TEAMMATES,NOBODY GETS LEFT BEHIND,OWEN'S JACKET,
+wlf,torso,PUFFER VEST AND JACKET,male,exec-9mm,50,EXECUTE 50 ENEMIES WITH THE 9MM PISTOL,STANDARD ISSUE,NICK'S JACKET AND VEST,
+wlf,torso,PULLOVER HOODIE,male,downs-9mm,75,DOWN 75 ENEMIES WITH THE 9MM PISTOL,SIDEARM,JORDAN'S HOODIE,
+wlf,torso,SHEARLING JACKET,female,heals,35,HEAL TEAMMATES 35 TIMES,FIELD MEDIC,DINA'S JACKET,
+wlf,torso,TAN PUFFER VEST,female,marks,175,MARK 175 ENEMIES,EYES ON THEM,LEAH'S VEST,
+wlf,torso,TWO-TONE JACKET,female,retaliations,15,DOWN THE ENEMY WHO DOWNED YOU 15 TIMES,EYE FOR AN EYE,WHITNEY'S JACKET,
+wlf,gloves,BLACK FINGERLESS GLOVES,both,executions,20,EXECUTE 20 ENEMIES,NO MERCY,JORDAN'S GLOVES,"female had downs-burst-rifle 20, now the male's"
+wlf,gloves,BROWN FINGERLESS GLOVES,both,crafts,35,CRAFT 35 ITEMS,MAKESHIFT,MANNY'S GLOVES,"female had team-revenge 5, now the male's"
+wlf,gloves,COMBAT GLOVES,both,gifts,9,GIVE 9 CRAFTING ITEMS TO TEAMMATES,SHARE THE LOAD,MEL'S GLOVES,"female had melee-downs 25, now the male's"
+wlf,gloves,PADDED GLOVES,both,melee-downs,25,DOWN 25 ENEMIES IN MELEE,BARE KNUCKLES,,"female had retaliations 4, now the male's"
+wlf,gloves,WORK GLOVES,both,interrogations-denied,3,DENY 3 INTERROGATIONS,NOT ONE WORD,,"female had downs-9mm 20, now the male's"
+wlf,gloves,WORN LEATHER GLOVES,both,assists,40,EARN 40 ASSISTS,GOT YOUR BACK,ABBY'S GLOVES,"female had crafts 50, now the male's"
+wlf,gloves,WRAPPED FINGERLESS GLOVES,both,downs-9mm,40,DOWN 40 ENEMIES WITH THE 9MM PISTOL,SIDEARM,,"female had survivors 25, now the male's"
+wlf,gloves,YELLOW WORK GLOVES,both,revives,15,REVIVE 15 TEAMMATES,NOBODY GETS LEFT BEHIND,,"female had executions 25, now the male's"
+wlf,armor,TACTICAL ARMOR,both,survivors,15,REACH 15 SURVIVORS,SAFE HAVEN,,"female had retaliations 4, now the male's"
+wlf,lower,BELTED WORK PANTS,male,assists,55,EARN 55 ASSISTS,GOT YOUR BACK,NICK'S PANTS,
+wlf,lower,"CARGO PANTS, THIGH HOLSTER",male,downs-revolver,55,DOWN 55 ENEMIES WITH THE REVOLVER,SIX CHAMBERS,JORDAN'S PANTS,
+wlf,lower,GREY TROUSERS,female,rank,3,REACH RANK 3,VETERAN,MARIA'S PANTS,
+wlf,lower,PATCHED CARGO PANTS,female,downs-shorty,55,DOWN 55 ENEMIES WITH THE SHORTY,POINT BLANK,WHITNEY'S PANTS,
+wlf,lower,RANCHER JEANS,male,matches,20,PLAY 20 MATCHES,STILL HERE,SETH'S PANTS,
+wlf,lower,SLIM CARGO PANTS,female,assists,75,EARN 75 ASSISTS,GOT YOUR BACK,LEAH'S PANTS,
+wlf,lower,STONE CARGO PANTS,male,executions,100,EXECUTE 100 ENEMIES,NO MERCY,ISAAC'S PANTS,
+wlf,lower,WORN CARGO PANTS,male,gifts,25,GIVE 25 CRAFTING ITEMS TO TEAMMATES,SHARE THE LOAD,OWEN'S PANTS,
+wlf,backpack,ASSAULT PACK,male,crafts,125,CRAFT 125 ITEMS,MAKESHIFT,OWEN'S BACKPACK,
+wlf,face,FACE 18,male,shiv-kills,10,SHIV 10 ENEMIES,QUIET WORK,NICK,
+scar,mask,BURLAP MASK,both,shiv-kills,5,SHIV 5 ENEMIES,QUIET WORK,,
+scar,mask,NOMAD GAS MASK,both,molotov-downs,10,DOWN 10 ENEMIES WITH MOLOTOVS,FIRESTARTER,,
+scar,torso,BROWN ROBE,both,survivors,30,REACH 30 SURVIVORS,SAFE HAVEN,,
+scar,torso,CORD BELTED COAT,both,exec-hunting-rifle,25,EXECUTE 25 ENEMIES WITH THE HUNTING RIFLE,ONE LAST LOOK,,
+scar,torso,DARK BELTED COAT,both,long-range-downs,25,DOWN 25 ENEMIES FROM 30 M OR MORE,FROM AFAR,,
+scar,torso,OLIVE NOMAD PONCHO,both,last-one-standing,4,BE YOUR TEAM'S LAST ONE STANDING 4 TIMES,LAST ONE STANDING,,
+scar,torso,GREY ROBE,both,shiv-kills,4,SHIV 4 ENEMIES,QUIET WORK,,
+scar,torso,NOMAD PONCHO,both,weeks,12,SURVIVE 12 WEEKS,THE LONG ROAD,,
+scar,torso,OLIVE BELTED COAT,both,streak,6,DOWN 6 ENEMIES WITHOUT DYING,ON A ROLL,,
+scar,torso,WAXED RAINCOAT,both,downs-bow,75,DOWN 75 ENEMIES WITH THE BOW,SILENT STRING,,
+scar,gloves,BLOODY HAND WRAPS,both,assists,25,EARN 25 ASSISTS,GOT YOUR BACK,,"female had downs-burst-rifle 25, now the male's"
+scar,gloves,HAND WRAPS,both,gifts,6,GIVE 6 CRAFTING ITEMS TO TEAMMATES,SHARE THE LOAD,,"female had survivors 15, now the male's"
+scar,gloves,LONG LEATHER GLOVES,both,interrogations-denied,4,DENY 4 INTERROGATIONS,NOT ONE WORD,,"female had melee-downs 30, now the male's"
+scar,gloves,PALE LEATHER GLOVES,both,team-revenge,8,AVENGE 8 DOWNED TEAMMATES,SETTLE THE SCORE,,"female had executions 40, now the male's"
+scar,gloves,RED LEATHER GLOVES,both,revives,9,REVIVE 9 TEAMMATES,NOBODY GETS LEFT BEHIND,,"female had crafts 25, now the male's"
+scar,gloves,TAN LEATHER GLOVES,both,retaliations,5,DOWN THE ENEMY WHO DOWNED YOU 5 TIMES,EYE FOR AN EYE,,"female had downs-9mm 25, now the male's"
+scar,armor,SERAPHITE ARMOR,both,team-revenge,4,AVENGE 4 DOWNED TEAMMATES,SETTLE THE SCORE,,"female had interrogations-denied 3, now the male's"
+scar,backpack,BUCK HEAD PACK,both,downs-hunting-rifle,55,DOWN 55 ENEMIES WITH THE HUNTING RIFLE,ONE BREATH,,
+scar,backpack,WORN BUCK HEAD PACK,both,exec-bow,40,EXECUTE 40 ENEMIES WITH THE BOW,THE OLD WAYS,,

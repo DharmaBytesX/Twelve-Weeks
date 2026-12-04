@@ -286,7 +286,7 @@ def _wlf(sex):
 MOD_PARTS = {}
 # the story gas masks (tools/models/wlf_gasmasks.py MASKS, same order + labels; dc_data_patches.GASMASK_ACTORS): the look2 record of each is a copy of
 # the sex's stock militia mask record. T2R_GASMASKS=0 (no paks in the level): tier 3 = not in multiplayer yet.
-GASMASKS = (("dina", "DINA'S GAS MASK"), ("ellie", "ELLIE'S GAS MASK"), ("abby", "ABBY'S GAS MASK"), ("lev", "LEV'S GAS MASK"), ("bong", "BONG MASK"))
+GASMASKS = (("dina", "BLACK RESPIRATOR"), ("ellie", "CLEAR RESPIRATOR"), ("abby", "RUBBER GAS MASK"), ("lev", "CARTRIDGE RESPIRATOR"), ("bong", "BONG MASK"))
 GASMASK_TEMPLATE = {"m": "militia-male-mask-02", "f": "militia-female-mask-03"}
 # the half masks (dc_data_patches.WINTER_MASK_PARTS / WINTER_FSCAR_MASK: the Seraphite winter looks' kerchiefs, in the level with
 # T2R_MP_SNOW=1 - the release builds): label, part, kit pak, note. Their look2 records are made for the winter looks AFTER the
@@ -579,7 +579,7 @@ if SERA_HR:
     for _hp, _hn in zip(SERA_F_HOOD, ("hooddown", "hoodup")):
         MOD_PARTS[_hp] = (_hp, "scar-female-" + _hn)
 if SERA_EH:
-    OWN_HOODS["m"]["ELDER'S HOODED COAT"] = SERA_ELDER[:2]
+    OWN_HOODS["m"]["HOODED ELDER COAT"] = SERA_ELDER[:2]
     for _hp, _hn in zip(SERA_ELDER, ("hooddown", "hoodup")):
         MOD_PARTS[_hp] = (_hp, "scar-male-" + _hn)
 SERA_PAKS = sorted(SERA)
@@ -614,7 +614,7 @@ SCAR_NAMES = {
     "m": {"COAT I": "TAN RAINCOAT", "COAT II": "WEATHERED RAINCOAT", "SHIRT I": "LINEN SHIRT", "SHIRT II": "ROLLED-SLEEVE SHIRT",
           "COAT, PISTOL CUT": "RAINCOAT, HOLSTER STRAP", "COAT, MACHETE CUT": "RAINCOAT, MACHETE SLING",
           "PRISONER SHIRT I": "RAGGED SHIRT", "PRISONER SHIRT II": "OPEN RAGGED SHIRT", "BRUTE JACKET": "SHIRT, KNIFE HARNESS",
-          "TORTURED": "TORTURED", "ELDER (COLIN)": "ELDER'S TUNIC", "ELDER (REUBEN)": "ELDER'S HOODED COAT",
+          "TORTURED": "TORTURED", "ELDER (COLIN)": "ELDER TUNIC", "ELDER (REUBEN)": "HOODED ELDER COAT",
           "ISLANDER (CHRIS)": "ISLANDER SHIRT",
           "TROUSERS A": "LINEN TROUSERS", "TROUSERS B": "FIELD TROUSERS", "TROUSERS C": "WORK TROUSERS", "PRISONER TROUSERS": "RAGGED TROUSERS",
           "SATCHEL": "LEATHER RUCKSACK"},
@@ -680,7 +680,7 @@ def _sera_rows(T, sex):
             it["hide"] = list(it["hide"]) + nets
     for it in T["torso"]:
         lb = it["label"]
-        if sex == "m" and SERA_EH and lb == "ELDER'S HOODED COAT":       # (the lowered hood is part of the coat: only HOOD UP takes it off)
+        if sex == "m" and SERA_EH and lb == "HOODED ELDER COAT":       # (the lowered hood is part of the coat: only HOOD UP takes it off)
             it["parts"] = list(it["parts"]) + [SERA_ELDER[0]]
             it["paks"] = list(it["paks"]) + list(SERA_ELDER[:2])
         gone = [x for t, d_u in own.items() if t != lb for x in d_u] + (stock if lb in own else [])
@@ -957,7 +957,7 @@ HATS_FIT = _hats_fit()
 # tools/models/data/gloves.json = {"paks": {pak: [bytes, sha1]}, "rows": [{"fac", "sex", "id", "label", "parts", "pak"}]} and the files
 # in GLOVES_DIR (staged by build_dll.stage_gloves). No list / T2R_CZ_GLOVES=0 = the row holds NONE only.
 GLOVES_LIST = os.path.join(os.path.dirname(HATS_LIST), "gloves.json")
-GLOVES_DIR = os.environ.get("T2R_CZ_GLOVES_DIR", "../t2r-wt/cz-gloves3")
+GLOVES_DIR = os.environ.get("T2R_CZ_GLOVES_DIR", "../t2r-wt/cz-gloves4")     # (cz-gloves3 + YELLOW WORK GLOVES without the snow mask)
 GLOVE_TEMPLATE = {"m": "militia-male-hat-08", "f": "militia-female-hat-13"}    # the look2-mesh record a glove part copies (as the hats and masks)
 
 
@@ -1167,27 +1167,45 @@ OUTFIT_LIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__fil
 OUTFIT_DIR = os.environ.get("T2R_CZ_OUTFITS_DIR", "")
 OUTFIT_SW = os.environ.get("T2R_CZ_OUTFITS", "0")
 OUTFIT_ROWS = {
-    "m": {"hat": (("PILOT HAT", "t2r-hw-m-aviator-001"), ("BLACK DURAG", "t2r-hw-m-durag-blk1"), ("PURPLE DURAG", "t2r-hw-m-durag-pur1"),
-                  ("CAMO CAP", "t2r-hw-mjc"), ("NICK'S BEANIE", "t2r-hw-nk")),
-          "torso": (("NICK'S JACKET AND VEST", "t2rnk-top", "t2rnk-vst-cloth"), ("SETH'S JACKET", "t2rot-m-seths-shirt", "t2rot-m-sethj-jacket-cloth"),
-                    ("ISAAC'S COAT", "t2rot-m-isaac-jacket-body", "t2rot-m-isaac-jacket-cloth"), ("JORDAN'S HOODIE", "t2rjo-mtopa", "t2rot-m-jrdan-string-cloth"),
-                    ("OWEN'S JACKET", "t2rot-m-owent-no-backpack-body")),
-          "lower": (("NICK'S PANTS", "t2rnk-low"), ("SETH'S PANTS", "t2rsth-lw"), ("ISAAC'S PANTS", "t2rot-m-isalo-jacket-body"),
-                    ("JORDAN'S PANTS", "t2rjo-mlowa"), ("OWEN'S PANTS", "t2rot-m-owenl-no-backpack-body")),
-          "backpack": (("OWEN'S BACKPACK", "t2rot-m-owenb-body", "t2rot-m-owenb-backpack-chains-cloth"),)},
-    "f": {"hat": (("PILOT HAT", "t2r-hw-f-aviator-001"), ("BLACK DURAG", "t2r-hw-f-durag-blk1"), ("PURPLE DURAG", "t2r-hw-f-durag-pur1"),
-                  ("CAMO CAP", "t2r-hw-fjc")),
-          "torso": (("LEAH'S VEST", "t2rle-top", "t2rle-vst-cloth"), ("WHITNEY'S JACKET", "t2rot-f-whitney-nogore-torso"),
-                    ("MARIA'S JACKET", "t2rot-f-mas", "t2rot-f-maja-cloth"), ("DINA'S JACKET", "t2rotf-dina-no-backpack-jacket", "t2rotf-dins-jacket-shirt"),
-                    ("ABBY'S JACKET", "t2rot-f-abby-nobackpack-jacket")),
-          "lower": (("LEAH'S PANTS", "t2rle-low"), ("WHITNEY'S PANTS", "t2rot-f-whitney-nogore-legs"), ("MARIA'S PANTS", "t2rot-f-map", "t2rot-fmab")),
+    # (durags and the pilot hat cut until their hair has had a full pass: OUTFIT_CUT)
+    "m": {"hat": (("CAMO CAP", "t2r-hw-mjc"), ("PATCH BEANIE", "t2r-hw-nk")),
+          "torso": (("PUFFER VEST AND JACKET", "t2rnk-top", "t2rnk-vst-cloth"), ("DENIM JACKET", "t2rot-m-seths-shirt", "t2rot-m-sethj-jacket-cloth"),
+                    ("FIELD PARKA", "t2rot-m-isaac-jacket-body", "t2rot-m-isaac-jacket-cloth"), ("PULLOVER HOODIE", "t2rjo-mtopa", "t2rot-m-jrdan-string-cloth"),
+                    ("HOODED PARKA", "t2rot-m-owent-no-backpack-body")),
+          "lower": (("BELTED WORK PANTS", "t2rnk-low"), ("RANCHER JEANS", "t2rsth-lw"), ("STONE CARGO PANTS", "t2rot-m-isalo-jacket-body"),
+                    ("CARGO PANTS, THIGH HOLSTER", "t2rjo-mlowa"), ("WORN CARGO PANTS", "t2rot-m-owenl-no-backpack-body")),
+          "backpack": (("ASSAULT PACK", "t2rot-m-owenb-body", "t2rot-m-owenb-backpack-chains-cloth"),)},
+    "f": {"hat": (("CAMO CAP", "t2r-hw-fjc"),),
+          "torso": (("TAN PUFFER VEST", "t2rle-top", "t2rle-vst-cloth"), ("TWO-TONE JACKET", "t2rot-f-whitney-nogore-torso"),
+                    ("CHORE COAT", "t2rot-f-mas", "t2rot-f-maja-cloth"), ("SHEARLING JACKET", "t2rotf-dina-no-backpack-jacket", "t2rotf-dins-jacket-shirt"),
+                    ("BOMBER JACKET", "t2rot-f-abby-nobackpack-jacket")),
+          "lower": (("SLIM CARGO PANTS", "t2rle-low"), ("PATCHED CARGO PANTS", "t2rot-f-whitney-nogore-legs"), ("GREY TROUSERS", "t2rot-f-map", "t2rot-fmab")),
           "backpack": ()}}
-OUTFIT_FACES = {"m": (dict(label="NICK", cap=("t2rnkface",), bare=("t2rnkfac2", "t2rnk-hair-abbysbx-prisoner-head")),), "f": ()}
-OUTFIT_HALFMASK = {"NICK": "FACE 14"}          # (a face without a cloth of its own wears the cloth of this FACE row)
-OUTFIT_OWN_HOLSTER = ("JORDAN'S PANTS",)     # (a thigh holster of their own, at the place of the d-legs kit's)
+OUTFIT_FACES = {"m": (dict(label="FACE 18", cap=("t2rnkface",), bare=("t2rnkfac2", "t2rnk-hair-abbysbx-prisoner-head"),
+                          hats={"cap": "t2rnk-hair-capxxxx-prisoner-head", "jc": "t2rnk-hair-jcxxxxx-prisoner-head",
+                                "bnc": "t2rnk-hair-bncxxxx-prisoner-head", "fp": "t2rnk-hair-fpxxxxx-prisoner-head"}),), "f": ()}
+# FACE 18's hair under headwear: one copy of the bare hair per group of crown hats; LOD0 is the hair groomed under one hat of the
+# group (the per-hat method of the other hair faces: pressed under the band, no cut end in the open; tools/models/fix1204/nkgroom.py),
+# LOD1-3 keep only the triangles that stand through none of the group's hats (nickhair.py). The groups are the ones whose groom fits
+# every hat of the group (bald check + hair-through check of FACE 18).
+# A crown hat outside these groups draws the head under it without hair, as before.
+OUTFIT_HAT_HAIR = {"WLF CAP": "cap", "PATROL CAP": "cap", "FIELD CAP": "cap", "BALL CAP": "cap", "PATCH CAP": "cap", "CAMO CAP": "jc",
+                   "COWBOY HAT": "cap", "RANCHER HAT": "cap", "SLOUCH BEANIE": "jc",
+                   "BEANIE": "bnc", "WOOL BEANIE": "bnc", "FOLDED BEANIE": "fp", "PATCH BEANIE": "fp"}
+OUTFIT_HALFMASK = {"FACE 18": "FACE 14"}          # (a face without a cloth of its own wears the cloth of this FACE row)
+OUTFIT_OWN_HOLSTER = ("CARGO PANTS, THIGH HOLSTER",)     # (a thigh holster of their own, at the place of the d-legs kit's)
+# the cut rows (the paks stay in OUTFIT_DIR): {sex: ((label, pak), ...)}
+OUTFIT_CUT = {"m": (("PILOT HAT", "t2r-hw-m-aviator-001"), ("BLACK DURAG", "t2r-hw-m-durag-blk1"), ("PURPLE DURAG", "t2r-hw-m-durag-pur1")),
+              "f": (("PILOT HAT", "t2r-hw-f-aviator-001"), ("BLACK DURAG", "t2r-hw-f-durag-blk1"), ("PURPLE DURAG", "t2r-hw-f-durag-pur1"))}
 OUTFIT_TIGHT = ("PILOT HAT", "BLACK DURAG", "PURPLE DURAG")
-OUTFIT_SMALL_HATS = ("CAMO CAP", "BLACK DURAG", "PURPLE DURAG", "NICK'S BEANIE")      # (a gas mask's under-hat shape: not the big hats')
-OUTFIT_LIKE = {"CAMO CAP": "BALL CAP", "NICK'S BEANIE": "BEANIE", "PILOT HAT": "BEANIE", "BLACK DURAG": "BEANIE", "PURPLE DURAG": "BEANIE"}   # the hair parts of which hat row
+OUTFIT_SMALL_HATS = ("CAMO CAP", "BLACK DURAG", "PURPLE DURAG", "PATCH BEANIE")      # (a gas mask's under-hat shape: not the big hats')
+OUTFIT_LIKE = {"CAMO CAP": "BALL CAP", "PATCH BEANIE": "BEANIE", "PILOT HAT": "BEANIE", "BLACK DURAG": "BEANIE", "PURPLE DURAG": "BEANIE"}   # the hair parts of which hat row
+# per face, where another row's hair cut fits better (a clip check of every combination: PATCH BEANIE is tighter than BEANIE;
+# on FACE 02 the BEANIE cut stood through it at the temple, 457 px, the FOLDED BEANIE cut 143 px)
+OUTFIT_LIKE_FACE = {("PATCH BEANIE", "FACE 02"): "FOLDED BEANIE"}
+# per body type: the male CAMO CAP wears the FIELD CAP cut (its strap opening showed scalp over the BALL CAP cut: about 1200 px
+# on FACE 02 / 05, about 220 px with the FIELD CAP cut); the female rows have no FIELD CAP and keep the BALL CAP cut
+OUTFIT_LIKE_SEX = {("CAMO CAP", "m"): "FIELD CAP"}
 
 
 def _outfits():
@@ -1214,7 +1232,12 @@ def outfit_rows(sex, cat):
 def outfit_faces(sex):
     if not OUTFITS or (OUTFIT_SW in ("m", "f") and OUTFIT_SW != sex):
         return []
-    return [x for x in OUTFIT_FACES[sex] if all(a in OUTFITS for a in x["cap"] + x["bare"])]
+    return [x for x in OUTFIT_FACES[sex] if all(a in OUTFITS for a in outfit_face_paks(x))]
+
+
+def outfit_face_paks(x):
+    """every pak (= part) of an OUTFIT_FACES row: the head under headwear, the bare head + hair, the hair under each hat group"""
+    return list(x["cap"]) + list(x["bare"]) + sorted(x.get("hats", {}).values())
 
 
 def outfit_fits(sex):
@@ -1227,7 +1250,7 @@ def outfit_fits(sex):
 def outfit_paks(sex):
     """the paks of OUTFITS the rows of this sex wear"""
     out = {a for c in ("hat", "torso", "lower", "backpack") for x in outfit_rows(sex, c) for a in x[1:]}
-    return out | {a for x in outfit_faces(sex) for a in x["cap"] + x["bare"]} | {v[1] for v in outfit_fits(sex).values()}
+    return out | {a for x in outfit_faces(sex) for a in outfit_face_paks(x)} | {v[1] for v in outfit_fits(sex).values()}
 
 
 for _sx in SEXES:
@@ -1237,7 +1260,7 @@ for _sx in SEXES:
             for _a in _x[1:]:
                 MOD_PARTS[_a] = (_a, _t)
     for _x in outfit_faces(_sx):
-        for _a in _x["cap"] + _x["bare"]:
+        for _a in outfit_face_paks(_x):
             MOD_PARTS[_a] = (_a, HAT_TEMPLATE[_sx] if "-hair-" in _a else "militia-%s-head-%s" % (_s, "14" if _sx == "m" else "04"))
     for _lb, (_p, _a) in outfit_fits(_sx).items():
         MOD_PARTS[_p] = (_a, "militia-%s-head-%s" % (_s, _lb[-2:]))
@@ -1262,7 +1285,7 @@ def _outfit_rows(T, sex):
     for x in outfit_rows(sex, "backpack"):
         T["backpack"].append(item(x[0], x[1:], paks=x[1:], tier=_tier(x[1:]), note=note))
     for x in outfit_faces(sex):
-        ps = list(x["cap"] + x["bare"])
+        ps = outfit_face_paks(x)
         T["face"].append(item(x["label"], ps, paks=ps, tier=_tier(ps), note=note))
 
 
@@ -1271,8 +1294,10 @@ def _outfit_hair(T, sex):
     def hide(it, parts):
         it["hide"] = list(it.get("hide", ())) + [x for x in parts if x not in it.get("hide", ())]
     for x in outfit_faces(sex):
+        hh = x.get("hats", {})
         for it in T["hat"]:
-            hide(it, x["bare"] if covers_crown(it) else x["cap"])
+            own = hh.get(OUTFIT_HAT_HAIR.get(it["label"])) if covers_crown(it) else None
+            hide(it, (list(x["bare"]) if covers_crown(it) else list(x["cap"])) + [a for a in sorted(hh.values()) if a != own])
     for lb, (part, pak) in outfit_fits(sex).items():
         row = next(it for it in T["face"] if it["label"] == lb)
         others = list(row["parts"])
@@ -1394,7 +1419,8 @@ def table():
                 crown = any("-hat-" in p or p.startswith("t2r-hw-") for p in it["parts"]) or any(h.endswith("-hooddown") for h in it.get("hide", ()))
                 hd = []
                 for bare, hat, per_hat, face in hsets:
-                    like = it["label"] if it["label"] in per_hat or not OUTFITS else OUTFIT_LIKE.get(it["label"])
+                    like = it["label"] if it["label"] in per_hat or not OUTFITS else OUTFIT_LIKE_SEX.get((it["label"], sex), OUTFIT_LIKE.get(it["label"]))
+                    like = OUTFIT_LIKE_FACE.get((it["label"], face), like) if OUTFITS and fac == "wlf" else like
                     if per_hat and crown:
                         assert like in per_hat, "hair_parts.json: %s %s %s has no per-hat hair for the crown row %r" % (fac, sex, face, it["label"])
                     own = per_hat.get(like, []) if crown else []
@@ -1477,10 +1503,10 @@ U_PLAIN = ("og", "kellie", "ach")    # kinds that are no challenge: a plain line
 # is the table the achievements page reads for its "UNLOCKS: <label>" line. No hidden achievement is used (its name must not show).
 U_ACH = {
     "ISLANDER LONG COAT": ("bow_50", "ROBIN HOOD"),               # down 250 enemies with the bow
-    "ELDER'S HOODED COAT": ("sera_12", "THE PROPHET PROVIDES"),   # survive 12 weeks as the Seraphites
+    "HOODED ELDER COAT": ("sera_12", "THE PROPHET PROVIDES"),   # survive 12 weeks as the Seraphites
     "M-65 JACKET": ("wlf_12", "WOLF PACK"),                       # survive 12 weeks as the WLF
     "TORTURED": ("lockbox_10", "SAFECRACKER"),                    # open 25 lockboxes in Interrogation
-    "ABBY'S GAS MASK": ("se_hammer", "HAMMER TIME"),              # 50 special executions with a hammer in hand
+    "RUBBER GAS MASK": ("se_hammer", "HAMMER TIME"),              # 50 special executions with a hammer in hand
 }
 U_NLEVEL = 10
 # counted labels: id = the ext's per-match counter (g_mis_cnt index; 1..20 and 40..52 = the daily mission ids, 54..63 booked for this by
@@ -1663,7 +1689,7 @@ U_COOL = {
     "WLF CAP": 1, "PATROL CAP": 1, "FIELD CAP": 1, "BALL CAP": 1, "PATCH CAP": 1, "FADED CAP": 1, "HOOD UP": 1, "HOOD DOWN": 1,
     "GAS MASK": 3, "HALF MASK": 3, "HALF MASK I": 3, "HALF MASK II": 3,
     "BEANIE": 2, "SLOUCH BEANIE": 2, "WOOL BEANIE": 3, "FOLDED BEANIE": 3, "RANCHER HAT": 4, "COWBOY HAT": 4,
-    "DINA'S GAS MASK": 4, "ELLIE'S GAS MASK": 4, "LEV'S GAS MASK": 4, "ABBY'S GAS MASK": 5, "BONG MASK": 5,
+    "BLACK RESPIRATOR": 4, "CLEAR RESPIRATOR": 4, "CARTRIDGE RESPIRATOR": 4, "RUBBER GAS MASK": 5, "BONG MASK": 5,
     # WLF tops: knitwear and vests plain, harness rigs in the middle, leather and hooded rigs on top
     "CREW SWEATER": 1, "OVERSHIRT": 1, "LIGHT JACKET": 1, "FLEECE VEST": 1, "QUILTED VEST": 1, "PUFFER VEST": 1, "HALF-ZIP PULLOVER": 1,
     "PATCH VEST": 2, "FIELD JACKET": 2, "WORK JACKET": 2, "WORN ZIP JACKET": 2, "ROLLED-SLEEVE JACKET": 2, "UTILITY JACKET": 2,
@@ -1677,8 +1703,8 @@ U_COOL = {
     "TAN RAINCOAT": 2, "WEATHERED RAINCOAT": 2, "LEATHER RAINCOAT": 2, "WORN LEATHER RAINCOAT": 2, "RAGGED SHIRT": 2,
     "RAINCOAT, HOLSTER STRAP": 3, "RAINCOAT, MACHETE SLING": 3, "RAINCOAT, KNIFE STRAP": 3, "SHIRT, HOLSTER STRAP": 3,
     "SHIRT, MACHETE SLING": 3, "OPEN RAGGED SHIRT": 3, "ISLANDER SHIRT": 3,
-    "SHIRT, KNIFE HARNESS": 4, "ELDER'S TUNIC": 4, "TORN SLEEVELESS TOP": 4, "HOODED RAINCOAT": 4,
-    "TORTURED": 5, "ELDER'S HOODED COAT": 5, "ISLANDER LONG COAT": 5,
+    "SHIRT, KNIFE HARNESS": 4, "ELDER TUNIC": 4, "TORN SLEEVELESS TOP": 4, "HOODED RAINCOAT": 4,
+    "TORTURED": 5, "HOODED ELDER COAT": 5, "ISLANDER LONG COAT": 5,
     # legs and bags
     "BROWN CARGO PANTS": 1, "KHAKI CARGO PANTS": 1, "OLIVE CARGO PANTS": 1, "BELTED CARGO PANTS": 2, "FADED CARGO PANTS": 2,
     "CARGO PANTS, DROP HOLSTER": 3, "LINEN TROUSERS": 1, "WOOL TROUSERS": 1, "FIELD TROUSERS": 2,
@@ -1699,14 +1725,14 @@ U_TIER = {
     "QUILTED VEST": 1, "QUILTED VEST, HARNESS": 1, "FLEECE VEST": 1, "PUFFER VEST": 1, "UTILITY VEST": 1, "JACKET AND HOODIE": 1,
     "OPEN JACKET": 1, "FADED CARGO PANTS": 1,
     # medium
-    "COWBOY HAT": 2, "RANCHER HAT": 2, "BEANIE": 2, "FOLDED BEANIE": 2, "WOOL BEANIE": 2, "DINA'S GAS MASK": 2, "ELLIE'S GAS MASK": 2,
+    "COWBOY HAT": 2, "RANCHER HAT": 2, "BEANIE": 2, "FOLDED BEANIE": 2, "WOOL BEANIE": 2, "BLACK RESPIRATOR": 2, "CLEAR RESPIRATOR": 2,
     "HALF-ZIP PULLOVER": 2, "SOFTSHELL JACKET": 2, "LIGHT JACKET": 2, "KHAKI CARGO PANTS": 2,
     # hard
-    "LEV'S GAS MASK": 3, "CANVAS JACKET": 3, "DARK JACKET, HARNESS": 3, "BELTED CARGO PANTS": 3, "ELDER'S TUNIC": 3, "ISLANDER SHIRT": 3,
+    "CARTRIDGE RESPIRATOR": 3, "CANVAS JACKET": 3, "DARK JACKET, HARNESS": 3, "BELTED CARGO PANTS": 3, "ELDER TUNIC": 3, "ISLANDER SHIRT": 3,
     "HOODED RAINCOAT": 3,
     # elite
-    "ABBY'S GAS MASK": 4, "FIELD JACKET": 4, "M-65 JACKET": 4, "ISLANDER LONG COAT": 4, "TORN SLEEVELESS TOP": 4, "TORTURED": 4,
-    "ELDER'S HOODED COAT": 4,
+    "RUBBER GAS MASK": 4, "FIELD JACKET": 4, "M-65 JACKET": 4, "ISLANDER LONG COAT": 4, "TORN SLEEVELESS TOP": 4, "TORTURED": 4,
+    "HOODED ELDER COAT": 4,
 }
 U_TIER_M = {
     "WLF CAP": 1, "PATROL CAP": 1, "FIELD CAP": 1, "BALL CAP": 1, "CREW SWEATER": 1, "FIELD JACKET": 1, "PATCH VEST": 1,
@@ -1731,10 +1757,10 @@ def unlock_tier(sex, label):
 # Seraphites' own kit - bow, hunting rifle, the knife in the dark, the clan - instead of the WLF's rifles and pistols.
 U_PIN = {
     "COWBOY HAT": "exec-frontier-rifle", "RANCHER HAT": "downs-revolver",
-    "ISLANDER LONG COAT": "downs-bow", "ISLANDER SHIRT": "exec-bow", "ELDER'S TUNIC": "downs-hunting-rifle",
-    "ELDER'S HOODED COAT": "exec-hunting-rifle", "TORTURED": "interrogations-denied", "TORN SLEEVELESS TOP": "kills-while-hurt",
+    "ISLANDER LONG COAT": "downs-bow", "ISLANDER SHIRT": "exec-bow", "ELDER TUNIC": "downs-hunting-rifle",
+    "HOODED ELDER COAT": "exec-hunting-rifle", "TORTURED": "interrogations-denied", "TORN SLEEVELESS TOP": "kills-while-hurt",
     # the story masks by whose they are: Lev's bow, Ellie's switchblade, Abby's fists, Dina at your side
-    "LEV'S GAS MASK": "downs-bow", "ELLIE'S GAS MASK": "shiv-kills", "ABBY'S GAS MASK": "special-executions", "DINA'S GAS MASK": "revives",
+    "CARTRIDGE RESPIRATOR": "downs-bow", "CLEAR RESPIRATOR": "shiv-kills", "RUBBER GAS MASK": "special-executions", "BLACK RESPIRATOR": "revives",
     "HOODED JACKET, HARNESS": "rank",                    # VETERAN (the M-65 JACKET had it; that one is an achievement's now)
     "WORK JACKET": "flawless",                           # (elite on the male list: UNTOUCHED)
 }
@@ -1754,16 +1780,41 @@ if KELLIE:
 # rows added after release: a feat of their own (feat, level), off the ladder (a row on it moves the feats of every row behind it)
 U_ADDED = {"WAXED RAINCOAT": ("downs-bow", 5), "NOMAD PONCHO": ("weeks", 8), "BUCK HEAD PACK": ("downs-hunting-rifle", 4),
            "WORN BUCK HEAD PACK": ("exec-bow", 5), "NOMAD GAS MASK": ("molotov-downs", 5), "BURLAP MASK": ("shiv-kills", 4),
-           "GREEN ROBE": ("special-executions", 5), "GREY ROBE": ("shiv-kills", 3), "BROWN ROBE": ("survivors", 4), "OLIVE BELTED COAT": ("streak", 4),
-           "DARK BELTED COAT": ("long-range-downs", 5), "DARK NOMAD PONCHO": ("last-one-standing", 4), "CORD BELTED COAT": ("exec-hunting-rifle", 4)}
+           "GREY ROBE": ("shiv-kills", 3), "BROWN ROBE": ("survivors", 4), "OLIVE BELTED COAT": ("streak", 4),
+           "DARK BELTED COAT": ("long-range-downs", 5), "OLIVE NOMAD PONCHO": ("last-one-standing", 4), "CORD BELTED COAT": ("exec-hunting-rifle", 4)}
+# THE NEW ROWS' CHALLENGES (a list of all the new clothes and their challenges, editable by hand; shared items such as one character's gloves
+# unlock together for both body types): customize_new_unlocks.csv, one
+# line per (faction, category, item) = the same challenge and count for both body types. A listed row is off the ladder (U_ADDED rule) and
+# its line wins over U_ADDED / U_OUTFITS / the GLOVES and ARMOR ladders. Columns: faction, category, item, body (both / male / female: which
+# lists hold it, written by the export, not read), challenge (a U_CHAL key; no mapwins / og), count; the rest is text for the reader.
+NEW_UNLOCKS_CSV = os.path.join(os.path.dirname(os.path.abspath(__file__)), "customize_new_unlocks.csv")
+
+
+def _new_unlocks():
+    import csv
+    if not os.path.exists(NEW_UNLOCKS_CSV):
+        return {}
+    out = {}
+    with open(NEW_UNLOCKS_CSV, newline="", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            if not (r.get("item") or "").strip():
+                continue
+            k = (r["faction"].strip().lower(), r["category"].strip().lower(), r["item"].strip().upper())
+            ch, n = r["challenge"].strip(), int(r["count"])
+            assert ch in U_CHAL and ch not in ("mapwins", "og") and n >= 1, f"{NEW_UNLOCKS_CSV}: {k}: challenge {ch!r} / count {n}"
+            assert k not in out, f"{NEW_UNLOCKS_CSV}: {k} listed twice"
+            out[k] = (ch, n)
+    return out
+
+
 # the rows of OUTFITS: a feat of their own (feat, level), off the ladder (a row on it moves the feats of every row behind it)
 U_OUTFITS = {"PILOT HAT": ("long-range-downs", 6), "BLACK DURAG": ("rapid-kills", 4), "PURPLE DURAG": ("rapid-kills", 6), "CAMO CAP": ("downs-hunting-rifle", 4),
-             "NICK'S BEANIE": ("marks", 4), "NICK'S JACKET AND VEST": ("exec-9mm", 6), "SETH'S JACKET": ("weeks", 5), "ISAAC'S COAT": ("executions", 8),
-             "JORDAN'S HOODIE": ("downs-9mm", 5), "OWEN'S JACKET": ("revives", 6), "NICK'S PANTS": ("assists", 4), "SETH'S PANTS": ("matches", 4),
-             "ISAAC'S PANTS": ("executions", 6), "JORDAN'S PANTS": ("downs-revolver", 4), "OWEN'S PANTS": ("gifts", 5), "OWEN'S BACKPACK": ("crafts", 6),
-             "NICK": ("shiv-kills", 6), "LEAH'S VEST": ("marks", 6), "WHITNEY'S JACKET": ("retaliations", 5), "MARIA'S JACKET": ("rank", 9),
-             "DINA'S JACKET": ("heals", 6), "ABBY'S JACKET": ("melee-downs", 8), "LEAH'S PANTS": ("assists", 5), "WHITNEY'S PANTS": ("downs-shorty", 4),
-             "MARIA'S PANTS": ("rank", 7)} if OUTFITS else {}
+             "PATCH BEANIE": ("marks", 4), "PUFFER VEST AND JACKET": ("exec-9mm", 6), "DENIM JACKET": ("weeks", 5), "FIELD PARKA": ("executions", 8),
+             "PULLOVER HOODIE": ("downs-9mm", 5), "HOODED PARKA": ("revives", 6), "BELTED WORK PANTS": ("assists", 4), "RANCHER JEANS": ("matches", 4),
+             "STONE CARGO PANTS": ("executions", 6), "CARGO PANTS, THIGH HOLSTER": ("downs-revolver", 4), "WORN CARGO PANTS": ("gifts", 5), "ASSAULT PACK": ("crafts", 6),
+             "FACE 18": ("shiv-kills", 6), "TAN PUFFER VEST": ("marks", 6), "TWO-TONE JACKET": ("retaliations", 5), "CHORE COAT": ("rank", 9),
+             "SHEARLING JACKET": ("heals", 6), "BOMBER JACKET": ("melee-downs", 8), "SLIM CARGO PANTS": ("assists", 5), "PATCHED CARGO PANTS": ("downs-shorty", 4),
+             "GREY TROUSERS": ("rank", 7)} if OUTFITS else {}
 
 
 # A row taken out of a list after release moves the ladder: every later row of that list (and the lists after it, which go on
@@ -1772,6 +1823,9 @@ U_OUTFITS = {"PILOT HAT": ("long-range-downs", 6), "BLACK DURAG": ("rapid-kills"
 # runs as if it still stood there as the default; the new default takes its old place on the ladder and is then made free.
 # (Tan Raincoat of the male Seraphites was removed and Weathered Raincoat made the default instead)
 LADDER_GHOST = {("scar", "m"): {"torso": ("TAN RAINCOAT", 0, 1)}}
+
+
+NEW_UNLOCKS = _new_unlocks()
 
 
 def assign_unlocks(key, T, cats):
@@ -1788,7 +1842,8 @@ def assign_unlocks(key, T, cats):
             dflt = g[1]
         # the items wearable in MP today (tier 1) take the easy end of the ladder: the first unlocks are ones the player can put on
         rest = sorted((k for k in range(len(items)) if k != dflt and items[k]["label"] != "NONE" and items[k]["label"] not in U_EXCLUSIVE
-                       and items[k]["label"] not in U_ADDED and items[k]["label"] not in U_OUTFITS),
+                       and items[k]["label"] not in U_ADDED and items[k]["label"] not in U_OUTFITS
+                       and (key[0], c, items[k]["label"]) not in NEW_UNLOCKS),
                       key=lambda k: (items[k]["tier"], k))   # (bare head: never a reward)
         turn = {}
         for it in items:
@@ -1826,7 +1881,9 @@ def assign_unlocks(key, T, cats):
                 _MAP_TURN[0] += 1
             items[k]["unlock"] = (ch, n, mp)
         for it in items:
-            if it["label"] in U_EXCLUSIVE:
+            if (key[0], c, it["label"]) in NEW_UNLOCKS:
+                it["unlock"] = NEW_UNLOCKS[(key[0], c, it["label"])] + (0,)
+            elif it["label"] in U_EXCLUSIVE:
                 it["unlock"] = (U_EXCLUSIVE[it["label"]], 1, 0)
             elif it["label"] in U_ADDED:
                 it["unlock"] = (U_ADDED[it["label"]][0], U_CHAL[U_ADDED[it["label"]][0]][4][U_ADDED[it["label"]][1] - 1], 0)
