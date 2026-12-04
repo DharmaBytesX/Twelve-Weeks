@@ -900,3 +900,6 @@ e1c8d0	e28d30	high	1	same instructions checked; crash guards + mover vtable
 2ca41e8	2cda4e8	high	1	same instructions checked; crash guards + mover vtable
 b46290	b50b70	high	1	same instructions checked; crash guards + mover vtable
 b46170	b50a50	high	1	same instructions checked; crash guards + mover vtable
+1c912d9	1cb51f9	high	1	same instructions checked; crash guards
+1c91701	1cb5621	high	1	same instructions checked; crash guards
+e1730a	e2377a	medium	0	code-vtable-aligned; instructions differ; crash guard signature absent in -l

@@ -900,3 +900,6 @@ e1c8d0	e1d530	high	1	same instructions checked; crash guards + mover vtable
 2ca41e8	2ca53e8	high	1	same instructions checked; crash guards + mover vtable
 b46290	b46ef0	high	1	same instructions checked; crash guards + mover vtable
 b46170	b46dd0	high	1	same instructions checked; crash guards + mover vtable
+1c912d9	1c91e89	high	1	same instructions checked; crash guards
+1c91701	1c922b1	high	1	same instructions checked; crash guards
+e1730a	e17f6a	high	1	same instructions checked; crash guards
