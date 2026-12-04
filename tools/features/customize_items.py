@@ -906,7 +906,15 @@ OUTFIT_ROWS = {
                     ("BOMBER JACKET", "t2rot-f-abby-nobackpack-jacket")),
           "lower": (("SLIM CARGO PANTS", "t2rle-low"), ("PATCHED CARGO PANTS", "t2rot-f-whitney-nogore-legs"), ("GREY TROUSERS", "t2rot-f-map", "t2rot-fmab")),
           "backpack": ()}}
-OUTFIT_FACES = {"m": (dict(label="FACE 18", cap=("t2rnkface",), bare=("t2rnkfac2", "t2rnk-hair-abbysbx-prisoner-head")),), "f": ()}
+OUTFIT_FACES = {"m": (dict(label="FACE 18", cap=("t2rnkface",), bare=("t2rnkfac2", "t2rnk-hair-abbysbx-prisoner-head"),
+                          hats={"cap": "t2rnk-hair-capxxxx-prisoner-head", "jc": "t2rnk-hair-jcxxxxx-prisoner-head",
+                                "brm": "t2rnk-hair-brmxxxx-prisoner-head", "bnc": "t2rnk-hair-bncxxxx-prisoner-head"}),), "f": ()}
+# FACE 18's hair under headwear (the bare hair never moves, under a hat only the triangles that stand through it are hidden):
+# one copy of the bare hair per group of crown hats, cut against every hat of its group (made offline).
+# A crown hat outside these groups draws the head under it without hair, as before.
+OUTFIT_HAT_HAIR = {"WLF CAP": "cap", "PATROL CAP": "cap", "FIELD CAP": "cap", "BALL CAP": "cap", "PATCH CAP": "cap", "CAMO CAP": "jc",
+                   "COWBOY HAT": "brm", "RANCHER HAT": "brm",
+                   "BEANIE": "bnc", "FOLDED BEANIE": "bnc", "WOOL BEANIE": "bnc", "SLOUCH BEANIE": "bnc", "PATCH BEANIE": "bnc"}
 OUTFIT_HALFMASK = {"FACE 18": "FACE 14"}          # (a face without a cloth of its own wears the cloth of this FACE row)
 OUTFIT_OWN_HOLSTER = ("CARGO PANTS, THIGH HOLSTER",)     # (a thigh holster of their own, at the place of the d-legs kit's)
 # the cut rows (the paks stay in OUTFIT_DIR): {sex: ((label, pak), ...)}
@@ -915,6 +923,9 @@ OUTFIT_CUT = {"m": (("PILOT HAT", "t2r-hw-m-aviator-001"), ("BLACK DURAG", "t2r-
 OUTFIT_TIGHT = ("PILOT HAT", "BLACK DURAG", "PURPLE DURAG")
 OUTFIT_SMALL_HATS = ("CAMO CAP", "BLACK DURAG", "PURPLE DURAG", "PATCH BEANIE")      # (a gas mask's under-hat shape: not the big hats')
 OUTFIT_LIKE = {"CAMO CAP": "BALL CAP", "PATCH BEANIE": "BEANIE", "PILOT HAT": "BEANIE", "BLACK DURAG": "BEANIE", "PURPLE DURAG": "BEANIE"}   # the hair parts of which hat row
+# per face, where another row's hair cut fits better (a clip check of every combination: PATCH BEANIE is tighter than BEANIE;
+# on FACE 02 the BEANIE cut stood through it at the temple, the FOLDED BEANIE cut much less)
+OUTFIT_LIKE_FACE = {("PATCH BEANIE", "FACE 02"): "FOLDED BEANIE"}
 
 
 def _outfits():
@@ -941,7 +952,12 @@ def outfit_rows(sex, cat):
 def outfit_faces(sex):
     if not OUTFITS or (OUTFIT_SW in ("m", "f") and OUTFIT_SW != sex):
         return []
-    return [x for x in OUTFIT_FACES[sex] if all(a in OUTFITS for a in x["cap"] + x["bare"])]
+    return [x for x in OUTFIT_FACES[sex] if all(a in OUTFITS for a in outfit_face_paks(x))]
+
+
+def outfit_face_paks(x):
+    """every pak (= part) of an OUTFIT_FACES row: the head under headwear, the bare head + hair, the hair under each hat group"""
+    return list(x["cap"]) + list(x["bare"]) + sorted(x.get("hats", {}).values())
 
 
 def outfit_fits(sex):
@@ -954,7 +970,7 @@ def outfit_fits(sex):
 def outfit_paks(sex):
     """the paks of OUTFITS the rows of this sex wear"""
     out = {a for c in ("hat", "torso", "lower", "backpack") for x in outfit_rows(sex, c) for a in x[1:]}
-    return out | {a for x in outfit_faces(sex) for a in x["cap"] + x["bare"]} | {v[1] for v in outfit_fits(sex).values()}
+    return out | {a for x in outfit_faces(sex) for a in outfit_face_paks(x)} | {v[1] for v in outfit_fits(sex).values()}
 
 
 for _sx in SEXES:
@@ -964,7 +980,7 @@ for _sx in SEXES:
             for _a in _x[1:]:
                 MOD_PARTS[_a] = (_a, _t)
     for _x in outfit_faces(_sx):
-        for _a in _x["cap"] + _x["bare"]:
+        for _a in outfit_face_paks(_x):
             MOD_PARTS[_a] = (_a, HAT_TEMPLATE[_sx] if "-hair-" in _a else "militia-%s-head-%s" % (_s, "14" if _sx == "m" else "04"))
     for _lb, (_p, _a) in outfit_fits(_sx).items():
         MOD_PARTS[_p] = (_a, "militia-%s-head-%s" % (_s, _lb[-2:]))
@@ -989,7 +1005,7 @@ def _outfit_rows(T, sex):
     for x in outfit_rows(sex, "backpack"):
         T["backpack"].append(item(x[0], x[1:], paks=x[1:], tier=_tier(x[1:]), note=note))
     for x in outfit_faces(sex):
-        ps = list(x["cap"] + x["bare"])
+        ps = outfit_face_paks(x)
         T["face"].append(item(x["label"], ps, paks=ps, tier=_tier(ps), note=note))
 
 
@@ -998,8 +1014,10 @@ def _outfit_hair(T, sex):
     def hide(it, parts):
         it["hide"] = list(it.get("hide", ())) + [x for x in parts if x not in it.get("hide", ())]
     for x in outfit_faces(sex):
+        hh = x.get("hats", {})
         for it in T["hat"]:
-            hide(it, x["bare"] if covers_crown(it) else x["cap"])
+            own = hh.get(OUTFIT_HAT_HAIR.get(it["label"])) if covers_crown(it) else None
+            hide(it, (list(x["bare"]) if covers_crown(it) else list(x["cap"])) + [a for a in sorted(hh.values()) if a != own])
     for lb, (part, pak) in outfit_fits(sex).items():
         row = next(it for it in T["face"] if it["label"] == lb)
         others = list(row["parts"])
@@ -1112,6 +1130,7 @@ def table():
                 hd = []
                 for bare, hat, per_hat, face in hsets:
                     like = it["label"] if it["label"] in per_hat or not OUTFITS else OUTFIT_LIKE.get(it["label"])
+                    like = OUTFIT_LIKE_FACE.get((it["label"], face), like) if OUTFITS and fac == "wlf" else like
                     if per_hat and crown:
                         assert like in per_hat, "hair_parts.json: %s %s %s has no per-hat hair for the crown row %r" % (fac, sex, face, it["label"])
                     own = per_hat.get(like, []) if crown else []
