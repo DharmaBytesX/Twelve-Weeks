@@ -229,7 +229,7 @@ impl Server {
             self.emit(Json::obj(vec![("ev", Json::str("result")), ("sid", Json::Int(sid as i64)), ("gen", Json::Int(gen)), ("winner", Json::Int(winner)), ("info", info)]));
         }
         for n in notes {
-            self.emit(Json::obj(vec![
+            let ev = Json::obj(vec![
                 ("ev", Json::str("ac")),
                 ("sid", Json::Str(format!("{:08x}", sid))),
                 ("gen", Json::Int(gen)),
@@ -241,7 +241,10 @@ impl Server {
                 ("w", Json::Str(n.w)),
                 ("act", Json::str(n.act)),
                 ("detail", Json::Str(n.detail)),
-            ]));
+            ]);
+            // the notes also go to the local log, so they can be read on the box when no daemon stores them
+            self.log.line(&format!("[{:08x}] ac {}", sid, ev.dump()));
+            self.emit(ev);
         }
     }
 
