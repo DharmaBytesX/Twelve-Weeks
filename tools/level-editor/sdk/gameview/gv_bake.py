@@ -4,7 +4,7 @@ import sys,os,glob,subprocess,struct,pickle,hashlib,numpy as np
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import gvpaths as GP
 m,C=sys.argv[1:3]; C=C if os.path.isabs(C) else os.path.join(GP.CACHE,C); G=(m if os.path.isabs(m) else GP.REPO+'maps-edit/%s/geometry/'%m).replace('\\','/').rstrip('/')+'/'
 C=C.replace('\\','/').rstrip('/'); MD=C+'/map'; os.makedirs(MD,exist_ok=True)
-VER='gv17'; MAPVER='gv16'      # MAPVER: the slow export; VER: everything after it
+VER='gv18'; MAPVER='gv18'      # MAPVER: the slow export; VER: everything after it
 def say(p,t): print('P %d %s'%(p,t),flush=True)
 key=hashlib.md5((MAPVER+repr([(os.path.basename(f),os.path.getsize(f),int(os.path.getmtime(f))) for f in sorted(glob.glob(G+'*.pak'))])).encode()).hexdigest()
 def full(n): return key+(VER if n=='all' else '')
@@ -35,6 +35,7 @@ for fn in sorted(glob.glob(G+'*.pak'))+lightpaks.get(G):
     for t in ndpak.textures(p) if want else ():
         if t['hash'] in want: inpak[t['hash']]=(bytes(p.d[t['data']:t['data']+t['size']]),t['w'],t['mips'])
 hs={h for _,h in out}; os.makedirs('wb/cube',exist_ok=True); need={h for h in hs if not os.path.exists('wb/cube/%016x.bin'%h)}      # the pak holds a small copy; the texture dictionary holds the full one
+import sky; sky.dicts()
 for h,(f,w,hh,data) in (texdict.find(need) if need else {}).items(): open('wb/cube/%016x.bin'%h,'wb').write(data)
 SZ={540672:(256,7),150528:(128,7),55296:(64,7),30720:(32,6),18432:(16,5),52224:(64,6)}
 cubes={}; cb=bytearray()
@@ -42,8 +43,9 @@ for h in hs:
     f='wb/cube/%016x.bin'%h
     if os.path.exists(f):
         d=open(f,'rb').read(); s=SZ.get(len(d))
-        if not s: print('cube size',len(d)); continue
-        r=(d,)+s
+        if not s: print('cube size',len(d))
+        r=(d,)+s if s else inpak.get(h)
+        if not r: continue
     elif h in inpak: r=inpak[h]
     else: print('no cube %016x'%h); continue
     d,w,nm=r; fs=len(d)//6; ok=0; o=0          # whole mips that are really there
@@ -66,10 +68,13 @@ open(C+'/probes.bin','wb').write(struct.pack('<I',n)+rec)
 open(C+'/cubes.bin','wb').write(struct.pack('<I',len(cubes))+b''.join(struct.pack('<4I',w,ok,off,fs) for _,w,ok,off,fs in sorted(cubes.values()))); open(C+'/cubes.dat','wb').write(cb)
 say(82,'sky and map settings')
 import sky,rs,ibl
-r=sky.find(G); f=C+'/sky.bin'
-if r:
-    c,h,P=r; im=sky.image(h,P); a=np.ones(im.shape[:2]+(4,),np.float16); a[...,:3]=np.clip(im,0,65000)
-    open(f,'wb').write(struct.pack('<2I',im.shape[1],im.shape[0])+c[:4].astype('<f4').tobytes()+a.astype('<f2').tobytes())
+f=C+'/sky.bin'
+try: r=sky.find2(G)
+except Exception as e: print('sky',repr(e)[:200]); r=None
+if r:      # the whole sky as the game's own sky program paints it, at the settings in the middle of the map
+    z=pickle.load(open(MD+'/lp.pkl','rb')); q=z[0] if z is not None and len(z[0]) else np.fromfile(MD+'/obj.bin','<f4').reshape(-1,4)[:,:3]; q=q[np.abs(q).sum(1)>1e-3]
+    pt=q[np.argmin(((q-np.median(q,0))**2).sum(1))] if len(q) else np.zeros(3); S_,_=rs.at(G,[float(x) for x in pt]); im=sky.full(r,S_); a=np.ones(im.shape[:2]+(4,),np.float16); a[...,:3]=np.clip(im,0,65000); print('sky',im.shape,'mean',im.mean((0,1)),'at',pt)
+    open(f,'wb').write(struct.pack('<2I',im.shape[1],im.shape[0])+np.float32([[0,0,0,0],[0,0,0,0],[0,0,0,1],[-10,-9,1,r[5]]]).tobytes()+a.astype('<f2').tobytes())
 elif os.path.exists(f): os.remove(f)
 KEYS=['lighting:sun-light:rgbi-r','lighting:sun-light:rgbi-g','lighting:sun-light:rgbi-b','lighting:sun-light:rgbi-i','lighting:sun-light:dir-x','lighting:sun-light:dir-y','lighting:sun-light:dir-z','lighting:sun-light:radius','lighting:ibl-scale','lighting:ibl-scale-background','lighting:enable-colorized-ao',
  'sky:height','sky:rotation','sky:multiply-r','sky:multiply-g','sky:multiply-b','sky:intensity','sky:sky-color-saturation','sky:gamma','tonemap:tonemap-set-point','tonemap:tonemap-light-range-min','tonemap:tonemap-light-range-max','tonemap:tonemap-histogram-sample-position','tonemap:final-exposure-bias',

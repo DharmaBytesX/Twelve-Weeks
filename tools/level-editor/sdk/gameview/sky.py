@@ -55,6 +55,48 @@ def image(h,P):
         t={t['hash']:t for t in ndpak.textures(ndpak.Pak(P))}[h]; fmt,w,hh=t['fmt'],t['w'],t['h']; data=bytes(ndpak.Pak(P).d[t['data']:t['data']+t['size']])
     print('sky texture',w,hh,fmt,len(data)); n=((w+3)//4)*((hh+3)//4)*16
     im=imagecodecs.bcn_decode(data[:n],6,shape=(hh,w,3)).astype(np.float32); np.save(f,im); return im
+def find2(G):
+    """-> (constants, slot names, {slot: texture hash}, program text, pak, dome radius) of the map's sky, or None"""
+    from prefab_level import ndpak
+    import layer_blend as LB, lightpaks, skyeval
+    src=open(LB.__file__).read().replace('if "physical-blend" not in fx:','if False:').replace('out.append((name, slots, vs, ps))','out.append((name, slots, vs, ps, m, pa, pk.U(e + 8)))'); ns={}; exec(compile(src.split('def disasm')[0],'lb','exec'),ns)
+    for P in sorted(lightpaks.get(G),key=lambda f:'sky' not in os.path.basename(f)):
+        p=ndpak.Pak(P); pk=LB.Pak(P); ge=[i for i in p.items if i[1]=='GEOMETRY_1']
+        if not ge: continue
+        for m in ns['materials'](pk):
+            if 'g_tNdFetchColorHdr01Map' not in m[1] or 'sky' not in m[0]: continue
+            tl=pk.P(m[4]+0x20); hs={}
+            for j in range(len(m[1])):
+                q=pk.P(tl+0x30*j+0x18)
+                if q: hs[j]=struct.unpack_from('<Q',p.d,q+8)[0]
+            o=p.ptr(ge[0][3]+0x88)+4*struct.unpack_from('<I',p.d,m[4]+0x124)[0]; b=bytes(p.d[o:o+1024]); t=skyeval.program(pk,m[5],m[6])
+            if t: return np.frombuffer(b.ljust(1024,bytes(1)),'<f4').reshape(-1,4).copy(),m[1],hs,t,P,radius(p)
+    return None
+def dicts():
+    """every game archive that holds full pictures"""
+    import texdict; M=GP.GAME+'build/pc/main/'; w=sorted(f for f in os.listdir(M) if f.endswith('.psarc') and f.startswith('world-')); texdict.ARCHIVES=('sp-common.psarc','common.psarc',*w,'steam.psarc'); return texdict
+def anyimage(h,P):
+    """any sky texture as float32 (h,w,c), or None"""
+    import ndpak
+    f=GP.CACHE+'wb/skytex/f%016x.npy'%h; os.makedirs(os.path.dirname(f),exist_ok=True)
+    if os.path.exists(f): return np.load(f)
+    r=dicts().find({h}).get(h)
+    if r: fmt,w,hh,data=r
+    else:
+        t={t['hash']:t for t in ndpak.textures(ndpak.Pak(P))}.get(h)
+        if not t: return None
+        fmt,w,hh=t['fmt'],t['w'],t['h']; data=bytes(ndpak.Pak(P).d[t['data']:t['data']+t['size']])
+    k={70:1,71:1,72:1,79:4,80:4,82:5,83:5,94:6,95:6,97:7,98:7,99:7}.get(fmt)
+    if not k: print('sky picture kind',fmt); return None
+    n=((w+3)//4)*((hh+3)//4)*(8 if k in(1,4) else 16); c={1:4,4:1,5:2,6:3,7:4}[k]; im=imagecodecs.bcn_decode(data[:n],k,shape=(hh,w,c) if c>1 else (hh,w)).reshape(hh,w,c)
+    im=im.astype(np.float32)/(1 if k==6 else 255); print('sky picture',w,hh,fmt); np.save(f,im); return im
+def full(r,S,seen=None,size=None):
+    """the whole sky picture of find2's result at settings S"""
+    import skyeval; M,names,hs,t,P,R=r; pics={}
+    def tex(j):
+        if j not in hs or 'UvNoise' in names[j]: return None      # noise only hides colour steps
+        return anyimage(hs[j],P)
+    b=tex(names.index('g_tNdFetchColorHdr01Map')); return skyeval.picture(t,M,tex,S,size or (b.shape[1],b.shape[0]),seen)
 def colour(G,S,d):
     """d (n,3) unit view directions -> sky colour, linear"""
     r=find(G)

@@ -3,7 +3,7 @@ import sys,os,re,itertools,struct,glob,collections,json,pickle; sys.path.insert(
 from prefab_level import le, ndpak
 import layer_blend as LB, numpy as np
 G=os.environ.get('GEO',GP.REPO+'maps-edit/gas-station/geometry/')
-OUT=os.environ.get('MAPDIR',GP.CACHE+'map').rstrip('/')+'/'; SC=os.environ.get('SC','wb')+'/'; MODEL=sys.argv[2] if len(sys.argv)>3 and sys.argv[1]=='models' else None; MOUT=sys.argv[3].rstrip('/')+'/' if MODEL else None; MVER='m3'; R=9999 if MODEL else float(sys.argv[1]) if len(sys.argv)>1 else 60
+OUT=os.environ.get('MAPDIR',GP.CACHE+'map').rstrip('/')+'/'; SC=os.environ.get('SC','wb')+'/'; MODEL=sys.argv[2] if len(sys.argv)>3 and sys.argv[1]=='models' else None; MOUT=sys.argv[3].rstrip('/')+'/' if MODEL else None; MVER='m4'; R=9999 if MODEL else float(sys.argv[1]) if len(sys.argv)>1 else 60
 LV=[] if MODEL else (sorted(os.path.basename(x)[:-4] for x in glob.glob(G+'*.pak')) if sys.argv[2]=='all' else sys.argv[2].split(',')) if len(sys.argv)>2 else ['t2r-wat-capitol-hill-int-gas-station','t2r-wat-capitol-hill-main-gas-station']
 v_=np.fromfile(SC+'v.bin' if os.path.exists(SC+'v.bin') else GP.HERE+'v.bin','<f4').reshape(-1,4); VP=v_[101:105].astype(float); EYE=v_[12,:3].astype(float)
 def visible(lo,hi):
@@ -35,13 +35,14 @@ def sig(b,nm):
 T={1:'s',2:'b',3:'t',4:'t',5:'t',6:'u',7:'u',8:'u',9:'u'}
 bufs=bytearray(); bufpos={}; draws=[]; modes=[]; mats={}; hashes={}; skipped=collections.Counter(); pakof={}; kinds=collections.Counter()
 import hashlib,subprocess
+PID_='-%d'%os.getpid()      # two map readings at once share this cache
 os.makedirs('wb/vs42',exist_ok=True)
 def packed_ok(vs):
     """does this vertex shader unpack the packed frame (scale.z == 42) itself?  (grass and other wind plants do not)"""
     f='wb/vs42/'+hashlib.md5(vs).hexdigest()
     if not os.path.exists(f):
-        open(f+'.vs','wb').write(vs); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.vs',f+'.ll'],capture_output=True)
-        t=open(f+'.ll',encoding='latin1').read(); open(f,'w').write('1' if re.search(r'icmp eq i32 %\d+, 42$',t,re.M) else '0'); os.remove(f+'.vs'); os.remove(f+'.ll')
+        open(f+PID_+'.vs','wb').write(vs); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+PID_+'.vs',f+PID_+'.ll'],capture_output=True)
+        t=open(f+PID_+'.ll',encoding='latin1').read(); open(f,'w').write('1' if re.search(r'icmp eq i32 %\d+, 42$',t,re.M) else '0'); os.remove(f+PID_+'.vs'); os.remove(f+PID_+'.ll')
     return open(f).read()=='1'
 def unpack_frame(key,b,vc):
     """packed frame -> normal + tangent as plain float4 arrays, the way the vertex shaders do it"""
@@ -57,7 +58,7 @@ def inst_struct(b):
     """(register, parts) of the buffer with the per-object settings (tint colours, picture shifts) that a shader reads, or None"""
     f='wb/inst42/'+hashlib.md5(b).hexdigest()
     if not os.path.exists(f):
-        open(f+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.s',f+'.ll'],capture_output=True); t=open(f+'.ll',encoding='latin1').read(); os.remove(f+'.s'); os.remove(f+'.ll')
+        open(f+PID_+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+PID_+'.s',f+PID_+'.ll'],capture_output=True); t=open(f+PID_+'.ll',encoding='latin1').read(); os.remove(f+PID_+'.s'); os.remove(f+PID_+'.ll')
         a=re.search(r'%struct\.instance_optionalInstanceParameters_instanced = type \{ (.*?) \}',t); r=re.search(r'instance_optionalInstanceParameters_instanced>"\* undef, !"", i32 3, i32 (\d+)',t)
         open(f,'w').write(r.group(1)+' '+''.join({'float':'1','<2 x float>':'2','<3 x float>':'3','<4 x float>':'4'}.get(x,'i') for x in re.split(r', (?=[<i f]|half|double)',a.group(1))) if a and r else '')
     t=open(f).read().split(); return (int(t[0]),t[1]) if len(t)==2 else None
@@ -76,14 +77,14 @@ def cbnames(b):
     """slot -> kind of the per-object constant buffers a shader reads (their order differs between level pieces and spawned objects)"""
     f='wb/cbn/'+hashlib.md5(b).hexdigest()
     if not os.path.exists(f):
-        open(f+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.s',f+'.ll'],capture_output=True); t=open(f+'.ll',encoding='latin1').read(); os.remove(f+'.s'); os.remove(f+'.ll')
+        open(f+PID_+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+PID_+'.s',f+PID_+'.ll'],capture_output=True); t=open(f+PID_+'.ll',encoding='latin1').read(); os.remove(f+PID_+'.s'); os.remove(f+PID_+'.ll')
         open(f,'w').write(' '.join('%s:%d'%(l_,CBKIND[n]) for n,l_ in re.findall(r'%"?(?:hostlayout\.)?(\w+)"?\* undef, !"", i32 3, i32 (\d+), i32 1',t) if n in CBKIND))
     return dict(x.split(':') for x in open(f).read().split())
 def oldlayout(b):
     """some levels (the No Return houses) carry shaders whose shared frame numbers are two rows shorter"""
     f='wb/cbn/'+hashlib.md5(b).hexdigest()+'.o'
     if not os.path.exists(f):
-        open(f+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+'.s',f+'.ll'],capture_output=True); t=open(f+'.ll',encoding='latin1').read(); os.remove(f+'.s'); os.remove(f+'.ll')
+        open(f+PID_+'.s','wb').write(b); subprocess.run([GP.HERE+'dis.exe',GP.GAME+'dxcompiler.dll',f+PID_+'.s',f+PID_+'.ll'],capture_output=True); t=open(f+PID_+'.ll',encoding='latin1').read(); os.remove(f+PID_+'.s'); os.remove(f+PID_+'.ll')
         open(f,'w').write('1' if re.search(r'undef, !"", i32 2, i32 0, i32 1, i32 2900,',t) else '0')
     return open(f).read()=='1'
 icode={}; insts=[]; SKN={}; SKQ={}
@@ -210,7 +211,7 @@ def material(key,m,mp_,mk_,mpool_,own_p=None,LMH={}):
     if key not in mats:
         tg=[(e[1],e[3],e[5]) for e in sig(m[3],b'OSG1') if e[0]=='SV_Target']; ff=any(e[0]=='SV_IsFrontFace' for e in sig(m[3],b'ISG1'))
         gl_=len([t for t in tg if t[0]<2 and t[1]==1])<2
-        if gl_ and not (mk_.U(m[5]+0xb4)==0xc02 and len(tg)<=2 and os.environ.get('GLASS','1')=='1'): mats[key]=None; kinds[(m[0][:40],tuple(tg),hex(mk_.U(m[5]+0xb4)))]+=1
+        if gl_ and not (mk_.U(m[5]+0xb4) in (0xc02,0x402) and len(tg)<=2 and os.environ.get('GLASS','1')=='1'): mats[key]=None; kinds[(m[0][:40],tuple(tg),hex(mk_.U(m[5]+0xb4)))]+=1
         else:
             mi=nmat; nmat+=1; mats[key]=mi
             open(OUT+'%d.vs'%mi,'wb').write(m[2]); open(OUT+'%d.ps'%mi,'wb').write(m[3]); L=[]; i_=inst_struct(m[3]); v_i=inst_struct(m[2]); i_=i_ or v_i; icode[mi]=(i_[1],bool(v_i)) if i_ and i_[1].strip('i') else None
@@ -225,7 +226,7 @@ def material(key,m,mp_,mk_,mpool_,own_p=None,LMH={}):
             if mk_.U(m[5]+0xa8)!=3: L.append('B %x'%mk_.U(m[5]+0xa8))
             for k_ in range(1,0 if gl_ else m[6]):                          # depth-only pass that cuts holes (leaves, fences)
                 b_=m[5]+0xb8*k_; dv,dp=mk_.shader_blob(mk_.Q(b_+0x18),mk_.U(b_+0x14)),mk_.shader_blob(mk_.Q(b_+0x58),mk_.U(b_+0x54))
-                if dv and dp and b'MainPsDepthOnly__Wrp' in dp:
+                if dv and dp and mk_.U(b_+0xa0)==0xfffffff0 and (mk_.U(b_+0xb4)&0x800) and not mk_.U(m[5]+0xb4)&0x800:      # no colour written, holes cut (+0xb4 bit 11); the name in the shader is bit-packed and cannot be searched
                     open(OUT+'%d.dvs'%mi,'wb').write(dv); open(OUT+'%d.dps'%mi,'wb').write(dp); D_=['O'] if oldlayout(dv) else []; d_i=inst_struct(dv) or inst_struct(dp)
                     if d_i and icode[mi] and d_i[1]==icode[mi][0]: D_.append('I %d'%d_i[0])   # the same object settings as in the colour pass, or wind moves the two passes apart
                     for st,b in (('V',dv),('P',dp)):
