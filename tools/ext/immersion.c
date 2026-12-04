@@ -1632,7 +1632,6 @@ static void immersion_tick(void) {
     mhfx_tick(live || (in_match && g_mhfx_dc_until && now < g_mhfx_dc_until && !g_down_dying), stun_on);   // (a counter's concussion plays through the pair)
     imm_nm_tick(live, now);
     imm_sray_send_tick(live, now);
-    peek_tick(live);
     pass_tick(in_match);
     imm_fire_diag_tick(live, now);
     if (!live) { sprint_since = still_since = 0; was_sprint = 0; prev_hp = -1.0f; hp_low = 0; return; }

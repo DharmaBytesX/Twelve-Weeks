@@ -734,7 +734,11 @@ def bake_rech_hip():
         else:
             lev = np.full((RECH_KEYS, nE, 12), np.nan)
             lev[:, written] = REF[:, written]
-        fr.lever_hand_ik(ell, ell, setup, lev, PA, gunrows, passes=2)
+        # user 12-04 (A, calm pre-match state, standing still): the relaxed carry holds the rifle in the LEFT hand, and the palm-on-lever IK pulled the
+        # right arm across the body to it. The relaxed key keeps the hunting rifle's own relaxed rack arms (no lever IK); the lever still swings on the
+        # gun layer. T2R_FRONTIER_RELAXED_IK=1 = the old relaxed bake.
+        if key != "relaxed" or os.environ.get("T2R_FRONTIER_RELAXED_IK") == "1":
+            fr.lever_hand_ik(ell, ell, setup, lev, PA, gunrows, passes=2)
         for e in written:
             nme = ell.names[e]
             if nme.startswith("l_") and (nme == "l_palm" or any(f in nme for f in ("thumb", "index", "middle", "ring", "pinky"))):

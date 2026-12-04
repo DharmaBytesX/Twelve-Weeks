@@ -9746,7 +9746,6 @@ static char friend_aim_hook(void *self) {
 }
 static volatile uint64_t g_swap_evt_ms;           // GetTickCount64 of the last 'shoulder-swap' anim event on our own character (evfix_hook)
 static volatile uint64_t g_aimctl_caller;          // exe rva of the call site that ran the update last (diag: crouched aims stop calling it)
-static volatile int g_peek_block;                  // peek.c: only the camera sees past the wall next to us - the gun is held back
 static void aimctl_update_hook(void *self) {
     g_aimctl_update_tick = GetTickCount64();
     g_aimctl_updates++;
@@ -9758,7 +9757,6 @@ static void aimctl_update_hook(void *self) {
         while (k < ns && seen[k] != ra) k++;
         if (k == ns && ns < 8) { seen[ns++] = ra; xlog("abby cant: aim-block update called from exe+%llx", (unsigned long long)ra); }
     }
-    if (g_peek_block && g_aimctl_update_orig) ((uint8_t *)self)[0x2C4] = 1;         // the engine's one-shot "blocked" byte
     if (g_aimctl_update_orig) g_aimctl_update_orig(self);
 }
 static void **cant_vt_copy(uint8_t *exe, uint32_t rva, int slots, int slot, void *fn, void **orig) {
@@ -74101,7 +74099,6 @@ sg_ease_done:
 #include "wpnbreak.c"        // melee weapon break like SP: sfx-<weapon>-hit-break at the break, Ellie's drop-broken-weapon gesture 0.41 s later, the item leaves the hand; puppets via MSG_WPNBREAK (t2r-no-break-sfx.txt)
 #include "bloodbuild.c"        // characters get bloodier / dirtier during a life: SP blood masks + mud, per body, same on every screen
 #include "mpsnow.c"           // snow on the winter map characters (T2R_MP_SNOW=1 builds: snow garment material + tables; t2r-no-mp-snow.txt = off)
-#include "peek.c"               // corner peeking: the gun is held back while only the camera sees past the wall (t2r-no-peek-block.txt = off)
 #include "passthrough.c"        // players walk through each other (t2r-solid-players.txt = off)
 #include "immersion.c"         // SP breath / effort voice for our player (re/immersion-ideas-1014.md): sprint recover, wounded, heal, stealth, throw
 #include "weather.c"           // random winter blizzard: SP's gated blizzard render settings, host-timed (MSG_WEATHER 0xAC; t2r-no-weather.txt / t2r-weather-force.txt)
