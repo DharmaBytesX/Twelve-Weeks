@@ -82,7 +82,7 @@ static struct {
     int hv_row, hv_tab, hv_back, hv_sel, hv_prev, hv_next;                  // the element under the cursor (cl13_scan)
     uint64_t next_ask[8], ok_at[8]; int seen_ver[8], ask_ver[8], tries[8];
     int jw, jr_init, hv_jp, hv_jn;                                  // JOURNAL: the week shown (0 = the newest), the first fill put the focus on the newest entry, the cursor is over < / >
-    int xs_open, xs_day, xs_win, xs_got, xs_wait, xs_tries, h_act, h_f, hv_act; uint64_t xs_next, xs_t0; int xs_post; char xs_map[32];      // (xs_post: the page is the POST-MATCH SCOREBOARD, cl13_post_open) the MATCH STATS list of a raid (F / the pad's menu-action on RAIDS)
+    int xs_open, xs_day, xs_win, xs_got, xs_wait, xs_tries, xs_refresh, h_act, h_f, hv_act; uint64_t xs_next, xs_t0; int xs_post; char xs_map[32];      // (xs_post: the page is the POST-MATCH SCOREBOARD, cl13_post_open) the MATCH STATS list of a raid (F / the pad's menu-action on RAIDS)      // xs_refresh: rows are shown, a late player report is still expected
     long seen_jid; int seen_day; int seen_loaded;
     cl13_t *V;                                                      // the snapshot the page draws from
     int played[C13_NTAB];                                           // the tab's entrance has run this visit (entrances and counts play ONCE per Clan UI opening, not on every tab switch)
@@ -325,22 +325,48 @@ static void cl13_net_tick(uint64_t now) {
         if ((int)g_cl13_ver[s] != C13.seen_ver[s]) {
             C13.seen_ver[s] = (int)g_cl13_ver[s];
             EnterCriticalSection(&g_clan_cs);
-            int chg = memcmp(&g_cl13_view, &g_cl13, sizeof g_cl13_view) != 0;      // (a refresh with the same content changes nothing on screen: no refill)
+            int keep_rows = s == 5 && C13.xs_open && C13.xs_got && C13.xs_refresh && (g_cl13.xday != C13.xs_day || g_cl13.xn == 0);   // a late / empty answer to a refresh: keep the rows already on screen
+            int chg = !keep_rows && memcmp(&g_cl13_view, &g_cl13, sizeof g_cl13_view) != 0;      // (a refresh with the same content changes nothing on screen: no refill)
             if (chg) memcpy(&g_cl13_view, &g_cl13, sizeof g_cl13_view);
             LeaveCriticalSection(&g_clan_cs);
-            C13.ok_at[s] = now; C13.tries[s] = 0; if (chg || s == 5) C13.dirty = 1;
-            if (s == 5 && C13.xs_open && C13.xs_wait) {                 // the answer to our match stats request (xday 0 = an empty reply: an older daemon)
+            C13.ok_at[s] = now; C13.tries[s] = 0; if (chg || (s == 5 && !keep_rows)) C13.dirty = 1;
+            if (keep_rows) {
+                C13.xs_wait = 0;
+                if (now - C13.xs_t0 >= 25000) C13.xs_refresh = 0;       // the window is over: keep the rows, stop asking
+                else C13.xs_next = now + 2500;                          // a stale / empty answer must not abandon a late report: keep the rows and ask again
+                xlog("clan13: post-match scoreboard: a late / empty reply for day %d ignored - keeping the rows already shown", C13.xs_day);
+            }
+            else if (s == 5 && C13.xs_open && C13.xs_wait) {            // the answer to our match stats request (xday 0 = an empty reply: an older daemon)
                 C13.xs_wait = 0;
                 C13.xs_got = g_cl13_view.xday == C13.xs_day || g_cl13_view.xday == 0;
+                C13.xs_refresh = 0;
                 if (!C13.xs_got) C13.xs_next = now;                     // the reply of another raid (opened and closed quickly): ask again
-                else if (C13.xs_post && g_cl13_view.xn == 0 && now - C13.xs_t0 < 25000) { C13.xs_got = 0; C13.xs_tries = 0; C13.xs_next = now + 2500; xlog("clan13: post-match scoreboard: the server has no stats of day %d yet - asking again", C13.xs_day); }      // (the server books the match when the host's end arrives)
+                else if (C13.xs_post && now - C13.xs_t0 < 25000) {
+                    // The roster is booked by the host's end; every player's own report fills its row a moment later. A page opened before
+                    // that report (the player is slower to the menu / the report is retried) used to keep the row's -1s as 0 for its whole life:
+                    // the first reply that had any row was final. Post-match only, ask again while a present player's row has no report yet,
+                    // bounded like the empty-reply case. The page keeps showing the rows it already has (xs_got stays 1) while the refresh runs.
+                    // A left row is final for this visit: the leave decides whether it is booked or dropped, and there is no client-side
+                    // marker to wait on, so cl13_xs_pending skips left rows (a rejoiner is picked up by the next RAIDS page open).
+                    if (g_cl13_view.xn == 0) {
+                        C13.xs_got = 0; C13.xs_tries = 0; C13.xs_next = now + 2500;
+                        xlog("clan13: post-match scoreboard: the server has no stats of day %d yet - asking again", C13.xs_day);
+                    } else if (cl13_xs_pending(&g_cl13_view)) {
+                        C13.xs_refresh = 1; C13.xs_next = now + 2500;
+                        xlog("clan13: post-match scoreboard: some players' reports of day %d are still missing - asking again", C13.xs_day);
+                    }
+                }
                 xlog("clan13: match stats of day %d: %d player(s) (reply for day %d)", C13.xs_day, g_cl13_view.xn, g_cl13_view.xday);
             }
         }
     }
-    if (C13.xs_open && !C13.xs_got && !C13.xs_wait && !g_clan_busy && g_loc_probed && now >= C13.xs_next) {
-        if (C13.xs_tries >= 4) { C13.xs_got = 1; g_cl13_view.xday = 0; g_cl13_view.xn = 0; C13.dirty = 1; xlog("clan13: match stats of day %d: no answer after %d tries", C13.xs_day, C13.xs_tries); }
-        else if (cl13_ask(5)) { C13.xs_wait = 1; C13.xs_tries++; C13.xs_next = now + 3000; xlog("clan13: asked match stats of day %d (try %d)", C13.xs_day, C13.xs_tries); }
+    if (C13.xs_open && !C13.xs_wait && !g_clan_busy && g_loc_probed && now >= C13.xs_next && (!C13.xs_got || C13.xs_refresh)) {
+        if (!C13.xs_got) {                                              // the first answer: rows, an empty reply, or no answer at all
+            if (C13.xs_tries >= 4) { C13.xs_got = 1; g_cl13_view.xday = 0; g_cl13_view.xn = 0; C13.dirty = 1; xlog("clan13: match stats of day %d: no answer after %d tries", C13.xs_day, C13.xs_tries); }
+            else if (cl13_ask(5)) { C13.xs_wait = 1; C13.xs_tries++; C13.xs_next = now + 3000; xlog("clan13: asked match stats of day %d (try %d)", C13.xs_day, C13.xs_tries); }
+        }
+        else if (now - C13.xs_t0 >= 25000) C13.xs_refresh = 0;          // a present player who never reports: show the final rows
+        else if (cl13_ask(5)) { C13.xs_wait = 1; C13.xs_next = now + 3000; xlog("clan13: asked match stats of day %d again (player reports still missing)", C13.xs_day); }
     }
     if (C13.xs_wait && now >= C13.xs_next) C13.xs_wait = 0;             // (no reply within 3 s: asked again)
     if (g_clan_busy || !g_loc_probed) return;
@@ -1254,7 +1280,7 @@ static void cl13_xs_open(const char *how) {
     const cl13_t *V = C13.V;
     int f = C13.foc[T_RD];
     if (C13.xs_open || !V || f < 0 || f >= V->nm) return;
-    C13.xs_open = 1; C13.xs_day = V->m[f].day; C13.xs_win = V->m[f].win; C13.xs_got = C13.xs_wait = 0; C13.xs_tries = 0; C13.xs_next = 0;
+    C13.xs_open = 1; C13.xs_post = 0; C13.xs_t0 = 0; C13.xs_day = V->m[f].day; C13.xs_win = V->m[f].win; C13.xs_got = C13.xs_wait = C13.xs_refresh = 0; C13.xs_tries = 0; C13.xs_next = 0;
     snprintf(C13.xs_map, sizeof C13.xs_map, "%s", V->m[f].map);
     cl13_xp_reset();
     g_cl13_view.xday = 0; g_cl13_view.xn = 0; g_cl13_view.have[5] = 0;       // (the snapshot may still hold another raid's list)
@@ -1266,7 +1292,7 @@ static void cl13_xs_open(const char *how) {
 static void cl13_xs_close(const char *how) {
     g_c13x.on = 0;
     if (!C13.xs_open) return;
-    C13.xs_open = 0; C13.xs_wait = 0; C13.dirty = 1; cl13_sfx();
+    C13.xs_open = 0; C13.xs_wait = 0; C13.xs_refresh = 0; C13.dirty = 1; cl13_sfx();
     xlog("clan13: match stats closed (%s)", how);
 }
 // ------------------------------------------------------------------ POST-MATCH SCOREBOARD: the same page as PLAYER STATS, pushed by feature_clan (t2r-ext.c) on the MP menu after a clan
@@ -1286,7 +1312,7 @@ static int cl13_post_open(int day, int won, const char *map) {
     cl13_pic_reset();
     cl13_xp_reset();
     C13.xs_open = 1; C13.xs_post = 1; C13.xs_t0 = now; C13.xs_day = day + 1;      // the server books a match under the clan's day AFTER it (clan_chronicle log d = days done once resolved); day = days done before (t2r-ext g_pm.day) - tools/tests/test_clan_post_day.py
-     C13.xs_win = won; C13.xs_got = C13.xs_wait = 0; C13.xs_tries = 0; C13.xs_next = 0;
+     C13.xs_win = won; C13.xs_got = C13.xs_wait = C13.xs_refresh = 0; C13.xs_tries = 0; C13.xs_next = 0;
     snprintf(C13.xs_map, sizeof C13.xs_map, "%s", map && map[0] ? map : "MATCH");
     g_c13x.on = 1; g_c13x.post = 1; g_c13x.seen = 0; g_c13x.f0 = g_frame; g_c13x.h_act = g_c13x.h_f = g_c13x.h_esc = g_c13x.h_sel = 1;
     push_page("to1/clan13x");
@@ -1296,7 +1322,7 @@ static int cl13_post_open(int day, int won, const char *map) {
 static int cl13_post_active(void) { return g_c13x.on && g_c13x.post; }
 static void cl13_post_end(const char *how) {
     if (!g_c13x.post) return;
-    g_c13x.on = 0; g_c13x.post = 0; C13.xs_open = 0; C13.xs_post = 0; C13.xs_wait = 0;
+    g_c13x.on = 0; g_c13x.post = 0; C13.xs_open = 0; C13.xs_post = 0; C13.xs_wait = 0; C13.xs_refresh = 0;
     pms_count_cut(80);
     xlog("clan13: post-match scoreboard closed (%s)", how);
 }

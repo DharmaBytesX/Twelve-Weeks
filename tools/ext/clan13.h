@@ -52,6 +52,13 @@ static int cl13_fields(char *line, char **f, int max) {
 static void cl13_nums(const char *s, int *o, int n) {
     for (int i = 0; i < n; i++) { char *e; o[i] = (int)strtol(s, &e, 10); s = *e ? e + 1 : e; }
 }
+// MATCH STATS: a row the daemon has not booked a report for yet. The host's end writes the roster first (parts = -1); each player's own
+// 0xE2 report fills its row later. A report that books a day writes parts (0 is a real zero), so parts < 0 is the "still missing" marker
+// for a player who was in the match at its end. Left rows are skipped: the leave decides whether the row is booked or dropped (a leaver
+// with 0 parts is booked by default, but excused / kicked / aborted / no-penalty leaves return before stats_report), so there is no
+// client-side marker to wait on; a rejoiner's later second stint is picked up by the next RAIDS page open. Kills / downs / heads can be
+// -1 on a booked report that simply had no such award; those are not the marker.
+static int cl13_xs_pending(const cl13_t *d) { for (int i = 0; i < d->xn; i++) if (!d->x[i].left && d->x[i].parts < 0) return 1; return 0; }
 // parse one reply (section sec) into d; the text is modified. Returns the number of rows read (-1 = not a valid reply).
 static int cl13_parse(cl13_t *d, int sec, char *text) {
     if (sec < 1 || sec > 6) return -1;

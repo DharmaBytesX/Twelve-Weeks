@@ -57,6 +57,11 @@ int main(int argc, char **argv) {
     CHECK(cl13_parse(&h, 5, st5) == 3 && h.xn == 2 && h.xday == 3 && h.xwin == 1 && !strcmp(h.xmap, "Hill") && h.have[5], "match stats parsed");
     CHECK(!strcmp(h.x[0].name, "Ann") && h.x[0].me && h.x[0].kills == 5 && h.x[0].deaths == 2 && h.x[0].parts == 320 && h.x[1].team == 1 && h.x[1].kills == -1 && h.x[1].left, "match stats fields");
     CHECK(h.x[0].head == 104 && h.x[1].head == 0, "head id read (an older daemon's 12-field row has none)");
+    CHECK(!cl13_xs_pending(&h), "a left row is not waited for (the leave decides its row)");
+    h.x[1].left = 0;
+    CHECK(cl13_xs_pending(&h), "a present player's row with no report yet is pending (parts -1)");
+    h.x[1].parts = 0;
+    CHECK(!cl13_xs_pending(&h), "...a booked report that earned 0 parts is not pending");
     // MATCH STATS awards: US = team 0 (Ann me), THE ENEMY = team 1. 6 players: kills, downedBy, deaths, revives, execs, heads, parts
     {
         static cl13_x_t xs[6]; memset(xs, 0, sizeof xs);
