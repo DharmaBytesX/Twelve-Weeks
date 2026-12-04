@@ -54296,7 +54296,7 @@ static void feature_menu_scene(void) {
         xlog("menu scene: start with %s%s", MS_SCENE[want].name, force >= 0 ? " (forced: t2r-menu-scene-test.txt / no-menu-scene)" : "");
     }
     clan_t c = g_no_clan ? (clan_t){0} : clan_get();
-    int w = g_ms_pick_force >= 0 && force < 0 ? g_ms_pick_force : force >= 0 ? force : c.ok ? (c.st == 1 && c.fac >= 1 && c.fac <= 2 && !c.rc ? c.fac : 0) : want;   // (a pending re-choice: the forest, as with no side)
+    int w = g_ms_pick_force >= 0 && force < 0 ? g_ms_pick_force : force >= 0 ? force : c.ok ? (c.fac >= 1 && c.fac <= 2 && ((c.st == 1 && !c.rc) || c.st == 2 || c.st == 3) ? c.fac : 0) : want;   // (a pending re-choice: the forest, as with no side; an ended clan keeps its faction's scene until the new pick - the pick's reload loads the new one, no forest between)
     static uint64_t check_at;                  // (the level set may resolve only once the DC is up)
     if (w && !checked[w] && GetTickCount64() >= check_at) {   // an old build: its starlight sets are other menus
         int h = ms_build_has(w);
