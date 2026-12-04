@@ -70033,6 +70033,7 @@ static void cm_hook(void *pm) {
     rgq_drain("at the compaction point", 'Q');   // our own respawn grant, queued by resp_grant_hook (same rule: this pass and the next 2 held back)
     rgp_drain("at the compaction point", 'q', 0);   // queued puppet grants (resp_grant_hook)
     flrq_drain(0);               // puppet re-spawns of the faction look heal / art refresh (fl_respawn_puppet)
+    ck_cm_drain();               // queued corpse kills (corpse_tick): before the hold-back test, so this pass does not move processes into the body's hole
     if (g_cm_skip_until && g_frame <= g_cm_skip_until) {         // one of our removals this frame / the last two: see g_cm_skip_until
         static int off = -1;
         if (off < 0) { FILE *f_ = exe_side_open("t2r-no-cm-skip.txt", "r"); off = f_ != NULL; if (f_) fclose(f_); }
@@ -70047,7 +70048,6 @@ static void cm_hook(void *pm) {
     uint8_t *ct0 = me0 && !IsBadReadPtr(me0 + 0x2F60, 8) ? *(uint8_t **)(me0 + 0x2F60) : NULL;
     ragctl_watch("before compaction");
     comp_owner_check("before a compaction pass");
-    ck_cm_drain();                                       // queued corpse kills (corpse_tick): no job holds a process pointer here
     uint64_t cdt_ = cd_cm_begin(g_frame, (uint32_t)GetTickCount64(), GetCurrentThreadId(), (uint32_t)g_dcr_i);     // crashdiag.h: 'a compaction is running' + one ring entry
     LARGE_INTEGER cq0_, cq1_; static int64_t cqf_;
     if (!cqf_) { LARGE_INTEGER f_; QueryPerformanceFrequency(&f_); cqf_ = f_.QuadPart ? f_.QuadPart : 1; }
