@@ -17247,7 +17247,10 @@ static const float *ob_loc(uint8_t *p, float *buf) { return ((const float *(*)(v
 // (static world, 0x1b07 like the stuck guard; a hit within 0.6 m of a player's body is a body, not a wall); the first crossing is remembered as the last point
 // in front of the surface, and the bomb's burst point (stun judged by every client, cloud, own stun) is that point if the bomb ended up on the other side.
 // t2r-no-bomb-tunnel.txt next to the exe = off.
-static struct { uint64_t job, h; float a[3], b[3]; } g_tun[OB_MAX];
+// An ordinary bounce off the floor also gives such a hit (the step runs into the floor and out again), and the bomb then rolls on for metres: while a
+// crossing is remembered, a ray from the last clear spot to the bomb is tested every 4 frames (both 0.2 m up, clear of the floor's bumps). Clear = the bomb
+// never passed through anything: the crossing is forgotten and the bomb bursts where it lies.
+static struct { uint64_t job, h; float a[3], b[3]; int check; uint64_t check_at; } g_tun[OB_MAX];
 static uint64_t world_ray_kick_m(const float *a, const float *b, uint64_t ign, uint32_t mask);
 static int sg_bodies(float (*pos)[3], uint64_t *hs);
 static int sg_body_at(const float *p, float (*pos)[3], int n, float r);
@@ -17541,7 +17544,7 @@ static void ob_tick(void) {
     typedef void (*fn_explode)(void *, void *, void *, void *);
     uint64_t now = GetTickCount64();
     for (int i = 0; i < OB_MAX; i++) {
-        if (!g_ob[i].used) { if (g_tun[i].job) { ray_t(g_tun[i].job); g_tun[i].job = 0; } continue; }
+        if (!g_ob[i].used) { if (g_tun[i].job) { ray_t(g_tun[i].job); g_tun[i].job = 0; } g_tun[i].check = 0; continue; }
         const char *nm = ob_kind(g_ob[i].sid) == 1 ? "nail bomb" : ob_kind(g_ob[i].sid) == 3 ? "molotov" : "stun / smoke bomb";
         uint8_t *p = ob_proc(g_ob[i].h);
         if (p) { pd_ghost_check(i, p, now); p = ob_proc(g_ob[i].h); }
@@ -17620,6 +17623,13 @@ static void ob_tick(void) {
             if (toff < 0 || now - tchk > 2000) { tchk = now; FILE *tf = exe_side_open("t2r-no-bomb-tunnel.txt", "r"); toff = tf != NULL; if (tf) fclose(tf); }
             if (g_tun[i].job) {
                 float t = ray_t(g_tun[i].job); g_tun[i].job = 0;
+                if (g_tun[i].check && g_tun[i].h == g_ob[i].h && g_ob[i].tunneled == 1 && !g_ray_err && (t < 0.0f || t >= 0.999f)) {
+                    g_ob[i].tunneled = 0;
+                    static int nl2; if (LOGCAP(nl2, 12)) xlog("bombfuse: own %s %llx is in plain view of its last clear spot %.2f %.2f %.2f - a bounce, not a tunnel (it bursts where it lies)",
+                                                             nm, (unsigned long long)g_ob[i].h, g_ob[i].tun_safe[0], g_ob[i].tun_safe[1], g_ob[i].tun_safe[2]);
+                    t = -1.0f;
+                }
+                if (g_tun[i].check) { g_tun[i].check = 0; t = -1.0f; }
                 if (!toff && !g_ob[i].tunneled && g_tun[i].h == g_ob[i].h && t > 0.05f && t < 0.97f) {
                     float dx = g_tun[i].b[0] - g_tun[i].a[0], dy = g_tun[i].b[1] - g_tun[i].a[1], dz = g_tun[i].b[2] - g_tun[i].a[2], len = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
                     float hp[3] = {g_tun[i].a[0] + dx * t, g_tun[i].a[1] + dy * t, g_tun[i].a[2] + dz * t};
@@ -17632,7 +17642,7 @@ static void ob_tick(void) {
                     else if (len > 0.01f && sg_body_at(hp, bp, bn, 0.6f) < 0) {
                         float back = len > 0.2f ? 0.15f / len : 0.0f;       // 15 cm in front of the surface
                         g_ob[i].tun_safe[0] = g_tun[i].a[0] + dx * (t - back); g_ob[i].tun_safe[1] = g_tun[i].a[1] + dy * (t - back); g_ob[i].tun_safe[2] = g_tun[i].a[2] + dz * (t - back);
-                        g_ob[i].tunneled = 1;
+                        g_ob[i].tunneled = 1; g_tun[i].check_at = g_frame + 4;
                         xlog("bombfuse: own %s %llx tunnelled through geometry at %.2f %.2f %.2f (step %.2f m, t %.2f) - its burst point is the last clear spot %.2f %.2f %.2f",
                              nm, (unsigned long long)g_ob[i].h, hp[0], hp[1], hp[2], len, t, g_ob[i].tun_safe[0], g_ob[i].tun_safe[1], g_ob[i].tun_safe[2]);
                     }
@@ -17643,12 +17653,17 @@ static void ob_tick(void) {
             // A landed bomb that is now > 0.6 m under its contact spot has tunnelled: its burst point is where it landed.
             if (!toff && !g_ob[i].tunneled && g_ob[i].impact_t60 && pos[1] < g_ob[i].imp[1] - 0.6f &&
                 (pos[0] - g_ob[i].imp[0]) * (pos[0] - g_ob[i].imp[0]) + (pos[2] - g_ob[i].imp[2]) * (pos[2] - g_ob[i].imp[2]) < 0.25f) {   // (straight down: a bomb that rolled off a ledge is not this)
-                memcpy(g_ob[i].tun_safe, g_ob[i].imp, 12); g_ob[i].tun_safe[1] += 0.05f; g_ob[i].tunneled = 1;
+                memcpy(g_ob[i].tun_safe, g_ob[i].imp, 12); g_ob[i].tun_safe[1] += 0.05f; g_ob[i].tunneled = 2;      // (2 = under the floor: no bounce test)
                 xlog("bombfuse: own %s %llx sank through the floor after landing (%.2f -> %.2f) - its burst point is where it landed %.2f %.2f %.2f", nm, (unsigned long long)g_ob[i].h, g_ob[i].imp[1], pos[1], g_ob[i].tun_safe[0], g_ob[i].tun_safe[1], g_ob[i].tun_safe[2]);
             }
             if (!toff && !g_ob[i].tunneled && mx * mx + my * my + mz * mz > 0.0144f && mx * mx + my * my + mz * mz < 30.0f * 30.0f) {
                 memcpy(g_tun[i].a, g_ob[i].last, 12); memcpy(g_tun[i].b, pos, 12); g_tun[i].h = g_ob[i].h;
                 g_tun[i].job = world_ray_kick_m(g_tun[i].a, g_tun[i].b, 0, 0x1b07);
+            }
+            if (!toff && g_ob[i].tunneled == 1 && !g_tun[i].job && g_frame >= g_tun[i].check_at) {
+                memcpy(g_tun[i].a, g_ob[i].tun_safe, 12); memcpy(g_tun[i].b, pos, 12); g_tun[i].a[1] += 0.2f; g_tun[i].b[1] += 0.2f; g_tun[i].h = g_ob[i].h;
+                g_tun[i].check_at = g_frame + 4;
+                g_tun[i].job = world_ray_kick_m(g_tun[i].a, g_tun[i].b, 0, 0x1b07); g_tun[i].check = g_tun[i].job != 0;
             }
         }
         memcpy(g_ob[i].last, pos, 12);
