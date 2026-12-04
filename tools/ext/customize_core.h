@@ -370,8 +370,27 @@ CZ_API int cz_pushed_name(const char *n, char *out, int cap) {
     return 0;
 }
 CZ_API int cz_is_pushed(const char *n) {
-    if (!strncmp(n, "t2ra", 4)) for (int i = 0; i < CZ_NPUSHED_FIT; i++) if (!strcmp(CZ_PUSHED_FIT[i][1], n)) return 1;
-    return strstr(n, "-arm1-") || strstr(n, "-farm01-") || strstr(n, "-bp-armour") || strstr(n, "-pushed-");
+    if (!strncmp(n, "t2ra", 4) || !strncmp(n, "t2rt", 4))
+        for (int i = 0; i < CZ_NPUSHED_FIT; i++) if (!strcmp(CZ_PUSHED_FIT[i][1] + 4, n + 4) && !strncmp(CZ_PUSHED_FIT[i][1], "t2ra", 4)) return 1;
+    return strstr(n, "-arm1-") || strstr(n, "-farm01-") || strstr(n, "-bp-armour") || strstr(n, "-pushed-") ||
+           strstr(n, "-arm2-") || strstr(n, "-farm02-") || strstr(n, "-bp-armtac");
+}
+// THE TACTICAL TWIN: one pushed copy was worn under the police AND
+// the tactical set and was pushed in for both carriers. Each copy pak now also holds the same parts pushed for the tactical set alone
+// (tools/models/armour_push.py tac_name, pak_addpart.py: same actor, more parts). Their names, same length as the police copy's:
+// 't2ra...' -> 't2rt...', '-arm1-' -> '-arm2-', '-farm01-' -> '-farm02-', '-bp-armour' -> '-bp-armtac'. 0 = no rule fits.
+CZ_API int cz_tac_part(const char *helmet) { return helmet && !strncmp(helmet, "t2rar-", 6); }
+CZ_API int cz_tac_name(const char *copy, char *out, int cap) {
+    static const char *const R[][2] = {{"-arm1-", "-arm2-"}, {"-farm01-", "-farm02-"}, {"-bp-armour", "-bp-armtac"}};
+    if ((int)strlen(copy) >= cap) return 0;
+    if (!strncmp(copy, "t2ra", 4)) { snprintf(out, (size_t)cap, "t2rt%s", copy + 4); return 1; }
+    for (int r = 0; r < 3; r++) {
+        const char *at = strstr(copy, R[r][0]);
+        if (!at) continue;
+        int k = snprintf(out, (size_t)cap, "%.*s%s%s", (int)(at - copy), copy, R[r][1], at + strlen(R[r][0]));
+        return k > 0 && k < cap;
+    }
+    return 0;
 }
 // The Seraphite armour set (wolf headdress + steel plate, ARMOR row SERAPHITE ARMOR, parts 't2rsw-'): its plate was made to lie on the clothes as they
 // are, so under it only the heads, the bags and the few tops too thick for it wear their armour-fitted copies (the copies lie far deeper, under the
@@ -458,6 +477,12 @@ CZ_API void cz_effective(int fac, int sex, const uint8_t *it, uint8_t *out) {
     for (int c = 0; c < CZ_NWEAR; c++)
         if (cz_conflict_cat(fac, sex, it, c, it[c]) >= 0) out[c] = CZ_DEFAULT[fac][sex][c];
 }
+// a pushed copy for the worn set: under the tactical set its tactical twin when the record has one (data without the twins: the shared copy)
+static int cz_take_copy(const cz_part_t *sup, uint8_t *keep, int n, const char *copy, int tac, int hidden) {
+    char t[0x40];
+    if (tac && cz_tac_name(copy, t, sizeof t) && cz_take(sup, keep, n, t, hidden)) return 1;
+    return cz_take(sup, keep, n, copy, hidden);
+}
 CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup, int n, const char *const *tx, const char *const *lx, uint8_t *keep) {
     uint8_t it[CZ_NCAT];
     cz_effective(fac, sex, it0, it);
@@ -481,11 +506,11 @@ CZ_API int cz_select(int fac, int sex, const uint8_t *it0, const cz_part_t *sup,
         }
     }
     const cz_item_t *ar = cz_item(fac, sex, CZ_ARMOR, it[CZ_ARMOR]);
-    const int wood = cz_wood_part(ar && ar->parts ? ar->parts[0] : NULL);
+    const int wood = cz_wood_part(ar && ar->parts ? ar->parts[0] : NULL), tac = cz_tac_part(ar && ar->parts ? ar->parts[0] : NULL);
     for (int i = 0; i < n; i++) {           // the pushed copies of the worn parts (the armour rig swaps them in under the vest / helmet)
         char q[0x40];
         if (!keep[i] || (sup[i].hidden && !strstr(sup[i].name, "-head-"))) continue;     // (a hidden part gets no armour pair: cz_armour_pairs)
-        if (!cz_is_pushed(sup[i].name) && cz_armour_copy(sup[i].name, wood, q, sizeof q)) cz_take(sup, keep, n, q, -1);
+        if (!cz_is_pushed(sup[i].name) && cz_armour_copy(sup[i].name, wood, q, sizeof q)) cz_take_copy(sup, keep, n, q, tac, -1);
     }
     const int own = ar && ar->parts && ar->parts[0] && strncmp(ar->parts[0], "slaver-", 7);
     for (int i = 0, hid; i < n; i++) {
@@ -531,8 +556,10 @@ CZ_API int cz_select_props(int fac, int sex, const uint8_t *it0, const char *con
 CZ_API int cz_armour_pairs(const cz_part_t *sup, const uint8_t *keep, int n, const char **orig, const char **copy, int *mask, int cap) {
     int k = 0;
     for (int i = 0; i < n && k < cap; i++) {
-        char q[0x40];
-        if (!keep[i] || cz_is_pushed(sup[i].name) || !cz_pushed_name(sup[i].name, q, sizeof q) || !cz_kept(sup, keep, n, q)) continue;
+        char q[0x40], t[0x40];
+        if (!keep[i] || cz_is_pushed(sup[i].name) || !cz_pushed_name(sup[i].name, q, sizeof q)) continue;
+        if (cz_tac_name(q, t, sizeof t) && cz_kept(sup, keep, n, t)) memcpy(q, t, sizeof q);     // (the tactical twin: cz_select keeps one of the two)
+        else if (!cz_kept(sup, keep, n, q)) continue;
         // (an arm part has no copy of its own, except the bare bodies: their whole body is one of the arm parts)
         if ((strstr(sup[i].name, "-uparm-") || strstr(sup[i].name, "-loarm-")) && !strstr(sup[i].name, "-skn-")) continue;
         // A part the outfit keeps as its record HIDDEN at spawn (another worn row's hide list) gets no pair: the rig shows a pair's

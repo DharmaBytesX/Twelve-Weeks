@@ -24,6 +24,28 @@ import struct
 import customize_items as ci
 import dc_data_patches as dp
 
+
+def tac_twins():
+    """the tactical twin part names this build stages: armour_push / armour_female (this process, armour_push.TWINS) + the fitted copies'
+    (customize_items.armor_fit entries "tac")"""
+    import sys
+    apu = sys.modules.get("armour_push")
+    out = set(apu.TWINS) if apu is not None else set()
+    out |= {e["tac"] for e in ci.armor_fit().values() if e.get("tac")}
+    return out
+
+
+_TAC_RULES = (("-arm1-", "-arm2-"), ("-farm01-", "-farm02-"), ("-bp-armour", "-bp-armtac"))     # = armour_push.tac_name, customize_core.h cz_tac_name
+
+
+def tac_twin(copy, twins=None):
+    """the staged tactical twin of a pushed copy's part, or None"""
+    if copy.startswith("t2ra"):
+        t = "t2rt" + copy[4:]
+    else:
+        t = next((copy.replace(a, b, 1) for a, b in _TAC_RULES if a in copy), None)
+    return t if t is not None and t in (tac_twins() if twins is None else twins) else None
+
 ON = os.environ.get("T2R_CUSTOMIZE_LOOKS", "1") != "0"
 BODIES = int(os.environ.get("T2R_SLOTS", "8") or "8") + 1   # = t2r-ext T2R_MAX_PEERS + 1 (T2R_US = T2R_MAX_PEERS: 8 on the 8-slot winmm, 9 on the 9-slot one)
 FAC_KEY = {"wlf": "w", "scar": "s"}
@@ -241,6 +263,24 @@ def patch_customize_looks(chars_path, modules_path):
                 blob[8 + 0x48] = 1
                 mnames.append(c); meshes.append(app(bytes(blob), slots, at))
             nfit += 1
+        # the tactical twins (tools/models/armour_push.py tac_name, customize_core.h cz_take_copy): beside each pushed copy whose pak holds its
+        # twin, a copy of its record under the twin's name, hidden at spawn (the ext keeps the twin instead of the copy under the tactical set)
+        ntwin, twins_ = 0, tac_twins()
+        for n in list(mnames):
+            t = tac_twin(n, twins_)
+            if t is None or t in mnames:
+                continue
+            if t not in strings:
+                add_str(t)
+            blob, slots = f.copy_block(meshes[mnames.index(n)], dp.LOOK2_MESH_SIZE)
+            blob = bytearray(b"\0" * 8 + blob)
+            slots = [s_ + 8 for s_ in slots]
+            assert 8 + 0x10 in slots
+            struct.pack_into("<Q", blob, 8 + 0x10, strings[t])
+            struct.pack_into("<Q", blob, 8 + 0x18, dp._fnv(t))
+            blob[8 + 0x48] = 1
+            mnames.append(t); meshes.append(app(bytes(blob), slots, T_MESH))
+            ntwin += 1
         for m in meshes:
             assert f.q(m - 8) == T_MESH
         for m in props:
@@ -280,7 +320,7 @@ def patch_customize_looks(chars_path, modules_path):
                     struct.pack_into("<Q", vb, 8 + 0x08, strings[vn])
                     new.append((vn, app(bytes(vb), slots, T_LOOK)))
                     info[vn] = (len(meshes), len(props))
-        print(f"customize looks: {fac} {sex} x{BODIES} from {twins[0]}: {len(meshes)} parts ({nflip} visibility copies, {nfit} armour-fitted copies), {len(props)} props")
+        print(f"customize looks: {fac} {sex} x{BODIES} from {twins[0]}: {len(meshes)} parts ({nflip} visibility copies, {nfit} armour-fitted copies, {ntwin} tactical twins), {len(props)} props")
     anchor = dp.ARMOUR_LOOK_BASES[0]
     out, n_exp, sids = dp._insert_look_rows(f, ent, n_ent, rows, new, chars_path, modules_path, anchor)
     print(f"customize looks: {len(new)} records, characters.bin {len(out)} bytes, exports {n_exp} -> {len(sids)}")

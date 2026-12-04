@@ -437,6 +437,34 @@ def compose_checks(L, T):
     # an item part the superset lacks -> -1 (old data: the pool look stays)
     k2, _, _, _ = run("wlf", "m", it, [s for s in sup if s[0] != T[("wlf", "m")]["torso"][it[1]]["parts"][0]])
     check(k2 == -1, "missing part -> -1")
+    # THE TACTICAL TWINS (armour_push.tac_name): with a twin of every pushed copy in the record, the TACTICAL ARMOR row keeps the twins and
+    # pairs them, the other rows keep the police copies; without twins in the record the tactical row keeps the police copies (old data)
+    L.cz_tac_name.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
+    for a, b in ((b"militia-arm1-11-torso", b"militia-arm2-11-torso"), (b"scar-farm01-head-11", b"scar-farm02-head-11"),
+                 (b"militia-t2r-bp-armour-11", b"militia-t2r-bp-armtac-11"), (b"t2ra0ca-female-01-torso", b"t2rt0ca-female-01-torso")):
+        check(L.cz_tac_name(a, buf, 64) == 1 and buf.value == b and len(a) == len(b), f"tactical twin name {a.decode()} -> {buf.value.decode()}")
+    ar_rows = T[("wlf", "m")].get("armor") or []
+    tac_row = next((k for k, r in enumerate(ar_rows) if r["parts"] and r["parts"][0].startswith("t2rar-")), None)
+    check(tac_row is not None, "a TACTICAL ARMOR row for WLF male")
+    if tac_row is not None:
+        armor_parts = [(p, 1) for r in ar_rows for p in r["parts"]]
+        base = sup + [p for p in armor_parts if p not in sup]
+        sup2 = base + [(CI_tac(n), 1) for n, h in sup if h and CI_tac(n)]
+        it_t = list(it)
+        it_t[CI.CATS.index("armor")] = tac_row
+        k3, kept3, arr3, keep3 = run("wlf", "m", it_t, sup2, lx=["wlf-t2r-bkkydex-m11"])
+        police = {n for n, h in kept if h and CI_tac(n)}
+        got = {n for n, _ in kept3}
+        check(k3 > 0 and police and not (police & got) and {CI_tac(n) for n in police} <= got,
+              f"tactical row keeps the twins: police copies kept {sorted(police & got)}, twins missing {sorted({CI_tac(n) for n in police} - got)}")
+        o3, c3, m3 = (ctypes.c_char_p * 8)(), (ctypes.c_char_p * 8)(), (ctypes.c_int * 8)()
+        np3 = L.cz_armour_pairs(arr3, keep3, len(sup2), o3, c3, m3, 8)
+        pairs3 = {(o3[i].decode(), c3[i].decode(), m3[i]) for i in range(np3)}
+        check((tor11, "militia-arm2-11-torso", 2) in pairs3 and (head14, "militia-arm2-head-14", 1) in pairs3, f"tactical row pairs: {sorted(pairs3)}")
+        k4, kept4, _, _ = run("wlf", "m", it, sup2, lx=["wlf-t2r-bkkydex-m11"])
+        check(set(kept4) == set(kept), f"default armour row with twins in the record: extra {sorted(set(kept4) - set(kept))}")
+        k5, kept5, _, _ = run("wlf", "m", it_t, base, lx=["wlf-t2r-bkkydex-m11"])
+        check(k5 > 0 and police <= {n for n, _ in kept5}, "tactical row without twins in the record: the police copies")
     # Seraphite HOOD UP: the hood-up mesh shown, the hood-down one kept hidden (the hood switch / armour clash still find it)
     hats = [x["label"] for x in T[("scar", "m")]["hat"]]
     if "HOOD UP" in hats:
@@ -489,6 +517,16 @@ def compose_checks(L, T):
         keep = ctypes.create_string_buffer(4)
         n = L.cz_select_props(1, 0, bytes(it), (ctypes.c_char_p * 4)(*pn), 4, keep)
         check(n == 2 and keep.raw == b"\x01\x01\x00\x00", f"props of jacket A: {keep.raw}")
+
+
+def CI_tac(copy):
+    """= customize_core.h cz_tac_name / armour_push.tac_name (None: no rule, or not a pushed copy)"""
+    if copy.startswith("t2ra"):
+        return "t2rt" + copy[4:]
+    for a, b in (("-arm1-", "-arm2-"), ("-farm01-", "-farm02-"), ("-bp-armour", "-bp-armtac")):
+        if a in copy:
+            return copy.replace(a, b, 1)
+    return None
 
 
 def CI_pushed(p):
