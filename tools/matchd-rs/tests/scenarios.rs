@@ -1028,6 +1028,72 @@ fn jip_control() {
 }
 
 #[test]
+fn interrogation_spawns() {
+    use matchd::spawns::int_phase_pick;
+    // the phase rules: target at 0, the attackers' own lockbox at 100
+    let c: Vec<([f64; 3], bool)> = [10.0, 28.0, 45.0, 52.0, 95.0].iter().map(|&x| ([x, 0.0, 0.0], true)).collect();
+    let (t, h) = ([0.0; 3], [100.0, 0.0, 0.0]);
+    let pick = |role, own, enemy, streak, near, rnd| int_phase_pick(role, own, enemy, streak, near, &c, t, h, rnd).map(|x| x.0);
+    assert_eq!(pick(1, 4, 4, 0, false, 0), None, "attacker killed elsewhere: the normal pick");
+    assert_eq!(pick(1, 4, 4, 0, true, 0), Some(4), "attacker: own side");
+    assert_eq!(pick(1, 4, 4, 0, true, 1), Some(3), "attacker: middle");
+    assert_eq!(pick(1, 1, 1, 0, true, 0), Some(3), "1v1: always middle");
+    assert_eq!(pick(2, 2, 2, 0, false, 0), Some(1), "defender: close, 5 to 10 s");
+    assert_eq!(pick(2, 4, 4, 0, false, 0), Some(2), "defender: far, at most 12 s of running");
+    assert_eq!(pick(0, 4, 4, 0, true, 0), None);
+
+    // the halves: lockboxes at x 0 (team 0) and 120 (team 1)
+    let mut w = World::new(4, "interrogation", 20, 600.0, 8, 1, 0.0);
+    w.join_all();
+    let xs = [10.0, 30.0, 50.0, 70.0, 90.0, 110.0];
+    let rows: Vec<[f32; 5]> = xs.iter().map(|&x| [x, 0.0, 0.0, 0.0, 1.0]).collect();
+    w.ev(1, MSG_SRVSPN, &spn_table(6, 1, &rows, 19), 0);
+    w.run(0.3);
+    let op3 = |flags: u8, a: f32, b: f32| {
+        let mut d = vec![3u8, flags];
+        for v in [a, 0.0, 0.0, b, 0.0, 0.0] {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        d
+    };
+    let (d1, d2) = (w.m().team_of(1), w.m().team_of(2));
+    assert_ne!(d1, d2);
+    w.ev(1, MSG_SRVSPN, &op3(12, 115.0, 5.0), 0); // one client lies about both places
+    w.run(0.2);
+    for s in 2..=4u8 {
+        w.ev(s, MSG_SRVSPN, &op3(12, 0.0, 120.0), 0);
+        w.run(0.2);
+    }
+    assert_eq!(w.m().picker.int.boxes, [Some([0.0, 0.0, 0.0]), Some([120.0, 0.0, 0.0])], "what most clients say");
+    assert_eq!(w.m().picker.int.rev, [false, false]);
+    w.ev(1, MSG_SRVSPN, &op3(12 | 3, 0.0, 120.0), 0); // only the own team's flag counts
+    w.run(0.2);
+    assert!(w.m().picker.int.rev[d1 as usize] && !w.m().picker.int.rev[d2 as usize]);
+    // team 0's player dies while the enemies stand at its lockbox: it still comes back in its own half
+    let home: Vec<u8> = (1..=4).filter(|&s| w.m().team_of(s) == 0).collect();
+    for s in 1..=4u8 {
+        w.c.get_mut(&s).unwrap().pos = if home.contains(&s) { [100.0, 0.0, 0.0] } else { [8.0, 0.0, 0.0] };
+    }
+    w.run(0.3);
+    let (s, k) = (home[0], (1..=4u8).find(|s| !home.contains(s)).unwrap());
+    let mut got = vec![];
+    for _ in 0..4 {
+        w.c.get_mut(&s).unwrap().hp = 0.0;
+        w.ev(s, W::EV_DEATH, &death(s, k), 0xFF);
+        w.run(0.3);
+        w.ev(s, W::EV_RESPAWN_REQ, &[], 0xFF);
+        w.run(4.0);
+        let g = w.c[&s].got(W::EV_RESPAWN_GRANT);
+        let pick = g.last().and_then(|e| (1..=6usize).find(|i| W::fnv64(&format!("to1-spawn-point-{}", i)) == grant_of(e).0));
+        got.push(pick.expect("a spawner"));
+        w.c.get_mut(&s).unwrap().hp = 100.0;
+        w.run(4.0);
+    }
+    assert!(got.iter().all(|&c| xs[c - 1] < 60.0), "own half only: {:?}", got);
+    assert!(w.logged("own half"), "logged");
+}
+
+#[test]
 fn interrogation_end() {
     let mut w = World::new(2, "interrogation", 20, 60.0, 8, 1, 0.0);
     w.join_all();

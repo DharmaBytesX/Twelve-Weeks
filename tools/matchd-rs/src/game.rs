@@ -276,6 +276,8 @@ pub struct Match {
     pub overtime_on: bool,
     pub ot: Option<Overtime>,
     pub int_state: Option<IntState>,
+    /// the Interrogation spawn rules of spawns.rs (T2R_MATCHD_INT_SPAWNS=0 = off)
+    pub int_zones: bool,
     pub winter: bool,
     wx: Weather,
     honours_done: bool,
@@ -307,6 +309,7 @@ impl Match {
             overtime_on: true,
             ot: None,
             int_state: None,
+            int_zones: std::env::var("T2R_MATCHD_INT_SPAWNS").map(|v| v != "0").unwrap_or(true),
             wx: Weather::new(),
             honours_done: false,
             jip: BTreeMap::new(),
@@ -754,7 +757,7 @@ impl Match {
                     self.credit(s, killer);
                     if let Some(pos) = self.peers.get(&s).and_then(|p| p.pos) {
                         let t = self.team_of(s);
-                        self.picker.note_death(pos, t, now);
+                        self.picker.note_death(s, pos, t, now);
                     }
                     let k = if killer != 0xFF { killer.to_string() } else { "-".into() };
                     self.log.line(&format!("death: slot {} (killer {}), lives {:?}", s, k, self.lives));
@@ -871,6 +874,10 @@ impl Match {
             let pos = self.peers.get(&slot).and_then(|p| p.pos);
             let team = self.team_of(slot);
             self.picker.vis_report(slot, team, pos, m(0), m(1), m(2), m(3), strat, now);
+        } else if d.len() >= 26 && d[0] == 3 && self.mode == "interrogation" {
+            let f = |o: usize| [0, 1, 2].map(|j| W::rd_f32(d, o + 4 * j) as f64);
+            let team = self.team_of(slot);
+            self.picker.int_report(slot, team, d[1], [f(2), f(14)]);
         }
     }
 
@@ -917,6 +924,13 @@ impl Match {
         let living = self.living();
         let roster = self.roster.clone();
         let tof = move |x: u8| team_of(&roster, x);
+        self.picker.int.on = self.mode == "interrogation" && self.int_zones;
+        if let Some(i) = &self.int_state {
+            let need = if i.need != 0 { i.need } else { 5 };
+            self.picker.int.full = [i.progress[0] >= need, i.progress[1] >= need];
+            self.picker.int.stages = i.stages;
+        }
+        self.picker.int.team_n = [0u8, 1].map(|t| self.peers.keys().filter(|&&p| tof(p) == t).count());
         let mut pick;
         if self.picker.n >= 2 {
             let (_p, qual) = self.picker.eval(s, &living, &tof, now, false, &mut self.rng);
