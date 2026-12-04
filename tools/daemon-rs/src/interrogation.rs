@@ -32,6 +32,32 @@ pub fn load_lockboxes(path: &std::path::Path) -> HashMap<i64, (i64, i64)> {
     out
 }
 
+/// Two safes of one match stand at least this part of the map's widest safe distance apart.
+const PAIR_FAR: f64 = 0.7;
+
+/// map index -> the allowed (box team 0, box team 1) pairs: the candidates are drawn together, so a match never gets two neighbouring
+/// safes. A map without positions is absent (any pair).
+pub fn load_pairs(path: &std::path::Path) -> HashMap<i64, Vec<(i64, i64)>> {
+    let mut out = HashMap::new();
+    let Some(v) = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return out };
+    for e in v.as_array().into_iter().flatten() {
+        let pos = |t: usize| -> Option<Vec<(f64, f64)>> {
+            let xz = |c: &Value| Some((c.get("pos")?.get(0)?.as_f64()?, c.get("pos")?.get(2)?.as_f64()?));
+            e.get("teams")?.get(t)?.as_array()?.iter().map(xz).collect()
+        };
+        let (Some(m), Some(a), Some(b)) = (e.get("map").and_then(|x| x.as_i64()), pos(0), pos(1)) else { continue };
+        let mut d = Vec::new();
+        for (i, p) in a.iter().enumerate() {
+            for (j, q) in b.iter().enumerate() {
+                d.push((i as i64, j as i64, (p.0 - q.0).hypot(p.1 - q.1)));
+            }
+        }
+        let far = d.iter().map(|x| x.2).fold(0.0, f64::max) * PAIR_FAR;
+        out.insert(m, d.into_iter().filter(|x| x.2 >= far).map(|x| (x.0, x.1)).collect::<Vec<_>>());
+    }
+    out
+}
+
 /// py: the default `lockboxes=None` -> load_lockboxes() next to the Python modules.
 pub fn default_lockboxes() -> HashMap<i64, (i64, i64)> {
     load_lockboxes(&crate::gen_modes::tools_dir().join("interrogation_lockboxes.json"))
@@ -195,6 +221,7 @@ pub struct Interrogation {
     now: Now,
     rng: Mutex<PyRandom>,
     pub lockboxes: HashMap<i64, (i64, i64)>,
+    pub pairs: HashMap<i64, Vec<(i64, i64)>>,
     pub stage_secs: f64,
     pub boost_after: f64,
     pub boost_every: f64,
@@ -231,6 +258,10 @@ impl Interrogation {
             kpi: p.kills_per_info.unwrap_or_else(|| crate::env_parse("T2R_INT_KILLS_PER_INFO", 4i64)),
             now,
             rng: Mutex::new(rng),
+            pairs: match lockboxes {
+                None => load_pairs(&crate::gen_modes::tools_dir().join("interrogation_lockboxes.json")),
+                Some(_) => HashMap::new(),
+            },
             lockboxes: lockboxes.unwrap_or_else(default_lockboxes),
             stage_secs: p.stage_secs,
             boost_after: p.boost_after,
@@ -282,8 +313,10 @@ impl Interrogation {
             }
             let nb = self.lockboxes.get(&map_idx).copied().unwrap_or((1, 1));
             let mut rng = self.rng.lock();
-            let b0 = rng.randrange_to(nb.0).unwrap_or(0);
-            let b1 = rng.randrange_to(nb.1).unwrap_or(0);
+            let (b0, b1) = match self.pairs.get(&map_idx) {
+                Some(p) if !p.is_empty() => p[rng.randrange_to(p.len() as i64).unwrap_or(0) as usize],
+                _ => (rng.randrange_to(nb.0).unwrap_or(0), rng.randrange_to(nb.1).unwrap_or(0)),
+            };
             drop(rng);
             rec = Rec {
                 players: players.to_vec(),
@@ -769,4 +802,31 @@ pub fn selftest(input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
         crate::c_util::emit(out, i, r, state(x));
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safes_stand_apart() {
+        let f = std::env::temp_dir().join("t2r-lockbox-pairs-test.json");
+        std::fs::write(
+            &f,
+            r#"[{"map": 3, "teams": [[{"pos": [0, 5, 0]}, {"pos": [50, 5, 0]}], [{"pos": [60, 0, 0]}, {"pos": [100, 0, 0]}]]},
+                {"map": 4, "teams": [[{"name": "a"}], [{"name": "b"}]]}]"#,
+        )
+        .unwrap();
+        let p = load_pairs(&f);
+        std::fs::remove_file(&f).ok();
+        assert_eq!(p.get(&3), Some(&vec![(0, 1)]), "60, 100, 10 and 50 m: only the pairs from 70 m on");
+        assert_eq!(p.get(&4), None, "no positions: any pair");
+        let mut it = Interrogation::with(Params { mode: Some("interrogation".into()), ..Params::default() }, sys_now(), PyRandom::from_i64(1), Some([(3, (2, 2))].into()));
+        it.pairs = p;
+        for k in 0..20 {
+            let m = format!("m{}", k);
+            it.start(&m, &[], 3, &|_| 0, Some("interrogation"));
+            assert_eq!(it.inner.lock().matches[&m].boxes, [0, 1]);
+        }
+    }
 }
