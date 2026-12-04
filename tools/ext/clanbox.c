@@ -98,10 +98,19 @@ static void cb_open(int kind, int how, int id) {
     if (kind == CB_K_RISK) cg_risk(&g_cb.r);
 }
 static void cb_pick_open(int id) { if (!g_cb.st) { cb_open(CB_K_PICK, 0, id); xlog("clan flow: START THIS MISSION? (%s)", MIS[id].name); } }
+// An ended clan (it died or survived) has its event result, its end screens and CHOOSE YOUR SIDE first: no search after a match and no party
+// follow before the new side is picked (the search after the match had come before the end screens, which showed only once the player left
+// the lobby). FIND MATCH itself is not held: when the side page fails, the veil watchdog frees the MP menu and that player must still be able to play.
+static int cg_clan_over(void) { clan_t c = clan_get(); return c.ok && (c.st == 2 || c.st == 3); }
 static int cg_gate(int how) {
     const char *why = "";
     uint64_t now = GetTickCount64();
     if (g_no_clan || cg_off()) return 1;
+    if (how != CG_FIND && cg_clan_over()) {
+        static uint64_t said;
+        if (now - said > 10000) { said = now; xlog("clan flow: the clan ended - the %s waits for its end screens and the new side", how == CG_REQ ? "search after the match" : "party follow"); }
+        return 0;
+    }
     int due = cg_due(&why);
     if (due == 1 && how == CG_REQ) due = 0;      // (requeue.c rq_ms_hold has waited already)
     if (due == 1) {                    // not known yet: not for ever
