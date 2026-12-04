@@ -926,6 +926,9 @@ OUTFIT_LIKE = {"CAMO CAP": "BALL CAP", "PATCH BEANIE": "BEANIE", "PILOT HAT": "B
 # per face, where another row's hair cut fits better (a clip check of every combination: PATCH BEANIE is tighter than BEANIE;
 # on FACE 02 the BEANIE cut stood through it at the temple, the FOLDED BEANIE cut much less)
 OUTFIT_LIKE_FACE = {("PATCH BEANIE", "FACE 02"): "FOLDED BEANIE"}
+# per body type: the male CAMO CAP wears the FIELD CAP cut (its strap opening showed scalp over the BALL CAP cut); the female
+# rows have no FIELD CAP and keep the BALL CAP cut
+OUTFIT_LIKE_SEX = {("CAMO CAP", "m"): "FIELD CAP"}
 
 
 def _outfits():
@@ -1129,7 +1132,7 @@ def table():
                 crown = any("-hat-" in p or p.startswith("t2r-hw-") for p in it["parts"]) or any(h.endswith("-hooddown") for h in it.get("hide", ()))
                 hd = []
                 for bare, hat, per_hat, face in hsets:
-                    like = it["label"] if it["label"] in per_hat or not OUTFITS else OUTFIT_LIKE.get(it["label"])
+                    like = it["label"] if it["label"] in per_hat or not OUTFITS else OUTFIT_LIKE_SEX.get((it["label"], sex), OUTFIT_LIKE.get(it["label"]))
                     like = OUTFIT_LIKE_FACE.get((it["label"], face), like) if OUTFITS and fac == "wlf" else like
                     if per_hat and crown:
                         assert like in per_hat, "hair_parts.json: %s %s %s has no per-hat hair for the crown row %r" % (fac, sex, face, it["label"])
