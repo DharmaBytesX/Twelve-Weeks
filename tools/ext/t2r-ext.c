@@ -41106,6 +41106,34 @@ static int32_t g_carry_parts_live;       // our parts balance, read with the kep
 static void award_raw(int amount, uint32_t slot, const char *label);
 static int pac_total(void);
 static int g_pac_pend = -1;              // the purchasable's rounds in a match we left and joined again, -1 = none
+static int pac_clip(uint64_t gun);
+static int pac_set_total(uint64_t gun, const char *an, int want);
+static const char *pac_purch_id(void);
+// A rejoin keeps the guns' rounds: a rejoin is no death, so the loaded rounds and the reserve of every spawn gun come back as they
+// were, and the bought purchasable is put in the hands of the rejoined life at once (before, it came only with the next spawn).
+// Tracked while alive (every 30 frames), copied by kit_carry_take, given back a few frames after kit_carry_give.
+typedef struct { int n; uint64_t gun[4]; int clip[4]; const char *ammo[4]; int res[4]; } carry_rounds_t;
+static carry_rounds_t g_rounds_live, g_rounds_carry;
+static struct { uint64_t at; int purch, tries; } g_rounds_give;
+static const char *spawn_ammo_of(uint64_t gun) {
+    for (size_t q = 0; q < sizeof SPAWN_AMMO / sizeof *SPAWN_AMMO; q++) if (SPAWN_AMMO[q].gun == gun || SPAWN_AMMO[q].gun == base_weapon(gun)) return SPAWN_AMMO[q].ammo;
+    return NULL;
+}
+static void rounds_track(void) {
+    carry_rounds_t r;
+    memset(&r, 0, sizeof r);
+    for (int i = 0; i < g_spawn_ngun && r.n < 4; i++) {
+        uint64_t g = g_spawn_guns[i], has = dc_call(fnv64("has-weapon?"), 1, &g);
+        if (has == ~0ULL || !(has & 0xff)) continue;
+        int c = pac_clip(g);
+        if (c < 0) continue;
+        const char *an = spawn_ammo_of(g);
+        r.gun[r.n] = g; r.clip[r.n] = c; r.ammo[r.n] = an; r.res[r.n] = an ? (int)inv_qty(fnv64(an)) : -1; r.n++;
+    }
+    g_rounds_live = r;
+}
+static void rounds_give_tick(void);
+static void rounds_purch_now(const char *pid, int clip);
 static void kit_carry_take(void) {
     if (g_no_kit_carry < 0) g_no_kit_carry = GetFileAttributesA("t2r-no-kit-carry.txt") != INVALID_FILE_ATTRIBUTES;
     if (g_no_kit_carry || !g_keep_valid || g_clan_match_ended) return;
@@ -41117,6 +41145,7 @@ static void kit_carry_take(void) {
     memcpy(g_carry.util, g_keep_util, sizeof g_carry.util); memcpy(g_carry.ing, g_keep_ing, sizeof g_carry.ing);
     g_carry.keep_melee = g_keep_melee; g_carry.keep_melee_hp = g_keep_melee_hp; g_carry.last_melee = g_last_melee; g_carry.last_melee_hp = g_last_melee_hp;
     g_carry.keep_miss = g_keep_miss; g_carry.parts = g_carry_parts_live;
+    g_rounds_carry = g_rounds_live;
     xlog("kit carry: left the match before its end - kept %d upgrade(s), armour %.0f/%.0f, purchasable %d, machete %d, %d parts (5 min, given back only in the same match)",
          g_nupg, g_helm, g_vest, g_carry.bought, g_machete_owned, g_carry.parts);
 }
@@ -41148,6 +41177,11 @@ static int kit_carry_give(void) {
     else if (g_carry.parts > cur && me < T2R_MAX_PEERS) award_raw(g_carry.parts - cur, me, "Parts Kept");
     xlog("kit carry: back in the same match - gave back %d upgrade(s), armour %.0f/%.0f, purchasable %d, machete %d, parts %d -> %d",
          g_nupg, g_helm, g_vest, g_carry.bought, g_machete_owned, cur, g_carry.parts);
+    g_rounds_give.purch = 0; g_rounds_give.tries = 0;
+    const char *pid = g_carry.bought ? pac_purch_id() : NULL;
+    if (pid) rounds_purch_now(pid, g_carry.pac < 0 ? 0 : g_carry.pac);   // the bought purchasable now, not only at the next spawn
+
+    g_rounds_give.at = g_frame + 15;
     return 1;
 }
 
@@ -41277,6 +41311,50 @@ static void pac_check(void) {
     if (now > g_pac_chk.total) xlog("purchasable ammo: %s has %d round(s) after the spawn, %d are its own - set to %d", g_pac.name, now, g_pac_chk.total, pac_set_total(g_pac.gun, an, g_pac_chk.total));
     else xlog("purchasable ammo: %s check: %d of %d", g_pac.name, now, g_pac_chk.total);
 }
+// kit_carry_give: the bought purchasable in the hands now, with the rounds it had when we left (set by rounds_give_tick)
+static void rounds_purch_now(const char *pid, int clip) {
+    uint64_t g = fnv64(pid), has = dc_call(fnv64("has-weapon?"), 1, &g);
+    if ((has == ~0ULL || !(has & 0xff)) && g_give_orig) {
+        uint64_t ret[64] = {0}, give[4] = {g, 0, 0, 1};
+        g_give_orig(ret, 4, give, 0);
+    }
+    g_pac.valid = 1; g_pac.gun = g; g_pac.name = pid; g_pac.clip = clip; g_pac.reserve = 0;
+    g_pac_pend = -1; g_rounds_give.purch = 1;
+}
+static void rounds_give_tick(void) {
+    if (!g_rounds_give.at || g_frame < g_rounds_give.at) return;
+    g_rounds_give.at = 0;
+    char done[256]; int k = 0; done[0] = 0;
+    uint64_t pools[4]; int np = 0;
+    for (int i = 0; i < g_rounds_carry.n; i++) {
+        uint64_t g = g_rounds_carry.gun[i], has = dc_call(fnv64("has-weapon?"), 1, &g);
+        if (has == ~0ULL || !(has & 0xff)) continue;
+        const char *an = g_rounds_carry.ammo[i];
+        uint64_t pool = an ? fnv64(an) : 0;
+        int seen = 0;
+        for (int j = 0; j < np; j++) if (pools[j] == pool) seen = 1;
+        int res = !an ? 0 : seen ? (int)inv_qty(pool) : (g_rounds_carry.res[i] < 0 ? 0 : g_rounds_carry.res[i]);   // (a shared pool is set once)
+        int got = pac_set_total(g, an, g_rounds_carry.clip[i] + res);
+        if (pool && !seen && np < 4) pools[np++] = pool;
+        if (k < (int)sizeof done - 1) {
+            int w = snprintf(done + k, sizeof done - (size_t)k, "%s%llx %d+%d -> %d", k ? ", " : "", (unsigned long long)g, g_rounds_carry.clip[i], res, got);
+            k = w < 0 ? k : (k + w >= (int)sizeof done ? (int)sizeof done - 1 : k + w);
+        }
+    }
+    if (g_rounds_carry.n) xlog("kit carry: rounds of the left life given back: %s", done[0] ? done : "(no gun in the hands)");
+    g_rounds_carry.n = 0;
+    if (g_rounds_give.purch && g_pac.valid) {
+        const char *id = pac_purch_id();
+        uint64_t g = g_pac.gun, has = dc_call(fnv64("has-weapon?"), 1, &g);
+        if (id && fnv64(id) == g && has != ~0ULL && (has & 0xff)) {
+            const char *an = ammo_of_gun(id);
+            xlog("kit carry: purchasable %s back in the hands with %d round(s) (now %d)", id, g_pac.clip, pac_set_total(g, an, g_pac.clip));
+            g_rounds_give.purch = 0;
+        } else if (++g_rounds_give.tries < 5) g_rounds_give.at = g_frame + 15;      // (the give takes a few frames)
+        else { xlog("kit carry: purchasable %s not in the hands after the give - it comes with the next spawn", g_pac.name); g_rounds_give.purch = 0; }
+    }
+}
+
 static void pac_bought(uint64_t item, int n) {                    // rounds bought on the death screen, added after the spawn
     const char *an = g_pac.valid && g_pac_chk.at ? ammo_of_gun(g_pac.name) : NULL;
     if (an && fnv64(an) == item && n > 0) g_pac_chk.total += n;
@@ -41299,11 +41377,13 @@ static void feature_keep_track(void) {
     if (match_substate() != 6) { carry_done = 0; kit_carry_take(); g_pac.valid = 0; g_pac_pend = -1; g_pac_chk.at = 0; g_keep_valid = 0; g_nupg = 0; g_keep_melee = 0; g_keep_melee_hp = 0; melee_track_forget(); g_keep_miss = 0; g_machete_owned = 0; g_dead_machete = 0; g_n_dead_ammo = 0; g_armor_buys = 0; memset(g_ammo_buys, 0, sizeof g_ammo_buys); armor_set(0, 0); return; }   // match over: stock + upgrades + armour reset
     pac_track();
     pac_check();
+    rounds_give_tick();
     if (g_in_spawn || g_frame % 30) return;
     uint64_t me = SID_PLAYER;
     uint64_t dead = dc_call(0xe93f704f02a9ecd5ULL /* character-is-dead? */, 1, &me);
     if (dead == ~0ULL || (dead & 0xff)) return;
     if (!carry_done) carry_done = kit_carry_give();                  // (waits for the server's late / back answer; the stock below is overwritten by a carried kit)
+    if (carry_done && !g_rounds_give.at) rounds_track();
     g_carry_parts_live = ((int32_t (*)(void))VMA(0x180018E90))();
     for (size_t i = 0; i < sizeof KEEP_UTIL / sizeof *KEEP_UTIL; i++) g_keep_util[i] = (uint32_t)inv_qty(KEEP_UTIL[i]);
     keep_melee_track();
