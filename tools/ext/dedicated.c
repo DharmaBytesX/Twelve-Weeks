@@ -20,6 +20,8 @@
 //        op 2 [2][n][u8 Strategist] + 4 bitmaps of (n + 7) / 8 bytes (bit c - 1 = spawner c): seen, pred, blocked (mine / lockbox),
 //             bad - rays from OUR eye only (2 heights, + 1.2 / 2.4 s ahead when moving), after every finished cycle, at most 4 per second,
 //             only while we are alive. n <= DED_SPN_WIRE (192, the pair-shoot SPN_MAX: Train Station has 55 spawners).
+//        op 3 [3][flags: bit 0/1 = team 0/1 located the enemy lockbox, bit 2/3 = place of lockbox 0/1 known][2 x 3 f32]   Interrogation, every
+//             10 s and when a lockbox gets located: the match server's spawn rules (half of the map per team, lockbox phases) need it.
 //   3. region pings (menu only, every 15 s): op 0xC4 [token][flags bit0 = can play dedicated][n][n x (u8 region, u16 RTT ms)][u8 pref] to the
 //      daemon, reply 0xC5 [n][n x ([iplen][ip][u16 udp])]; each region gets 3 UDP pings [03][nonce] -> [04][nonce] (matchd answers them),
 //      the median goes into the next report. An older daemon never answers: given up after 3 tries while the daemon is known up.
@@ -161,6 +163,21 @@ static void ded_spawn_tick(void) {
         if (n != sent_n) xlog("dedicated: spawner table sent (%d spawners, map %d)", n, map);
         sent_n = n; sent_map = map; sent_t = now;
     }
+    static uint64_t int_t;                        // Interrogation: where the two lockboxes are and what our team located (matchd's spawn rules)
+    static int int_rev;
+    if (!g_no_int && g_int.ok && g_int.on) {
+        float lb[2][3] = {{0}};
+        int f = (g_int.rev[0] ? 1 : 0) | (g_int.rev[1] ? 2 : 0);
+        if (now - int_t > 10000 || f != int_rev) {
+            uint8_t b[26];
+            int k = f | (int_lockbox(0, lb[0]) ? 4 : 0) | (int_lockbox(1, lb[1]) ? 8 : 0);
+            b[0] = 3; b[1] = (uint8_t)k;
+            memcpy(b + 2, lb, 24);
+            ded_send0(b, sizeof b);
+            if (f != int_rev) xlog("dedicated: lockbox report (flags %d)", k);
+            int_t = now; int_rev = f;
+        }
+    }
     // own-eye rays: read last frame's, then kick up to 8 more
     for (int i = 0; i < nq; i++) {
         float t = ray_t(q[i].job);
@@ -211,7 +228,7 @@ static void ded_spawn_tick(void) {
     while (nq < 8 && item < items) {
         int h = item & 1, c = 1 + (item >> 1) % n, p = (item >> 1) / n;
         item++;
-        if (spn_d(pp[p], g_spn[c]) > 70.0f) continue;
+        if (spn_d(pp[p], g_spn[c]) > 120.0f) continue;      // (a sniper sees further than 70 m)
         float b[3] = {g_spn[c][0], g_spn[c][1] + (h ? 1.0f : 1.6f), g_spn[c][2]};
         float a[3] = {pp[p][0], pp[p][1] + 1.6f, pp[p][2]};
         float dx = b[0] - a[0], dz = b[2] - a[2], dl = __builtin_sqrtf(dx * dx + dz * dz);
