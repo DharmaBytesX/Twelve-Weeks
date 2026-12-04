@@ -3,6 +3,8 @@
 #include "engine/keybind.hpp"
 #include "engine/padinject.hpp"
 #include "net/match/nametag.hpp"
+#include "net/match/itemspots.hpp"
+#include "net/match/lms.hpp"
 #include "config.hpp"
 
 #include "engine/patterns.hpp"
@@ -459,6 +461,8 @@ namespace boot {
 			engine::keybind::Tick(now);   // keybind + MARK flashlight-toggle
 			engine::padinject::Tick(now);
 			net::match::nametag::Tick(now);
+			net::match::itemspots::Tick(now);
+			net::match::lms::Tick(now);
 		}
 
 		static void Late()

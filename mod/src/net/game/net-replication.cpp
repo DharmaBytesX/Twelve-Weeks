@@ -63,6 +63,8 @@
 #include "net/social/search-rows.hpp"
 #include "net/social/clan-page-data.hpp"
 #include "net/social/clan-page-ui.hpp"
+#include "net/match/itemspots.hpp"
+#include "net/match/lms.hpp"
 #include "net/social/mission.hpp"
 #include "net/social/clancard.hpp"
 #include "net/social/clanend.hpp"
@@ -1843,6 +1845,12 @@ namespace net::replication {
         if (senderSlot >= kMaxNetPlayers) return;
         NetPlayer& sender = NetPlayers::BySlot(senderSlot);
 
+        // itemspots MSG_ISPOT 0x68 (not a NetEventType).
+        if (type == net::match::itemspots::core::kMsgIspot) {
+            net::match::itemspots::OnEvent(senderSlot, data, size);
+            return;
+        }
+
         switch (static_cast<NetEventType>(type)) {
 
         case NEVT_CHAT: {
@@ -2551,6 +2559,8 @@ namespace net::replication {
             net::clan::page::Reset();
             net::clan::pageui::Reset(); // to1/clan13 page owner session reset
             net::clan::mission::Reset();
+            net::match::itemspots::Reset();
+            net::match::lms::Reset();
             net::clan::card::Reset();
             net::clan::end::Reset();
             net::clan::perk::Reset();
