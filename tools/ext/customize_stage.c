@@ -958,6 +958,7 @@ static void czs_retire(czs_model_t *m, const char *why) {
     m->proc = m->id = 0; m->passive = 0;
 }
 static void czs_lights_off(void);
+static void czs_ev(int on, float ev);
 static int czw_bench_on(void);                          // customize_weapons.c: the workbench view
 static void czw_bench_drop(void);
 static void czw_bench_cam(float *pose);
@@ -978,6 +979,7 @@ static void czs_off(const char *why, int fade) {
         memset(&CZS.nx[f], 0, sizeof CZS.nx[f]);
     }
     czs_lights_off();
+    czs_ev(0, 0);
     CZS.lspot_sc = 0; CZS.pl_chk = 0;
     CZS.on = 0; CZS.cam_ready = 0; CZS.drag = 0;
     if (CZS.fc.on) { CZS.fc.on = 0; g_czs_fc = 0; CZS_LOG("freecam off (stage off)"); }
@@ -1012,6 +1014,22 @@ static int czs_pm_gate(int open) {             // 74 0e (je: photo mode off -> s
     CZS_LOG("photo-mode light gate %s", open ? "opened (stage lights on)" : "closed");
     return 1;
 }
+// SCENE BRIGHTNESS: the forest of the Seraphite scene (2) is nearly black under the engine's own exposure, so the page forces one there (tried live:
+// 3.4 shows the forest and the clothes) and the three lights go down with it, so light clothes do not burn out. On the way to the workbench it goes
+// back to about what the engine picks by itself (the bench has lamps of its own), at the bench it is released.
+#define CZS_ISLAND_EV 3.4f
+#define CZS_ISLAND_EV_AUTO 1.6f
+#define CZS_ISLAND_K 0.7f
+static void imm_exposure_release(void);
+static void czs_ev(int on, float ev) {
+    static int forced;
+    if (!on) { if (forced) { forced = 0; imm_exposure_release(); } return; }
+    if (!forced) CZS_LOG("scene brightness %.1f", ev);
+    forced = 1;
+    uint64_t a = 0;
+    memcpy(&a, &ev, 4);
+    dc_call(fnv64("force-exposure-value"), 1, &a);
+}
 static void czs_lights_off(void) {
     if (!CZS.lit) return;
     uint8_t *s = czs_pm_slots();
@@ -1043,7 +1061,7 @@ static void czs_lights(int sc, const float *cam, float yaw, const float *fp, con
             pos[0] = C[0] + P->d * cosf(el) * dx; pos[1] = C[1] + P->d * sinf(el); pos[2] = C[2] + P->d * cosf(el) * dz; pos[3] = 1.0f;
             tgt[0] = C[0]; tgt[1] = C[1] + (i == 1 ? 0.15f : 0.0f); tgt[2] = C[2]; tgt[3] = 1.0f;
             col[0] = P->r; col[1] = P->g; col[2] = P->b;
-            *(float *)(q + 0x40) = P->i * g_czs_light_k;
+            *(float *)(q + 0x40) = P->i * g_czs_light_k * (sc == 2 ? CZS_ISLAND_K : 1.0f);
             *(float *)(q + 0x44) = 1.0f;
             *(float *)(q + 0x48) = P->cone;
             *(float *)(q + 0x4c) = P->cone * 0.7f;
@@ -1430,6 +1448,7 @@ static void czs_tick(int page_up, int edit_fac) {
         if (czs_alive(m) && !m->clip_tried && now - m->t_spawn > 150) czs_pose_pick(m);    // (the next czs_place starts it)
     }
     if (CZS.m[0].t_spawn && CZS.m[1].t_spawn) { czs_pose_data(sc); czs_pose_paks(now); }
+    czs_ev(sc == 2 && !bench, CZS_ISLAND_EV + (CZS_ISLAND_EV_AUTO - CZS_ISLAND_EV) * (mix < 0.0f ? 0.0f : mix > 1.0f ? 1.0f : mix));
     // the workbench view: the two models wait over their places (as a changed outfit does), the bench and the gun are on the stage
     if (bench) {
         float h[3] = {fp[0], fp[1] + CZS_HIDE_Y, fp[2]};

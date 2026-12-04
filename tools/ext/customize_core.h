@@ -533,7 +533,8 @@ CZ_API int cz_armour_pairs(const cz_part_t *sup, const uint8_t *keep, int n, con
     for (int i = 0; i < n && k < cap; i++) {
         char q[0x40];
         if (!keep[i] || cz_is_pushed(sup[i].name) || !cz_pushed_name(sup[i].name, q, sizeof q) || !cz_kept(sup, keep, n, q)) continue;
-        if (strstr(sup[i].name, "-uparm-") || strstr(sup[i].name, "-loarm-")) continue;
+        // (an arm part has no copy of its own, except the bare bodies: their whole body is one of the arm parts)
+        if ((strstr(sup[i].name, "-uparm-") || strstr(sup[i].name, "-loarm-")) && !strstr(sup[i].name, "-skn-")) continue;
         // A part the outfit keeps as its record HIDDEN at spawn (another worn row's hide list) gets no pair: the rig shows a pair's
         // original whenever the piece over it is off, so the hidden part came back in the match. Live 191 (player report,
         // log: "scar-female-hooddown hidden -> shown, asked by armour rig"): every Seraphite top without a hood hides both
