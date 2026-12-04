@@ -2033,6 +2033,9 @@ static int g_supine_me;               // our current down plays SUPINE_DOWN_CLIP
 static uint8_t g_peer_supine[T2R_MAX_PEERS];   // their MSG_DOWNED state 1 byte [3]: they went down lying on their back
 static float g_supine_sgn;            // the supine probe's learnt rig sign of the chest normal (0 = not learnt yet); supine_body_test uses it too
 static int supine_blend_off(void);
+// fall end prone hold (feature_downed): for this long after the cut a body that is not prone is forced prone at once (no ledge-drop wait)
+#define DOWN_CUT_PRONE_MS 1500
+static int down_cut_prone_off(void) { static int off = -1; static uint64_t at; if (off < 0 || GetTickCount64() - at > 2000) { at = GetTickCount64(); off = GetFileAttributesA("t2r-down-cut-prone-old.txt") != INVALID_FILE_ATTRIBUTES; } return off; }
 static int g_crouch_now;              // player-is-crouched? / -prone? (recoil tick, every 6 frames)
 static const float *uc4_my_loc(float *buf);
 static int gx_joint_pos(uint64_t h, const char *joint, float *out);
@@ -25289,10 +25292,23 @@ static void feature_downed(void) {
             // edge, and this hold forced prone at once: back to the top. Not prone while the body MOVES (the drop's root motion / the fall)
             // is left alone for up to 2.5 s; a body that is not prone and still for 0.3 s (stood up, knocked) is forced prone as before.
             // (only once the body has been prone in this down: the first forcing right after the fall's cut stays immediate)
+            // Fall end: ending the go-down hands the body back to the engine standing. The frame after the cut requested ellie-tense-idle-hands,
+            // *ellie-mm-tense-walk*, prone-exit-fall -> land^idle ("recoil: standing"), one frame after this hold had seen the body prone, so the
+            // ledge-drop wait applied: the downed body stood up for 0.3 s, or walked upright for up to 2.5 s with the stick held (1.65 s in a log),
+            // visdiag "pose pop (rise)" 14-90 frames after the cut, pelvis 0.48 -> 0.82-0.99 m, on every screen. For DOWN_CUT_PRONE_MS after the cut a
+            // body that is not prone is forced prone on the next frame; the ledge-drop wait applies after that. t2r-down-cut-prone-old.txt = old.
             static uint64_t np_ms, mv_ms, prone_for; static float np_p[3];
             uint64_t pr = dc_call(fnv64("player-is-prone?"), 0, &none), nowm = GetTickCount64();
-            if ((pr == ~0ULL || !(pr & 0xff)) && prone_for != g_down_frame) dc_call(fnv64("player-force-prone"), 0, &none);
-            else if (pr == ~0ULL || !(pr & 0xff)) {
+            int notp = pr == ~0ULL || !(pr & 0xff), settle = el - cut < DOWN_CUT_PRONE_MS && !down_cut_prone_off();
+            if (notp && (prone_for != g_down_frame || settle)) {
+                if (prone_for == g_down_frame) {
+                    static uint64_t said;
+                    if (said != g_down_frame) { said = g_down_frame; xlog("downed: not prone %llu ms after the fall's end - forced prone at once (t2r-down-cut-prone-old.txt = old)", (unsigned long long)(el - cut)); }
+                }
+                dc_call(fnv64("player-force-prone"), 0, &none);
+                np_ms = 0;
+            }
+            else if (notp) {
                 float lb2[16]; const float *l2 = uc4_my_loc(lb2);
                 int moved = 0;
                 if (l2 && __builtin_isfinite(l2[0])) {
