@@ -72988,8 +72988,10 @@ static void team_swap_apply(uint8_t *lo, const uint8_t *blk, int k) {
 // After a PLANNED host handover the old host (slot 0) goes quiet and is dropped from the server's roster, but winmm never drops it
 // (the new host's peer loop and every client's table keep the slot active): its puppet stays in the world as a frozen, un-killable enemy (no owner
 // ever reports its death, hits are 'sent ourselves' to nobody) and the match-end rule keeps counting it - the match ran to the clock. A slot that the
-// server's roster no longer lists, whose puppet got no pose write for GHOST_SILENT_MS and that is not the host is dropped the way a host migration
+// server's roster no longer lists, from which no position state was accepted for GHOST_SILENT_MS and that is not the host is dropped the way a host migration
 // drops a leaver (anim stream state + NetPlayers::OnPeerDropped; on the host also its peer entry). A live, sending peer never qualifies.
+// (The pose writer is no sign of life: winmm calls it every frame for every standing puppet, with the last state it has. Counted by it, a frozen
+// standing puppet never fell silent and was never dropped.)
 // t2r-ghost-peer-old.txt = off. Logs 'ghost peer:'.
 #define GHOST_SILENT_MS 15000
 static uint32_t g_jip_listed; static uint64_t g_jip_listed_ms;     // slots the newest server roster lists (+ when it came)
@@ -73004,13 +73006,13 @@ static void ghost_peer_reap(void) {
         if (o != off) xlog("ghost peer: %s", o ? "off (t2r-ghost-peer-old.txt)" : "on");
         off = o;
     }
-    if (off || !g_jip_srv_on || !g_jip_listed_ms || now - g_jip_listed_ms > 10000 || match_substate() != 6) { memset(since, 0, sizeof since); return; }
+    if (off || !g_ns_inst || !g_jip_srv_on || !g_jip_listed_ms || now - g_jip_listed_ms > 10000 || match_substate() != 6) { memset(since, 0, sizeof since); return; }
     uint32_t me = *(uint32_t *)VMA(HM_MYSLOT);
     uint8_t role = *(volatile uint8_t *)VMA(HM_ROLE);
     for (uint32_t s = 0; s < (uint32_t)T2R_ENGINE_PEERS && s < T2R_MAX_PEERS; s++) {
         uint8_t *pr = s == me ? NULL : ((fn_peer)t2r_peer)(s);
         if (g_jip_listed >> s & 1) reaped &= ~(1u << s);
-        if (!pr || (reaped >> s & 1) || !pr[4] || (g_jip_listed >> s & 1) || ((int)s == g_hm_curhost && !g_ded) || g_posew_n[s] != last_n[s]) { last_n[s] = g_posew_n[s]; since[s] = 0; continue; }
+        if (!pr || (reaped >> s & 1) || !pr[4] || (g_jip_listed >> s & 1) || ((int)s == g_hm_curhost && !g_ded) || (uint32_t)g_ns52_ok_ms[s] != last_n[s]) { last_n[s] = (uint32_t)g_ns52_ok_ms[s]; since[s] = 0; continue; }
         if (!since[s]) { since[s] = now; continue; }
         if (now - since[s] < GHOST_SILENT_MS) continue;
         xlog("ghost peer: slot %u is not in the server's roster and sent nothing for %.0f s - dropped (puppet removed%s)", s, (now - since[s]) / 1000.0, role == 1 ? ", peer entry cleared" : "");
