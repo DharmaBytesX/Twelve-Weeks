@@ -77,6 +77,9 @@ namespace net::anim::paired {
     void BeginAttacker(int attSlot, int vicSlot, uint64_t vicSid, uint64_t weapon,
                        uint64_t move, float killS);
 
+    // `revive2013` `PS_REVIVE` pair (kRevive, no lethal flag).
+    void BeginRevive(int attSlot, int vicSlot, uint64_t vicSid, uint64_t move, float killS);
+
     // We are the victim: `attSid` is the attacker puppet, our body plays the victim half.
     // `vicSlot` is our own slot (the ext tracks it in g_ps.vic; -1 when unknown).
     void BeginVictim(int attSlot, int vicSlot, uint64_t attSid, uint64_t move, float killS);

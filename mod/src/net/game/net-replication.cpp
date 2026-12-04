@@ -66,8 +66,12 @@
 #include "net/match/itemspots.hpp"
 #include "net/match/medkits.hpp"
 #include "net/match/nrbox.hpp"
+#include "net/match/placed-bomb.hpp"
+#include "net/match/revive2013.hpp"
 #include "net/match/overtime.hpp"
 #include "net/ui/modepick.hpp"
+#include "net/ui/privlobby.hpp"
+#include "net/ui/privlobby.hpp"
 #include "net/match/lms.hpp"
 #include "net/social/mission.hpp"
 #include "net/social/clancard.hpp"
@@ -1849,6 +1853,9 @@ namespace net::replication {
         if (senderSlot >= kMaxNetPlayers) return;
         NetPlayer& sender = NetPlayers::BySlot(senderSlot);
 
+        // placed bomb MSG_MINE 0x62 (not a NetEventType).
+        if (type == net::match::placed_bomb::core::kMsgMine) { net::match::placed_bomb::OnEvent(senderSlot, data, size); return; }
+
         // medkits MSG_MEDKIT 0x67 (not a NetEventType).
         if (type == net::match::medkits::core::kMsgMedkit) { net::match::medkits::OnEvent(senderSlot, data, size); return; }
 
@@ -2570,6 +2577,9 @@ namespace net::replication {
             net::match::lms::Reset();
             net::match::medkits::Reset();
             net::match::nrbox::Reset();
+            net::match::placed_bomb::Reset();
+            net::match::revive2013::Reset();
+            net::ui::privlobby::Reset();
             net::match::overtime::Reset();
             net::ui::modepick::Reset();
             net::clan::card::Reset();

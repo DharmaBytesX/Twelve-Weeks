@@ -24,7 +24,7 @@ namespace net::ui::modepick {
         constexpr const char* kArrow = "anim-group.modeArrow";
         constexpr const char* kFindMatch = "anim-group.menuList.FindMatch";
         constexpr const char* kSearchPage = "to1/find-match-menu";
-        constexpr const char* kPrivatePage = "to1/privlobby";
+        constexpr const char* kPrivatePage = "to1/private13";
         constexpr uint64_t kTokenLen = 64;
 
         // What is happening in the box.

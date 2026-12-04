@@ -74,6 +74,22 @@ namespace net::anim::paired {
         StampStart(g_ps);
     }
 
+    void BeginRevive(int attSlot, int vicSlot, uint64_t vicSid, uint64_t move, float killS)
+    {
+        g_ps = State{};
+        g_ps.role = 1;
+        g_ps.kind = kRevive;
+        g_ps.uid = ++g_counter;
+        g_ps.att = attSlot;
+        g_ps.vic = vicSlot;
+        g_ps.entAtt = SID("player");
+        g_ps.entVic = vicSid;
+        g_ps.flags = 0;                 // revive is not lethal
+        g_ps.move = move;
+        g_ps.killS = killS;
+        StampStart(g_ps);
+    }
+
     void BeginVictim(int attSlot, int vicSlot, uint64_t attSid, uint64_t move, float killS)
     {
         g_ps = State{};
