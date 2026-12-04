@@ -198,15 +198,25 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             }
         };
         let _ = crate::log::take_captured();
-        // full: the lead and 4 solos search, the 3 mates are carried
+        // full: the lead and 4 solos search; the 3 mates searched too but their polls are late: party carry keeps them fresh
+        let late_mates = || {
+            let mut g = MM.lock.lock();
+            let now = clock::now();
+            for m in &sim[1..4] {
+                g.seen.insert(m.clone(), now - *QUEUE_FRESH - 1.0);
+            }
+        };
         let mut who = vec![sim[0].clone()];
         who.extend(sim[4..].iter().cloned());
-        reset(&who);
+        let mut all = who.clone();
+        all.extend(sim[1..4].iter().cloned());
+        reset(&all);
+        late_mates();
         let f = MM.try_form();
         let lg = crate::log::take_captured().join("\n");
         check!(
             f.as_ref().is_some_and(|(_, p)| p.len() == 8) && f.as_ref().is_some_and(|(_, p)| DED.is_dedicated(p)) && lg.contains("MM-SIMPLE: lobby") && lg.contains("full"),
-            "simple: a full lobby (lead + 3 carried mates + 4 solos) starts at once, dedicated",
+            "simple: a full lobby (lead + 3 mates kept fresh by party carry + 4 solos) starts at once, dedicated",
         );
         if let Some((mid, _)) = &f {
             MM.lock.lock().forget_locked(mid);
@@ -388,7 +398,8 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             let _ = crate::log::take_captured();
         }
         // a lead that cancelled (search page leave): the party stays queued but is not carried, no start
-        reset(&who);
+        reset(&all);
+        late_mates();
         MM.dequeue_search(&sim[0]);
         let f = MM.try_form();
         check!(f.is_none(), "simple: a cancelled lead's party does not start");
@@ -489,6 +500,91 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             let _ = writeln!(out, "     early match: alone {:?} whole {:?} {}", alone, whole, why.join("; "));
             check!(whole.is_some(), format!("whole: an early match takes the whole party ({})", why.join("; ")));
             MM.lock.lock().forget_locked("w1");
+            // party carry and a mate whose game has not searched: on the MP menu (the lead pressed FIND MATCH) or still on the post-match /
+            // GEAR UP pages (the lead's search after a match). A running match has room for the party.
+            if *JIP && *PARTY_CARRY && !*PARTY_CARRY_QUEUE {
+                use std::os::unix::io::FromRawFd;
+                let (lead, mate) = (two[0].clone(), two[1].clone());
+                let mut peers: Vec<std::os::unix::net::UnixStream> = Vec::new();
+                let mut mkconn = || -> Conn {
+                    let mut fds = [0i32; 2];
+                    let rc = unsafe { libc::socketpair(libc::AF_UNIX, libc::SOCK_STREAM, 0, fds.as_mut_ptr()) };
+                    assert_eq!(rc, 0, "socketpair");
+                    peers.push(unsafe { std::os::unix::net::UnixStream::from_raw_fd(fds[1]) });
+                    OutConn::new(unsafe { std::net::TcpStream::from_raw_fd(fds[0]) }, "127.0.0.1:0".parse().unwrap())
+                };
+                let (cl, cn) = (mkconn(), mkconn());
+                SESSIONS.register(&lead, cl.clone()); // (the lead's game is on the search page)
+                let pl2: Vec<String> = sim[4..10].to_vec(); // team = slot % 2; slots 2 and 4 left: 1 v 3, room for the party on team 0
+                {
+                    let now = clock::now();
+                    *MM.lock.lock() = MMState::new();
+                    let mut g = MM.lock.lock();
+                    g.queue.insert(lead.clone(), now - 10.0);
+                    g.seen.insert(lead.clone(), now);
+                    g.settle.insert(lead.clone(), now - 1.0);
+                    g.matches.insert("w2".into(), pl2.clone());
+                    g.formed.insert("w2".into(), now - 400.0);
+                    g.launched.insert("w2".into());
+                    g.started.insert("w2".into());
+                    g.started_t.insert("w2".into(), now - 300.0);
+                    g.departed.insert("w2".into(), [pl2[2].clone(), pl2[4].clone()].into_iter().collect());
+                    g.departed_t.insert(pl2[2].clone(), now - 200.0);
+                    g.departed_t.insert(pl2[4].clone(), now - 200.0);
+                    g.clock.insert("w2".into(), (950.0, 1000.0, false, now));
+                    g.lives.insert("w2".into(), (20, 20, now));
+                }
+                MATCH_MAP.lock().insert(key_of(&pl2), 1);
+                DED.assign(match_sid(&pl2), &DED.regions[0]);
+                // only the lead searches: the mate is not queued, the party waits (no start for a game that is off the search page)
+                let f = MM.try_form();
+                jip_pass();
+                let mate_q = MM.lock.lock().queue.contains_key(&mate);
+                check!(
+                    f.is_none() && !mate_q && MM.mid_of(&lead).is_none() && MM.mid_of(&mate).is_none(),
+                    "party carry: a mate whose game has not searched is not queued, the party waits for it (no match, no join in progress)"
+                );
+                // the mate's game follows the lead (FIND MATCH): no start in that same reply (QUEUE_SETTLE), then the party joins together
+                let mut st = ConnSt { token: Some(mate.clone()), name: "Sim1".into(), ..ConnSt::new() };
+                let lc = LINUX_CLIENTS.lock().insert(mate.clone()); // (passes the Steam-only check without a helper)
+                let _ = crate::log::take_captured();
+                let _ = handle_batch(&cn, "127.0.0.1:0".parse().unwrap(), &mut st, &mut vec![(0x01u8, b"Sim1".to_vec())]);
+                let lg = crate::log::take_captured().join("\n");
+                check!(MM.mid_of(&mate).is_none() && !lg.contains("START-MATCH"), "party carry: no start in the reply to the mate's FIND MATCH (QUEUE_SETTLE first)");
+                {
+                    let mut g = MM.lock.lock();
+                    let now = clock::now();
+                    g.settle.insert(mate.clone(), now - 0.1);
+                    g.seen.insert(lead.clone(), now);
+                }
+                let _ = MM.try_form();
+                jip_pass();
+                let lg = crate::log::take_captured().join("\n");
+                let (lm, mm) = (MM.mid_of(&lead), MM.mid_of(&mate));
+                let joined = MM.players_of(&lead).unwrap_or_default();
+                check!(
+                    lm.as_deref() == Some("w2") && mm.as_deref() == Some("w2") && lg.contains(&format!("jip: START-MATCH {} sent on session conn", tag(&mate))),
+                    format!("party carry: once the mate's game searches, the party joins the running match, start on its session (lead {:?}, mate {:?})", lm, mm),
+                );
+                // clean up: sessions, the match and its per-lineup entries, the two jip-countdown threads (they stop when the match is gone)
+                if lc {
+                    LINUX_CLIENTS.lock().shift_remove(&mate);
+                }
+                SESSIONS.unregister(&mate, &cn);
+                SESSIONS.unregister(&lead, &cl);
+                for k in [key_of(&pl2), key_of(&joined)] {
+                    match_dicts_pop(&k);
+                }
+                for t in [&lead, &mate] {
+                    JIP_LATE.lock().remove(t);
+                }
+                AB_JOINED.lock().remove("w2");
+                HM.end("w2");
+                MM.lock.lock().forget_locked("w2");
+                *MM.lock.lock() = MMState::new();
+                std::thread::sleep(Duration::from_millis(2300));
+                let _ = crate::log::take_captured();
+            }
             for m in &sim[2..4] {
                 PARTIES.invite_token(&sim[0], m);
                 let _ = PARTIES.accept_token(m, &sim[0]);

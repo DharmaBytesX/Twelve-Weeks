@@ -612,9 +612,12 @@ impl MMState {
     }
 
     // py: daemon.py:5077 _book_form
-    /// Party carry (T2R_PARTY_CARRY, default on): a searching party lead searches for the whole party. Every online mate that is not
-    /// in a match is put in the queue (at the lead's queue time, no settle wait) and counts as fresh as long as the lead does, so the
-    /// "every member must be searching" gate and a lobby's "every member ready" check see the party as one.
+    /// Party carry (T2R_PARTY_CARRY, default on): a searching party lead searches for the whole party. Every queued online mate that is
+    /// not in a match counts as fresh as long as the lead does, so the "every member must be searching" gate and a lobby's "every member
+    /// ready" check see the party as one. A mate whose game has not searched is not queued: a start sent to it reaches no search page (it
+    /// is on the MP menu, or still on the post-match / GEAR UP pages after a match) and its client stops following once the lead is in the
+    /// match. The party waits for its FIND MATCH (PARTY-WAIT); its own search waits QUEUE_SETTLE like any player's.
+    /// T2R_PARTY_CARRY_QUEUE=1: every online mate is queued at the lead's queue time, with no settle wait (the rule before).
     fn party_carry(&mut self, online: &HashSet<String>, now: f64) {
         if self.carry_log.len() > 5000 {
             self.carry_log.clear();
@@ -631,6 +634,12 @@ impl MMState {
                     continue;
                 }
                 if !self.queue.contains_key(&m) {
+                    if !*PARTY_CARRY_QUEUE {
+                        if throttle(self.carry_log.entry(format!("~wait {}", m)).or_insert(0.0), now, 30.0) {
+                            dlog!("PARTY-CARRY:", tag(&m), "not searching yet - party lead", tag(&l), "waits for its FIND MATCH");
+                        }
+                        continue;
+                    }
                     self.queue.insert(m.clone(), since);
                     self.settle.insert(m.clone(), now);
                     if throttle(self.carry_log.entry(m.clone()).or_insert(0.0), now, 30.0) {
@@ -641,7 +650,7 @@ impl MMState {
                 if lseen > ms {
                     self.seen.insert(m.clone(), lseen);
                 }
-                if self.settle.get(&m).copied().unwrap_or(0.0) > now {
+                if *PARTY_CARRY_QUEUE && self.settle.get(&m).copied().unwrap_or(0.0) > now {
                     self.settle.insert(m.clone(), now);
                 }
             }

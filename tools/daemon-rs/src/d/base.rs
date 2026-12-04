@@ -44,6 +44,8 @@ cfg_on!(JIP_HOST_CAP = "T2R_JIP_HOST_CAP"; WAVE_RESPAWN = "T2R_WAVE_RESPAWN"; RE
 // queued JIP_EVEN_WAIT_S or longer may still join any match (a quiet hour: a game before none). Going back into its own match is not limited.
 cfg_on!(MM_SIMPLE_EVEN = "T2R_MM_SIMPLE_EVEN"; JIP_GAP_ONLY = "T2R_JIP_GAP_ONLY";);
 pub static JIP: LazyLock<bool> = LazyLock::new(|| crate::env_is1("T2R_JIP", true));
+/// T2R_PARTY_CARRY_QUEUE=1: party carry also queues a mate whose game has not searched (the rule before, see MMState::party_carry)
+pub static PARTY_CARRY_QUEUE: LazyLock<bool> = LazyLock::new(|| crate::env_is1("T2R_PARTY_CARRY_QUEUE", false));
 pub static ENGINE_SLOTS: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_ENGINE_SLOTS", 8i64));
 pub static MATCH_SIZE: LazyLock<i64> = LazyLock::new(|| std::cmp::min(crate::env_parse("T2R_MATCH_SIZE", 8i64), *ENGINE_SLOTS));
 /// seconds a PART I MAPS = ALWAYS searcher waits alone (fewer than 2 Part I owners searching) before he is matched with everybody (0 = never).
