@@ -1493,7 +1493,8 @@ pub fn elo_update(players: &[String], winner: i64, skip: &HashSet<String>, mid: 
                 continue;
             }
             let (key, e, n) = elo_get(c, t, None).map_err(|m| db::DbErr::Sql(rusqlite::Error::InvalidParameterName(m)))?;
-            let k = team_of(i as i64) as usize;
+            // a player swapped to the other team in the match was rated with the team of his slot - the team he ended on
+            let k = match mid.filter(|m| !m.is_empty()) { Some(m) if crate::env_on("T2R_ELO_SWAP_TEAM", true) => team_in(m, i as i64, Some(t.as_str())), _ => team_of(i as i64) } as usize;
             side[k].entry(key).or_insert((e, n, t.clone())); // one account twice in a match (two installs) counts once
         }
         if side[0].is_empty() || side[1].is_empty() {
