@@ -1309,6 +1309,8 @@ def table():
                 if (r["fac"], r["sex"]) == (fac, sex):
                     it = item(r["label"], r["parts"], r.get("props", ()), r["paks"], tier=_tier(r["paks"]), hide=r.get("hide", ()))
                     it["hid"] = 1 if r.get("hidden") else 0
+                    if fac == "scar" and r["cat"] == "torso":          # (no hood of its own: it hides the other coats' hoods too)
+                        it["hide"] += [x for d_u in OWN_HOODS[sex].values() for x in d_u if x not in it["hide"]]
                     T[r["cat"]].append(it)
             # KELLIE's crown hair is parts of her FACE row ("headwear_hides", "hair_groups" below; "i want to be able to pick
             # other headwear too ... i want the clipping to be fixed", then "putting on a gasmask hides the hair piece so it looks

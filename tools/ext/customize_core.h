@@ -377,8 +377,8 @@ CZ_API int cz_is_pushed(const char *n) {
 // are, so under it only the heads, the bags and the few tops too thick for it wear their armour-fitted copies (the copies lie far deeper, under the
 // thick police carrier: the plate would stand off them). 1 = n takes its copy (out) under the set `wood`.
 static int cz_thick(const char *n) {
-    static const char *const T[] = {"-nomadp", "-brutefem-01-", "-isle1f-", "-elder2m-"};
-    for (int i = 0; i < 4; i++) if (strstr(n, T[i])) return 1;
+    static const char *const T[] = {"-nomadp", "-brutefem-01-", "-brutem-01-", "-isle1f-", "-elder2m-"};
+    for (int i = 0; i < 5; i++) if (strstr(n, T[i])) return 1;
     return 0;
 }
 CZ_API int cz_wood_part(const char *helmet) { return helmet && !strncmp(helmet, "t2rsw-", 6); }

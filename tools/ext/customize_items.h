@@ -738,7 +738,7 @@ static const char *const cz_s358[] = {"scar-t2r-isle1f", "scar-t2r-skn-emilyfx-t
 static const char *const cz_s359[] = {"scar-t2r-isle1f-jkcloth", NULL};
 static const char *const cz_s360[] = {"scar-female-hooddown", "scar-female-hoodup", "scar-t2r-bfhooddn-01-torso", "scar-t2r-hd-u", NULL};
 static const char *const cz_s361[] = {"t2r-kl-f-sweater-torso0", "t2r-kl-f-sweater-torso0-loarm-l", "t2r-kl-f-sweater-torso0-uparm-l", "t2r-kl-f-sweater-torso0-uparm-r", NULL};
-static const char *const cz_s362[] = {"scar-female-hooddown", "scar-female-hoodup", NULL};
+static const char *const cz_s362[] = {"scar-female-hooddown", "scar-female-hoodup", "scar-t2r-bfhooddn-01-torso", "scar-t2r-hd-u", NULL};
 static const cz_item_t cz_l_scar_f_torso[] = {
     {"WORN LEATHER RAINCOAT", 1, cz_s345, cz_s346, cz_s347, 0, 0, 0, "czc-scar-female-b-jacket-kit-skip-head-grp-scar-female-b-jacket-cloth", 0},
     {"STAINED SHIRT", 1, cz_s348, NULL, cz_s349, 10, 0, 4, "czc-scar-t2r-shirt1f-civilianf-torso-02", 0},
