@@ -104,6 +104,18 @@ static const uint8_t cg_sig_hkaabb[] = {0x66,0x0f,0x70,0x12,0xfe, 0x4c,0x8b,0xc9
 // One frame after `corpse: slot N old body ... removed` the sub-object was freed (vtable -2: read of 0x1e at exe+1b0d231). Skip the call.
 static const uint8_t cg_sig_entsub[] = {0x48,0x8b,0xb9,0xb0,0x01,0x00,0x00, 0x48,0x89,0x4d,0xe0, 0x48,0x8b,0x89,0xa8,0x04,0x00,0x00, 0x4d,0x89,0x63,0xf0,
                                         0x4d,0x89,0x73,0xe0, 0x48,0x85,0xc9, 0x74,0x06, 0x48,0x8b,0x01, 0xff,0x50,0x20};
+// A corpse's Havok record read by a job after the body was freed. exe+1c912a0 reads [obj+0x10] (fault exe+1c912de,
+// read of 0x43d60ba9: float data where the pointer was) and its caller exe+1c91550 reads the same field again (exe+1c9170e, re/crashes-1127
+// group D, read of 0x14000000bd). Both resume at their function's own exit, the path taken when the field is null.
+// The signature runs up to the je into exe+1c9152b, so the resume distance is part of what is matched.
+static const uint8_t cg_sig_hkrec[] = {0x48,0x85,0xc0, 0x74,0x12, 0x48,0x83,0x78,0x10,0x00, 0x74,0x0b, 0xc5,0xfa,0x10,0x41,0x20, 0xc5,0xf8,0x2f,0xc1, 0x76,0x27,
+                                       0x48,0x8b,0x41,0x18, 0x48,0x85,0xc0, 0x0f,0x84,0x2e,0x02,0x00,0x00};
+static const uint8_t cg_sig_hkrec2[] = {0x48,0x8b,0x46,0x10, 0x48,0x85,0xc0, 0x0f,0x84,0xe1,0x01,0x00,0x00, 0x80,0xb8,0xbc,0x00,0x00,0x00,0x00,
+                                        0x0f,0x84,0x08,0x02,0x00,0x00};
+// player-jump-target-finder.cpp (exe+e17240) calls its sub-object at [this+0x160], whose vtable is gone (-0x11: read of
+// -1 at exe+e17315). The function draws / probes and returns nothing: resume at its exit (exe+e17572, stack check + register restore).
+static const uint8_t cg_sig_jumpfind[] = {0x41,0x8d,0x57,0x03, 0x45,0x8d,0x47,0x01, 0x48,0x8b,0xcb, 0xff,0x50,0x10, 0xc5,0xe0,0x57,0xdb, 0xc4,0xc1,0x78,0x28,0xd2,
+                                          0xc4,0xe2,0x79,0x18,0xd2, 0xc5,0xe8};
 
 // Reads of a process or component that was removed one frame earlier. Each recovery is the engine's own "nothing there" path or
 // skips one virtual call whose result is not used.
@@ -150,7 +162,7 @@ static const uint8_t cg_sig_lyrplay[] = {0x48,0x8b,0x5e,0x68, 0x40,0x0f,0x97,0xc
 // it is taken out of. The code after the assert is the function's exit.
 static const uint8_t cg_sig_fgdet[] = {0xcc, 0x48,0x85,0xdb, 0x74,0x05, 0x33,0xc9, 0xff,0xd3, 0x90, 0x48,0x8b,0x4c,0x24,0x78};
 
-#define CG_N 43
+#define CG_N 46
 static const cg_site g_cg_sites[CG_N] = {
     {"relocator", 0x6c5710, cg_sig_reloc, sizeof cg_sig_reloc, {{7, 0}, {0x13, 0}}, 2, CG_SKIP, 0x16, 0x16, 0,
      "AiFullKnowledge::Relocate pool slot with a null / garbage vtable skipped (was exe+6c5723, 8 players)"},
@@ -245,6 +257,12 @@ static const cg_site g_cg_sites[CG_N] = {
      "Havok bounds of a broken leaf block (huge entry count): bounds of the entries read so far, walk stopped (was exe+2938943)"},
     {"entity sub vcall", 0x1b0d20f, cg_sig_entsub, sizeof cg_sig_entsub, {{0x22, 0}}, 1, CG_SKIP, 0x25, 0x25, 0,
      "entity update: virtual call on a freed sub-object (+0x4a8) skipped, result not used (was exe+1b0d231, after a corpse removal)"},
+    {"hk record", 0x1c912d9, cg_sig_hkrec, sizeof cg_sig_hkrec, {{5, 0}}, 1, CG_SKIP, 0x252, 0, 0,
+     "corpse Havok record pointer is not a pointer: the function's exit, as when it is null (was exe+1c912de)"},
+    {"hk record caller", 0x1c91701, cg_sig_hkrec2, sizeof cg_sig_hkrec2, {{0xd, 0}}, 1, CG_SKIP, 0x1ee, 0, 0,
+     "same record read again by the caller: its exit, as when it is null (was exe+1c9170e)"},
+    {"jump finder", 0xe1730a, cg_sig_jumpfind, sizeof cg_sig_jumpfind, {{0xb, 0}}, 1, CG_SKIP, 0x268, 0xe, 0,
+     "jump target finder's sub-object with a garbage vtable: the function's exit (was exe+e17315)"},
 };
 static uint64_t g_cg_at[CG_N];          // armed site address (0 = not armed)
 static volatile LONG g_cg_n[CG_N];
