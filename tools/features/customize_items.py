@@ -908,13 +908,13 @@ OUTFIT_ROWS = {
           "backpack": ()}}
 OUTFIT_FACES = {"m": (dict(label="FACE 18", cap=("t2rnkface",), bare=("t2rnkfac2", "t2rnk-hair-abbysbx-prisoner-head"),
                           hats={"cap": "t2rnk-hair-capxxxx-prisoner-head", "jc": "t2rnk-hair-jcxxxxx-prisoner-head",
-                                "brm": "t2rnk-hair-brmxxxx-prisoner-head", "bnc": "t2rnk-hair-bncxxxx-prisoner-head"}),), "f": ()}
-# FACE 18's hair under headwear (the bare hair never moves, under a hat only the triangles that stand through it are hidden):
-# one copy of the bare hair per group of crown hats, cut against every hat of its group (made offline).
+                                "bnc": "t2rnk-hair-bncxxxx-prisoner-head", "fp": "t2rnk-hair-fpxxxxx-prisoner-head"}),), "f": ()}
+# FACE 18's hair under headwear: one copy of the bare hair per group of crown hats, groomed under one hat of the group (pressed
+# under the band, no cut end in the open; made offline). The groups are the ones whose groom fits every hat of the group.
 # A crown hat outside these groups draws the head under it without hair, as before.
 OUTFIT_HAT_HAIR = {"WLF CAP": "cap", "PATROL CAP": "cap", "FIELD CAP": "cap", "BALL CAP": "cap", "PATCH CAP": "cap", "CAMO CAP": "jc",
-                   "COWBOY HAT": "brm", "RANCHER HAT": "brm",
-                   "BEANIE": "bnc", "FOLDED BEANIE": "bnc", "WOOL BEANIE": "bnc", "SLOUCH BEANIE": "bnc", "PATCH BEANIE": "bnc"}
+                   "COWBOY HAT": "cap", "RANCHER HAT": "cap", "SLOUCH BEANIE": "jc",
+                   "BEANIE": "bnc", "WOOL BEANIE": "bnc", "FOLDED BEANIE": "fp", "PATCH BEANIE": "fp"}
 OUTFIT_HALFMASK = {"FACE 18": "FACE 14"}          # (a face without a cloth of its own wears the cloth of this FACE row)
 OUTFIT_OWN_HOLSTER = ("CARGO PANTS, THIGH HOLSTER",)     # (a thigh holster of their own, at the place of the d-legs kit's)
 # the cut rows (the paks stay in OUTFIT_DIR): {sex: ((label, pak), ...)}
