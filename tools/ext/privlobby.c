@@ -1,6 +1,6 @@
 // privlobby.c - PRIVATE MATCH (re/private-lobby-1117.md): the 4th row of the FIND MATCH mode box (modepick.c MK_PRIV) opens the private
 // lobby page to1/private13; its EDIT SETTINGS / CHOOSE MAP rows open to1/private13s (tools/features/private13_widgets.py). Included from t2r-ext.c
-// after friends13.c (uses modepick.c's mk_search / g_mdpk_queued, gearup13.c's gu_fade / gu_rep / gu_fit, matchflow's MF_MAPS names).
+// after friends13.c (uses modepick.c's mk_search_go / g_mdpk_queued, gearup13.c's gu_fade / gu_rep / gu_fit, matchflow's MF_MAPS names).
 //
 // Server: daemon op 0xF8 [64 token][ver 1][sub][ascii arg] -> 0xF9 "k=v ..." (tools/private_lobby.py). One request at a time on its own short
 // connection (worker thread, like modepick.c's 0xBC). Subs: 1 STATE, 2 CREATE, 3 JOIN <code>, 4 LEAVE, 5 SET <key=int | pool=hex | map=int>,
@@ -577,7 +577,8 @@ static void pl_launch_search(const char *why) {
     if (PLL.code_open) pl_code_close("the match launches");
     for (int i = 0; i < pops; i++) pop_page();
     xlog("private: search page pushed (%s, lobby %s, mode %s, %d lobby page(s) closed first)", why, PL.s.code, MODE_TAB[g_mdpk_queued].key, pops);
-    mk_search();
+    cg_private();
+    mk_search_go();                                  // (the clan's event pages and risk box are for the public search: clanbox.c)
 }
 static void pl_lobby_act(int row) {
     const pl_state_t *s = &PL.s;

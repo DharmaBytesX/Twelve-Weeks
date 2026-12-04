@@ -52307,7 +52307,7 @@ static struct {
 // to1/clan-event state (ev_tick below). mode 1 = the announcement of the day's event (the day about to be played), 2 = its result
 // (the match just played). ann_day / out_day: this run's bookkeeping, so a restart doesn't replay an old result (the server keeps
 // last_result across sessions) and a day is announced once.
-static struct { int pending, shown, mode, pushes, ann_day, out_day, out_done; uint64_t pushed_at; } g_ev = {.ann_day = -1, .out_day = -1};
+static struct { int pending, shown, mode, pushes, ann_day, out_day, out_done, again, leaving; uint64_t pushed_at; } g_ev = {.ann_day = -1, .out_day = -1};
 
 // 1 = the last match was a private one (privlobby.c pv_parse, from the daemon's rules reply in the match). The server books no clan day for it, so the
 // post-match scoreboard and supply counter would wait for a day that never comes ("WAITING FOR THE CAMP..." until a key press).
@@ -52688,7 +52688,10 @@ static int ev_loss_pct(int day, int tier) {          // clan.py ATTACK_EARLY / A
 static int ev_wanted(const clan_t *c) {
     if (g_no_clan || !c->ok) return 0;
     int played = g_ev.out_day >= 0 && !g_ev.out_done;
-    if (played && c->lday != g_ev.out_day) return -1;
+    if (played && c->lday != g_ev.out_day) {                  // the day is not in yet; a match that did not count as a day (another tag, no new day) or no answer in 45 s: nothing to wait for
+        if (c->lmh == g_pm.lmh0 && GetTickCount64() - g_pm.sent_at < PM_WAIT_MS) return -1;
+        played = 0;
+    }
     if (played && c->levk) return 2;
     if (c->st == 1 && c->ev && c->day != g_ev.ann_day) return 1;
     return 0;
@@ -52696,29 +52699,20 @@ static int ev_wanted(const clan_t *c) {
 static int ev_due(const clan_t *c) { return g_ev.pending || ev_wanted(c) != 0; }   // for the mission offer: the event screen goes first
 // What the requeue's search waits for on the MP menu after a match (requeue.c rq_ms_hold): the clan event screen, then the mission picker
 // of an event's three matches (as in the original: the mission is chosen in the post-match flow, before the next match). 1 = hold, *why = what for.
-static int ms_requeue_hold(const char **why) {
-    if (g_no_clan) return 0;
-    clan_t c = clan_get();
-    if (!c.ok || c.st != 1 || !c.fac || c.rc) return 0;           // (no living clan: no event, nothing to pick)
-    if (ev_due(&c)) { *why = "the clan event screen"; return 1; }
-    if (ev_win_start(c.day) < 0) return 0;                       // no event in its three matches: no mission to choose
-    if (g_ms_day_rx >= 0 && g_meta_rx == g_ms_day_rx) { *why = "the mission data of the new day"; return 1; }
-    meta_t m = meta_get();
-    if (!m.ok) { *why = "the mission data"; return 1; }
-    if (m.mi || g_ms_offer_day == c.day || ms_pick_unconfirmed(c.day)) return 0;   // running, already offered today, or a pick on its way
-    *why = "the mission pick"; return 1;
-}
+static int cg_due(const char **why);                       // clanbox.c: 2 = an event screen or a pick is due, 1 = not known yet
+static int ms_requeue_hold(const char **why) { return cg_due(why); }
 static int g_lds_hold, g_ent_st;
 #include "mbox.c"              // the message box all our boxes share (msgbox_widgets.py): layout, buttons, double-buffered texts
 #include "launchnote.c"        // the unfinished-state notice once per game start: to1/launch-notice under the TWELVE WEEKS title
 #include "kicknote.c"          // the kick text as a box on the MP menu that stays until closed: to1/kick-notice
 #include "reconnect.c"         // RECONNECT? after a lost connection (to1/reconnect); no server side yet: dev test file only
+#include "clanbox.c"           // the clan event flow: START THIS MISSION?, YOUR CLAN IS AT RISK, what has to come before a search (to1/clan-box)
 static int g_eva_page_test;    // the event page on screen was pushed by t2r-ev-test.txt (no event behind it: it books nothing)
 static int ev_art_test_push(void);
 static void ev_close(const clan_t *c, const char *why) {
     tr_open(5000); tr_logf("event close (%s, mode %d)", why, g_ev.mode);
     if (g_ev.mode == 2 && !g_eva_page_test) g_ev.out_done = 1;
-    g_ev.pending = 0; g_ev.shown = 0; g_eva_page_test = 0;
+    g_ev.pending = 0; g_ev.shown = 0; g_ev.again = 0; g_eva_page_test = 0;
     if (c->st != 1) g_side_closed_at = GetTickCount64();   // a dead / won clan's CHOOSE YOUR SIDE comes 5 s later
     xlog("clan: event page closed (%s, mode %d)", why, g_ev.mode);
 }
@@ -52732,7 +52726,7 @@ static void ev_offer(const clan_t *c, uint64_t now) {   // the MP menu is on top
         if (g_ev.pushes >= 3 && now - g_ev.pushed_at > 1000) {
             xlog("clan: to1/clan-event never came up - dropped");
             if (g_eva_page_test) g_eva_page_test = 0; else if (g_ev.mode == 1) g_ev.ann_day = c->day; else g_ev.out_done = 1;
-            g_ev.pending = 0;
+            g_ev.pending = 0; g_ev.again = 0;
             return;
         }
         if (g_ev.pushes >= 3 || now - g_ev.pushed_at <= 1500) return;
@@ -53122,40 +53116,59 @@ static void ev_scene(const clan_t *c, int64_t el) {   // the picture, every fram
     w_alpha(ui_w("anim-group.evScene.evGlowEnemy"), ge);
     w_alpha(ui_w("anim-group.evScene.evGlowFriend"), gf);
 }
+#define EV_READ_MS 2600                             // the announcement's text and its prompt are fully there
+static uint64_t g_ms_pushed_at;                     // the mission pick was pushed by the event screen (feature_missions waits for it)
+static int cl13_pick_due(void);
 static void ev_tick(int entered, const clan_t *c) {
     static int refill, h_sel, h_back, skipped;
-    static uint64_t t0, out_at, back_frame; static int gone;
+    static uint64_t t0, out_at, back_frame, free_at; static int gone;
     uint64_t now = GetTickCount64();
     if (entered) {
+        int again = g_ev.again;                     // (the engine popped it on menu-back: pushed again, the picture goes on where it was)
+        g_ev.again = 0; g_ev.leaving = 0;
         gone = 0; tr_open(10000); tr_logf("event page entered (mode %d)", g_ev.mode);
-        t0 = now + 200; out_at = 0; back_frame = 0; skipped = 0;
+        if (!again) { t0 = now + 200; skipped = 0; free_at = cg_off() ? 0 : t0 + (g_ev.mode == 1 ? EV_READ_MS : EV_T_END + 300); }
+        out_at = 0; back_frame = 0;
         h_sel = h_back = 1;                         // whatever is held when the page opens
         refill = 10;
         g_ev.shown = 1; g_ev.pushes = 0;
+        if (g_ev.mode == 1 && !g_eva_page_test) {   // (the risk box names the enemy: clanbox.c)
+            g_cg.known_day = c->day;
+            if (c->ev == 2 && c->evn == 1 && !ev_new_off()) g_cg.horde_day = c->day;
+        }
         if (g_ev.mode == 1 && !g_eva_page_test) g_ev.ann_day = c->day;
         ev_fill(c); ev_art_fill(c);
         w_alpha(ui_w("anim-group"), 0.0f);          // the content fades in; the backdrop (evBg) is opaque from frame 1
         w_alpha(ui_w("evBg"), 1.0f);
-        ui_sfx("sfx-open");
+        if (!again) ui_sfx("sfx-open");
         xlog("clan: event page up (mode %d, day %d, kind %d)", g_ev.mode, g_ev.mode == 1 ? c->day : c->lday, g_ev.mode == 1 ? c->ev : c->levk);
     } else if (refill && !--refill) { ev_fill(c); ev_art_fill(c); }
     ev_art_tick(now, entered);
     if (gone) { w_alpha(ui_w("anim-group"), 0.0f); w_alpha(ui_w("evBg"), 0.0f); return; }     // (D): after the pop was issued the page can be drawn 1-2 more frames; the ramp below put the alpha back to 1 = the ghost
     int sel = menu_edge(0x6695c5b7921bb5ddULL /* menu-select */, &h_sel);
     int back = menu_edge(fnv64("menu-back"), &h_back);
-    if (g_test_autofind && !out_at && now > t0 + 3000) { back = 1; xlog("test autofind: event page closed"); }   // A/B test aid
+    if (g_test_autofind && !out_at && now > t0 + 3000) { sel = 1; free_at = 0; skipped = 1; xlog("test autofind: event page closed"); }   // A/B test aid
+    // a key held or pressed on from the screen before must not close it unread: nothing counts before the text is there (a result: the first press
+    // ends its picture, the next one half a second later leaves). The announcement is left with select only; back on it does nothing.
     if ((sel || back) && !out_at) {
         int64_t el = (int64_t)(now - t0);
-        if (sel && !back && g_ev.mode == 2 && el > 0 && el < EV_T_END + 300 && !skipped) {     // first press: the picture's action done
-            skipped = 1; t0 = now - (EV_T_END + 300);
-        } else { out_at = now; back_frame = g_frame; ui_sfx("sfx-select"); ev_close(c, back ? "back" : "continue"); }
+        if (back && (g_ev.mode == 1 || now < free_at) && !g_eva_page_test && !cg_off()) ui_sfx("sfx-menu-error");
+        else if (sel && g_ev.mode == 2 && el > 600 && el < EV_T_END + 300 && !skipped) {     // first press: the picture's action done
+            skipped = 1; t0 = now - (EV_T_END + 300); free_at = now + 500;
+        } else if (now >= free_at || g_eva_page_test) { out_at = now; back_frame = g_frame; g_ev.leaving = 1; ui_sfx("sfx-select"); }
     }
-    if (out_at) {                                   // leaving: everything (backdrop too) fades out in 0.3 s, then the page pops
+    if (out_at) {                                   // leaving: everything fades out in 0.3 s, then the page pops; on to the pick the backdrop stays up until the clan page is on
         float f = 1.0f - (float)(now - out_at) / 300.0f;
         if (f < 0.0f) f = 0.0f;
+        int pick = g_ev.mode == 1 && !g_eva_page_test && cl13_enabled() && cl13_pick_due();
         w_alpha(ui_w("anim-group"), f);
-        w_alpha(ui_w("evBg"), f);
-        if (now - out_at >= 300 && g_frame - back_frame > 6) { out_at = 0; gone = 1; pop_page(); }
+        if (!pick) w_alpha(ui_w("evBg"), f);
+        if (now - out_at >= 300 && g_frame - back_frame > 6) {
+            out_at = 0; gone = 1;
+            ev_close(c, "continue");
+            pop_page();
+            if (pick) { push_page("to1/clan13"); g_ms_pushed_at = now; g_ms_offer_day = c->day; xlog("missions: the event screen leads on to the pick (day %d)", c->day); }
+        }
         return;
     }
     int64_t el = (int64_t)(now - t0);
@@ -53467,12 +53480,19 @@ static void feature_clan(void) {
     if (top == PAGE_PM) { pm_tick(entered, &c); return; }
     if (top == PAGE_EV) { ev_tick(entered, &c); return; }
     if (g_pm.pending && g_pm.shown) pm_close("page gone");     // closed some other way
-    if (g_ev.pending && g_ev.shown) ev_close(&c, "page gone");
+    if (g_ev.pending && g_ev.shown) {
+        // closed some other way. The engine pops a pushed page on menu-back by itself: an announcement (or a result still on its way) is put up again
+        if (!g_ev.leaving && !g_eva_page_test && !cg_off() && top == PAGE_MAIN && ms != 6 && (g_ev.mode == 1 || !g_ev.out_done)) {
+            g_ev.shown = 0; g_ev.again = 1; g_ev.pushes = 1; g_ev.pushed_at = now;
+            push_page_now("to1/clan-event");
+            xlog("clan: event page popped by a back press - put up again");
+        } else ev_close(&c, "page gone");
+    }
     if (top == PAGE_FM) {                               // FINDING MATCH = the main menu plus its own clan panel (same fill; widget lookup follows the top page)
         if (c.st == 1) { cl13_open_check(); cz_open_check(); panel_tick(&c, fresh); }     // (the CLAN row opens the CLAN page while searching too)
         return;
     }
-    if (top != PAGE_MAIN || ln_busy() || kn_busy() || rc_busy() || rf_hold()) return;   // (launchnote.c / kicknote.c / reconnect.c: the launch notice and the kick box go first, the clan pages wait)
+    if (top != PAGE_MAIN || ln_busy() || kn_busy() || rc_busy() || cb_busy() || rf_hold()) return;   // (launchnote.c / kicknote.c / reconnect.c / clanbox.c: the launch notice and the kick box go first, the clan pages wait)
     if (ce_test_push()) return;                         // t2r-ce-test.txt: the end screens on demand (clanend.c)
     ev_offer(&c, now);                                  // a clan event's screen (announcement / result) when one is due
     if (g_pm.pending && g_pm.sb < 2) {                  // back on the MP menu after a clan match: the scoreboard of both teams comes first
@@ -55501,6 +55521,33 @@ static int steam_helper_missing(void) {
 // path, menu stack) -> FUN_180064450(widget, text)).
 // Static page texts that the widget files carry as English literals (main menu list, CONNECTING page): the engine never routes them
 // through the text setter, so while a translation table is active they are set again by path (ui_text -> settext_hook -> loc_tr).
+// The LOBBY box of the search page names the region preference this search runs with: LOBBY | EUROPE (OPTIONS > MULTIPLAYER). Written once per page
+// visit, language and preference (a gui2 text set again draws nothing for a frame), through the header's twin when the page has one.
+static int32_t lobby_region_pref(void);
+static void ui_text_db(const char *path, const char *t);
+static int nt_pl(void);
+static volatile int g_lobby_ui;                          // (below) the right side is NEXT MATCH IN m:ss
+static void lobby_region_tick(void) {
+    static uint64_t P_FM, last_top; static int32_t pref = -1; static unsigned gen = ~0u; static int tries, lob;
+    if (match_substate() == 6) { last_top = 0; return; }
+    if (!P_FM) P_FM = page_id("find-match-menu");
+    uint64_t top = top_page();
+    if (top != P_FM) { last_top = top; return; }
+    if (last_top != top || pref != lobby_region_pref() || gen != g_loc_gen || lob != g_lobby_ui) { lob = g_lobby_ui; last_top = top; pref = lobby_region_pref(); gen = g_loc_gen; tries = 60; }
+    if (!tries || g_frame % 2) return;
+    tries--;
+    if (!ui_w("anim-group.lobbyPanel.lobbyHeader")) return;
+    tries = 0;
+    static const char *const R[4] = {"ANY", "NORTH AMERICA", "EUROPE", "ASIA-PACIFIC"};
+    const char *rg = R[pref >= 0 && pref <= 3 ? pref : 0];
+    float room = 1068.0f - (lob ? nt_pl() ? 620.0f : 520.0f : 110.0f) - 30.0f;      // (the panel less its margins, the right side's text, a gap)
+    char b[160];
+    snprintf(b, sizeof b, "LOBBY   <font color=\"#8C8C8C\">|   %s</font>", rg);
+    if (nr_twf(b, 38.0f) > room) snprintf(b, sizeof b, "<font color=\"#8C8C8C\">%s</font>", rg);       // too long next to the countdown: the region alone
+    if (nr_twf(b, 38.0f) > room) snprintf(b, sizeof b, "LOBBY");
+    if (ui_w("anim-group.lobbyPanel.lobbyHeaderB")) ui_text_db("anim-group.lobbyPanel.lobbyHeader", b);
+    else ui_text("anim-group.lobbyPanel.lobbyHeader", b);
+}
 static void loc_static_labels(void) {
     if (g_loc_cur < 0 || g_frame % 4) return;
     // Static page texts: the widget files carry them as English literals (menu rows are Reference widgets, text in the child label0).
@@ -55514,7 +55561,7 @@ static void loc_static_labels(void) {
         // FINDING MATCH (find-match-menu) has its own copy of the menu rows (GEAR UP / OPTIONS stayed English while searching)
         {"find-match-menu", "anim-group.menuList.FindMatch.label0", "FIND MATCH"}, {"find-match-menu", "anim-group.menuList.Loadouts.label0", "GEAR UP"},
         {"find-match-menu", "anim-group.menuList.Leaderboards.label0", "LEADERBOARDS"}, {"find-match-menu", "anim-group.menuList.Options.label0", "OPTIONS"},
-        {"find-match-menu", "anim-group.menuList.Quit.label0", "QUIT"}, {"find-match-menu", "anim-group.menuList.Clan.label0", "CLAN"}, {"find-match-menu", "anim-group.menuList.Customize.label0", "CUSTOMIZE"}, {"find-match-menu", "anim-group.lobbyPanel.lobbyHeader", "LOBBY"},
+        {"find-match-menu", "anim-group.menuList.Quit.label0", "QUIT"}, {"find-match-menu", "anim-group.menuList.Clan.label0", "CLAN"}, {"find-match-menu", "anim-group.menuList.Customize.label0", "CUSTOMIZE"},      // (its LOBBY header: lobby_region_tick)
         {"picker-primary", "anim-group.pickerTitle", "SELECT PRIMARY"}, {"picker-secondary", "anim-group.pickerTitle", "SELECT SECONDARY"},
         {"picker-purchase", "anim-group.pickerTitle", "SELECT PURCHASABLE"},
         {"picker-primary", "anim-group.chrome.buttonLegend.hintBackText", "BACK"}, {"picker-secondary", "anim-group.chrome.buttonLegend.hintBackText", "BACK"},
@@ -59859,6 +59906,9 @@ static void feature_missions(void) {
         int f3 = ne_key_edge(VK_F3, &f3_held);
         if (top != last_top) main_since = top == PAGE_MAIN ? now : 0;
         last_top = top;
+        { static int pday = -1; if (c.ok && c.day != pday) { pday = c.day; pushes = 0; g_ms_noshow = 0; } }
+        if (pushes >= 4 && top == PAGE_MAIN && now - push_at > 3000 && !g_ms_noshow) { g_ms_noshow = 1; xlog("missions: the pick never came up after %d pushes - given up", pushes); }
+        if (cb_busy() || now - g_ms_pushed_at < 1500 || (!f3 && !g_ms_reoffer && (g_clan_fail >= 3 || (g_ms_open_day >= 0 && c.day == g_ms_open_day) || (now < g_ms_wait_until && !g_cg.want)))) return;
         if (top != PAGE_MAIN || !c.ok || c.st != 1 || !c.fac || c.rc || !m.ok || m.mi || ms_wait || g_lo_state != LO_NONE || g_pm.pending || ev_due(&c) ||     // (a clan event's screen comes first)
             (now - g_side_closed_at < 2500 && !g_ms_reoffer) || now - push_at < 700 || pushes >= 4 || (ms_switching() && !(g_ms_reoffer && main_since && now - main_since >= 900)))   // (a scene switch wipes the page stack;
             // right after the switch's main-menu re-push the mission page goes on while still black, not after the fade in - it showed the menu, a black gap, then the page)
@@ -59875,7 +59925,7 @@ static void feature_missions(void) {
         }
         return;
     }
-    if (on_clan) { last_top = top; return; }                               // the pick itself runs inside the clan page (clan13.c)
+    if (on_clan) { last_top = top; pushes = 0; g_ms_noshow = 0; if (g_clan_fail >= 3) g_ms_wait_until = now + 45000; return; }     // the pick itself runs inside the clan page (clan13.c); pushes: 4 tries per pick, not per game start
     int entered = last_top != top;
     last_top = top;
     if (entered) {
@@ -60380,6 +60430,8 @@ static void ui_click_gate_tick(void) {
         hit = kn_click_hit();                    // kicknote.c: the CLOSE button
     } else if (g_rc_page && top == g_rc_page) {
         hit = rc_click_hit();                    // reconnect.c: the two buttons
+    } else if (g_cb_page && top == g_cb_page) {
+        hit = cb_click_hit();                    // clanbox.c: the two buttons
     } else gated = 0;
     if (top != PAGE_SKILL) g_sk_chip_hov = -1;
     if (g_click_edge && gated && n_log++ < 30) xlog("click gate: click on %s -> %s", page_name(top), hit ? "over a button, passed" : "empty space, select suppressed");
@@ -68894,6 +68946,7 @@ static volatile int32_t g_input_pref;       // 0 ANY, 1 CONTROLLER, 2 KEYBOARD A
 // REGION PREFERENCE is a working row: its value lives in g_region_pref2, t2r-settings.txt field 23 (0 ANY, 1 NORTH AMERICA, 2 EUROPE;
 // a file without it = ANY), sent to the daemon in the 0xC4 report (dedicated.c). g_region_pref (field 11) stays a reserved 0.
 static volatile int32_t g_region_pref2;
+static int32_t lobby_region_pref(void) { return g_region_pref2; }
 // VOICE CHAT rows (voice.c,): t2r-settings.txt fields 16-18. DISABLE VOICE CHAT (0 = voice on), VOICE CHAT MODE (0 PUSH TO TALK, 1 OPEN MIC),
 // PUSH TO TALK KEY (index into VC_KEYS: V / B / T / CAPS LOCK / MOUSE 4 / MOUSE 5). t2r-voice.txt (dev / tuning) overrides them.
 static volatile int32_t g_voice_off, g_voice_mode, g_voice_key;
@@ -73172,7 +73225,7 @@ static void ev_nr_fill(const clan_t *c, int fac, int d, int tier) {
     (void)c; (void)tier;
     f13_header(fac, g_eva_page_test ? "EVENT ART TEST" : g_ev.mode == 1 ? "INCOMING EVENT" : "EVENT RESULT", d, d);
     nr_section("anim-group.evTiers", EV_TIER_X, NR_R1, 1390.0f + 20.0f, "TIERS", "", 36.0f);
-    static const nr_prompt_t P[1] = {{"menu:select", NULL, "CONTINUE", 1}};
+    const nr_prompt_t P[1] = {{"menu:select", NULL, g_ev.mode == 1 && !g_eva_page_test && cl13_enabled() ? "CHOOSE MISSION" : "CONTINUE", 1}};      // (an announcement leads on to the pick)
     nr_prompts(P, 1);
 }
 static int ev_prompt_over(void) { return nr_prompt_hover() >= 0; }
@@ -75187,6 +75240,8 @@ __declspec(dllexport) void t2r_tick(void) {
     PF(kn_tick());                                 // kick box (kicknote.c), after the launch notice, before the clan pages
     PF(rf_tick());                                 // rejoin.c: asks the server for a held spot, feeds RECONNECT?
     PF(rc_tick());                                 // RECONNECT? (reconnect.c), after the kick box
+    PF(cb_tick());                                 // clanbox.c: START THIS MISSION?, YOUR CLAN IS AT RISK
+    PF(lobby_region_tick());                       // LOBBY | EUROPE on the search page
     PF(stk_tick());                                // stuck.c: FIX STUCK PLAYER
     if (!g_no_clan) PF(feature_clan());
     PF(feature_menu_scene());                      // faction MP menu background (after the clan state)

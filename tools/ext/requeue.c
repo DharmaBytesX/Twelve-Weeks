@@ -114,16 +114,19 @@ static void rq_disarm(const char *why) {
 }
 // The search was pushed 0.6 s after the supply counter closed, before the clan event
 // screen and the mission picker came up (neither came at all, and the match ran the server's auto mission). Held while ms_requeue_hold says
-// so; at most RQ_MS_HOLD_MS of MP menu time per match end (a picker that never comes up must not stop the requeue).
+// so (clanbox.c cg_due). An event screen or a pick that is due holds it until it is done; while the server's answer is still missing the hold
+// ends after RQ_MS_HOLD_MS of MP menu time per match end.
 #define RQ_MS_HOLD_MS 15000
 static int rq_ms_hold(uint64_t now) {
     static uint64_t for_end, held, last_t; static const char *last; static int gave;
     const char *why = NULL;
     if (for_end != g_rq.end_at) { for_end = g_rq.end_at; held = 0; last_t = 0; last = NULL; gave = 0; }
-    if (!ms_requeue_hold(&why)) {
+    int hold = ms_requeue_hold(&why);
+    if (!hold) {
         if (last && !gave) xlog("requeue: %s done - the search goes on", last);
         last = NULL; last_t = 0; return 0;
     }
+    if (hold == 2 && !cg_off()) { if (why != last) { last = why; xlog("requeue: search held for %s", why); } last_t = now; return 1; }
     if (gave) return 0;
     if (last_t && now - last_t < 250) held += now - last_t;      // (MP menu time only: the event / mission pages in between do not count)
     last_t = now;
@@ -131,6 +134,7 @@ static int rq_ms_hold(uint64_t now) {
     if (why != last) { last = why; xlog("requeue: search held for %s", why); }
     return 1;
 }
+static int cg_search_waits(void) { return g_cg.want || (g_rq.armed && !g_rq.pushed) || fr_party_member(); }      // clan13.c: a search goes on after the pick, the page closes by itself
 static void requeue_tick(void) {
     static uint64_t P_MM, P_FM;
     if (!P_MM) { P_MM = page_id("main-menu"); P_FM = page_id("find-match-menu"); }
@@ -140,6 +144,7 @@ static void requeue_tick(void) {
     uint8_t *lo = lobby_obj();
     if (!off && sub == 6 && lo && !IsBadReadPtr(lo + 0x2ca4, 1) && lo[0x2ca4]) {      // 1. the match ended while we were in it
         if (!g_rq.armed) xlog("requeue: match over - we search again by ourselves once the post-match screens are done (if the server keeps our ticket)");
+        if (!g_rq.armed) cg_back(CG_REQ);
         g_rq.armed = g_rq.end_at = now; g_rq.pushed = 0; g_rq.asked = 0; g_rq.menu_since = 0;
     }
     int rq = -1, w = 0;
@@ -209,7 +214,8 @@ static void requeue_tick(void) {
     if (!g_rq.armed || g_rq.pushed) return;
     if (off) { rq_disarm("off"); return; }
     if (sub == 6 || top != P_MM || st != 2 || g_pm.pending || cl13_post_active() || g_ev.pending || g_lo_state != LO_NONE || g_mm_back
-        || ms_world_busy() || rf_hold() || rc_busy()) { g_rq.menu_since = 0; g_rq.asked = 0; return; }      // (not before a side pick's scene reload - its level load drops the session)
+        || ms_world_busy() || rf_hold() || rc_busy() || cb_busy()) { g_rq.menu_since = 0; g_rq.asked = 0; return; }      // (not before a side pick's scene reload - its level load drops the session)
+    if (cg_back(CG_REQ)) { rq_disarm("BACK on the clan's risk box - press FIND MATCH"); return; }
     if (rq_ms_hold(now)) { g_rq.menu_since = 0; return; }       // the clan event screen + the mission picker come first (ms_requeue_hold)
     if (g_steam_only && !steam_connected()) { g_rq.menu_since = 0; return; }           // (FIND MATCH is refused then anyway)
     if (fr_in_party() && !g_f13.me_leader) { rq_disarm("party member - the leader's search takes us along (ready state kept)"); return; }
@@ -224,6 +230,7 @@ static void requeue_tick(void) {
         return;
     }
     if (g_rq.ans_rq != 1) { rq_disarm(g_rq.ans_rq == 0 ? "the server has no ticket for us (cancelled / timed out / older server) - nothing pushed" : "no answer from the server - nothing pushed"); return; }
+    if (!cg_gate(CG_REQ)) return;                              // YOUR CLAN IS AT RISK before a match of an attack (clanbox.c; it goes on by itself after 15 s)
     g_rq.armed = 0; g_rq.pushed = now; g_rq.poll_at = now + 500;
     g_pq_auto = now;                                           // (a party leader's own push: fr_search_gate lets it through like the follow push)
     push_page_now("to1/find-match-menu");

@@ -205,7 +205,7 @@ static void mk_fill(void) {                                           // never b
 // the box's search page showed the spinner and the old lobby while no 0x01 ever went out (daemon: no MATCHMAKE / ANNOUNCE for Alpha; Esc on the
 // page = FUN_180057800 reset it, the second try worked). We are on the main menu here (the feature returns early otherwise), so a state 3 with
 // no searching flag is a leftover: leave it the way the page's own cancel does (FUN_180057800: 0x02, close, state 0) before the page is pushed.
-static void mk_search(void) {                      // on to the search page (winmm's tick starts the request)
+static void mk_search_go(void) {                   // on to the search page (winmm's tick starts the request)
     volatile int *ss = (volatile int *)VMA(0x180167968);
     if (*ss == 3 && !*(volatile uint8_t *)VMA(0x180189bb3) && match_substate() != 6) {
         xlog("modepick: stale session state 3 (searching flag 0) on the main menu - leaving it before the search (FUN_180057800)");
@@ -213,6 +213,9 @@ static void mk_search(void) {                      // on to the search page (win
     }
     push_page("to1/find-match-menu");
 }
+static int cg_no_steam(void) { return g_steam_only && !steam_connected(); }
+// the clan's event screen, mission pick and risk box come first (clanbox.c: it calls mk_search_go itself once they are done)
+static void mk_search(void) { if (cg_gate(CG_FIND)) mk_search_go(); }
 // the mode of the match we are in / about to play: the server's answer once the match is live, else the mode the daemon filed us under when we picked (MODEQ)
 static int g_mdpk_queued = -1;      // mode of the last search this player started from the box (-1 = none)
 static const char *mf_mode_label(void) {

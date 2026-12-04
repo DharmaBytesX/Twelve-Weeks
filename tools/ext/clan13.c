@@ -94,7 +94,7 @@ static struct {
     int pre_ick, pre_off, g2_peak, g2_peak_tab, xf_cut; uint64_t pre_wave_f, det_last; LONG ev0;      // Gui2 image budget (cl13_g2_tick): icons preloaded so far, the strip retired,
                                                                     // the visit's table peak, crossfades cut short, the last preload wave, the end of the last detail cross-fade, evictions at entry
     int fr[C13_NTAB], fc[C13_NTAB], roff[C13_NTAB], want[C13_NTAB], coff[C13_NTAB][C13_GR], hv_r, hv_c, hv_pb, hv_tb;   // 2D views: focus row / column, row window, wanted column, column window per row; under the cursor: tile (row in the window, column), prompt, tab
-    int ms_rows[10], ms_n, ms_chosen, ms_tries, ms_init; uint64_t ms_chosen_at;                 // the MISSIONS tab: the pick (the same 0xEF choice feature_missions always sent)
+    int ms_rows[10], ms_n, ms_chosen, ms_id, ms_tries, ms_init; uint64_t ms_chosen_at;                 // the MISSIONS tab: the pick (the same 0xEF choice feature_missions always sent)
 } C13;
 static cl13_t g_cl13_view;                                          // (the snapshot's storage: 45 KB, not on the stack)
 static int cl13_enabled(void) {
@@ -1023,7 +1023,12 @@ static int cl13_pick_due(void) {                                     // a missio
 // (a clan wiped on an attack it never trained for: CHOOSE MISSION was closed with Esc, FIND MATCH still worked, no mission = tier 0 = the
 // whole clan lost): while a pick is due the page cannot be left - BACK / Esc / the pad's B refuse with a notice and the MISSIONS tab comes back. Only with
 // rows to pick from and no choice in flight (no rows = nothing to choose: the page closes as before; a choice waiting for the server's reply = the old rules).
-static int cl13_pick_locked(void) { return cl13_pick_due() && C13.ms_n > 0 && !C13.ms_chosen; }
+// Also while the choice is on its way to the server (12 s at most), and the tabs stay on MISSIONS. Never while the server does not answer at all.
+// Nor once two choices of the day started no mission (cg_pick_free).
+static int cl13_pick_locked(void) {
+    if (cg_off()) return cl13_pick_due() && C13.ms_n > 0 && !C13.ms_chosen;
+    return (cl13_pick_due() || C13.ms_chosen) && !cg_pick_free(clan_get().day);
+}
 static const char *cl13_msg(const cl13_t *V) {
     if (C13.tab == T_MS) {
         static char b[120];
@@ -1311,8 +1316,10 @@ static void cl13_prompts(const cl13_t *V, int show) {
     if (show && t == T_RD) C13P("menu:action", NULL, "PLAYER STATS", V->nm > 0 && !C13.xs_open, C13A_STATS);
     if (show && t == T_JR) { C13P("A / D", "LEFT / RIGHT", "DAY", V->nd > 1, C13A_DAY); C13P("W / S", "UP / DOWN", "WEEK", V->jtop > 1, C13A_WEEK); }
     if (show && t == T_MS && !cl13_ms_running()) C13P("menu:select", NULL, C13.ms_chosen ? "MISSION STARTED" : "SELECT", C13.ms_n > 0 && !C13.ms_chosen, C13A_PICK);
-    C13P("menu:prev+menu:next", NULL, "TABS", 1, C13A_TABS);
-    C13P("menu:back", NULL, "BACK", !cl13_pick_locked(), C13A_BACK);
+    if (!cl13_pick_locked()) {
+        C13P("menu:prev+menu:next", NULL, "TABS", 1, C13A_TABS);
+        C13P("menu:back", NULL, "BACK", 1, C13A_BACK);
+    }
     #undef C13P
     g_c13_npa = n;
     nr_prompts(it, n);
@@ -1585,18 +1592,32 @@ static void cl13x_tick(void) {
 }
 static void cl13_tab_step(int d, const char *why) {                  // Q / E: the clan's 5 tabs, then the extension tabs (achievements, customize: nrui.c registry), round
     int n = nr_clan_ntabs(), t = ((C13.tab + d) % n + n) % n;
+    if (C13.tab == T_MS && cl13_pick_locked()) { ui_sfx("sfx-menu-error"); return; }
     if (t < C13_NTAB) cl13_set_tab(t, why); else nr_clan_go(t, why);
 }
 static void cl13_pick_send(const char *why) {                         // the mission pick: the same op 0xEF feature_missions always sent
     if (C13.tab != T_MS || !C13.ms_n || C13.ms_chosen || g_clan_busy || C13.fr[T_MS] >= C13.ms_n) return;
-    uint8_t id = (uint8_t)C13.ms_rows[C13.fr[T_MS]];
-    if (clan_send(0xEF, &id, 1)) { C13.ms_chosen = 1; C13.ms_chosen_at = GetTickCount64(); C13.ms_tries = 1; C13.dirty = 1; ui_sfx("sfx-select"); xlog("clan13: missions: chose %s (%s)", MIS[id].name, why); }
+    if (GetTickCount64() - C13.enter_ms < 1200) return;                 // (a press carried over from the event screen picks nothing)
+    if (cg_off() || !g_cb_page) { cl13_pick_go(C13.ms_rows[C13.fr[T_MS]]); return; }
+    ui_sfx("sfx-select");
+    xlog("clan13: missions: %s (%s)", MIS[C13.ms_rows[C13.fr[T_MS]]].name, why);
+    cb_pick_open(C13.ms_rows[C13.fr[T_MS]]);                            // START THIS MISSION? (clanbox.c), its yes = cl13_pick_go
+}
+static void cl13_pick_go(int mid) {
+    uint8_t id = (uint8_t)mid;
+    if (!MIS_VALID(mid) || C13.ms_chosen || !cl13_pick_due()) return;
+    if (clan_send(0xEF, &id, 1)) { C13.ms_chosen = 1; C13.ms_id = id; C13.ms_chosen_at = GetTickCount64(); C13.ms_tries = 1; C13.dirty = 1; xlog("clan13: missions: chose %s", MIS[id].name); }
+    else ui_deny("The server did not answer. Try again.");
 }
 static void feature_clan13(void) {
     g_cl13_up = 0;
     if (!cl13_enabled()) return;
     uint64_t top = top_page();
     if (g_c13x.on && g_c13x.post && top != cl13x_page_id() && (g_c13x.seen ? g_frame > g_c13x.f0 + 10 : g_frame > g_c13x.f0 + 120)) cl13_post_end(g_c13x.seen ? "page popped (menu-back)" : "never reached the top");
+    if (C13.up && cb_on_top()) {                                          // START THIS MISSION? over the page (clanbox.c): it stays up under it; a key of the box is none of ours
+        g_cl13_up = 1; C13.h_sel = C13.h_back = C13.h_esc = C13.h_u = C13.h_d = C13.h_l = C13.h_r = 1; C13.back_f = 0; C13.dirty = 1;
+        return;
+    }
     if (g_c13x.on && top == cl13x_page_id() && top) { g_cl13_up = 1; cl13x_tick(); return; }   // (the clan page stays "up" under its stats page)
     if (top != cl13_page_id()) {
         if (C13.up) {
@@ -1703,7 +1724,8 @@ static void feature_clan13(void) {
     if (pa) { C13.click_f = g_frame; sel = 0; }
     if (click) {
         int gr, gc;
-        if (C13.hv_tb >= 0) { nr_clan_go(C13.hv_tb, "tab clicked"); C13.click_f = g_frame; sel = 0; }
+        if (C13.hv_tb != -1 && C13.tab == T_MS && cl13_pick_locked()) { ui_sfx("sfx-menu-error"); C13.click_f = g_frame; sel = 0; }
+        else if (C13.hv_tb >= 0) { nr_clan_go(C13.hv_tb, "tab clicked"); C13.click_f = g_frame; sel = 0; }
         else if (C13.hv_tb == -2) { cl13_tab_step(-1, "Q clicked"); C13.click_f = g_frame; sel = 0; }
         else if (C13.hv_tb == -3) { cl13_tab_step(1, "E clicked"); C13.click_f = g_frame; sel = 0; }
         else if (C13.V && cl13_hv_item(&gr, &gc)) {
@@ -1723,12 +1745,12 @@ static void feature_clan13(void) {
     if (C13.ms_chosen) {                                                  // the choice waits for the server's reply (m.mi): asked again after 6 s, given up after 12 s (as the old page)
         meta_t mm = meta_get();
         if (mm.mi) {                                                      // (the page stays on MISSIONS and turns into the running mission's status page)
-            int stay = !g_test_autofind && GetFileAttributesA("t2r-clan-ms-old.txt") == INVALID_FILE_ATTRIBUTES;
+            int stay = !g_test_autofind && !cg_search_waits() && GetFileAttributesA("t2r-clan-ms-old.txt") == INVALID_FILE_ATTRIBUTES;
             xlog("clan13: missions: %s running - %s", MIS[mm.mi].name, stay ? "the tab shows its status" : "closing");
             C13.ms_chosen = 0; C13.dirty = 1; if (!stay) cl13_close("mission chosen"); }
         else if (!g_clan_busy && now - C13.ms_chosen_at >= 6000) {
-            if (C13.ms_tries < 2 && C13.fr[T_MS] < C13.ms_n) { uint8_t id = (uint8_t)C13.ms_rows[C13.fr[T_MS]]; if (clan_send(0xEF, &id, 1)) { C13.ms_tries++; C13.ms_chosen_at = now; xlog("clan13: missions: no answer for 6 s - asking again"); } }
-            else { xlog("clan13: missions: the server never answered the choice - back to the page"); C13.ms_chosen = 0; C13.dirty = 1; }
+            if (C13.ms_tries < 2 && MIS_VALID(C13.ms_id)) { uint8_t id = (uint8_t)C13.ms_id; if (clan_send(0xEF, &id, 1)) { C13.ms_tries++; C13.ms_chosen_at = now; xlog("clan13: missions: no answer for 6 s - asking again"); } }
+            else { xlog("clan13: missions: the server never answered the choice - back to the page"); C13.ms_chosen = 0; C13.dirty = 1; cg_pick_failed(clan_get().day); clan_ask_state(); }
         }
     }
     // ---- fill: on a change, twice a second, and at the page's first moments (its widgets may be built a frame late)

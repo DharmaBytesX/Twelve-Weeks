@@ -1648,13 +1648,15 @@ static void fr_party_tick(uint64_t now, uint64_t top, uint64_t p_main) {
     if (r && !pr) lat = 0;
     pr = r;
     int ls = mem && g_f13.lsearch;
-    if (!ls) { lat = 0; in = 0; return; }
+    if (!ls) { lat = 0; in = 0; cg_back(CG_FOLLOW); return; }
     int st = *(volatile int *)VMA(0x180167968);
     if (in) {
         if (top == p_main && st < 3 && now - pushed_at > 4000) { in = 0; fr_act_queue(A_READY, 12, "0"); xlog("friendsui: member left the party search - unready"); }
         return;
     }
+    if (cg_back(CG_FOLLOW)) { lat = 1; fr_act_queue(A_READY, 12, "0"); xlog("friendsui: BACK on the clan's risk box - unready"); return; }
     if (lat || !r || top != p_main || st != 2 || match_substate() == 6) return;
+    if (g_pm.pending || cl13_post_active() || !cg_gate(CG_FOLLOW)) return;      // the member's own event screen, mission pick and risk box come first (clanbox.c)
     lat = 1; in = 1; pushed_at = now; g_pq_auto = now;
     push_page_now("to1/find-match-menu");
     xlog("friendsui: the leader searches and we are ready - search page pushed (the party queues together)");
