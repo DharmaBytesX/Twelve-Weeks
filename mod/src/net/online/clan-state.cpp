@@ -8,6 +8,7 @@
 #include "daemon-rpc.hpp"
 #include "net-account.hpp"
 #include "net/social/clan-page-core.hpp"
+#include "net/social/mission.hpp"
 #include "log.hpp"
 
 #include <windows.h>
@@ -306,6 +307,9 @@ namespace net::clan {
     void NoteAward(const char* label, int amount)
     {
         NoteAwardRow(g.rows, g.nRows, label, amount);
+        // ext AwardHook -> mis_book: feed the match's daily-mission counters,
+        // which the CLAN page's MISSIONS status and the 0xA9/0xAB reports read.
+        mission::NoteAward(label);
     }
 
     void ArmPost(uint32_t parts)

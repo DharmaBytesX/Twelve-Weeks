@@ -358,7 +358,9 @@ namespace net::clan::end {
         g.si = SceneIndex(g.win, g.fac);
         g.day = c.day; g.rw = c.rw; g.rl = c.rl; g.mx = c.mx;
         g.alive = Alive(core);
-        g.rank = c.rw < 1 ? 1 : c.rw;
+        // build-202: rank = 1 + clans survived (a new player is RANK 1); old rank = rank - 1.
+        int nth = c.rw < 1 ? 1 : c.rw;
+        g.rank = nth + 1;
         g.old = g.rank - 1;
         g.test = engine::flag::Present("t2r-ce-test.txt");
         g.t0 = now;
@@ -385,10 +387,10 @@ namespace net::clan::end {
         ET("ceUI.ceRollSub", "");
         std::snprintf(b, sizeof b, "RANK %d", g.rank);
         ET("cePage.ceRank.ceRankT", b);
-        if (g.rank <= 10)
-            std::snprintf(b, sizeof b, "YOUR %s CLAN TO SURVIVE", kOrd[g.rank - 1]);
+        if (nth <= 10)
+            std::snprintf(b, sizeof b, "YOUR %s CLAN TO SURVIVE", kOrd[nth - 1]);
         else
-            std::snprintf(b, sizeof b, "YOUR %dTH CLAN TO SURVIVE", g.rank);
+            std::snprintf(b, sizeof b, "YOUR %dTH CLAN TO SURVIVE", nth);
         ET("cePage.ceRank.ceRankS", b);
         std::snprintf(b, sizeof b, "RANK %d", g.old);
         ET("cePage.ceRank.ceOldT", g.old >= 1 ? b : "");

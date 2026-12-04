@@ -1,5 +1,6 @@
 #include "clan-page-data.hpp"
 
+#include "mission.hpp"
 #include "net-protocol.hpp"
 #include "daemon-rpc.hpp"
 #include "net-account.hpp"
@@ -378,6 +379,86 @@ namespace net::clan::page {
     }
 
     bool RollCallOpen() { return g.rollOpen; }
+
+    int  MissionRunningCount() { return net::clan::mission::RunningMissionCount(); }
+    bool MissionPickDue()      { return net::clan::mission::PickDue(); }
+    bool MissionPickLocked(int rows, bool chosen)
+    {
+        return net::clan::mission::PickLocked(rows, chosen);
+    }
+    bool MissionHaveMeta()     { return net::clan::mission::HaveMeta(); }
+
+    namespace {
+
+        // One bounded [u16 len][op][64B token][payload] daemon exchange for the
+        // mission ops; `sent` reports the request went out even if the reply was
+        // lost. Fails closed without daemon address / a 64-byte token.
+        bool MissionRpc(uint8_t op, const uint8_t* payload, int plen,
+                        uint8_t expectedReply, char* reply, int cap, bool* sent)
+        {
+            sockaddr_in a{};
+            if (!net::daemon::Addr(&a) || !net::account::HaveToken())
+                return false;
+            const char* tok = net::account::Token();
+            if (!tok || std::strlen(tok) != 64 || plen < 0)
+                return false;
+            constexpr int kTokenLen = 64;
+            uint8_t frame[192];
+            const int wire = 1 + kTokenLen + plen;   // op + token + payload
+            frame[0] = static_cast<uint8_t>(wire);
+            frame[1] = static_cast<uint8_t>(wire >> 8);
+            frame[2] = op;
+            std::memcpy(frame + 3, tok, kTokenLen);
+            if (plen > 0)
+                std::memcpy(frame + 3 + kTokenLen, payload, static_cast<size_t>(plen));
+            const int sendLen = wire + 2;            // + u16 length prefix
+            char buf[4096];
+            int sentRaw = 0;
+            const int got = net::daemon::Rpc(a, frame, sendLen, buf, sizeof buf,
+                                             kConnMs, kIoMs, kReplyMs, &sentRaw);
+            if (sent) *sent = sentRaw != 0;
+            if (got < 3 || !sentRaw) return false;
+            const int len = static_cast<uint8_t>(buf[0])
+                + (static_cast<uint8_t>(buf[1]) << 8);
+            if (len < 1 || len + 2 > got) return false;
+            if (static_cast<uint8_t>(buf[2]) != expectedReply) return false;
+            const int ntext = len - 1;
+            if (!reply || cap < 1 || ntext < 0 || ntext >= cap) return false;
+            std::memcpy(reply, buf + 3, static_cast<size_t>(ntext));
+            reply[ntext] = 0;
+            net::daemon::MarkAlive();
+            return true;
+        }
+
+    } // namespace
+
+    bool PollMissionMeta()
+    {
+        char text[4096];
+        bool sent = false;
+        const uint8_t kOpMetaRead  = static_cast<uint8_t>(NetDaemonOp::kMetaRead);
+        const uint8_t kOpMetaReply = static_cast<uint8_t>(NetDaemonOp::kMetaReply);
+        if (!MissionRpc(kOpMetaRead, nullptr, 0, kOpMetaReply, text, sizeof text, &sent))
+            return false;
+        net::ui::mfnr::core::Meta meta;
+        if (!net::ui::mfnr::core::ParseMeta(meta, text)) return false;
+        net::clan::mission::NoteMeta(meta);
+        return true;
+    }
+
+    bool SendMissionPick(int id)
+    {
+        if (id <= 0 || id >= net::ui::mfnr::core::kMisN) return false;
+        const uint8_t idByte = static_cast<uint8_t>(id);
+        const uint8_t kOpPick    = static_cast<uint8_t>(NetDaemonOp::kMissionPick);
+        const uint8_t kOpMetaRep = static_cast<uint8_t>(NetDaemonOp::kMetaReply);
+        char text[4096];
+        bool sent = false;
+        // The server answers with meta; a lost reply is not re-sent here. The
+        // caller retries after 6 s (ext cl13_pick_send / ms_tries).
+        MissionRpc(kOpPick, &idByte, 1, kOpMetaRep, text, sizeof text, &sent);
+        return sent;
+    }
 
     void NoteSeen(long journalId, int day) { g.seenJid = journalId; g.seenDay = day; }
     void SetLang(uint8_t lang)   { g.lang = lang ? 1 : 0; }

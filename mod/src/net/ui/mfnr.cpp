@@ -15,6 +15,7 @@
 #include "daemon-rpc.hpp"   // winsock2 before engine/script.hpp's windows.h
 #include "net-account.hpp"
 #include "clan-state.hpp"
+#include "net/social/mission.hpp"
 #include "rank-badge.hpp"
 
 #include "boot.hpp"
@@ -784,6 +785,7 @@ namespace net::ui::mfnr {
                 if (ok && core::ParseMeta(g.meta, text)) {
                     g.metaHave = true;
                     ++g.metaVer;
+                    net::clan::mission::NoteMeta(g.meta);
                     LsNoteMeta(now);
                 }
                 // ext bo_next: retry a queued pick every 900 ms until a meta
@@ -798,6 +800,7 @@ namespace net::ui::mfnr {
                 if (ok && core::ParseMeta(g.meta, text)) {
                     g.metaHave = true;
                     ++g.metaVer;
+                    net::clan::mission::NoteMeta(g.meta);
                     LsNoteMeta(now);
                 }
                 g.bPoll = now + kMetaPollMs;
@@ -1102,6 +1105,7 @@ namespace net::ui::mfnr {
                     kOpMetaReply) && core::ParseMeta(g.lsMeta, text)) {
                 g.lsMetaHave = true;
                 g.lsMetaAt = now;
+                net::clan::mission::NoteMeta(g.lsMeta);
             }
         }
 

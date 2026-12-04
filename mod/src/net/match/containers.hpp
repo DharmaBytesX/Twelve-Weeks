@@ -17,6 +17,11 @@ namespace net::match::containers {
     // active across Reset(); a match snapshots it when it goes live.
     bool RegisterMap(const ContainerDef* defs, int n);
 
+    // build-202 (reference containers.c cl_container_near): 1 = a known container lies within
+    // `r` on the ground plane and ±2.5 m up/down of `p`, or the map/table is unknown (then the
+    // old rule, everything blocked, applies); 0 = no container near. `p` non-finite -> 1.
+    bool ClContainerNear(const float* p, float r);
+
     void Tick();
     void OnEvent(uint8_t senderSlot, const uint8_t* data, uint8_t size);
     void Reset();

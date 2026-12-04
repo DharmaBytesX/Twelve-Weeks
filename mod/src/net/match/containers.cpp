@@ -551,6 +551,20 @@ namespace net::match::containers {
         }
     }
 
+    bool ClContainerNear(const float* p, float r)
+    {
+        if (!p) return true;
+        if (g.n <= 0) return true;                 // unknown map/table: old rule, everything blocked
+        if (g.n > core::kCL_MAX) return true;
+        const float r2 = r * r;
+        for (int i = 0; i < g.n; ++i) {
+            const float* q = g.defs[i].p;
+            const float dx = q[0] - p[0], dz = q[2] - p[2], dy = q[1] - p[1];
+            if (dx * dx + dz * dz <= r2 && dy > -2.5f && dy < 2.5f) return true;
+        }
+        return false;
+    }
+
     void Reset()
     {
         if (ExtOwns())

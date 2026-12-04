@@ -25,6 +25,7 @@
 #include "net/match/match-liveness.hpp"
 #include "net/online/daemon-rpc.hpp"
 #include "net/online/clan-state.hpp"
+#include "net/social/mission.hpp"
 #include "net/protocol/net-protocol.hpp"
 
 #include <algorithm>
@@ -275,7 +276,13 @@ namespace net::ui::achieve {
         void TickReport(uint64_t now)
         {
             if (!g.repPend || now < g.repAt) return;
-            uint16_t mis[kLabN]{};            // mission counters: no native producer yet
+            // Mission counters 1..63 now have a native producer: the same
+            // g_mis_cnt tally net::clan::NoteAward feeds from the award path.
+            uint16_t mis[kLabN]{};
+            for (int id = 1; id < kLabN; ++id) {
+                const int v = net::clan::mission::MatchCount(id);
+                mis[id] = v <= 0 ? 0 : v > 65535 ? 65535 : static_cast<uint16_t>(v);
+            }
             if (g.repLen == 0)
                 g.repLen = BuildReport(g.cnt, mis, kLabN, g.seq, g.rep, sizeof g.rep);
             char reply[kReplyCap];
@@ -306,7 +313,13 @@ namespace net::ui::achieve {
             if (!g.table.live || !net::match::liveness::Live() || now < g.liveNext)
                 return;
             g.liveNext = now + kLivePeriodMs;
+            // ext ach_cnt_now(): mission ids 1..63 come from g_mis_cnt, so a
+            // live (0xAB) unlock sees this match's mission progress too.
             uint16_t mis[kLabN]{};
+            for (int id = 1; id < kLabN; ++id) {
+                const int v = net::clan::mission::MatchCount(id);
+                mis[id] = v <= 0 ? 0 : v > 65535 ? 65535 : static_cast<uint16_t>(v);
+            }
             const int i = NextLive(g.table, g.cnt, mis, kLabN, g.liveBase,
                                    g.liveTries, g.liveAt, now);
             if (i < 0) return;

@@ -358,6 +358,7 @@ enum class NetDaemonOp : uint8_t {
     kMetaRead       = 0xE8,   // [64B token] -> kMetaReply
     kMetaReply      = 0xE9,   // "v=1 bc1=2 ... bp=3 ba=0 bn=4 mi=1 mp=2 ... mf=8"
     kBoosterPick    = 0xEE,   // [64B token][u8 booster id] -> kMetaReply
+    kMissionPick    = 0xEF,   // [64B token][u8 mission id] -> kMetaReply (build-202 clan13 CHOOSE MISSION)
     // Achievements client half (tools/ext/achieve.c). Same ext bytes, added as
     // names only -- no existing opcode is moved during cutover.
     kAchReport      = 0xA9,   // [64B token][u32 seq][u8 n][n x (u8 label,u16 count)] -> table

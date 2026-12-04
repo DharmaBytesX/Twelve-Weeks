@@ -54,6 +54,25 @@ namespace net::clan::page {
     // 0 = English, 1 = Polish (ext FeedLang()).
     void SetLang(uint8_t lang);
 
+    // build-202 clan13.c mission seams (R-3UQE / R-5S9F). The five-tab
+    // to1/clan13 page is still ext-owned, so these are the data-side owners a
+    // native page (or the ext bridge) can query:
+    //   MissionRunningCount  cl13_fill_ms: m.mp + (in match ? g_mis_cnt[mi] : 0)
+    //   MissionPickDue       cl13_pick_due (alive clan, no mission, event day)
+    //   MissionPickLocked    cl13_pick_locked (due + rows + no choice in flight)
+    //   MissionHaveMeta      cl13_have(T_MS): meta_get().ok
+    int  MissionRunningCount();
+    bool MissionPickDue();
+    bool MissionPickLocked(int rows, bool chosen);
+    bool MissionHaveMeta();
+
+    // build-202 clan13 mission RPC. PollMissionMeta sends op 0xE8 [token] and
+    // folds a 0xE9 reply into mission::NoteMeta. SendMissionPick sends op 0xEF
+    // [token][u8 id]; `sent` is set when the request went out even if the reply
+    // was lost (ext clan_send). Both fail closed without daemon addr / token.
+    bool PollMissionMeta();
+    bool SendMissionPick(int id);
+
     // ext cl13_seen_save: fold the newest ids from the snapshot and write
     // "jid day" to t2r-clan13-seen.txt. Reset() calls this on the existing
     // reset edge (there is no native page-close hook); a future page owner can

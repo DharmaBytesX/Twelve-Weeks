@@ -62,6 +62,8 @@
 #include "net/social/name-rim.hpp"
 #include "net/social/search-rows.hpp"
 #include "net/social/clan-page-data.hpp"
+#include "net/social/clan-page-ui.hpp"
+#include "net/social/mission.hpp"
 #include "net/social/clancard.hpp"
 #include "net/social/clanend.hpp"
 #include "net/social/clanperk.hpp"
@@ -2547,6 +2549,8 @@ namespace net::replication {
             net::match::liveness::Reset();
             net::clan::Reset();
             net::clan::page::Reset();
+            net::clan::pageui::Reset(); // to1/clan13 page owner session reset
+            net::clan::mission::Reset();
             net::clan::card::Reset();
             net::clan::end::Reset();
             net::clan::perk::Reset();

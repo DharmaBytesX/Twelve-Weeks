@@ -102,6 +102,8 @@
 #include "net/social/name-rim.hpp"
 #include "net/social/search-rows.hpp"
 #include "net/social/clan-page-data.hpp"
+#include "net/social/clan-page-ui.hpp"
+#include "net/social/mission.hpp"
 #include "net/social/clancard.hpp"
 #include "net/social/clanend.hpp"
 #include "net/social/clanperk.hpp"
@@ -310,6 +312,7 @@ namespace boot {
 			engine::pad::Tick();      // virtual pad: learned input bits + injection heartbeat (ported from tools/ext/padinject.c)
 			net::ui::prompt_anim::Tick(now);    // one shared pad / key snapshot for self-drawn prompts
 			net::match::liveness::Tick();  // one shared match-end latch (ext g_wasLive), before all consumers
+			net::clan::mission::Tick(now); // per-match daily-mission counters (cleared on the live edge, before the page asks)
 			net::ui::pmunlock::Tick(now);  // match-start unlock snapshot (before the achievement reply)
 			net::match::downed_bridge::Install(); // native sink; yields entirely while the ext is loaded
 			net::match::downed_bridge::Tick();    // downed state + revive reach, after shared input is settled
@@ -407,6 +410,7 @@ namespace boot {
 			net::name_rim::Tick(::GetTickCount64());    // lead-dev pink name rim (role 4, 150 ms poll)
 			net::clan::Tick();        // 2013 CLAN state (0xE0/0xE1) + g_pm.pending / g_ev.pending producers
 			net::clan::page::Tick();  // 2013 CLAN page data (0xB6/0xB7 sections 1..6)
+			net::clan::pageui::Tick(now); // to1/clan13 native page owner (C++ push/render/pick-lock; yields to ext)
 			net::clan::perk::Tick(now);  // clan surplus voice gate (PCM assets absent, inert)
 			net::clan::card::Tick(now);  // spawn-only perk pop + ESC CLAN NEWS rows
 			net::ui::postmatch::Tick();  // post-match screen latches (ext clan13x / clan-postmatch / clan event / GEAR UP nav / g_mmBack)
