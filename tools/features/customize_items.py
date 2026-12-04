@@ -518,6 +518,11 @@ SERA_BURLAP_FACES = os.path.join(os.path.dirname(SERA_LIST), "sera_burlap_faces.
 # the place of the PORTED_PAKS file in the stage, build_dll.stage_sera after stage_scar_ports)
 SERA_F_HOOD = ("scar-t2r-bfhooddn-01-torso", "scar-t2r-hd-u", "scar-t2r-brutefem-01-torso", "scar-t2r-brutefem-01-jacket-nocloth")
 
+# ELDER'S HOODED COAT: its modelled hood as a part of its own (worn with every
+# other headwear too, as before) + the game's raised hood in the coat's cloth; its coat without the hood, under its own name (it takes the place of
+# the PORTED_PAKS file in the stage). tools/models/elder_hood.py
+SERA_ELDER = ("scar-t2r-eldhood-d", "scar-t2r-eldhd-u", "scar-t2r-elder2m-jkcloth")
+
 
 def _sera():
     """{pak: [bytes, sha1]} of the paks that are there"""
@@ -551,10 +556,13 @@ def sera_paks(sex):
     out |= {SERA_BURLAP[1][sex] % g for g in SERA_FACES.get(sex, {}).values()}
     if sex == "f" and SERA_HR:
         out |= set(SERA_F_HOOD)
+    if sex == "m" and SERA_EH:
+        out |= set(SERA_ELDER)
     return out & set(SERA)
 
 
 SERA_HR = PORTS_ON and all(a in SERA for a in SERA_F_HOOD)
+SERA_EH = PORTS_ON and all(a in SERA for a in SERA_ELDER)
 # a top with a hood of its own -> (hood down part, hood up part)
 OWN_HOODS = {sex: {lb: c["hoods"] for lb, c in sera_coats(sex)} for sex in SEXES}
 # the Seraphite tops (final labels) whose hood is the stock coat hood
@@ -564,6 +572,10 @@ if SERA_HR:
     OWN_HOODS["f"]["HOODED RAINCOAT"] = SERA_F_HOOD[:2]
     for _hp, _hn in zip(SERA_F_HOOD, ("hooddown", "hoodup")):
         MOD_PARTS[_hp] = (_hp, "scar-female-" + _hn)
+if SERA_EH:
+    OWN_HOODS["m"]["ELDER'S HOODED COAT"] = SERA_ELDER[:2]
+    for _hp, _hn in zip(SERA_ELDER, ("hooddown", "hoodup")):
+        MOD_PARTS[_hp] = (_hp, "scar-male-" + _hn)
 SERA_PAKS = sorted(SERA)
 for _sx in SEXES:
     _s = "male" if _sx == "m" else "female"
@@ -662,6 +674,9 @@ def _sera_rows(T, sex):
             it["hide"] = list(it["hide"]) + nets
     for it in T["torso"]:
         lb = it["label"]
+        if sex == "m" and SERA_EH and lb == "ELDER'S HOODED COAT":       # (the lowered hood is part of the coat: only HOOD UP takes it off)
+            it["parts"] = list(it["parts"]) + [SERA_ELDER[0]]
+            it["paks"] = list(it["paks"]) + list(SERA_ELDER[:2])
         gone = [x for t, d_u in own.items() if t != lb for x in d_u] + (stock if lb in own else [])
         it["hide"] = list(it["hide"]) + [x for x in gone if x not in it["hide"]]
 
