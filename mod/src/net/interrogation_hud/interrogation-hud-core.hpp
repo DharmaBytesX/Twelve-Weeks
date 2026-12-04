@@ -17,6 +17,8 @@ namespace net::interrogation_hud::core {
     constexpr int kRn     = 24;  // round progress widget segments
     constexpr int kRp     = 24;  // fill pieces per marker arc
     constexpr int kRing   = 3 * kRp; // 3 arcs of kRp pieces
+    constexpr float kMkCX = 120.0f; // marker circle centre inside box
+    constexpr float kMkCY = 105.0f;
 
     // The intel bar: one segment per interrogation, capped at `need`.
     inline int SegmentCount(int p, int need) noexcept

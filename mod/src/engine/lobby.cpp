@@ -57,7 +57,14 @@ namespace engine::lobby {
         return Substate() == kSubstateInMatch;
     }
 
-    int MatchPhase()
+    int MapIndex()
+{
+    uint8_t* o = Object();
+    if (!o || !engine::ptr::Readable(reinterpret_cast<uintptr_t>(o) + 0x18, 1)) return -1;
+    return o[0x18];
+}
+
+int MatchPhase()
     {
         const uint8_t* lo = Object();
         if (!lo)
@@ -117,6 +124,28 @@ namespace engine::lobby {
             return false;
         duration  = *reinterpret_cast<const float*>(lo + 0x2B8C);
         remaining = *reinterpret_cast<const float*>(lo + 0x2B90);
+        return true;
+    }
+
+    bool SetClock(float duration, float remaining, bool* running, bool* expired)
+    {
+        uint8_t* lo = Object();
+        if (!lo || !engine::ptr::Writable(reinterpret_cast<uintptr_t>(lo) + 0x2B8C, 8)) return false;
+        *reinterpret_cast<float*>(lo + 0x2B8C) = duration;
+        *reinterpret_cast<float*>(lo + 0x2B90) = remaining;
+        if (running && engine::ptr::Writable(reinterpret_cast<uintptr_t>(lo) + 0x2B94, 1)) lo[0x2B94] = *running ? 1 : 0;
+        if (expired && engine::ptr::Writable(reinterpret_cast<uintptr_t>(lo) + 0x2B95, 1)) lo[0x2B95] = *expired ? 1 : 0;
+        return true;
+    }
+
+    bool ClockState(float& duration, float& remaining, bool& running, bool& expired)
+    {
+        const uint8_t* lo = Object();
+        if (!lo) return false;
+        duration  = *reinterpret_cast<const float*>(lo + 0x2B8C);
+        remaining = *reinterpret_cast<const float*>(lo + 0x2B90);
+        running   = lo[0x2B94] != 0;
+        expired   = lo[0x2B95] != 0;
         return true;
     }
 

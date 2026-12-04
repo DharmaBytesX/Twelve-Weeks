@@ -39,6 +39,9 @@ namespace engine::lobby {
     // the object / field is not readable.
     int      MatchPhase();
 
+    // LobbyObj +0x18 (u8): map-list index. -1 when unreadable.
+    int      MapIndex();
+
     // LobbyObj +0x1b8 (int): the match flow code. 100..129 = loadout,
     // 130..159 = booster, 160..199 = map vote, 200+ = loading when phase == 2
     // and the match is not live (g_mh_load forces 200). -1 when unreadable.
@@ -56,6 +59,10 @@ namespace engine::lobby {
 
     bool     MatchOver();             // Object()[0x2ca4] != 0
     bool     Clock(float& duration, float& remaining);
+    // Native clock-write seam for overtime. Writes Object()+0x2b8c duration,
+    // +0x2b90 remaining; `running`/`expired` (+0x2b94/+0x2b95) optional.
+    bool     SetClock(float duration, float remaining, bool* running=nullptr, bool* expired=nullptr);
+    bool     ClockState(float& duration, float& remaining, bool& running, bool& expired);
 
     int      RosterCount();           // +0x1a clamped to kRosterMax (0 if no object)
     uint8_t  LocalSlot();             // +0x19, the engine's own slot (0xFF if no object)

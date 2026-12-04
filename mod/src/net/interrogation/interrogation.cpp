@@ -102,6 +102,8 @@ namespace net::interrogation {
         bool     g_input_locked = false;    // ext input-lock / force-crouch seam
         bool     g_lb_opened[2] = { false, false };
         bool     g_lb_spawned[2] = { false, false };
+        uint64_t g_lb_obj[2] = { 0, 0 };
+        bool     g_lb_safe[2] = { false, false };
         float    g_lb_spawn_pos[2][3] = {{0,0,0},{0,0,0}};
         float    g_lb_spawn_yaw[2] = { 1000.0f, 1000.0f };
         int      g_target = -1;
@@ -412,19 +414,19 @@ namespace net::interrogation {
 #endif
             }
             if (g->st[team] > g_inn.st[team]) {
-                if (g->st[team] == 1) { PushToast(net::notify::NTF_WARN, "We have the enemy lockbox partially open!", 5.0f); LbStingPlay(0, "our stage 1"); }
-                else if (g->st[team] == 2) { PushToast(net::notify::NTF_WARN, "We have the enemy lockbox almost open!", 5.0f); LbStingPlay(1, "our stage 2"); }
+                if (g->st[team] == 1) { PushToast(net::notify::NTF_LB1O, "We have the enemy lockbox partially open!", 5.0f); LbStingPlay(0, "our stage 1"); }
+                else if (g->st[team] == 2) { PushToast(net::notify::NTF_LB2O, "We have the enemy lockbox almost open!", 5.0f); LbStingPlay(1, "our stage 2"); }
             }
             if (g->st[enemy] > g_inn.st[enemy]) {
-                if (g->st[enemy] == 1) { PushToast(net::notify::NTF_WARN, "WARNING: The enemy has our lockbox partially open!", 5.0f); LbStingPlay(3, "their stage 1"); }
-                else if (g->st[enemy] == 2) { PushToast(net::notify::NTF_WARN, "WARNING: The enemy has almost opened our lockbox! Get back and defend it!", 6.0f); LbStingPlay(4, "their stage 2"); }
+                if (g->st[enemy] == 1) { PushToast(net::notify::NTF_LB1T, "WARNING: The enemy has our lockbox partially open!", 5.0f); LbStingPlay(3, "their stage 1"); }
+                else if (g->st[enemy] == 2) { PushToast(net::notify::NTF_LB2T, "WARNING: The enemy has almost opened our lockbox! Get back and defend it!", 6.0f); LbStingPlay(4, "their stage 2"); }
             }
             if (g->sp > g_inn.sp && g->rev[team] && g->st[team] < 3 && g->win < 0)
                 net::notify::Push(net::notify::NTF_WARN, "Unlock speed increased!", 5.0f);
 
             if (g->win >= 0 && !g_inn.win && g->st[g->win] >= 3) {
-                if (g->win == team) { PushToast(net::notify::NTF_WARN, "You Win - Enemy lockbox opened", 4.0f); LbStingPlay(2, "our lockbox win"); }
-                else { PushToast(net::notify::NTF_WARN, "You Lose - Your team's lockbox was opened", 4.0f); LbStingPlay(5, "their lockbox win"); }
+                if (g->win == team) { PushToast(net::notify::NTF_LB3O, "You Win - Enemy lockbox opened", 4.0f); LbStingPlay(2, "our lockbox win"); }
+                else { PushToast(net::notify::NTF_LB3T, "You Lose - Your team's lockbox was opened", 4.0f); LbStingPlay(5, "their lockbox win"); }
                 // winmm's match-end call (exe 0x180062B00): no native seam -> inert gap
             }
 
@@ -995,6 +997,11 @@ namespace net::interrogation {
     }
 
     bool LockboxOpened(int team) { return team >= 0 && team < 2 && g_lb_opened[team]; }
+
+    void SetLockboxObject(int team, uint64_t obj) { if (team >= 0 && team < 2) g_lb_obj[team] = obj; }
+    uint64_t LockboxObject(int team) { return team >= 0 && team < 2 ? g_lb_obj[team] : 0; }
+    void SetLockboxSafe(int team, bool safe) { if (team >= 0 && team < 2) g_lb_safe[team] = safe; }
+    bool LockboxSafe(int team) { return team >= 0 && team < 2 && g_lb_safe[team]; }
 
     void SetInputLocked(bool locked) { g_input_locked = locked; }
     bool InputLocked() { return g_input_locked; }

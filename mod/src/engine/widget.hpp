@@ -49,6 +49,18 @@ namespace engine::widget {
     void SetText(uint64_t w, const char* text);
     void SetImage(uint64_t w, const char* path);
 
+    // Native `attach_widget_v` seam: spawn an attachable widget `name` on object
+    // `h` joint `jointSid` offset `off`, `n`, `fade`, `params`; returns instance
+    // or 0. `AttachChild` resolves a child of an instance. `AttachWidgetOnHead`
+    // = joint `headb`; `AttachWidgetOnRoot` = joint `root`. `t2r-no-buddy-ring.txt`.
+    uint64_t AttachWidget(uint64_t h, const char* name, uint64_t jointSid,
+                          const float off[3], int n, float fade, uint64_t params,
+                          bool* dimmed = nullptr);
+    uint64_t AttachWidgetOnHead(uint64_t h, const char* name, float oy, int n, uint64_t params, bool* dimmed = nullptr);
+    uint64_t AttachWidgetOnRoot(uint64_t h, const char* name, const float off[3], int n, uint64_t params, bool* dimmed = nullptr);
+    uint64_t AttachChild(uint64_t instance, const char* rel);
+    void     SetAttachDimmed(uint64_t instance, bool dimmed);
+
     // Text-write observers. A consumer may rewrite `*text` (that is how the
     // SEARCHING rows cut the daemon's [T1]/[T2] markers, and how the lobby header
     // replaces winmm's per-frame "n / 8"); lower priorities run first. Observers

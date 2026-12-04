@@ -5,6 +5,10 @@
 #include "net/match/nametag.hpp"
 #include "net/match/itemspots.hpp"
 #include "net/match/lms.hpp"
+#include "net/match/medkits.hpp"
+#include "net/match/nrbox.hpp"
+#include "net/match/overtime.hpp"
+#include "net/ui/modepick.hpp"
 #include "config.hpp"
 
 #include "engine/patterns.hpp"
@@ -463,6 +467,10 @@ namespace boot {
 			net::match::nametag::Tick(now);
 			net::match::itemspots::Tick(now);
 			net::match::lms::Tick(now);
+			net::match::medkits::Tick(now);
+			net::match::nrbox::Tick(now);
+			net::match::overtime::Tick(now);
+			net::ui::modepick::Tick(now);
 		}
 
 		static void Late()

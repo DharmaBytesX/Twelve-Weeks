@@ -4,6 +4,7 @@
 
 #include "log.hpp"          // TO1_LOG must precede engine/script.hpp (it uses it in a template)
 #include "engine/exe_side.hpp"
+#include "engine/flag.hpp"
 #include "engine/frame.hpp"
 #include "engine/ptr.hpp"
 #include "engine/script.hpp"
@@ -476,6 +477,45 @@ namespace engine::widget {
     {
         memset(g_due, 0, sizeof g_due);
         g_duePage = 0;
+    }
+
+    uint64_t AttachWidget(uint64_t h, const char* name, uint64_t jointSid,
+                          const float off[3], int n, float fade, uint64_t params, bool* dimmed)
+    {
+        if (!h || !name || !off || engine::flag::Present("t2r-no-buddy-ring.txt")) return 0;
+        float vec[4] = { off[0], off[1], off[2], 1.0f };
+        uint64_t out = 0;
+        // show-attachable(canvas,name,obj,joint,vec,n,fade,params)->out
+        DC::Call<"show-attachable">(reinterpret_cast<uintptr_t>(&out), SID("canvas.hudRoot"),
+            MEMORY::ALLOC_STRING(name), h, jointSid, reinterpret_cast<uintptr_t>(vec),
+            n, fade, params);
+        if (dimmed) *dimmed = false;
+        if (!out || out == ~0ULL) return 0;
+        return out;
+    }
+
+    uint64_t AttachWidgetOnHead(uint64_t h, const char* name, float oy, int n, uint64_t params, bool* dimmed)
+    {
+        const float off[3] = { 0.0f, oy, 0.0f };
+        return AttachWidget(h, name, SID("headb"), off, n, 0.25f, params, dimmed);
+    }
+
+    uint64_t AttachWidgetOnRoot(uint64_t h, const char* name, const float off[3], int n, uint64_t params, bool* dimmed)
+    {
+        return AttachWidget(h, name, SID("root"), off, n, 0.25f, params, dimmed);
+    }
+
+    uint64_t AttachChild(uint64_t instance, const char* rel)
+    {
+        if (!instance || !rel) return 0;
+        uint64_t out = DC::Call<"gui2-build-widget-path">(instance, MEMORY::ALLOC_STRING(rel), 0,0,0,0,0,0,0);
+        return out == ~0ULL ? 0 : out;
+    }
+
+    void SetAttachDimmed(uint64_t instance, bool dimmed)
+    {
+        if (!instance) return;
+        DC::Call<"gui2-set-widget-alpha">(instance, dimmed ? 0.0f : 1.0f);   // death-ui fade seam
     }
 
 }

@@ -9,7 +9,9 @@
 #include "engine/flag.hpp"
 #include "engine/widget.hpp"
 #include "net/interrogation/interrogation.hpp"
+#include "net/match/nametag.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -25,7 +27,8 @@ namespace net::interrogation_hud {
 
         bool FallbackProject(const float c[4], float& sx, float& sy, float* scale)
         {
-            (void)c; (void)sx; (void)sy; (void)scale; return false;   // no invented screen pos
+            // live camera `tag_project`; false when no camera (never invents a screen pos)
+            return net::match::nametag::TagProject(c, sx, sy, scale);
         }
 
         uint64_t Find(const char* rel) { return engine::widget::Hud(rel); }
@@ -56,6 +59,9 @@ namespace net::interrogation_hud {
         }
 
     } // namespace
+
+    bool AttachableMarker(int k, int tm, uint64_t obj, bool safe);
+    bool SiegeTrackerAttachable(int k, int tm, uint64_t obj);
 
     void Draw()
     {
@@ -126,12 +132,35 @@ namespace net::interrogation_hud {
                 continue;
             }
 
-            // native `tag_project`: place the marker when a projection exists.
-            float c[4] = { pos[0], pos[1], pos[2], 1.0f };
-            float sx = 0.0f, sy = 0.0f, scale = 0.0f;
-            if (TagProject(c, sx, sy, &scale)) {
-                if (uint64_t m = Find(k ? "t2rIntMk1" : "t2rIntMk0"))
-                    engine::widget::Pivot(m, sx, sy);
+            // world-marker attachable widgets + live-camera `tag_project`.
+            const uint64_t obj = net::interrogation::LockboxObject(tm);
+            const bool safe = net::interrogation::LockboxSafe(tm);
+            float p3[3] = { pos[0], pos[1], pos[2] };
+            p3[1] += safe ? 1.35f : 1.0f;
+            if (want && obj && !engine::flag::Present("t2r-int-mk-widget.txt")) {
+                if (engine::flag::Present("t2r-int-tracker-attach.txt") && SiegeTrackerAttachable(k, tm, obj)) {
+                    SetVisible(mk, false);   // NR siege tracker attachable
+                } else if (SiegeTrackerAttachable(k, tm, obj)
+                    || AttachableMarker(k, tm, obj, safe)) {
+                    SetVisible(mk, false);   // attachable up: no pivot widget
+                } else {
+                    SetVisible(mk, true);
+                }
+            }
+
+            // native `tag_project` fallback (live render camera + one-frame
+            // lead `ih_lead_point`), edge clamp.
+            float c[4] = { p3[0], p3[1], p3[2], 1.0f };
+            float sx = 0.0f, sy = 0.0f, scale = 0.0f; bool edge = false;
+            float scr[2];
+            float pLead[3];
+            net::match::nametag::CamFrame();
+            net::match::nametag::LeadPoint(p3, pLead);
+            float cLead[4] = { pLead[0], pLead[1], pLead[2], 1.0f };
+            if (net::match::nametag::TagScreen(cLead, scr[0], scr[1], &edge, &scale)) {
+                engine::widget::Pivot(mk, (scr[0] - 640.0f) * 3.0f - ih::kMkCX, scr[1] * 3.0f - ih::kMkCY);
+            } else if (TagProject(c, sx, sy, &scale)) {
+                engine::widget::Pivot(mk, (sx - 640.0f) * 3.0f - ih::kMkCX, sy * 3.0f - ih::kMkCY);
             }
             SetVisible(mk, true);
 
@@ -151,7 +180,13 @@ namespace net::interrogation_hud {
 
             // distance text "42 m"
             char dt[16];
-            const int distM = -1; // no native camera->world projection seam; leave distance empty
+            // `cam_pos_dir` + world pos -> distance metres.
+            float camPos[3], camDir[3];
+            int distM = 0;
+            if (net::match::nametag::CamPosDir(camPos, camDir)) {
+                const float dx = p3[0]-camPos[0], dy = p3[1]-camPos[1], dz = p3[2]-camPos[2];
+                distM = static_cast<int>(std::sqrt(dx*dx + dy*dy + dz*dz) + 0.5f);
+            }
             ih::DistanceText(dt, sizeof dt, distM);
             std::snprintf(name, sizeof name, "%s.dist", k ? "t2rIntMk1" : "t2rIntMk0");
             SetText(Find(name), dt);
@@ -164,6 +199,33 @@ namespace net::interrogation_hud {
 
         // optional round progress widget t2rIntRn: hide (replaced by ring)
         SetVisible(Find("t2rIntRn"), false);
+    }
+
+    // world-marker attachable widgets. `engine::widget::AttachWidgetOnRoot`.
+    bool AttachableMarker(int k, int tm, uint64_t obj, bool safe)
+    {
+        if (!obj) return false;
+        const char* name = k
+            ? "hud-buddy-status/t2r-int-mk1" : "hud-buddy-status/t2r-int-mk0";
+        float off[3] = { 0.0f, 1.0f, 0.0f };
+        if (safe) { off[0] = 0.425f; off[1] = 1.35f; off[2] = -0.646f; }
+        bool dimmed = false;
+        const uint64_t inst = engine::widget::AttachWidgetOnRoot(obj, name, off, -1, 0, &dimmed);
+        if (!inst) return false;
+        (void)k; (void)tm; return true;   // engine places it in the frame it draws
+    }
+
+    // NR siege tracker attachables (`t2r-int-tracker-attach.txt`).
+    bool SiegeTrackerAttachable(int k, int tm, uint64_t obj)
+    {
+        if (!obj) return false;
+        const char* name = k
+            ? "t2r-hud-rogue/t2r-hud-defense-cover-tracker"
+            : "t2r-hud-rogue/t2r-hud-siege-safe-tracker";
+        const float off[3] = { 0.0f, 0.9f, 0.0f };
+        bool dimmed = false;
+        return engine::widget::AttachWidgetOnRoot(obj, name, off, -1, 0, &dimmed) != 0;
+        (void)tm;
     }
 
     void SetProject(ProjectFn fn) { g_project = fn; }

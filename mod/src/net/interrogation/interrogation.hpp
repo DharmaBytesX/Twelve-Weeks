@@ -107,6 +107,12 @@ namespace net::interrogation {
     void OpenLockbox(int team);          // ext int_safe_evt / open + sfx
     bool LockboxOpened(int team);
 
+    // `g_lb_obj` / `g_lb_safe` native prop seams (no spawn in tree).
+    void SetLockboxObject(int team, uint64_t obj);
+    uint64_t LockboxObject(int team);
+    void SetLockboxSafe(int team, bool safe);
+    bool LockboxSafe(int team);
+
     // Native `g_in_spawn`-style input-lock seam (ext force-crouch / input-lock).
     void SetInputLocked(bool locked);
     bool InputLocked();

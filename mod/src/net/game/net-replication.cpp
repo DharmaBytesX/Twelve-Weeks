@@ -64,6 +64,10 @@
 #include "net/social/clan-page-data.hpp"
 #include "net/social/clan-page-ui.hpp"
 #include "net/match/itemspots.hpp"
+#include "net/match/medkits.hpp"
+#include "net/match/nrbox.hpp"
+#include "net/match/overtime.hpp"
+#include "net/ui/modepick.hpp"
 #include "net/match/lms.hpp"
 #include "net/social/mission.hpp"
 #include "net/social/clancard.hpp"
@@ -1845,6 +1849,9 @@ namespace net::replication {
         if (senderSlot >= kMaxNetPlayers) return;
         NetPlayer& sender = NetPlayers::BySlot(senderSlot);
 
+        // medkits MSG_MEDKIT 0x67 (not a NetEventType).
+        if (type == net::match::medkits::core::kMsgMedkit) { net::match::medkits::OnEvent(senderSlot, data, size); return; }
+
         // itemspots MSG_ISPOT 0x68 (not a NetEventType).
         if (type == net::match::itemspots::core::kMsgIspot) {
             net::match::itemspots::OnEvent(senderSlot, data, size);
@@ -2561,6 +2568,10 @@ namespace net::replication {
             net::clan::mission::Reset();
             net::match::itemspots::Reset();
             net::match::lms::Reset();
+            net::match::medkits::Reset();
+            net::match::nrbox::Reset();
+            net::match::overtime::Reset();
+            net::ui::modepick::Reset();
             net::clan::card::Reset();
             net::clan::end::Reset();
             net::clan::perk::Reset();

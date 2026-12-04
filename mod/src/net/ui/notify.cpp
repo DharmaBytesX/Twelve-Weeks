@@ -80,10 +80,17 @@ namespace net::notify {
             "streaming/t2r/icons/notify-bomb.png",      // BOMB
             "streaming/t2r/icons/notify-supply.png",    // SUPPLY
             "streaming/t2r/icons/notify-warn.png",      // LAST (reference NTF_LAST; no dedicated icon asset -> warn)
+            "streaming/t2r/icons/notify-warn.png",      // NTF_LB1O
+            "streaming/t2r/icons/notify-warn.png",      // NTF_LB2O
+            "streaming/t2r/icons/notify-warn.png",      // NTF_LB3O
+            "streaming/t2r/icons/notify-warn.png",      // NTF_LB1T
+            "streaming/t2r/icons/notify-warn.png",      // NTF_LB2T
+            "streaming/t2r/icons/notify-warn.png",      // NTF_LB3T
         };
         const char* const kKindNames[NTF_N] = {
             "info", "heal", "revive", "warn", "server", "loadout",
             "covert", "move", "craft", "blade", "bomb", "supply", "last",
+            "lb1o", "lb2o", "lb3o", "lb1t", "lb2t", "lb3t",
         };
 
         // ---- queue -------------------------------------------------------------
