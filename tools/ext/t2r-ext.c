@@ -11050,6 +11050,33 @@ static float vintage_range_scale(float d) {
             return VINTAGE_FALL[i - 1][1] + (VINTAGE_FALL[i][1] - VINTAGE_FALL[i - 1][1]) * (d - VINTAGE_FALL[i - 1][0]) / (VINTAGE_FALL[i][0] - VINTAGE_FALL[i - 1][0]);
     return VINTAGE_FALL[n - 1][1];
 }
+// Semi-Auto Rifle range falloff (nerf: too strong at long range): BODY hits full 34 to 30 m, then down to 77% (26) at 40 m and past it =
+// 3 body shots to down out to ~30 m, 4 past that. Head hits keep 68 at any range (1 head + 1 body still downs). The vz58 is not touched.
+// Off file t2r-semi-fall-off.txt. After the armour soak, like the others; `head` is read before the soak.
+static const float SEMI_FALL[][2] = {{0, 1.0f}, {30, 1.0f}, {40, 0.765f}};
+static int g_semi_fall = -1;
+static void semi_range_damage(uint8_t *di, uint8_t *peer, int head) {
+    typedef void *(*fn_proc)(uint64_t);
+    typedef uint8_t *(*fn_me)(void);
+    static uint64_t sw;
+    if (!sw) sw = fnv64("rifle-m14-semi");
+    if (head || base_weapon(*(uint64_t *)(di + 0x20)) != sw) return;
+    if (g_semi_fall < 0) g_semi_fall = GetFileAttributesA("t2r-semi-fall-off.txt") == INVALID_FILE_ATTRIBUTES;
+    if (!g_semi_fall) return;
+    uint64_t h = *(uint64_t *)(peer + 0x60);
+    uint8_t *proc = h ? ((fn_proc)VMA(0x18000A200))(h) : NULL, *me = ((fn_me)VMA(0x180050390))();
+    float mp[3], pp[3];
+    if (!proc_pos(me, mp) || !proc_pos(proc, pp)) { xlog("semi range: distance unknown - full damage"); return; }
+    float dx = pp[0] - mp[0], dy = pp[1] - mp[1], dz = pp[2] - mp[2], dist = __builtin_sqrtf(dx * dx + dy * dy + dz * dz);
+    int n = (int)(sizeof SEMI_FALL / sizeof *SEMI_FALL);
+    float k = SEMI_FALL[n - 1][1];
+    for (int i = 1; i < n; i++)
+        if (dist <= SEMI_FALL[i][0]) { k = SEMI_FALL[i - 1][1] + (SEMI_FALL[i][1] - SEMI_FALL[i - 1][1]) * (dist - SEMI_FALL[i - 1][0]) / (SEMI_FALL[i][0] - SEMI_FALL[i - 1][0]); break; }
+    float was = *(float *)(di + 0x40);
+    *(float *)(di + 0x40) = was * k;
+    static int c;
+    if (LOGCAP(c, 200)) xlog("semi range: %.1f m x%.2f, %.1f -> %.1f", dist, k, was, was * k);
+}
 static void vintage_range_damage(uint8_t *di, uint8_t *peer) {
     typedef void *(*fn_proc)(uint64_t);
     typedef uint8_t *(*fn_me)(void);
@@ -13709,6 +13736,7 @@ static void dmg_probe(uint64_t p1, uint64_t victim, uint8_t *di, uint32_t p4) {
         // (FUN_18002e690, 250 = lethal) sees the real damage
         uint32_t ps = *(uint32_t *)peer;
         float d = *(float *)(di + 0x40);
+        int semi_head = factions_head_hit(di);       // (read before the armour soak changes the value it keys on)
         if (ps < T2R_MAX_PEERS && (g_peer_helm[ps] > 0 || g_peer_vest[ps] > 0) && base_weapon_is_gun(*(uint64_t *)(di + 0x20)))
         {   g_armor_hit_weapon = *(uint64_t *)(di + 0x20);
             *(float *)(di + 0x40) = armor_absorb_peer(ps, factions_head_hit(di), armor_leg_hit(di), d);
@@ -13716,6 +13744,7 @@ static void dmg_probe(uint64_t p1, uint64_t victim, uint8_t *di, uint32_t p4) {
         burst_range_damage(di, peer);          // Burst Rifle: damage falls off with range (after the armour soak, which keys on the head damage value)
         snubby_range_damage(di, peer);         // Snubby: full damage to 8 m, then SNUBBY_FALL
         vintage_range_damage(di, peer);        // Vintage Rifle: full damage to 15 m, then VINTAGE_FALL
+        semi_range_damage(di, peer, semi_head); // Semi-Auto Rifle: body hits full to 30 m, then SEMI_FALL
         // Downed (2013): winmm predicts the target's hp (peer+0x9ec) and a hit that empties it goes
         // out as the lethal marker (250) and kills the puppet here - nobody could be downed. Below
         // 200 (not a finisher / lethal request) a would-kill hit is cut to leave 1 hp: the victim
@@ -40282,7 +40311,7 @@ static void install_weapon_tables(void) {
     *(uint32_t *)(m14 + 0x18) = 2;
     *(uint32_t *)(m14 + 0x20) = 220;                       // ammo cost (wiki: Semi-Auto Rifle ammo 4 rounds [220])
     *(uint32_t *)(m14 + 0x24) = 4;                         // rounds per purchase (2013)
-    *(const char **)(m14 + 0x28) = "A reliable mid-range killer. Three body shots to down.";
+    *(const char **)(m14 + 0x28) = "A reliable mid-range killer. Three body shots to down up close, four at long range.";
     // 2013 Tactical Shotgun (dc_data_patches.TAC: the pump on the long black NPC model), from the
     // double barrel's row (shells), 3 LP (2013)
     uint8_t *tac = nl + 6 * 0x38;

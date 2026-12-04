@@ -803,7 +803,9 @@ AIM_2013 = {
     # the Variable .20, 2013's 'mild' bloom), cap .80 (worst move .70 + .10, not + the delay: spam never opens wider than a run), a shot's bloom gone in
     # .3 s (< the .4 s interval, so paced shots start from the standing .25).  Standing / move / turn stay 2013's.
     "rifle-m14-semi":         ("semi-auto rifle",  0.25, 0.4, 30, [(0, .25), (1.5, .70), (1000, .70)], [(0, 0), (5, 0), (40, .357), (1000, .357)],
-                               {"bloom": 0.15, "cap": 0.80, "gone": 0.3}),
+                               {"bloom": 0.25, "cap": 0.80, "gone": 0.6}),   # nerf (too precise under spam fire): was bloom .15 / gone .3
+                               # = every shot at the .4 s interval started from the standing .25; now .25 (2013) and .6 s: paced (>= .6 s) shots stay at
+                               # .25, full-speed fire adds ~.08 deg per shot (base) up to the .80 cap. The vz58 shares this row (AIM_2013[VZ58]).
     "rifle-mpx5":             ("ak-74 (FAR)",      0.25, 0.4, 30, [(0, .25), (1.5, .50), (1000, .50)], [(0, 0), (5, 0), (40, .40), (1000, .40)]),
     # Burst Rifle (net10 rifle-improvised-assault d78936b6, re/factions2013/aim-deviation.md: bloom .4 / delay .2 / speed 10, .20 / .35 / .40)
     "rifle-burst":            ("rifle-improvised-assault", 0.40, 0.2, 10, [(0, .20), (1.5, .35), (1000, .35)], [(0, 0), (5, 0), (40, .40), (1000, .40)]),
