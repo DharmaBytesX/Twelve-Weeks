@@ -121,6 +121,10 @@ void ToggleMenu() {
         "HAND HORIZONTAL OFFSET", gameplay::barrelcheck::g_rHandHOffset, -0.5f, 0.5f, 0.01f, []() {},
         "Sideways offset applied to the barrel-check cast origin."));
 
+    menu->AddMenuItem(std::make_unique<FloatScrollerMenuItem>(
+        "BODY PULL", gameplay::barrelcheck::g_bodyPull, 0.0f, 1.0f, 0.05f, []() {},
+        "Share of the way from the right hand to the head where the barrel-check ray starts (corner peeking)."));
+
     menu->AddMenuItem(std::make_unique<ActionMenuItem>("PRINT HEALTH KIT COUNT", []() {
         uint64_t healthKitCount = DC::Call_V2<"player-inventory-get-item-quantity">(SID("health-kit"));
 		TO1_LOG("[NET] Health kit count: %llu\n", healthKitCount);

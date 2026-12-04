@@ -25,6 +25,11 @@ namespace gameplay::barrelcheck {
 
     float g_rHandVOffset = 0.07f;
     float g_rHandHOffset = 0.00f;
+    // Corner peeking: the camera (and the right hand under it) sit to the right of the body, so a player whose body is hidden behind a corner
+    // could still shoot past it. The barrel ray now starts this share of the way from the right hand towards the head (x/z only; the height
+    // stays the hand + lift): the target has to be in sight of a point near the head, i.e. some of the body must show. 0 = the right hand as
+    // before. t2r-no-peek-rule.txt next to the exe = 0.
+    float g_bodyPull = 0.70f;
 
     namespace {
 
@@ -414,8 +419,27 @@ namespace gameplay::barrelcheck {
                 SID("r_hand_prop_attachment"));
             if (!ReadLocatorPos(loc, outPos)) return 0;
 
-            if (g_rHandVOffset > 0.0f) {
-                Vector3 lifted = outPos;
+            static float pull = g_bodyPull;
+            static ULONGLONG pullAt = 0;
+            if (const ULONGLONG now = GetTickCount64(); now - pullAt > 2000) {
+                pullAt = now;
+                pull = GetFileAttributesA("t2r-no-peek-rule.txt") != INVALID_FILE_ATTRIBUTES ? 0.0f : g_bodyPull;
+            }
+            Vector3 pulled = outPos;
+            if (pull > 0.0f) {
+                Vector3 head{};
+                const uint64_t hl = DC::Call<"get-joint-locator">(SID("player"), SID("headb"));
+                if (hl && ReadLocatorPos(hl, head)) {
+                    const float dx = head.x - outPos.x, dz = head.z - outPos.z;
+                    if (dx * dx + dz * dz < 1.0f) {                 // a sane joint (under 1 m away)
+                        pulled.x += dx * pull;
+                        pulled.z += dz * pull;
+                    }
+                }
+            }
+
+            if (g_rHandVOffset > 0.0f || pulled.x != outPos.x || pulled.z != outPos.z) {
+                Vector3 lifted = pulled;
                 Vector3 side{};
                 const uint64_t sv  = MEMORY::ALLOC_VECTOR({ g_rHandHOffset, 0.0f, 0.0f });
                 const uint64_t off = sv ? DC::Call<"offset-locator">(rootLoc, sv) : 0;

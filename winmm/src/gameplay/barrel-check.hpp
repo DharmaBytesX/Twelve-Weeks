@@ -8,6 +8,7 @@ namespace gameplay::barrelcheck {
     extern bool g_drawDebug;
     extern float g_rHandVOffset;
     extern float g_rHandHOffset;
+    extern float g_bodyPull;
 
     void Tick();
 
