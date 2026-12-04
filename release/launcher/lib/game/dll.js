@@ -102,12 +102,20 @@ function getDllTarget(buf) {
 function setDllTarget(dll, ip, port) {
   // Read and write only the patch sites (an old embedded-pack DLL was ~850 MB: reading it whole on every Play cost ~1 s and ~850 MB of
   // memory, and a whole-file rewrite that is cut short leaves a broken DLL in the game folder).
-  const fd = fs.openSync(dll, 'r+');
+  // Read-only first: the address almost never changes, and a DLL that something holds open (a game still closing, an antivirus scan) can be
+  // read but not opened for writing (EBUSY).
+  let sites;
+  const rfd = fs.openSync(dll, 'r');
   try {
-    const { readAt, rd } = fileReaders(fd);
-    const sites = addrSites(readAt, fs.fstatSync(fd).size);
+    const { readAt, rd } = fileReaders(rfd);
+    sites = addrSites(readAt, fs.fstatSync(rfd).size);
     const [cip, cport] = readTarget(rd, sites);
     if (cip === ip && cport === port) return false;
+  } finally {
+    fs.closeSync(rfd);
+  }
+  const fd = fs.openSync(dll, 'r+');
+  try {
     const v = (Buffer.from(ip.split('.').map(Number)).readUInt32LE(0) ^ XOR_KEY) >>> 0;
     const w32 = Buffer.alloc(4);
     w32.writeUInt32LE(v);
