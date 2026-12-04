@@ -69,6 +69,8 @@ namespace net::hooks {
             *reinterpret_cast<uint32_t*>(local + 0x94))
             return;   // not our shot (e.g. a remote puppet re-firing)
 
+        gameplay::barrelcheck::NoteLocalRelease();   // bow / crossbow: the arrow's impact uses the state of this release
+
         FireShotEvent evt{ 0 };
         // note: evt.ori and evt.org are never read back so its fine to pass a "dummy" empty event over the network. in the future, should anyone read back evt.ori and evt.org,
         // ShotBlocked should also set the ori/org correctly to the blocked shot data.
@@ -239,7 +241,9 @@ namespace net::hooks {
             g_hkBulletHit.fastcall<void>(ctx, victim, attackInfo, flags);
             return;
         }
-        if (attackInfo && flags != 0 && gameplay::barrelcheck::ImpactBlocked(ctx)) {
+        // the projectile process's impact call (arrows, bolts): its return address in the game
+        const bool fromProjectile = reinterpret_cast<uintptr_t>(_ReturnAddress()) == g_base + T2R_RVA(0x11BA22C);
+        if (attackInfo && flags != 0 && gameplay::barrelcheck::ImpactBlocked(ctx, fromProjectile)) {
             uintptr_t denyLocal = NetPlayers::LocalPtr();
             if (denyLocal && AttackerFromAttackInfo(attackInfo) == denyLocal) {
                 TO1_LOG("[BARREL] DENIED impact victim=%llx dmg=%.1f weapon=%llx\n",

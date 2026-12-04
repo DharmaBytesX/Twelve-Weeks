@@ -71,6 +71,7 @@ f7b740	f899f0	winmm-map high code-exact+off
 118cef0	119ddf0	winmm-map high code-call-start
 118f920	11a0840	winmm-map high code-exact+off
 11a0280	11b1240	winmm-map high code-call-start
+11ba22c	11cb2f9	ret addr after call 11a0280: same 21-byte setup + call target maps to 11b1240
 11c7070	11d8360	winmm-map high code-vote
 11c8b00	11d9df0	winmm-map high code-exact+off
 120e7e0	1220030	winmm-map high code-exact+off

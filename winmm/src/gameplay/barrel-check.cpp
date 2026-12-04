@@ -491,7 +491,24 @@ namespace gameplay::barrelcheck {
         s_latchNext = (s_latchNext + 1) % std::size(s_latched);
     }
 
-    bool ImpactBlocked(uintptr_t bulletArgs)
+    // Bows and crossbows: the arrow lands after the release, so the blocked state that counts is the one at the release, not at the
+    // impact (a player hidden behind a corner could release while blocked and step out, or the other way round). The latch by
+    // projectile id above misses arrows on the live builds, and the impact then read the state of the moment it landed. Every local
+    // shot (hk_Shot, the release itself) records its state here; an impact from the projectile process with no latch entry takes the
+    // newest release within kReleaseKeepMs.
+    namespace {
+        constexpr uint64_t    kReleaseKeepMs = 8000;
+        std::atomic<bool>     s_relBlocked{ false };
+        std::atomic<uint64_t> s_relAtMs{ 0 };
+    }
+
+    void NoteLocalRelease()
+    {
+        s_relBlocked.store(ShotBlocked(), std::memory_order_relaxed);
+        s_relAtMs.store(GetTickCount64(), std::memory_order_relaxed);
+    }
+
+    bool ImpactBlocked(uintptr_t bulletArgs, bool fromProjectile)
     {
         if (bulletArgs >= kProjectileBulletArgs) {
             const uint32_t id = *reinterpret_cast<const uint32_t*>(
@@ -500,6 +517,11 @@ namespace gameplay::barrelcheck {
             for (const LatchedProjectile& e : s_latched)
                 if (id && e.id == id)
                     return e.blocked;
+        }
+        if (fromProjectile && g_enabled) {
+            const uint64_t at = s_relAtMs.load(std::memory_order_relaxed);
+            if (at && GetTickCount64() - at <= kReleaseKeepMs)
+                return s_relBlocked.load(std::memory_order_relaxed);
         }
         return ShotBlocked();
     }

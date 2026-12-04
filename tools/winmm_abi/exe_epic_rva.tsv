@@ -11,6 +11,7 @@ steam	epic	source
 118cef0	118db50	high code-exact+off; PROVEN same function body, independent alignment agrees
 118f920	1190580	high code-exact+off; PROVEN same function body, independent alignment agrees
 11a0280	11a0ee0	high code-exact+off; PROVEN same function body, independent alignment agrees
+11ba22c	11bae8c	high ret addr after call 11a0280: same 21-byte setup + call target maps to 11a0ee0 (+0xc60 as 11a0280)
 11c7070	11c7cd0	high code-vote; GAP insn equal
 11c8b00	11c9760	high code-exact+off; PROVEN same function body, independent alignment agrees
 120e7e0	120f440	high code-exact+off; PROVEN same function body, independent alignment agrees
