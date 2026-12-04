@@ -23,12 +23,14 @@
 #include "net-gui2.hpp"
 #include "net-matchmaking.hpp"
 #include "chat/chat-core.hpp"
+#include "net/chat/chat.hpp"
 #include "loader/boot.hpp"
 #include "net/match/match-liveness.hpp"
 #include "net/online/clan-state.hpp"
 #include "net/online/requeue.hpp"
 #include "net/ui/settext-core.hpp"
 #include "net/ui/settext-hook.hpp"
+#include "net/ui/postmatch-screens.hpp"
 #include "notify.hpp"
 #include "notice.hpp"
 #include "friends-state.hpp"
@@ -127,6 +129,7 @@ namespace net::friends13 {
             char buf[40]{};
             uint64_t enterMs = 0, closeMs = 0, typMs = 0, editMs = 0;
             uint64_t backFrame = 0;
+            uint64_t bsMs = 0;              // build-202 R-J9TL: last typing-key / backspace stamp
 
             // MESSAGES editor: the SAME Owner::Friends gate as `buf` above; at most
             // one of `typing` and `msgTyping` is ever true.
@@ -172,10 +175,15 @@ namespace net::friends13 {
             float fy = 0.0f, fn = 0.0f;    // ext GuFade's tFillY / tFillN alpha
             int   qfy = -1, qfn = -1;      // ext GuFade's quantised write dedup
             uint64_t gfMs = 0;             // ext g_gfMs: GuFade's last tick
+            bool  hud = false;             // ext g_ft_hud: in-match HUD copy vs menu card
         };
 
-        // ext friends13.c FT_* (the bottom-right toast card's keyframes).
-        constexpr float kFtX = 2480.0f, kFtY = 1760.0f;
+        // ext friends13.c FT_* (the toast card's keyframes). build-202: the
+        // in-match HUD copy slides from the right at FT_HY; the menu card is
+        // bottom centre FT_MX/FT_MY and rises from below. Authored widget
+        // position is not used; FtPlace() writes the pivot every time it shows.
+        constexpr float kFtX = 2480.0f, kFtHudY = 1500.0f;
+        constexpr float kFtMx = 1155.0f, kFtMy = 1690.0f;   // build-202 FT_MX / FT_MY
         constexpr float kFtW = 1240.0f, kFtH = 180.0f;
         constexpr float kFtInMs = 260.0f, kFtOutMs = 220.0f;
 
@@ -469,10 +477,19 @@ namespace net::friends13 {
         bool FtCursor(float& rx, float& ry)
         {
             float cx = 0.0f, cy = 0.0f;
-            if (!engine::window::CursorCanvas(&cx, &cy)) return false;
-            rx = cx - kFtX;
-            ry = cy - kFtY;
+            if (g_toast.hud || !engine::window::CursorCanvas(&cx, &cy)) return false;   // no cursor on the HUD copy
+            rx = cx - (g_toast.hud ? kFtX : kFtMx);
+            ry = cy - (g_toast.hud ? kFtHudY : kFtMy);
             return true;
+        }
+
+        // build-202 ft_place: d = slide offset (0 = resting). HUD copy slides
+        // from the right at kFtX/kFtHudY; menu card rises from below at kFtMx/kFtMy.
+        void FtPlace(uint64_t gw, float d)
+        {
+            if (!gw) return;
+            if (g_toast.hud) engine::widget::Pivot(gw, kFtX + d, kFtHudY);
+            else engine::widget::Pivot(gw, kFtMx, kFtMy + d * 0.5f);
         }
 
         // ext FtFill: fill every leaf of the card once (on show / page rebuild).
@@ -531,7 +548,7 @@ namespace net::friends13 {
             g_toast.gfMs = 0;
         }
 
-        void FtTick(uint64_t now, bool panelUp, bool menuVisible)
+        void FtTick(uint64_t now, bool panelUp, bool menuVisible, bool hud)
         {
             float dt = g_toast.last ? static_cast<float>(now - g_toast.last) : 16.0f;
             g_toast.last = now;
@@ -550,7 +567,8 @@ namespace net::friends13 {
                     g_toast.tOut = now;
                 }
             }
-            const bool ok = !panelUp && menuVisible;
+            g_toast.hud = hud;
+            const bool ok = !panelUp && (menuVisible || hud);
             if (g_toast.st && !ok) {
                 // the menu stopped showing: the card leaves at once (its remaining
                 // time stays with the queued item), as in the ext.
@@ -578,6 +596,7 @@ namespace net::friends13 {
                 g_toast.fy = g_toast.fn = 0.0f;
                 FtCardFill();
                 UiAlpha("anim-group.frToast", 0.0f);
+                FtPlace(gw, 85.0f);              // build-202 ft_place slide-in first place
                 UiVisible("anim-group.frToast", true);
                 return;
             }
@@ -669,7 +688,7 @@ namespace net::friends13 {
             }
             if (qx != g_toast.qx) {
                 g_toast.qx = qx;
-                engine::widget::Pivot(gw, kFtX + static_cast<float>(qx) * 0.5f, kFtY);
+                FtPlace(gw, static_cast<float>(qx) * 0.5f);   // build-202 ft_place
             }
             const float frac = g_toast.totalMs > 0.0f ? g_toast.leftMs / g_toast.totalMs : 0.0f;
             const int qb = static_cast<int>((frac < 0.0f ? 0.0f : frac) * 200.0f + 0.5f);
@@ -1401,8 +1420,6 @@ namespace net::friends13 {
             const int shown = g_net.nth - start;
             char who[80];
             net::chat::core::Clean(g_net.wname, std::strlen(g_net.wname), who, sizeof who, 24);
-            const char* roleHex = social::RankRoleHex(net::rank_badge::RoleOf(g_net.wname));
-            if (!roleHex) roleHex = "#B4B4B4";
             for (int k = 0; k < social::kMaxThread; k++) {
                 char np[96], tp[96];
                 std::snprintf(np, sizeof np, "anim-group.msg.mTh.mThN%d", k);
@@ -1420,7 +1437,7 @@ namespace net::friends13 {
                     tx, sizeof tx - 4, 127);
                 if (full > 130) std::strcat(tx, "...");
                 std::snprintf(b, sizeof b, "<font color=\"%s\">%s</font>   %s",
-                    l.me ? "#D9D86A" : roleHex,
+                    net::chat::NameColorOf(who, l.me, l.me ? "#D9D86A" : "#B4B4B4"),
                     l.me ? Tr("YOU", "TY") : who, ag);
                 Fit(np, b, kMsgPw - 80.0f, 24.0f);
                 Fit(tp, tx, kMsgPw - 80.0f, 33.0f);
@@ -1908,6 +1925,18 @@ namespace net::friends13 {
         }
         void TypingTick(uint64_t now)
         {
+            // build-202 R-J9TL: every typing key held stamps bsMs so a typed
+            // letter that reads as menu-back (escape rebound to e.g. C) cannot
+            // cancel typing; only a real menu-back with no typing key down
+            // (pad B / right click) cancels.
+            if (KeyDown(VK_BACK)) g_panel.bsMs = now;
+            for (int vk = 0x30; vk <= 0x6F; vk++)
+                if ((vk >= 0x30 && vk <= 0x39) || (vk >= 0x41 && vk <= 0x5A) || (vk >= 0x60 && vk <= 0x6F)) {
+                    if (KeyDown(vk)) { g_panel.bsMs = now; break; }
+                }
+            for (int vk = 0xBA; vk <= 0xDF; vk++)
+                if (vk <= 0xC0 || vk >= 0xDB) { if (KeyDown(vk)) { g_panel.bsMs = now; break; } }
+            if (KeyDown(VK_SPACE)) g_panel.bsMs = now;
             if (KeyEdge(VK_LEFT))  g_panel.caret = PrevCh(g_panel.caret);
             if (KeyEdge(VK_RIGHT)) g_panel.caret = NextCh(g_panel.caret);
             if (KeyEdge(VK_HOME))  g_panel.caret = 0;
@@ -2039,7 +2068,8 @@ namespace net::friends13 {
 
             if (g_panel.typing) {
                 TypingTick(now);
-                if (esc || back) { TypingStop(); esc = back = false; }
+                const bool kbBs = KeyDown(VK_BACK) || (g_panel.bsMs && now - g_panel.bsMs < 300);
+                if (esc || (back && !kbBs)) { TypingStop(); esc = back = false; }   // build-202 R-J9TL
                 else if (KeyEdge(VK_RETURN)) SendTyped();
                 else if (click && !g_hvBack
                     && !(g_hvCol == 1 && g_hvRow == 0 && g_panel.off[1] == 0))
@@ -2219,15 +2249,41 @@ namespace net::friends13 {
             for (int i = 0; i < g_state.nm; i++)
                 if (g_state.m[i].me) mePresence = social::Presence(g_state.m[i].status);
             const uint64_t pFm = PageId("find-match-menu");
-            if (InPartyState() && top == pFm && mePresence >= 0 && mePresence < 3
-                && now - g_autoPush > kFakeSearchMs) {
+            if (InPartyState() && !g_state.meLeader && top == pFm && mePresence >= 0 && mePresence < 3
+                && now - g_autoPush > kFakeSearchMs) {   // build-202 party queue: a party leader is never held
                 if (!fakeAt) fakeAt = now;
                 else if (now - fakeAt > kFakeSearchMs) {
                     fakeAt = 0; lat = inSearch = 0;
-                    if (MENU2::IS_PAGE_ON_STACK(MenuStack::hudMenuStack, pFm)) PopPage();
+                    if (MENU2::IS_PAGE_ON_STACK(MenuStack::hudMenuStack, pFm)) {
+                        PopPage();
+                        net::ui::postmatch::NoteMmRefused();   // build-202 g_mm_back
+                    }
                 }
             } else fakeAt = 0;
 
+            // build-202 party queue: a member that followed the leader into a
+            // search returns to the MP menu when the leader leaves that search
+            // (presence search -> menu/launcher/off; not a match found). Ready
+            // stays; the leader's next FIND MATCH takes us along again.
+            {
+                static int lp = -1;
+                int lpn = -1;
+                if (InPartyState() && !g_state.meLeader)
+                    for (int i = 0; i < g_state.nm; i++)
+                        if (g_state.m[i].leader && !g_state.m[i].me)
+                            lpn = social::Presence(g_state.m[i].status);
+                const uint64_t pFm2 = PageId("find-match-menu");
+                if (lp == 3 && lpn >= 0 && lpn < 3 && top == pFm2
+                    && engine::lobby::PartyStatus() == 3
+                    && !engine::lobby::InMatch()
+                    && !net::ui::postmatch::MmBackActive()
+                    && MENU2::IS_PAGE_ON_STACK(MenuStack::hudMenuStack, pFm2)) {
+                    PopPage();
+                    net::ui::postmatch::NoteMmRefused();
+                    lat = inSearch = 0;
+                }
+                lp = lpn;
+            }
             const int r = ReadyState() ? 1 : 0;
             if (r && !prevReady) lat = 0;
             prevReady = r;
@@ -2587,7 +2643,9 @@ namespace net::friends13 {
             int idx[engine::lobby::kRosterMax]{};
             int en[engine::lobby::kRosterMax]{};
             int found = -1;
-            if (st >= 3 && top != pMain && engine::lobby::Ready())
+            // build-202: MATCH FOUND only (st==4); state 3 searching keeps the
+            // daemon's relative [T1]/[T2], never a stale match roster.
+            if (st == 4 && top != pMain && engine::lobby::Ready())
                 found = engine::lobby::RosterSorted(idx, en);
             const bool enemy[engine::lobby::kRosterMax] = {
                 en[0] != 0, en[1] != 0, en[2] != 0, en[3] != 0,
@@ -2637,8 +2695,12 @@ namespace net::friends13 {
                 heldPad = g_held.next;
                 return;
             }
-            const bool kp = KeyEdge('P');
-            const bool pad = MenuEdge(g_held.next, heldPad);
+            // build-202 R-J9TL: no P / RB while the menu chat types. The held
+            // state still follows the key; a key held when typing closes does
+            // not open the page either.
+            const bool chatTyping = engine::text_input::Holder() == engine::text_input::Owner::Chat;
+            const bool kp = KeyEdge('P') && !chatTyping;
+            const bool pad = !chatTyping && MenuEdge(g_held.next, heldPad) && !KeyEdge('E');
             if (!(kp || pad) || now - g_openAt < kOpenCoolMs) return;
             g_openAt = now;
             TO1_LOG("friendsui: %s on the MP menu - pushing to1/friends13\n",
@@ -2690,7 +2752,7 @@ namespace net::friends13 {
         }
 
         NetTick(now, panel, menuVisible);
-        FtTick(now, panel, menuVisible);
+        FtTick(now, panel, menuVisible, net::match::liveness::Live() && !panel);
 
         if (!panel) {
             if (g_panel.up) {

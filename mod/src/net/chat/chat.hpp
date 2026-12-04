@@ -48,6 +48,10 @@ namespace net::chat {
     // clancard's pause rows yield to it rather than double-owning the slot.
     bool PauseOwns();
 
+    // ext ch_name_col / build-202: role colour for a chat name. Own role from
+    // net::clan::OwnRole; others from the 0xBF rank table. `base` when role 0.
+    const char* NameColorOf(const char* who, bool own, const char* base);
+
     // Session reset: line stores, editor, RPC queue, dedupe and resends.
     void Reset();
 

@@ -79,6 +79,38 @@ namespace net::interrogation {
     // ext int_lockbox_yaw(team, yaw): the crate lid side, false when unset.
     bool LockboxYaw(int team, float& yaw);
 
+    // ext int_lockbox_phase. No match decided / no intel full -> 0.
+    int  LockboxPhase();
+    // ext int_phase_info. 1 attacker, 2 defender. `target`/`home` when known.
+    int  PhaseInfo(int team, float target[3], float home[3]);
+    // ext int_near_lockbox (horizontal r; enemy-located safe keeps 30 m).
+    bool NearLockbox(const float p[3], float r, int team);
+    // ext int_spawn_zone_active + `t2r-int-zones-off.txt`.
+    bool SpawnZoneActive();
+    // ext int_spawn_zone_bad. `p` spawner; `team`.
+    bool SpawnZoneBad(const float p[3], int team);
+    void NoteSpawnZoneRelax(bool relax);
+    // ext int_defense_bonus: actor downed/executed enemy while own team defends
+    // and actor within 15 m of own lockbox. `actorPos` may be null (unknown).
+    bool DefenseBonus(int actorSlot, int victimSlot, const float actorPos[3]);
+
+    // ext int_total_s / gx kill_s.
+    float TotalSecs();
+    void  SetTotalSecs(float secs);
+
+    // ext winmm match-end on a lockbox win. `winningTeam`. Native `DC::Call`
+    // seam `match-end` + `net::clan::NoteAward("Interrogation",1)`.
+    void ApplyMatchEnd(int winningTeam);
+
+    // Lockbox prop seam (no spawn in tree): `SpawnLockbox` records pos/yaw.
+    void SpawnLockbox(int team, const float pos[3], float yaw);
+    void OpenLockbox(int team);          // ext int_safe_evt / open + sfx
+    bool LockboxOpened(int team);
+
+    // Native `g_in_spawn`-style input-lock seam (ext force-crouch / input-lock).
+    void SetInputLocked(bool locked);
+    bool InputLocked();
+
     // Session / level reset: drop the reply latch, the event queue, the run
     // latch and the hold progress.
     void Reset();

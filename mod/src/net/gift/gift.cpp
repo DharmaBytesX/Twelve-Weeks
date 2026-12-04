@@ -132,6 +132,7 @@ namespace net::gift {
         uint64_t gRoomAt[kMaxNetPlayers]{};
         uint64_t gInAt[kMaxNetPlayers]{};
 
+        bool     gInSpawn = false;      // ext g_in_spawn (spawn-kit window); no producer yet, seam exposed
         int      gPending = -1;
         int      gPendingKind = -1;
         uint64_t gPendingUntil = 0;
@@ -231,6 +232,10 @@ namespace net::gift {
             gCraft.need = crafter >= 3 ? 2 : 3;             // III: 2 crafts, else II
             const bool inCraftMenu = Alive() &&
                 (net::gui2::BackpackOpen() || net::gui2::PlayerMenuActive() == 1);
+            // build-202 R-Y49E: a class without Crafter II can't give the gift;
+            // clear it (not while in spawn) so it isn't re-granted every life.
+            if (crafter < 2 && core::ValidKind(gKind) && !gInSpawn)
+                ClearGift();
             const int earned = gCraft.Note(qty, inCraftMenu && active,
                                            RandomKind());
             if (!active)
@@ -386,11 +391,21 @@ namespace net::gift {
             // try, exactly like the shareable prompt label. A fresh full mask
             // stays grey and refuses the E press locally.
             const bool fresh = core::Fresh(now, gRoomAt[best]);
-            const bool hasRoom = core::PeerMayAccept(gRoom[best], gKind, fresh);
+            // build-202 R-Y49E `give_k`: if this teammate is full of the
+            // content, the box holds the next kind they can take, unless
+            // t2r-gift-fixed-kind.txt. `room` = any kind has room.
+            const int giveK = core::GiveKind(gKind, gRoom[best], fresh,
+                                             engine::flag::Present("t2r-gift-fixed-kind.txt"));
+            const bool hasRoom = giveK >= 0;
             const bool press = net::ui::prompt_anim::PressEdge();
             if (!press)
                 return;
             if (hasRoom) {
+                if (giveK != gKind) {
+                    TO1_LOG("[gift] slot=%d is full of %s - the gift holds a %s instead",
+                            best, KindName(gKind), KindName(giveK));
+                    gKind = giveK;
+                }
                 Give(now, best);
             } else {
                 char text[160];
@@ -464,6 +479,12 @@ namespace net::gift {
         if (!g_installed || !NativeOwner())
             return;
         const uint64_t now = ClockMs();
+        // build-202: not in a match -> clear gift + ack.
+        if (!net::match::liveness::Live()) {
+            if (core::ValidKind(gKind) || Qty(core::kGiftSid)) ClearGift();
+            gAck.store(0);
+            return;
+        }
         if (!GiftEnabled()) {
             if (core::ValidKind(gKind) || Qty(core::kGiftSid))
                 ClearGift();
@@ -482,6 +503,8 @@ namespace net::gift {
         TickGiver(now);
         FeedPrompt(now);
     }
+
+    void SetInSpawn(bool inSpawn) { gInSpawn = inSpawn; }
 
     void OnEvent(uint8_t sender, uint8_t type, const uint8_t* data, uint8_t size)
     {

@@ -30,4 +30,8 @@ namespace net::gift {
     void NoteGiftKind(int kind);
     void NoteCrafted(int kind);
 
+    // build-202 `g_in_spawn` seam: suppress no-Crafter-II clearing while in the
+    // spawn-kit window. No native producer is wired yet (default false).
+    void SetInSpawn(bool inSpawn);
+
 } // namespace net::gift

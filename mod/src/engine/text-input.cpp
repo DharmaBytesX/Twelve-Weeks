@@ -3,6 +3,8 @@
 #include "window.hpp"
 #include "log.hpp"
 #include "engine/ptr.hpp"
+#include "engine/exe_side.hpp"
+#include "engine/ktdedupe-core.hpp"
 #include "loader/boot.hpp"
 
 #include <windows.h>
@@ -36,6 +38,20 @@ namespace engine::text_input {
         std::atomic_flag g_hookRingLock = ATOMIC_FLAG_INIT;
         std::atomic<uint8_t> g_hookDown[256]{};
         std::atomic<uint8_t> g_rawDown[256]{};
+        // build-202 ktdedupe + t2r-kt-dedupe-old.txt
+        engine::ktdedupe::KtDedupe g_ktd{};
+        int g_ktOld = -1;
+        uint64_t g_ktOldAt = 0;
+
+        bool KtOld()
+        {
+            const uint64_t n = ::GetTickCount64();
+            if (g_ktOld < 0 || n - g_ktOldAt > 2000) {
+                g_ktOldAt = n;
+                g_ktOld = engine::exe_side::Exists("t2r-kt-dedupe-old.txt") ? 1 : 0;
+            }
+            return g_ktOld != 0;
+        }
         std::atomic<uint64_t> g_seen{ 0 };
         std::atomic<int> g_threadOn{ 0 };
         std::atomic<bool> g_lowLevelReady{ false };
@@ -50,10 +66,15 @@ namespace engine::text_input {
 
         // Ring of keys produced by either hook. The lock only covers one write /
         // read; the game thread drains it in BeginFrame.
-        void PushHook(int vk, uint32_t ch)
+        void PushHook(int vk, uint32_t ch, int src)
         {
             while (g_hookRingLock.test_and_set(std::memory_order_acquire))
                 ::YieldProcessor();
+            // build-202 ktdedupe: drop a duplicate seen by the other producer.
+            if (!KtOld() && g_ktd.Drop(src, vk, ::GetTickCount64())) {
+                g_hookRingLock.clear(std::memory_order_release);
+                return;
+            }
             const unsigned w = g_hookW.load(std::memory_order_relaxed);
             const unsigned r = g_hookR.load(std::memory_order_acquire);
             if (w - r < kHookCap) {
@@ -88,6 +109,7 @@ namespace engine::text_input {
             }
             g_hookR.store(g_hookW.load(std::memory_order_relaxed),
                 std::memory_order_relaxed);
+            g_ktd.Reset();
         }
 
         bool Capturing()
@@ -188,7 +210,7 @@ namespace engine::text_input {
                     && engine::window::Focused()) {
                     HWND fg = ::GetForegroundWindow();
                     HKL hkl = ::GetKeyboardLayout(::GetWindowThreadProcessId(fg, nullptr));
-                    PushHook(vk, Translate(vk, k->scanCode, hkl));
+                    PushHook(vk, Translate(vk, k->scanCode, hkl), 0);
                     g_hookDown[vk].store(1, std::memory_order_relaxed);
                     return 1;
                 }
@@ -265,7 +287,7 @@ namespace engine::text_input {
                 return false;
             const UINT scan = static_cast<UINT>(kb->MakeCode)
                 | ((kb->Flags & RI_KEY_E0) ? 0xE000u : 0u);
-            PushHook(vk, Translate(vk, scan, ::GetKeyboardLayout(0)));
+            PushHook(vk, Translate(vk, scan, ::GetKeyboardLayout(0)), 1);
             g_rawDown[vk].store(1, std::memory_order_relaxed);
             return true;
         }

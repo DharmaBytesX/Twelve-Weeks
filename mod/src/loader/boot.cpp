@@ -1,4 +1,8 @@
 #include "boot.hpp"
+#include "engine/highlight.hpp"
+#include "engine/keybind.hpp"
+#include "engine/padinject.hpp"
+#include "net/match/nametag.hpp"
 #include "config.hpp"
 
 #include "engine/patterns.hpp"
@@ -452,6 +456,9 @@ namespace boot {
 			net::gunlimit::Tick(now);            // per-team gun limit (0xDE/0xDF daemon)
 			net::helpcall::Tick();               // downed-teammate ping / call (0x9D)
 			net::report::Tick(now);              // REPORT PLAYER (0xD6/0xD7 + 0xD4/0xD5)
+			engine::keybind::Tick(now);   // keybind + MARK flashlight-toggle
+			engine::padinject::Tick(now);
+			net::match::nametag::Tick(now);
 		}
 
 		static void Late()
@@ -469,6 +476,7 @@ namespace boot {
 			static bool initialized = false;
 			if (initialized)
 				return;
+			if (!boot::ExtLoaded()) engine::highlight::Install();   // native highlight_hook
 			gSkelType1Hook = safetyhook::create_inline(
 				(void*)DcManager::SkeletonOverrideAddr1, (void*)hk_IsCharacterType1);
 			gSkelType2Hook = safetyhook::create_inline(

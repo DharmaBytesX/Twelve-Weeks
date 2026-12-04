@@ -125,6 +125,10 @@ int main()
     ClosestTests();
     NoticeTests();
     ConstantTests();
+    // build-202 hc_beat: two quick beats then rest, 0..1.
+    Check(net::helpcall::core::Beat(0.04f) > 0.99f, "hc_beat first peak");
+    Check(net::helpcall::core::Beat(0.20f) > 0.70f, "hc_beat second peak");
+    Check(net::helpcall::core::Beat(0.5f) < 0.01f, "hc_beat rest");
     std::printf("%s\n", fails ? "HELPCALL_CORE_TEST_FAIL" : "HELPCALL_CORE_TEST_OK");
     return fails ? 1 : 0;
 }

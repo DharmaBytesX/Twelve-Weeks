@@ -21,6 +21,13 @@ namespace net::interrogation_hud {
 
         bool ExtOwns() { return boot::ExtLoaded(); }
 
+        ProjectFn g_project = nullptr;
+
+        bool FallbackProject(const float c[4], float& sx, float& sy, float* scale)
+        {
+            (void)c; (void)sx; (void)sy; (void)scale; return false;   // no invented screen pos
+        }
+
         uint64_t Find(const char* rel) { return engine::widget::Hud(rel); }
 
         void SetVisible(uint64_t w, bool on)
@@ -118,6 +125,14 @@ namespace net::interrogation_hud {
                 SetVisible(mk, false);
                 continue;
             }
+
+            // native `tag_project`: place the marker when a projection exists.
+            float c[4] = { pos[0], pos[1], pos[2], 1.0f };
+            float sx = 0.0f, sy = 0.0f, scale = 0.0f;
+            if (TagProject(c, sx, sy, &scale)) {
+                if (uint64_t m = Find(k ? "t2rIntMk1" : "t2rIntMk0"))
+                    engine::widget::Pivot(m, sx, sy);
+            }
             SetVisible(mk, true);
 
             // progress ring: stages done + the stage in progress
@@ -151,8 +166,17 @@ namespace net::interrogation_hud {
         SetVisible(Find("t2rIntRn"), false);
     }
 
+    void SetProject(ProjectFn fn) { g_project = fn; }
+
+    bool TagProject(const float c[4], float& sx, float& sy, float* scale)
+    {
+        if (g_project && g_project(c, sx, sy, scale)) return true;
+        return FallbackProject(c, sx, sy, scale);
+    }
+
     void Reset()
     {
+        g_project = nullptr;
         engine::widget::Reset();
     }
 

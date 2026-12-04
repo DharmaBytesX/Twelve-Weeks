@@ -164,6 +164,22 @@ namespace net::gift::core {
         return !fresh || HasRoomInMask(mask, kind);
     }
 
+    // build-202 R-Y49E `give_k` room fallback. The box's content is random;
+    // when this teammate is full of it, the gift holds the next kind they can
+    // take (their room mask, MSG_SK_GIFTSTOCK) unless `fixedKind`
+    // (t2r-gift-fixed-kind.txt). -1 = no kind has room.
+    inline int GiveKind(int kind, uint8_t mask, bool fresh, bool fixedKind) noexcept
+    {
+        if (!ValidKind(kind)) return -1;
+        if (PeerMayAccept(mask, kind, fresh)) return kind;
+        if (fixedKind) return -1;
+        for (int j = 1; j < kKindCount; ++j) {
+            const int k2 = (kind + j) % kKindCount;
+            if (PeerMayAccept(mask, k2, fresh)) return k2;
+        }
+        return -1;
+    }
+
     // The radial shows the engine item's count: the carried box plus every
     // gift waiting behind it (gift_count_sync).
     inline constexpr int GiftCount(int kind, int queued) noexcept

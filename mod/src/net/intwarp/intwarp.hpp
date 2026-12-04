@@ -30,7 +30,16 @@ namespace net::intwarp {
     float  RateReal(double r);   // playback rate at real ms
     double ExtraTotal();         // total ms the whole warp adds
 
-    // No session state; present for symmetry with the other owners.
+    // Native animation-speed seam. `SetWarped`/`NoteAnimSpeed` report a real
+    // slowed hold; `Begin`/`End` bracket a fist interrogation; `AdvanceBase`
+    // advances the move clock. With no signal `Warped()` stays false (no slow-down).
+    void SetWarped(bool on);
+    void NoteAnimSpeed(double speed);   // 1.0 = normal; <1 = slowed
+    void Begin(double baseClipMs);
+    void End();
+    void AdvanceBase(double realMs);
+    double Base();                       // clip base ms
+    double RealRate();                   // current playback rate at base
     void Reset();
 
 } // namespace net::intwarp

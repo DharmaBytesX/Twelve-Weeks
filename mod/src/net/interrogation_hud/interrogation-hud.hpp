@@ -26,6 +26,12 @@ namespace net::interrogation_hud {
     // Interrogation is not live, ended, hidden, or opted out.
     void Draw();
 
+    // World->screen `tag_project` seam. `c` = {x,y,z,1}; fills sx/sy (+scale).
+    // `SetProject` installs a native projection callback; absent -> pivot fails closed.
+    using ProjectFn = bool (*)(const float c[4], float& sx, float& sy, float* scale);
+    void SetProject(ProjectFn fn);
+    bool TagProject(const float c[4], float& sx, float& sy, float* scale);
+
     // Session / level reset.
     void Reset();
 

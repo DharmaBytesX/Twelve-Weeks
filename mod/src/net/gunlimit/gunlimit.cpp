@@ -334,6 +334,27 @@ void Tick(uint64_t now)
         && !g_busy.load() && !g_have.load() && Ask(want)) {
         g_gl.sent = now;
     }
+
+    // No native spawn-kit producer exists; drive the pre-match spawn fix from
+    // the once-a-frame tick when the match is forming but not live yet.
+    if (!engine::lobby::InMatch() && engine::lobby::MatchPhase() == 2)
+        SpawnFix();
+}
+
+void SpawnFix()
+{
+    if (Off()) return;
+    const bool inCtx = postmatch::Lo() == postmatch::LoState::Choose
+        || postmatch::Lo() == postmatch::LoState::Match
+        || engine::lobby::Substate() >= 3;
+    if (!inCtx) return;
+    const uint32_t want = gui::IntendedLimitMask();
+    if (!want) return;
+    const uint64_t now = ::GetTickCount64();
+    // no usable cached decision: don't risk a second limited gun
+    if (!ActiveAt(now)) { Switch(want); return; }
+    const uint32_t b = want & g_gl.limits.full & ~g_gl.limits.held;
+    if (b) Switch(b);
 }
 
 void Reset()

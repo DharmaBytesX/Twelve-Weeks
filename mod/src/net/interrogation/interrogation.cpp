@@ -28,6 +28,7 @@
 #include "net/online/net-session.hpp"
 #include "net/protocol/net-protocol.hpp"
 #include "net/game/net-replication.hpp"
+#include "net/online/clan-state.hpp"
 #include "net/ui/notify.hpp"
 #include "gameplay/melee2013.hpp"
 
@@ -97,6 +98,12 @@ namespace net::interrogation {
         uint32_t g_lb_other_slot[2] = { 0, 0 };
 
         // g_int_target equivalent: slot of the victim of the interrogation that runs now.
+        bool     g_zone_relax = false;      // ext g_int_zone_relax
+        bool     g_input_locked = false;    // ext input-lock / force-crouch seam
+        bool     g_lb_opened[2] = { false, false };
+        bool     g_lb_spawned[2] = { false, false };
+        float    g_lb_spawn_pos[2][3] = {{0,0,0},{0,0,0}};
+        float    g_lb_spawn_yaw[2] = { 1000.0f, 1000.0f };
         int      g_target = -1;
         // ext g_int_total_s: seconds from the start of the running interrogation to its kill frame.
         float    g_int_total_s = 4.6f;
@@ -866,15 +873,131 @@ namespace net::interrogation {
     bool LockboxPos(int team, float out[3])
     {
         if (!out) return false;
+        if (team >= 0 && team < 2 && g_lb_spawned[team]) {   // native SpawnLockbox
+            out[0] = g_lb_spawn_pos[team][0];
+            out[1] = g_lb_spawn_pos[team][1];
+            out[2] = g_lb_spawn_pos[team][2];
+            return true;
+        }
         return core::LockboxPos(g_int, team, [](int m, int t) -> const core::Lockbox& {
             return data::Table(m, t); }, out);
     }
 
     bool LockboxYaw(int team, float& yaw)
     {
+        if (team >= 0 && team < 2 && g_lb_spawned[team]) { yaw = g_lb_spawn_yaw[team]; return true; }
         return core::LockboxYaw(g_int, team, [](int m, int t) -> const core::Lockbox& {
             return data::Table(m, t); }, yaw);
     }
+
+    // ---- native seams (ported from interrogation.c; no raw VA) --------------
+
+    int LockboxPhase()
+    {
+        if (!Active() || g_int.ended || g_int.win >= 0) return 0;
+        const int need = g_int.need > 0 ? g_int.need : 5;
+        return (g_int.p[0] >= need || g_int.p[1] >= need) ? 1 : 0;
+    }
+
+    int PhaseInfo(int team, float target[3], float home[3])
+    {
+        if (!Active() || g_int.ended || g_int.win >= 0) return 0;
+        const int need = g_int.need > 0 ? g_int.need : 5;
+        const int t = team & 1;
+        const bool mine = g_int.p[t] >= need;
+        const bool theirs = g_int.p[t ^ 1] >= need;
+        if (mine == theirs) return 0;
+        const int att = mine ? t : (t ^ 1);
+        if (g_int.st[att] >= 3) return 0;
+        if (!LockboxPos(att ^ 1, target) || !LockboxPos(att, home)) return 0;
+        return mine ? 1 : 2;
+    }
+
+    bool NearLockbox(const float p[3], float r, int team)
+    {
+        if (!Active() || !p) return false;
+        for (int t = 0; t < 2; ++t) {
+            float lb[3];
+            if (!LockboxPos(t, lb)) continue;
+            const float dx = lb[0] - p[0], dz = lb[2] - p[2];
+            float rr = r;
+            if (team >= 0 && team < 2 && t == (team ^ 1) && g_int.rev[team] && rr < 30.0f)
+                rr = 30.0f;   // the enemy safe our team located keeps 30 m
+            if (dx * dx + dz * dz < rr * rr) return true;
+        }
+        return false;
+    }
+
+    bool SpawnZoneActive()
+    {
+        return !engine::flag::Present("t2r-int-zones-off.txt")
+            && !g_zone_relax && Active()
+            && (g_int.rev[0] || g_int.rev[1]);
+    }
+
+    bool SpawnZoneBad(const float p[3], int team)
+    {
+        if (team < 0 || team > 1 || !p || !SpawnZoneActive()) return false;
+        float a[3], b[3];
+        if (!LockboxPos(team, a) || !LockboxPos(team ^ 1, b)) return false;
+        const float da = (a[0]-p[0])*(a[0]-p[0]) + (a[2]-p[2])*(a[2]-p[2]);
+        const float db = (b[0]-p[0])*(b[0]-p[0]) + (b[2]-p[2])*(b[2]-p[2]);
+        return db < da;   // spawner lies in the other team's half
+    }
+
+    void NoteSpawnZoneRelax(bool relax) { g_zone_relax = relax; }
+
+    bool DefenseBonus(int actorSlot, int victimSlot, const float actorPos[3])
+    {
+        if (!Active() || actorSlot < 0 || actorSlot >= kMaxNetPlayers) return false;
+        if (engine::lobby::Substate() != engine::lobby::kSubstateInMatch) return false;
+        if (victimSlot >= 0 && victimSlot < kMaxNetPlayers
+            && NetPlayers::SlotIsFriendly(actorSlot)
+                == NetPlayers::SlotIsFriendly(victimSlot)) return false;   // same team
+        const int t = NetPlayers::BySlot(actorSlot).team;
+        const int need = g_int.need > 0 ? g_int.need : 5;
+        if (t < 0 || t > 1 || !LockboxPhase()) return false;
+        if (g_int.p[t] >= need || g_int.p[t ^ 1] < need || g_int.st[t ^ 1] >= 3) return false;
+        float lb[3];
+        if (!actorPos || !LockboxPos(t, lb)) return false;
+        const float dx = actorPos[0]-lb[0], dy = actorPos[1]-lb[1], dz = actorPos[2]-lb[2];
+        return dx*dx + dy*dy + dz*dz <= 15.0f * 15.0f;   // NET_STAT_INT_* +100 seam
+    }
+
+    float TotalSecs() { return g_int_total_s; }
+    void SetTotalSecs(float secs) { g_int_total_s = secs > 0.5f ? secs : 4.6f; }
+
+    void ApplyMatchEnd(int winningTeam)
+    {
+        g_int.ended = 1;
+        g_int.win = winningTeam;
+        g_ended_sent = 1;
+        net::clan::NoteAward("Interrogation", 1);   // ext ach_note(85,1)
+        DC::Call<"match-end">(winningTeam);          // winmm match-end seam
+    }
+
+    void SpawnLockbox(int team, const float pos[3], float yaw)
+    {
+        if (team < 0 || team > 1 || !pos) return;
+        // native prop-spawn seam; server normally fills box[] + data::Table.
+        g_lb_spawned[team] = true;
+        g_lb_spawn_pos[team][0] = pos[0];
+        g_lb_spawn_pos[team][1] = pos[1];
+        g_lb_spawn_pos[team][2] = pos[2];
+        g_lb_spawn_yaw[team] = yaw;
+    }
+
+    void OpenLockbox(int team)
+    {
+        if (team < 0 || team > 1) return;
+        g_lb_opened[team] = true;
+        if (g_int.st[team] < 3) g_int.st[team] = 3;
+    }
+
+    bool LockboxOpened(int team) { return team >= 0 && team < 2 && g_lb_opened[team]; }
+
+    void SetInputLocked(bool locked) { g_input_locked = locked; }
+    bool InputLocked() { return g_input_locked; }
 
     void Reset()
     {

@@ -1560,4 +1560,9 @@ namespace net::chat {
         ClearCaches();
     }
 
+    const char* NameColorOf(const char* who, bool own, const char* base)
+    {
+        return NameColor(who, own, base ? base : "");
+    }
+
 } // namespace net::chat

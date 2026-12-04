@@ -11,9 +11,10 @@
 //
 // Pure rules (table, mask, reply parse/apply) live in gunlimit-core.hpp; this
 // owner supplies the daemon worker thread, the clock, the sidecar opt-out, the
-// refusal buzz / notice and the spawn-time switch. The spawn-kit hook
-// (gl_spawn_fix / gl_sync at spawn) has no native seam and stays a documented
-// gap: without it a spawn could briefly carry a gun the daemon later refuses.
+// refusal buzz / notice and the spawn-time switch. SpawnFix() is the native
+// `gl_spawn_fix` seam; it uses the async cache and never blocks. A native
+// spawn-kit producer must call it before the kit; until wired, a spawn could
+// briefly carry a gun the daemon later refuses.
 //
 // Tick() runs once per frame from boot::FrameTick in tick::Session(), before
 // net::requeue::Tick(). Reset() runs from net::replication::ResetRuntime().
@@ -39,6 +40,11 @@ namespace net::gunlimit {
     // refused the intended gun, and drive the held menu notice. No-op while the
     // ext is loaded or opted out.
     void Tick(uint64_t now);
+
+    // build-202 `gl_spawn_fix`: before the kit, switch a loadout whose limited
+    // gun is taken to the first allowed. Non-blocking (async daemon cache).
+    // No-op when off / no limited gun / not in match context.
+    void SpawnFix();
 
     // Session reset: clear every limit latch (the held notice, the in-flight
     // request state, the daemon answer).

@@ -102,4 +102,12 @@ namespace net::helpcall::core {
     // The receive spam gate: ignore repeats of the same target within this many ms.
     constexpr uint64_t kSpamGateMs = 1500;
 
+    // build-202 hc_beat: two quick beats then rest. t = seconds into phase 0..1; 0..1.
+    inline float Beat(float t) noexcept
+    {
+        const float d1 = (t - 0.04f) / 0.055f, d2 = (t - 0.20f) / 0.055f;
+        const float b1 = std::exp(-d1 * d1), b2 = 0.75f * std::exp(-d2 * d2);
+        return b1 > b2 ? b1 : b2;
+    }
+
 } // namespace net::helpcall::core

@@ -145,9 +145,28 @@ namespace {
 
 } // namespace
 
+void GiveKindTests()
+{
+    // build-202 R-Y49E `give_k`: full-of-content falls back to next kind with
+    // room unless fixed; unknown/stale is optimistic.
+    constexpr uint8_t kAllFull = 0x0;
+    constexpr uint8_t kOnlyMolotovRoom = 0x2;   // kind 1
+    Check(net::gift::core::GiveKind(1, kAllFull, true, false) == -1, "no kind has room");
+    Check(net::gift::core::GiveKind(1, kAllFull, true, true) == -1, "fixed kind + full -> no give");
+    Check(net::gift::core::GiveKind(1, kOnlyMolotovRoom, true, false) == 1, "kind itself has room");
+    // kind 0 (health kit) full of it, kind1 has room -> next kind
+    Check(net::gift::core::GiveKind(0, kOnlyMolotovRoom, true, false) == 1, "room fallback to next kind");
+    Check(net::gift::core::GiveKind(0, kOnlyMolotovRoom, true, true) == -1, "fixed kind: no fallback");
+    // wrap-around
+    Check(net::gift::core::GiveKind(3, 0x1, true, false) == 0, "fallback wraps to kind 0");
+    // unknown / stale mask is optimistic
+    Check(net::gift::core::GiveKind(0, kAllFull, false, false) == 0, "unknown mask is optimistic");
+}
+
 int main()
 {
     InventoryTests();
+    GiveKindTests();
     TimingTests();
     CraftTests();
     CraftLevelTests();

@@ -7,6 +7,7 @@
 #include "loader/boot.hpp"
 #include "log.hpp"                 // TO1_LOG / AUDIO before engine/script.hpp
 #include "engine/flag.hpp"
+#include "engine/locale.hpp"
 #include "engine/lobby.hpp"
 #include "engine/local-player.hpp"
 #include "engine/pad.hpp"
@@ -61,6 +62,11 @@ namespace net::helpcall {
         bool HelpOff()
         {
             return engine::flag::Absent("t2r-no-help-call.txt");
+        }
+
+        bool PingOff()
+        {
+            return engine::flag::Present("t2r-no-downed-ping.txt");   // ext hc_ping_off
         }
 
         int MySlot()
@@ -218,7 +224,7 @@ namespace net::helpcall {
     bool Mark(uint8_t slot, bool& help)
     {
         help = false;
-        if (slot >= kMaxNetPlayers) return false;
+        if (ExtOwns() || slot >= kMaxNetPlayers) return false;
         const MarkState& m = g_mark[slot];
         if (!m.until || ::GetTickCount64() >= m.until) return false;
         help = m.help != 0;
@@ -228,6 +234,28 @@ namespace net::helpcall {
     int RushSlot()
     {
         return ExtOwns() ? -1 : g_rush;
+    }
+
+    bool GlowOf(uint8_t slot, float& pulse, bool& help)
+    {
+        pulse = 0.0f; help = false;
+        if (ExtOwns() || slot >= kMaxNetPlayers) return false;
+        const bool inMatch = engine::lobby::Substate() == engine::lobby::kSubstateInMatch;
+        if (!inMatch) return false;
+        const uint64_t now = ::GetTickCount64();
+        const MarkState& m = g_mark[slot];
+        if (!m.until || now >= m.until || !DownedMate(slot)) return false;
+        const float age = static_cast<float>(now - m.start) / 1000.0f;
+        const float left = static_cast<float>(m.until - now);
+        float fade = 1.0f;
+        if (age < 0.15f) fade = age / 0.15f;
+        if (left < 500.0f) fade = left / 500.0f;
+        const float per = m.help ? 1.1f : 1.4f;
+        float ph = age / per;
+        ph -= static_cast<float>(static_cast<int>(ph));
+        pulse = fade * (0.35f + 0.65f * core::Beat(ph));
+        help = m.help != 0;
+        return true;
     }
 
     void Tick()
@@ -329,6 +357,46 @@ namespace net::helpcall {
         g_prevOn = 1;
         g_rush = -1;
         g_logN = 0;
+    }
+
+    void TagLine(char* out, size_t n, float dist, bool help)
+    {
+        if (!out || !n) return;
+        if (help) std::snprintf(out, n, "+ %s  %.0f m", engine::locale::Translate("CALLING FOR HELP"), dist);
+        else std::snprintf(out, n, "+ %.0f m", dist);
+    }
+
+    bool NoTags() { return engine::flag::Present("t2r-no-tags.txt"); }
+
+    bool SendPing(uint8_t slot)
+    {
+        if (ExtOwns() || slot >= kMaxNetPlayers) return false;
+        const bool inMatch = engine::lobby::Substate() == engine::lobby::kSubstateInMatch;
+        if (!inMatch || PingOff() || downed::IsDown()) return false;
+        if (!DownedMate(slot)) return false;
+        const uint64_t now = ::GetTickCount64();
+        if (now < g_pingReady[slot]) return false;
+        g_pingReady[slot] = now + core::kPingCdMs;
+        // ext hc_send to every standing teammate + hc_mark_set + g_hc_rush
+        (void)Send(core::kPing, slot);
+        MarkSet(slot, MySlot(), false);
+        if (g_rush != static_cast<int>(slot)) { /* log */ }
+        g_rush = slot;
+        return true;
+    }
+
+    bool RushTowards(float vx, float vz)
+    {
+        if (ExtOwns() || g_rush < 0) return false;
+        const bool inMatch = engine::lobby::Substate() == engine::lobby::kSubstateInMatch;
+        if (!inMatch || !DownedMate(static_cast<uint32_t>(g_rush))) { g_rush = -1; return false; }
+        float me[3], dp[3];
+        if (!LocalPos(me) || !PeerPos(static_cast<uint32_t>(g_rush), dp)) return false;
+        const float dx = dp[0] - me[0], dz = dp[2] - me[2];
+        const float d2 = dx * dx + dz * dz, v2 = vx * vx + vz * vz;
+        if (d2 < 2.0f * 2.0f || v2 < 0.25f) return false;
+        const float dot = vx * dx + vz * dz;
+        return dot > 0.0f && dot * dot >= 0.64f * d2 * v2;
     }
 
 } // namespace net::helpcall
