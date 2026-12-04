@@ -177,7 +177,7 @@ impl MMState {
             }
             if !in_pl {
                 let unit: Vec<String> = std::iter::once(token.to_string()).chain(mates.iter().filter(|m| m.as_str() != token).cloned()).collect();
-                // 12-01 (region_lock_by_server): a dedicated match runs on a server of a known area; a locked joiner needs that area, an ANY
+                // (region_lock_by_server) a dedicated match runs on a server of a known area; a locked joiner needs that area, an ANY
                 // joiner may join whatever its home area (the RTT gate to the server still applies). A player-hosted match keeps the per-player rule.
                 let area = if *MM_SIMPLE && *REGION_LOCK_SERVER && DED.caps_ok(&unit) {
                     DED.region_of(match_sid(&pl)).and_then(|r| crate::ded_client::region_area(&r.name))
@@ -262,7 +262,7 @@ impl MMState {
                     continue;
                 }
             }
-            // 11-29: a host that several joiners could not reach takes no more joiners while it hosts (e4309134: 47 joiners in 12 min
+            // a host that several joiners could not reach takes no more joiners while it hosts (e4309134: 47 joiners in 12 min
             // each hit "Could not reach host (timed out)"; the per-joiner memory above only stopped each one after its own failure).
             // Not for a dedicated match (no player host).
             if !ded && *JIP_UNREACH_MATCH > 0 {
@@ -292,7 +292,7 @@ impl MMState {
                 }
             }
             if ded && !in_pl {
-                // 11-27 (pre-mortem item 3): a joiner into a dedicated match needs the capability and a UDP answer from its region (a 201
+                // (pre-mortem item 3): a joiner into a dedicated match needs the capability and a UDP answer from its region (a 201
                 // client or a blocked port would get a match record it cannot play)
                 let sid = match_sid(&pl);
                 let bad = std::iter::once(token.to_string())
@@ -366,7 +366,7 @@ impl MMState {
             if active.len() as i64 + if back { 1 } else { need } > (if ded { *MAX_PLAYERS } else { *MATCH_SIZE }) {
                 continue;
             }
-            if !back && !ded && *JIP_HOST_CAP && hostcap::mode() >= 2 {
+            if !back && *JIP_HOST_CAP && hostcap::mode() >= 2 {
                 let (rk, txt) = jip_host_verdict(&host, active.len() as i64 + need);
                 if rk >= 2 {
                     why_not.push(format!("{}: host {} cannot carry {} players ({})", mid, tag(&host), active.len() as i64 + need, txt));
@@ -399,7 +399,7 @@ impl MMState {
                     cnt[team_in(&mid, i as i64, Some(t)).clamp(0, 1) as usize] += 1;
                 }
             }
-            // 12-01 (T2R_JIP_GAP_ONLY): a new joiner only fills a short-handed team; an even match stays even (a 3 v 3 never turns 4 v 3
+            // (T2R_JIP_GAP_ONLY): a new joiner only fills a short-handed team; an even match stays even (a 3 v 3 never turns 4 v 3
             // while it waits for an 8th). A party mate following its lead (only_mid / team) and a searcher queued JIP_EVEN_WAIT_S+ are not held.
             if *JIP_GAP_ONLY && !in_pl && mv.is_none() && team.is_none() && only_mid.is_none() {
                 let waited = now - self.queue.get(token).copied().unwrap_or(now);
@@ -555,15 +555,10 @@ impl MMState {
                 continue;
             }
             let holes_free: Vec<usize> = reuse.iter().copied().filter(|i| pl[*i] == hostmig::placeholder(*i)).collect();
-            let not0 = |i: &usize| !ded || *i != 0;
-            let slot = if let Some(h) = holes_free.iter().copied().find(not0) {
-                h
+            let slot = if let Some(h) = holes_free.first() {
+                *h
             } else if !new_idx.is_empty() && new_idx[0] == pl.len() {
                 new_idx[0]
-            } else if let Some(r) = reuse.iter().copied().find(not0) {
-                r
-            } else if let Some(h) = holes_free.first() {
-                *h
             } else if !reuse.is_empty() {
                 reuse[0]
             } else {
@@ -860,7 +855,7 @@ pub fn jip_push_peers(mid: &str, players: &[String]) {
     let dep: HashSet<String> = MM.lock.lock().departed.get(mid).cloned().unwrap_or_default();
     let live: Vec<(usize, &String)> = players.iter().enumerate().filter(|(_, t)| !dep.contains(*t)).collect();
     if !p2p {
-        // dedicated: the joiner's slot into every helper's voice table (11-26)
+        // dedicated: the joiner's slot into every helper's voice table
         let lv: Vec<(usize, String)> = live.iter().map(|(i, t)| (*i, (*t).clone())).collect();
         ded_voice_push(players, &lv, "join in progress");
         return;
@@ -1163,7 +1158,7 @@ pub fn jip_roster_op(pl: &[u8]) -> Option<Vec<u8>> {
         e[1..1 + nm.len()].copy_from_slice(&nm);
         e[0x31] = roster_team_in(mids, i as i64, Some(tok)) as u8;
         if is_owner_token(tok) {
-            e[0x30] = b'K'; // 11-29: owner mark (see flow.rs)
+            e[0x30] = b'K'; // owner mark (see flow.rs)
         }
         body.extend_from_slice(&e);
     }
