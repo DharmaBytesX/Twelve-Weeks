@@ -884,3 +884,19 @@ f7f2b0	f7ff10	high	1	code-vote; GAP insn equal
 9626dc8	96294b8	high	1	data-ref x7; PROVEN same 7 references + bytes64 equal
 9626de0	96294d0	high	1	data-ref x19; PROVEN same 19 references + bytes64 equal
 9626df8	96294e8	high	1	data-ref x6; PROVEN same 6 references + bytes64 equal
+1cee2ab	1ceee5b	high	1	same instructions checked; crash guards + mover vtable
+2029c90	202a840	high	1	same instructions checked; crash guards + mover vtable
+1dfc1d3	1dfcd83	high	1	same instructions checked; crash guards + mover vtable
+17db931	17dc141	high	1	same instructions checked; crash guards + mover vtable
+1cd43ce	1cd4f7e	high	1	same instructions checked; crash guards + mover vtable
+1cd43fe	1cd4fae	high	1	same instructions checked; crash guards + mover vtable
+14ccb85	14c9195	high	1	same instructions checked; crash guards + mover vtable
+66a7b0	66b410	high	1	same instructions checked; crash guards + mover vtable
+e1c8d0	e1d530	high	1	same instructions checked; crash guards + mover vtable
+144335c	14459fc	high	1	same instructions checked; crash guards + mover vtable
+15f8490	15f9040	high	1	same instructions checked; crash guards + mover vtable
+15fe855	15ff405	high	1	same instructions checked; crash guards + mover vtable
+1538879	1539429	high	1	same instructions checked; crash guards + mover vtable
+2ca41e8	2ca53e8	high	1	same instructions checked; crash guards + mover vtable
+b46290	b46ef0	high	1	same instructions checked; crash guards + mover vtable
+b46170	b46dd0	high	1	same instructions checked; crash guards + mover vtable

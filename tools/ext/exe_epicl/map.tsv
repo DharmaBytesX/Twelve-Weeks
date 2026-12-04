@@ -884,3 +884,19 @@ f7f2b0	f8e200	high	1	via tlou-ii-l.exe f8d5a0: code-vote; direct map agrees
 9626dc8	96604c8	high	1	via tlou-ii-l.exe 965edd8: data-ref x7; direct map agrees
 9626de0	96604e0	high	1	via tlou-ii-l.exe 965edf0: data-ref x19; direct map agrees
 9626df8	96604f8	high	1	via tlou-ii-l.exe 965ee08: data-ref x6; direct map agrees
+1cee2ab	1d132cb	medium	0	near; the crash guard's byte check is not in this exe, the guard stays off there
+2029c90	205a3f0	high	1	same instructions checked; crash guards + mover vtable
+1dfc1d3	1e25183	high	1	same instructions checked; crash guards + mover vtable
+17db931	17f9251	high	1	same instructions checked; crash guards + mover vtable
+1cd43ce	1cf913e	medium	0	near; the crash guard's byte check is not in this exe, the guard stays off there
+1cd43fe	1cf916e	medium	0	near; the crash guard's byte check is not in this exe, the guard stays off there
+14ccb85	14dffe5	medium	0	near; the crash guard's byte check is not in this exe, the guard stays off there
+66a7b0	66cca0	high	1	same instructions checked; crash guards + mover vtable
+e1c8d0	e28d30	high	1	same instructions checked; crash guards + mover vtable
+144335c	145c2cc	high	1	same instructions checked; crash guards + mover vtable
+15f8490	16117a0	high	1	same instructions checked; crash guards + mover vtable
+15fe855	1617c26	high	1	same instructions checked; crash guards + mover vtable
+1538879	1550b09	high	1	same instructions checked; crash guards + mover vtable
+2ca41e8	2cda4e8	high	1	same instructions checked; crash guards + mover vtable
+b46290	b50b70	high	1	same instructions checked; crash guards + mover vtable
+b46170	b50a50	high	1	same instructions checked; crash guards + mover vtable
