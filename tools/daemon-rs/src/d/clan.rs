@@ -42,6 +42,14 @@ pub static CLAN_START_GRACE_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse
 pub static CLAN_END_GRACE_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_CLAN_END_GRACE", 30.0));
 pub static CLAN_REJOIN_MAX_S: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_CLAN_REJOIN_MAX", 900.0));
 pub static CLAN_NO_PENALTY: LazyLock<bool> = LazyLock::new(|| !matches!(crate::env_str("T2R_CLAN_NO_PENALTY", "0").as_str(), "" | "0"));
+/// A day that ended because the player's own connection dropped (report flag 4, or the session lost / timed out) is not a day at all:
+/// no day counted, no supplies drawn, nothing earned, no penalty (a rejoin books the match as usual). T2R_CLAN_DROP_NODAY=0 = the old
+/// excused day (parts count, deficit forgiven, the stock still feeds the clan).
+pub static CLAN_DROP_NODAY: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_CLAN_DROP_NODAY", "1") != "0");
+/// the excuse reasons that are a dropped connection
+pub fn clan_drop_why(why: &str) -> bool {
+    why.starts_with("its own link was lost") || why.starts_with("crash / lost connection") || why.starts_with("timeout (no packets")
+}
 pub const CLAN_DELIBERATE_WHY: [&str; 2] = ["left (0x02)", "searching again"];
 /// daemon.py:1600 CLAN_EXCUSE_WHY: (token, mid) -> why the departure was excused
 pub static CLAN_EXCUSE_WHY: LazyLock<Mutex<HashMap<(String, String), String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -878,6 +886,7 @@ pub fn clan_finalize(token: &str) -> DbR<()> {
         CLAN_LINK_EXCUSES.lock().entry(token.to_string()).or_default().push(clock::now());
         // R-2VAZ 10-24: the player's own link died (report flag 4): a dropped link is no leave, same excuse as a host that was lost
         CLAN_EXCUSED.lock().insert(clan_tk(token, mid));
+        CLAN_EXCUSE_WHY.lock().entry(clan_tk(token, mid)).or_insert_with(|| "its own link was lost (report flag 4)".to_string());
         dlog!("CLAN excuse", tag(token), "mid", mid, "its own link was lost (report flag 4) - no left-early penalty");
     }
     if left && !s2(token, mid, &CLAN_QUITTERS) {
@@ -925,6 +934,10 @@ pub fn clan_finalize(token: &str) -> DbR<()> {
         let why = CLAN_EXCUSE_WHY.lock().get(&clan_tk(token, mid)).cloned().unwrap_or_else(|| "left after another player left / crashed".to_string());
         if parts <= 0 {
             dlog!("CLAN day", tag(token), "mid", mid, format!("excused ({}) - nothing earned, no day, no penalty", why));
+            return Ok(());
+        }
+        if *CLAN_DROP_NODAY && clan_drop_why(&why) {
+            dlog!("CLAN day", tag(token), "mid", mid, format!("excused ({}) - dropped connection: no day, nothing drawn, no penalty", why));
             return Ok(());
         }
         left = false;
