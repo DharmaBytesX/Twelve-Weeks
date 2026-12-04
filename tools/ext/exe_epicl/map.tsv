@@ -903,3 +903,12 @@ b46170	b50a50	high	1	same instructions checked; crash guards + mover vtable
 1c912d9	1cb51f9	high	1	same instructions checked; crash guards
 1c91701	1cb5621	high	1	same instructions checked; crash guards
 e1730a	e2377a	medium	0	code-vtable-aligned; instructions differ; crash guard signature absent in -l
+20f5c4e	2129286	medium	0	registers differ in -l; crash guard signature absent in -l
+1d16c00	1d3bf70	high	1	same instructions checked; crash guards, second pass
+1e62e1f	1e8c87f	high	1	same instructions checked; crash guards, second pass
+15fd1a7	1616527	high	1	same instructions checked; crash guards, second pass
+1608ad6	1621f96	high	1	same instructions checked; crash guards, second pass
+14f5e92	150fb92	medium	0	signature found but its exit differs in -l; guard off there
+cee934	cfa004	high	1	same instructions checked; crash guards, second pass
+21446b3	2178ce3	high	1	same instructions checked; crash guards, second pass
+d9ac7c	da6d8c	high	1	same instructions checked; crash guards, second pass

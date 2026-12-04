@@ -18,14 +18,18 @@
 //   CG_INT3 - an engine assert whose int3 is not needed (80000003 at site + f[0].off): rip steps over it, the code after it is the normal path.
 
 //   CG_SKIPZ - as CG_SKIP, and rax = ret (0) at the resume point: the engine's own "no object" branch had rax = 0 there.
+//   CG_CALLEE - the fault is the signature's first instruction (a leaf getter shared by many callers) and the return address on the stack is
+//              the one caller named in the entry (see "anim control caller"): rsp += 8, rip = that caller's own exit.
+//   CG_COPY  - the fault is inside the CRT memcpy that the signature's two calls go to: the copy is skipped, rip = the call's return address
+//              (only when that exact return address is on the stack; see "pose copy").
 
-enum { CG_RET = 1, CG_SKIP = 2, CG_INT3 = 3, CG_SKIPZ = 4 };
+enum { CG_RET = 1, CG_SKIP = 2, CG_INT3 = 3, CG_SKIPZ = 4, CG_COPY = 5, CG_CALLEE = 6 };
 typedef struct { int off, adj; } cg_fault;
 typedef struct {
     const char *name;
     uint32_t rva;                     // 201 tlou-ii.exe address of sig[0]
     const uint8_t *sig; int siglen;
-    cg_fault f[4]; int nf;
+    cg_fault f[4]; int nf;            // off may be negative: an instruction before the signature (its bytes then go in g_cg_chk)
     int mode;
     int resume;                       // CG_SKIP: rip = site + resume
     int cret;                         // CG_SKIP: offset of the return address of the guarded call (0 = none)
@@ -162,7 +166,66 @@ static const uint8_t cg_sig_lyrplay[] = {0x48,0x8b,0x5e,0x68, 0x40,0x0f,0x97,0xc
 // it is taken out of. The code after the assert is the function's exit.
 static const uint8_t cg_sig_fgdet[] = {0xcc, 0x48,0x85,0xdb, 0x74,0x05, 0x33,0xc9, 0xff,0xd3, 0x90, 0x48,0x8b,0x4c,0x24,0x78};
 
-#define CG_N 46
+// Second crash pass over the live reports: sites with no guard in the 204 client.
+// exe+20f5c4e: rope2-col.cpp TraverseBundle reads a cell index from an uninitialised stack slot when the edge search found nothing (fault
+// exe+20f5c7c). Engine side, no link to our code. Resume = the function's own exit at exe+20f60b7 (stack cookie
+// check, registers restored from the frame, ret); its caller does not use rax. The exit is outside the signature, so its bytes are checked too.
+static const uint8_t cg_sig_rope[] = {0x0f,0xb7,0x4b,0x52, 0x48,0x63,0x44,0x24,0x64, 0x48,0xc1,0xe0,0x04, 0x48,0x03,0xc1, 0xc5,0xf8,0x10,0x7c,0x18,0x50,
+                                      0xc5,0xf8,0x11,0xbd,0xc0,0x03,0x00,0x00, 0x48,0x63,0x44,0x24,0x44, 0x48,0x83,0xc0,0x05, 0x48,0xc1,0xe0,0x04,
+                                      0x48,0x03,0xc1, 0xc5,0x78,0x10,0x14,0x18, 0xc5,0x78,0x11,0x95,0xd0,0x03,0x00,0x00, 0xc5,0x78,0x10,0x45,0x10,
+                                      0xc5,0x78,0x10,0xa5,0xb0,0x03,0x00,0x00, 0x41,0x80,0xfb,0x03};
+#define CG_ROPE_EXIT 0x469
+static const uint8_t cg_rope_exit[] = {0x48,0x8b,0x8d,0xe0,0x03,0x00,0x00, 0x48,0x33,0xcc, 0xe8};   // mov rcx, [rbp+0x3e0]; xor rcx, rsp; call <cookie check>
+// exe+1d16c00: leaf that marks a Targetable (the object at [obj+0x2d8]) as seen, called with a freed object one frame after our own Player
+// was destroyed at the compaction point (fault exe+1d16c00). Its "not found" result is rax = 0 (exe+1d16c2e); both callers skip on 0.
+static const uint8_t cg_sig_tgtmark[] = {0x48,0x8b,0x81,0xd8,0x02,0x00,0x00, 0x48,0x85,0xc0, 0x74,0x22, 0x8b,0x89,0xe0,0x02,0x00,0x00, 0x85,0xc9, 0x74,0x18,
+                                         0x48,0x8b,0x40,0x08, 0x48,0x85,0xc0, 0x74,0x0f, 0x39,0x88,0x94,0x00,0x00,0x00, 0x75,0x07, 0x90,
+                                         0xc6,0x40,0x32,0x01, 0x90, 0xc3, 0x33,0xc0, 0xc3};
+// exe+1e62e1f: CompositeBody pre-frame-sync-end record whose owner [rec+0x68] was freed in the same frame (our puppet respawn killed a prop;
+// fault exe+1e62e3c). Resume = the function's own tail (exe+1e62e77), where its jne branches go when the record needs no update.
+static const uint8_t cg_sig_cbowner[] = {0x8b,0x4b,0x58, 0x8b,0xc1, 0x25,0x00,0x00,0x0c,0x00, 0x3d,0x00,0x00,0x08,0x00, 0x74,0x15, 0x85,0xff, 0x74,0x04,
+                                         0x85,0xc0, 0x75,0x3f, 0x48,0x8b,0x43,0x68, 0xf6,0x80,0x78,0x03,0x00,0x00,0x10, 0x75,0x32, 0xf6,0xc1,0x04,
+                                         0x75,0x1b, 0xc5,0xf8,0x57,0xc0, 0xc5,0xf8,0x2f,0x83,0x80,0x00,0x00,0x00, 0x72,0x0d, 0x33};
+// exe+15fd1a7: anim layer update (fn exe+15fd140) copies the input pose into the job's output pose descriptor [job+0x178] with two memcpy calls
+// (exe+15fd1ba, exe+15fd1d4). In several reports the descriptor was stale after a heap compaction move: destination and size
+// were garbage, so memcpy faulted (exe+2872b0b rep movsb, exe+2872ca0 AVX path). The copy is skipped: the same result as a copy of 0 bytes; the
+// code after each call does not use rax. Matched: the bytes up to the first call (rel32 left out), then the bytes after it (post) up to the second
+// call, which hold the je over the second copy. The memcpy is the first call's target; its rep movsb block sits 0x20 bytes before it.
+static const uint8_t cg_sig_posecopy[] = {0x49,0x8b,0x00, 0x4d,0x63,0x47,0x1c, 0x49,0x89,0x07, 0x48,0x89,0x54,0x24,0x40, 0x48,0x8b,0x53,0x08, 0xe8};
+static const uint8_t cg_posecopy_post[] = {0xf6,0x86,0xb4,0x01,0x00,0x00,0x40, 0x74,0x11, 0x4d,0x63,0x47,0x20, 0x48,0x8b,0x53,0x10, 0x49,0x8b,0x4f,0x10, 0xe8};
+#define CG_POSE_RET1 0x18             // return address of the first copy (exe+15fd1bf) = start of post
+#define CG_POSE_RET2 0x32             // return address of the second copy (exe+15fd1d9)
+static const uint8_t cg_memcpy_rep[] = {0x57, 0x56, 0x48,0x8b,0xf9, 0x48,0x8b,0xf2, 0x49,0x8b,0xc8, 0xf3,0xa4, 0x5e, 0x5f, 0xc3};   // push rdi/rsi .. rep movsb .. ret
+// exe+14f5e92: PlayerLookAtIkController::UpdateIk: a joint index of the look-at table is -1 (joint not in this skeleton) and is used as an
+// index (fault exe+14f5e95). Resume = its own failure exit exe+14f5f5d (al = 0, epilogue), taken already when the Player or its anim
+// control is missing; the caller ignores al. The signature ends with the jb back to the loop top. Off in the -l exes (another exit there).
+static const uint8_t cg_sig_lookik[] = {0x4c,0x8b,0xc0,0xc5,0xf8,0x10,0x48,0x20,0xc5,0xf8,0x10,0x40,0x10,0x8b,0xd5,0x48,0xc1,0xe2,0x05,0x48,0x8b,0x4f,0x20,0x48,0x03,0x11,0xc5,0xf8,0x11,0x0a,0xc5,0xf8,0x11,0x42,0x10,0x8b,0xd5,0x48,0x03,0xd2,0x48,0x8b,0x47,0x20,0x48,0x8b,0x48,0x10,0xc4,0xc1,0x78,0x10,0x00,0xc5,0xf8,0x11,0x04,0xd1,0x48,0x8b,0x47,0x20,0x48,0x8b,0x48,0x20,0x40,0x88,0x34,0x0b,0xff,0xc5,0x0f,0xbf,0x47,0x12,0x3b,0xe8,0x72,0x9e};
+static const uint8_t cg_lookik_exit[] = {0x32,0xc0,0x4c,0x8d,0x5c,0x24,0x60,0x49,0x8b,0x5b,0x28};
+// exe+cee934: the tail of a lookup (fn exe+cee910) that reads [obj+0x248] of the new Player's sub-object in the frame of our own spawn; the
+// field held c000000000000000 (not set yet), so [rax+0x50b8] faulted (exe+cee928). Resume = its own "none" exit exe+cee946 (rax = 0);
+// every caller tests for 0. The function's start (before the call) is checked as well: a twin at exe+cee960 has the same start.
+static const uint8_t cg_sig_owner[] = {0x48,0x85,0xc0,0x74,0x0d,0x40,0x84,0xff,0x75,0x0a,0x8b,0x4b,0x78,0x39,0x48,0x28,0x74,0x02,0x33,0xc0,0x48,0x8b,0x5c,0x24,0x30,0x48,0x83,0xc4,0x20,0x5f,0xc3};
+static const uint8_t cg_owner_head[] = {0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x20,0x48,0x8b,0x81,0x48,0x02,0x00,0x00,0x48,0x8b,0xd9,0x41,0x0f,0xb6,0xf8,0x48,0x8b,0x88,0xb8,0x50,0x00,0x00,0xe8};
+// exe+21446b3: AiLogicControl::ResolveControlStack walks a hash chain; a node's next pointer held a string id hash one frame after a corpse
+// removal (fault exe+2144590, the loop top, 0x123 before the signature). Resume = the end of that set's chain (exe+21446d5), the
+// engine's own path when the chain ends. The signature holds the jne back to the loop top.
+static const uint8_t cg_sig_aictl[] = {0x48,0x8b,0x36,0x48,0x85,0xf6,0x75,0x11,0x0f,0x1f,0x44,0x00,0x00,0x48,0x83,0xc7,0x08,0x48,0x8b,0x37,0x48,0x85,0xf6,0x74,0xf4,0x49,0x3b,0xf4,0x0f,0x85,0xbb,0xfe,0xff,0xff,0x48,0x8b,0x54,0x24};
+static const uint8_t cg_aictl_top[] = {0x48,0x8b,0x5e,0x10,0x33,0xd2};
+// exe+d9ac7c: notify of a listener object that was freed and zeroed (call [rax+0x80] faults reading 0x80, exe+d9ac90). Resume = the
+// engine's own skip path exe+d9accb (the jl in the signature goes there); the function is void.
+static const uint8_t cg_sig_listen[] = {0x83,0xb8,0x10,0x01,0x00,0x00,0x01,0x7c,0x46,0x48,0x8b,0x07,0x48,0x8d,0x54,0x24,0x30,0x48,0x8b,0xcf,0xff,0x90,0x80,0x00,0x00,0x00,0x48,0xb9,0x78,0xc2,0x54,0xaa,0x9b,0xe1,0x7c,0x9a,0x48,0x39,0x08,0x75,0x26,0x48,0x8b,0x8b};
+static const uint8_t cg_listen_exit[] = {0x48,0x8b,0x5c,0x24,0x38,0x48,0x83,0xc4,0x20,0x5f,0xc3};
+// exe+1b01fd0: getter `mov rax, [rcx+0x1b8]; ret` (the Player's AnimControl), shared by many callers. One caller (fn exe+d6d310, the update of
+// the Player component at +0x30c8) called it with a garbage object in the frame of our own spawn. Returning 0 would only move the crash
+// into the next call (exe+14440d0), so only that caller is handled: its return address must sit on the stack and its bytes around it must
+// match; then rip = its exit (exe+d6d3c6: stack cookie check, xmm6 / rbx restored, ret); it returns nothing (void).
+static const uint8_t cg_sig_acget[] = {0x48,0x8b,0x81,0xb8,0x01,0x00,0x00,0xc3,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc,0xcc};
+static const uint8_t cg_accall_head[] = {0x40,0x53,0x48,0x83,0xec,0x70,0xc5,0xf8,0x29,0x74,0x24,0x60,0x48,0x8b,0x05};       // ret - 0x2b: push rbx, sub rsp 0x70, cookie load
+static const uint8_t cg_accall_mid[] = {0x48,0x33,0xc4,0x48,0x89,0x44,0x24,0x50,0x48,0x8b,0x89,0x18,0x01,0x00,0x00,0xc5,0xf8,0x28,0xf1,0xe8};  // ret - 0x18 .. the call
+static const uint8_t cg_accall_exit[] = {0x48,0x8b,0x4c,0x24,0x50,0x48,0x33,0xcc};       // ret + 0x8b: mov rcx, [rsp+0x50]; xor rcx, rsp
+#define CG_ACCALL_EXIT 0x8b
+
+#define CG_N 55
 static const cg_site g_cg_sites[CG_N] = {
     {"relocator", 0x6c5710, cg_sig_reloc, sizeof cg_sig_reloc, {{7, 0}, {0x13, 0}}, 2, CG_SKIP, 0x16, 0x16, 0,
      "AiFullKnowledge::Relocate pool slot with a null / garbage vtable skipped (was exe+6c5723, 8 players)"},
@@ -263,11 +326,40 @@ static const cg_site g_cg_sites[CG_N] = {
      "same record read again by the caller: its exit, as when it is null (was exe+1c9170e)"},
     {"jump finder", 0xe1730a, cg_sig_jumpfind, sizeof cg_sig_jumpfind, {{0xb, 0}}, 1, CG_SKIP, 0x268, 0xe, 0,
      "jump target finder's sub-object with a garbage vtable: the function's exit (was exe+e17315)"},
+    {"rope traverse", 0x20f5c4e, cg_sig_rope, sizeof cg_sig_rope, {{0x10, 0}, {0x2e, 0}}, 2, CG_SKIP, CG_ROPE_EXIT, 0, 0,
+     "rope collision cell index read from an unset slot: the query ends with no collision (was exe+20f5c7c)"},
+    {"targetable mark", 0x1d16c00, cg_sig_tgtmark, sizeof cg_sig_tgtmark, {{0, 0}, {0x16, 0}, {0x1f, 0}, {0x28, 0}}, 4, CG_RET, 0, 0, 0,
+     "targetable mark of a freed object returns 0 = not found (was exe+1d16c00)"},
+    {"body record owner", 0x1e62e1f, cg_sig_cbowner, sizeof cg_sig_cbowner, {{0x1d, 0}}, 1, CG_SKIP, 0x58, 0, 0,
+     "composite body record of a freed owner: no update, as for a record that needs none (was exe+1e62e3c)"},
+    {"pose copy", 0x15fd1a7, cg_sig_posecopy, sizeof cg_sig_posecopy, {{0, 0}}, 0, CG_COPY, 0, 0, 0,
+     "pose copy into a stale output descriptor skipped (was memcpy exe+2872b0b / 2872ca0 from exe+15fd1ba / 15fd1d4)"},
+    {"look-at ik joint", 0x14f5e92, cg_sig_lookik, sizeof cg_sig_lookik, {{3, 0}}, 1, CG_SKIP, 0xcb, 0, 0,
+     "look-at IK with a joint missing from the skeleton (-1): no IK this frame (was exe+14f5e95)"},
+    {"owner lookup", 0xcee934, cg_sig_owner, sizeof cg_sig_owner, {{-0xc, 0}}, 1, CG_SKIP, 0x12, 0, 0,
+     "lookup through a field that is not set yet answers none (was exe+cee928, own spawn)"},
+    {"ai control chain", 0x21446b3, cg_sig_aictl, sizeof cg_sig_aictl, {{-0x123, 0}}, 1, CG_SKIP, 0x22, 0, 0,
+     "AI control hash chain with a broken next pointer: chain ends (was exe+2144590, after a corpse removal)"},
+    {"listener notify", 0xd9ac7c, cg_sig_listen, sizeof cg_sig_listen, {{0x14, 0}}, 1, CG_SKIP, 0x4f, 0, 0,
+     "notify of a freed listener skipped (was exe+d9ac90)"},
+    {"anim control caller", 0x1b01fd0, cg_sig_acget, sizeof cg_sig_acget, {{0, 0}}, 1, CG_CALLEE, 0, 0, 0,
+     "Player component update with a garbage object: skipped at its exit (was exe+1b01fd0 from exe+d6d336, own spawn)"},
+};
+// bytes outside a signature that must be there too (an exit or a fault instruction the signature does not hold); else the site is not armed
+typedef struct { const uint8_t *sig; int off; const uint8_t *b; int n; } cg_chk;
+static const cg_chk g_cg_chk[] = {
+    {cg_sig_rope, CG_ROPE_EXIT, cg_rope_exit, sizeof cg_rope_exit},
+    {cg_sig_lookik, 0xcb, cg_lookik_exit, sizeof cg_lookik_exit},
+    {cg_sig_owner, -0x24, cg_owner_head, sizeof cg_owner_head},
+    {cg_sig_aictl, -0x123, cg_aictl_top, sizeof cg_aictl_top},
+    {cg_sig_listen, 0x4f, cg_listen_exit, sizeof cg_listen_exit},
 };
 static uint64_t g_cg_at[CG_N];          // armed site address (0 = not armed)
 static volatile LONG g_cg_n[CG_N];
 static int g_cg_on;
 static int g_cg_pathrm = -1;           // index of "path remove" in g_cg_sites
+static int g_cg_pose = -1;             // index of "pose copy" in g_cg_sites
+static uint64_t g_cg_memcpy;           // the memcpy both pose copies call (its rep movsb block is 0x20 before), 0 = pose copy not armed
 static uint64_t g_cg_lock;              // the lock routine RemoveRequest calls (exe+1246fd0), 0 = second path remove case not armed
 
 // ---- null / garbage virtual calls (null-rip crashes: rip 0, 6, 33e ... with the return address on the stack) ----
@@ -291,7 +383,12 @@ static const uint8_t cg_sig_vc_160[] = {0x48,0x8b,0x41,0x10, 0x48,0x89,0x43,0x20
                                         0x48,0x8b,0x01, 0xff,0x10, 0x33,0xc0};
 static const uint8_t cg_sig_vc_129[] = {0x48,0x8b,0x4d,0x08, 0x48,0x85,0xc9, 0x0f,0x84,0x11,0x04,0x00,0x00, 0x48,0x8b,0x01, 0xff,0x50,0x18, 0x84,0xc0};
 static const uint8_t cg_sig_vc_144[] = {0x48,0x8b,0x01, 0xff,0x50,0x08, 0xff,0xc3, 0x3b,0x5f,0x24, 0x72,0xdf};
-#define CGV_N 7
+// exe+1608ad6: compaction relocate of a puppet process component calls its child [this+0x10], which was
+// freed (vtable = data). The code after the call reloads [rbx+0x10] and does not use rax: the child is not relocated.
+static const uint8_t cg_sig_vc_1608[] = {0x48,0x8b,0x4b,0x10, 0x48,0x85,0xc9, 0x74,0x24, 0x48,0x8b,0x01, 0x4c,0x8b,0xc6, 0xff,0x50,0x08,
+                                         0x48,0x8b,0x4b,0x10, 0x48,0x85,0xc9, 0x74,0x12, 0x48,0x3b,0xce, 0x72,0x0d, 0x48,0x3b,0xcf, 0x73,0x08,
+                                         0x48,0x8d,0x04,0x29, 0x48,0x89,0x43,0x10};
+#define CGV_N 8
 static const cg_call g_cgv[CGV_N] = {
     {"vcall reloc ptrs", 0x662cde, cg_sig_vc_662, sizeof cg_sig_vc_662, {0xf}, 1,
      "pointer relocate of a freed sub-object skipped (was rip 0, return exe+662ced)"},
@@ -307,6 +404,8 @@ static const cg_call g_cgv[CGV_N] = {
      "validity check of a freed object reads false, list walk goes on (was rip 33e, return exe+129f820)"},
     {"vcall listener", 0x14453c4, cg_sig_vc_144, sizeof cg_sig_vc_144, {6}, 1,
      "notify of a freed listener skipped, loop goes on (was rip 0 / 10000, return exe+14453ca, at our own respawn, 3 players)"},
+    {"vcall relocate child", 0x1608ad6, cg_sig_vc_1608, sizeof cg_sig_vc_1608, {0x12}, 1,
+     "relocate of a freed child skipped (was exe+1608ae5, vtable = data)"},
 };
 static uint64_t g_cgv_at[CGV_N];
 static volatile LONG g_cgv_n[CGV_N];
@@ -346,6 +445,18 @@ static void cg_install(void) {
             at = cg_find(t0, tn, s->sig + 7, s->siglen - 7);
             if (at == (const uint8_t *)1) at = NULL;
             if (at) { at -= 7; if (at < t0 || (at[0] != 0xe9 && at[0] != 0xff)) at = NULL; }
+        }
+        for (size_t k = 0; at && k < sizeof g_cg_chk / sizeof g_cg_chk[0]; k++) {
+            const cg_chk *x = &g_cg_chk[k];
+            if (x->sig == s->sig && (at + x->off < t0 || at + x->off + x->n > t0 + tn || memcmp(at + x->off, x->b, (size_t)x->n))) at = NULL;
+        }
+        // pose copy: the bytes after the first call, and the call target must be the memcpy with its rep movsb block 0x20 bytes before it
+        if (at && s->sig == cg_sig_posecopy) {
+            const uint8_t *fn = at + CG_POSE_RET1 + *(const int32_t *)(at + sizeof cg_sig_posecopy);
+            if (at + CG_POSE_RET1 + sizeof cg_posecopy_post > t0 + tn || memcmp(at + CG_POSE_RET1, cg_posecopy_post, sizeof cg_posecopy_post) ||
+                at + CG_POSE_RET2 + *(const int32_t *)(at + CG_POSE_RET2 - 4) != fn ||          // the second call goes to the same memcpy
+                fn - 0x20 < t0 || fn + 0x500 > t0 + tn || memcmp(fn - 0x20, cg_memcpy_rep, sizeof cg_memcpy_rep)) at = NULL;
+            else { g_cg_memcpy = (uint64_t)fn; g_cg_pose = i; }
         }
         if (!at) { ml += (size_t)snprintf(miss + ml, SNLEFT(miss, ml), "%s%s", ml ? ", " : "", s->name); continue; }
         g_cg_at[i] = (uint64_t)at;
@@ -408,11 +519,59 @@ static LONG CALLBACK cg_veh(EXCEPTION_POINTERS *ep) {
                  "manager %llx, thread %lu, frame %llu", n, (unsigned long long)rbx0, (unsigned long long)c->Rdi, (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
         return EXCEPTION_CONTINUE_EXECUTION;
     }
+    // pose copy: a fault inside the memcpy the two pose copies call. The memcpy is shared by the whole game, so only a fault whose return address
+    // is one of those two calls is touched. rep movsb block (fn - 0x20): push rdi, push rsi, so the return address is at [rsp + 0x10] and rsi /
+    // rdi are restored from [rsp] / [rsp + 8]. Every other path pushes nothing: the return address is at [rsp]. memcpy only reads / writes
+    // through rcx / rdx / r8 (scratch registers), so returning to the caller with them changed is what a finished call does.
+    if (code == 0xC0000005 && g_cg_memcpy && g_cg_pose >= 0 && rip >= g_cg_memcpy - 0x20 && rip < g_cg_memcpy + 0x500) {
+        uint64_t sp = c->Rsp, r1 = g_cg_at[g_cg_pose] + CG_POSE_RET1, r2 = g_cg_at[g_cg_pose] + CG_POSE_RET2, slot = 0;
+        int rep = rip == g_cg_memcpy - 0x20 + 0xb;   // rep movsb
+        if (rep) { if (!IsBadReadPtr((void *)sp, 0x18) && (*(uint64_t *)(sp + 0x10) == r1 || *(uint64_t *)(sp + 0x10) == r2)) slot = sp + 0x10; }
+        else if (!IsBadReadPtr((void *)sp, 8) && (*(uint64_t *)sp == r1 || *(uint64_t *)sp == r2)) slot = sp;
+        if (slot) {
+            uint64_t dst = rep ? c->Rdi : c->Rcx, n0 = rep ? c->Rcx : c->R8, ra = *(uint64_t *)slot, r15 = c->R15;
+            if (rep) { c->Rsi = *(uint64_t *)sp; c->Rdi = *(uint64_t *)(sp + 8); }
+            c->Rip = ra;
+            c->Rsp = slot + 8;
+            LONG n = InterlockedIncrement(&g_cg_n[g_cg_pose]);
+            if (n <= 6) {
+                // probe: the descriptor words, so a report names what overwrote it
+                uint64_t w[6] = {0};
+                if (!IsBadReadPtr((void *)r15, sizeof w)) memcpy(w, (const void *)r15, sizeof w);
+                xlog("crash guard #%ld pose copy: %s - copy %d at fault +%llx, dst %llx, left %llx, read %llx, descriptor %llx: %llx %llx %llx %llx %llx %llx, job %llx, thread %lu, frame %llu",
+                     n, g_cg_sites[g_cg_pose].what, ra == r1 ? 1 : 2, (unsigned long long)(rip - (g_cg_memcpy - 0x20)), (unsigned long long)dst,
+                     (unsigned long long)n0, (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1], (unsigned long long)r15,
+                     (unsigned long long)w[0], (unsigned long long)w[1], (unsigned long long)w[2], (unsigned long long)w[3], (unsigned long long)w[4],
+                     (unsigned long long)w[5], (unsigned long long)c->Rsi, (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
+            }
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+    }
     for (int i = 0; i < CG_N; i++) {
         uint64_t at = g_cg_at[i];
         if (!at) continue;
         const cg_site *s = &g_cg_sites[i];
         if ((s->mode == CG_INT3) != (code == 0x80000003)) continue;
+        if (s->mode == CG_COPY) continue;               // handled above
+        if (s->mode == CG_CALLEE) {
+            // anim control caller: the getter faulted on its first instruction; only for the one caller whose bytes match around the return address
+            if (rip != at || IsBadReadPtr((void *)c->Rsp, 8)) continue;
+            uint64_t ra = *(uint64_t *)c->Rsp;
+            const uint8_t *base = (const uint8_t *)GetModuleHandleW(NULL), *t0 = NULL; size_t tn = 0;
+            if (!cg_text(base, &t0, &tn)) continue;
+            const uint8_t *r = (const uint8_t *)ra;
+            if (r - 0x2b < t0 || r + CG_ACCALL_EXIT + sizeof cg_accall_exit > t0 + tn) continue;
+            if (memcmp(r - 0x2b, cg_accall_head, sizeof cg_accall_head) || memcmp(r - 0x18, cg_accall_mid, sizeof cg_accall_mid) ||
+                r + *(const int32_t *)(r - 4) != (const uint8_t *)at || memcmp(r + CG_ACCALL_EXIT, cg_accall_exit, sizeof cg_accall_exit)) continue;
+            uint64_t rcx0 = c->Rcx;
+            c->Rsp += 8;
+            c->Rip = ra + CG_ACCALL_EXIT;
+            LONG n = InterlockedIncrement(&g_cg_n[i]);
+            if (n <= 6)
+                xlog("crash guard #%ld %s: %s - object %llx, caller exe+%llx, thread %lu, frame %llu", n, s->name, s->what, (unsigned long long)rcx0,
+                     (unsigned long long)(ra - (uint64_t)base), (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
         int hit = -1, jumped = 0;
         for (int k = 0; k < s->nf; k++) if (rip == at + (uint64_t)s->f[k].off) { hit = k; break; }
         if (hit < 0 && (s->mode == CG_SKIP || s->mode == CG_SKIPZ) && s->cret && !IsBadReadPtr((void *)c->Rsp, 8) && *(uint64_t *)c->Rsp == at + (uint64_t)s->cret) {

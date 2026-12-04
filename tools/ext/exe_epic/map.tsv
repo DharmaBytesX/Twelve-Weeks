@@ -903,3 +903,12 @@ b46170	b46dd0	high	1	same instructions checked; crash guards + mover vtable
 1c912d9	1c91e89	high	1	same instructions checked; crash guards
 1c91701	1c922b1	high	1	same instructions checked; crash guards
 e1730a	e17f6a	high	1	same instructions checked; crash guards
+20f5c4e	20f67fe	high	1	same instructions checked; crash guards, second pass
+1d16c00	1d177b0	high	1	same instructions checked; crash guards, second pass
+1e62e1f	1e639cf	high	1	same instructions checked; crash guards, second pass
+15fd1a7	15fdd57	high	1	same instructions checked; crash guards, second pass
+1608ad6	1609686	high	1	same instructions checked; crash guards, second pass
+14f5e92	14f8652	high	1	same instructions checked; crash guards, second pass
+cee934	cef594	high	1	same instructions checked; crash guards, second pass
+21446b3	2145263	high	1	same instructions checked; crash guards, second pass
+d9ac7c	d9b8dc	high	1	same instructions checked; crash guards, second pass
