@@ -22,6 +22,7 @@ static uint64_t T = 1000000, g_top = 1;
 #define GetTickCount64() T
 #define GetAsyncKeyState(k) 0
 static int game_focused(void) { return 0; }
+static const char *loc_tr(const char *s) { return s; }
 static clan_t clan_get(void) { return C; }
 static meta_t meta_get(void) { return M; }
 static int ev_wanted(const clan_t *c) { (void)c; return g_wanted; }
@@ -111,7 +112,7 @@ int main(void) {
     run(60000); CHECK(g_cb.st == 3, "FIND MATCH's own box never goes on by itself");
     press(&g_sel); run(400); CHECK(g_gone == 1 && !g_cb.st, "FIND MATCH searches");
     reset(36); mission(5, 4, 7, 12); g_cg.known_day = 35; find(); run(1000);
-    CHECK(g_cb.r.pct == 60 && strstr(msg, "The Seraphites attack in <font color=\"#E6E6E6\">2 matches.</font>") && strstr(msg, "Get 2 more executions to lose 40% instead."), "second match, first tier reached: 60%");
+    CHECK(g_cb.r.pct == 60 && strstr(msg, "The Seraphites attack in <font color=\"#E6E6E6\">2 matches</font>.") && strstr(msg, "Get 2 more executions to lose 40% instead."), "second match, first tier reached: 60%");
     press(&g_backk); run(400); CHECK(!g_gone && !g_cb.st && !g_cg.want, "BACK: no search");
     run(5000); CHECK(!g_gone && !g_cb.st, "and it stays away");
     find(); run(400); CHECK(g_cb.st == 3, "the next press asks again");

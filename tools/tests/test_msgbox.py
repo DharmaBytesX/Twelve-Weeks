@@ -138,8 +138,8 @@ for s in ("RECONNECT?", "RECONNECT", "LEAVE MATCH", "STAY", "JOIN", "CANCEL", "C
           "You lost connection to a match that is still running.", "Your spot, score and items are kept until the time is up.", "will suffer.",
           "You are about to leave the match. Your clan", "You are about to leave the match.", "Type the lobby code your friend sees.", "SUPPLY RAID", "INTERROGATION",
           "This match can no longer be joined.", "Fix stuck player", "START THIS MISSION?", "START MISSION", "YOUR CLAN IS AT RISK", "OF YOUR POPULATION AT RISK",
-          "%d OF %d SURVIVORS DIE IF YOU GET NO FURTHER", "This is the", "last match", "%d matches.", "MATCH %d OF 3", "MATCH %d OF 3  -  CONTINUES IN %d S",
-          "Get %d more %s or your whole clan is lost.", "Get %d more %s to lose %d%% instead.", "CHOOSE MISSION", "NORTH AMERICA", "EUROPE", "ASIA-PACIFIC", "ANY"):
-    check('{"%s", ' % s in pl, "Polish: " + s)
+          "%d OF %d SURVIVORS DIE IF YOU GET NO FURTHER", "This is the <font color=\"#E6E6E6\">last match</font> before the Seraphite attack.", "The horde arrives in <font color=\"#E6E6E6\">%d matches</font>.", "MATCH %d OF 3", "MATCH %d OF 3  -  CONTINUES IN %d S",
+          "Get %d more downs or your whole clan is lost.", "Get 1 more gift to lose %d%% instead.", "CHOOSE MISSION", "NORTH AMERICA", "EUROPE", "ASIA-PACIFIC", "ANY"):
+    check('{"%s", ' % s.replace('"', '\\"') in pl, "Polish: " + s)
 print("FAILED: %d" % len(FAILS) if FAILS else "all ok")
 sys.exit(1 if FAILS else 0)

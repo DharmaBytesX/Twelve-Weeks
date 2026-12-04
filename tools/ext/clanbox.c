@@ -147,19 +147,28 @@ static const char *cb_unit(int id, int n) {       // "executions" / "execution"
     o[i] = 0;
     return o;
 }
+// Each line is one whole text (other languages order a sentence their own way and bend the unit by the number): the first line is translated
+// here, so that the second one, after the newline, is a key of its own when the box text is set.
 static void cb_risk_msg(const cg_risk_t *r, char *b, size_t n) {
-    static const char *const BEFORE[4] = {"before the attack.", "before the Seraphite attack.", "before the WLF attack.", "before the horde arrives."};
-    static const char *const COMES[4] = {"The attack comes in", "The Seraphites attack in", "The WLF attacks in", "The horde arrives in"};
-    char l2[160];
+    static const char *const LAST[4] = {
+        "This is the " CB_EM("last match") " before the attack.", "This is the " CB_EM("last match") " before the Seraphite attack.",
+        "This is the " CB_EM("last match") " before the WLF attack.", "This is the " CB_EM("last match") " before the horde arrives."};
+    static const char *const SOON[4] = {
+        "The attack comes in " CB_EM("%d matches") ".", "The Seraphites attack in " CB_EM("%d matches") ".",
+        "The WLF attacks in " CB_EM("%d matches") ".", "The horde arrives in " CB_EM("%d matches") "."};
+    char l1[240], l2[200];
     if (!r->mi) snprintf(l2, sizeof l2, "No mission is running for it.");
     else if (r->reached >= 3) snprintf(l2, sizeof l2, "Your clan is as well prepared as it can be.");
     else {
         int more = r->goal[r->reached] - r->cnt;
-        if (r->pct >= 100) snprintf(l2, sizeof l2, "Get %d more %s or your whole clan is lost.", more, cb_unit(r->mi, more));
-        else snprintf(l2, sizeof l2, "Get %d more %s to lose %d%% instead.", more, cb_unit(r->mi, more), ev_loss_pct(r->start, r->reached + 1));
+        const char *u1 = cb_unit(r->mi, 1), *un = cb_unit(r->mi, 2);          // ("Get 1 more down ..." is a key of its own, the rest a %d one)
+        if (r->pct >= 100) { if (more == 1) snprintf(l2, sizeof l2, "Get 1 more %s or your whole clan is lost.", u1); else snprintf(l2, sizeof l2, "Get %d more %s or your whole clan is lost.", more, un); }
+        else if (more == 1) snprintf(l2, sizeof l2, "Get 1 more %s to lose %d%% instead.", u1, ev_loss_pct(r->start, r->reached + 1));
+        else snprintf(l2, sizeof l2, "Get %d more %s to lose %d%% instead.", more, un, ev_loss_pct(r->start, r->reached + 1));
     }
-    if (r->match >= 3) snprintf(b, n, "This is the " CB_EM("last match") " %s\n%s", BEFORE[r->foe], l2);
-    else snprintf(b, n, "%s " CB_EM("%d matches.") "\n%s", COMES[r->foe], 4 - r->match, l2);
+    if (r->match >= 3) snprintf(l1, sizeof l1, "%s", LAST[r->foe & 3]);
+    else snprintf(l1, sizeof l1, SOON[r->foe & 3], 4 - r->match);
+    snprintf(b, n, "%s\n%s", loc_tr(l1), l2);
 }
 static void cb_draw_pick(void) {
     char b[160], p[96], u[64];
