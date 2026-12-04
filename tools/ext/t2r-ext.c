@@ -19595,7 +19595,9 @@ static int in_table(const uint64_t *t, size_t n, uint64_t v) {
     while (lo < hi) { size_t m = (lo + hi) / 2; if (t[m] < v) lo = m + 1; else hi = m; }
     return lo < n && t[lo] == v;
 }
+static uint64_t g_own_melee_t60;     // g_t60 at the start of our latest own melee move (note_melee_move; ctxdown.c cd_vic_gun_tick waits for it)
 static void note_melee_move(uint64_t move) {
+    g_own_melee_t60 = g_t60 ? g_t60 : 1;
 #define MOVE_IN(t) in_table(t, sizeof t / sizeof *t, move)
     int st = MOVE_IN(MELEE_1H_BLUNT) ? STYLE_1H_BLUNT : MOVE_IN(MELEE_1H_BLADE) ? STYLE_1H_BLADE
            : MOVE_IN(MELEE_2H_BLUNT) ? STYLE_2H_BLUNT : -1;

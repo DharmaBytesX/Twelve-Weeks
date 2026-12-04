@@ -4073,6 +4073,15 @@ static void cd_blade_kill_note(void) {     // t2r-ext.c: our own blade finisher 
 // 0.35 s while we stand with empty hands (a duel blow chain keeps it away until the chain is over; a down / death never draws it). t2r-vic-keep-gun.txt = off.
 static struct { uint32_t uid; uint64_t gun, end_t60; } g_cd_vgun;
 static int mdu_engaged_now(void);   // melee_duel.c
+static int mdu_warp_owns(void);     // melee_duel.c: our own duel swing runs
+// Our own melee move runs: no draw-back. A player report clip (female life, rifle): the -hit pair on us ended on a dodge, our own knife swing started
+// 1.0 s later, and the 1.2 s duel cap ran out 11 frames into that swing: "our gun ... drawn back after the paired move(s) on us" put the rifle into the
+// hand over the knife (the knife counts as an empty hand below), 3 frames before the swing's pin push started. The pin's attacker half keeps whatever
+// is in the hand ("holster fix: ... gun stays in hand"), so the whole wall pin played with the rifle in the knife hand. Now the draw waits while our
+// duel swing or a pin runs, or for CD_VGUN_MELEE_T after our latest own melee move started, and the 0.35 s quiet time starts again from there.
+// t2r-vic-gun-melee-old.txt = old.
+#define CD_VGUN_MELEE_T 1.0f        // s after our own melee move started (a light swing plays 0.6 - 0.9 s; each swing of a combo starts it again)
+static int cd_vgun_melee_old(void) { static int v = -1; static uint64_t at; uint64_t n = GetTickCount64(); if (v < 0 || n - at > 2000) { at = n; v = GetFileAttributesA("t2r-vic-gun-melee-old.txt") != INVALID_FILE_ATTRIBUTES; } return v; }
 static void cd_vic_gun_tick(void) {
     static int off = -1; static uint64_t chk;
     if (off < 0 || GetTickCount64() - chk > 3000) { chk = GetTickCount64(); off = GetFileAttributesA("t2r-vic-keep-gun.txt") != INVALID_FILE_ATTRIBUTES; }
@@ -4092,6 +4101,11 @@ static void cd_vic_gun_tick(void) {
     if (!g_cd_vgun.gun) return;
     if (g_downed || g_down_dying || g_down_at || g_exec_until || local_hp() <= 0.0f || g_in_spawn) { xlog("ctxdown: our gun %llx not drawn back (down / dead / respawn)", (unsigned long long)g_cd_vgun.gun); g_cd_vgun.gun = 0; return; }
     if (g_ps.role) return;                                            // another paired move of ours (attacker side): later
+    if (!cd_vgun_melee_old() && (mdu_warp_owns() || mpn_hold_att() || (g_own_melee_t60 && g_t60 - g_own_melee_t60 < S60(CD_VGUN_MELEE_T)))) {
+        static uint32_t lu; if (lu != g_cd_vgun.uid) { lu = g_cd_vgun.uid; xlog("ctxdown: our gun %llx held back - our own melee move runs (duel swing %d, pin %d, move started %.2f s ago); drawn 0.35 s after it",
+            (unsigned long long)g_cd_vgun.gun, mdu_warp_owns(), mpn_hold_att(), g_own_melee_t60 ? (double)(g_t60 - g_own_melee_t60) / 60.0 : -1.0); }
+        g_cd_vgun.end_t60 = g_t60 ? g_t60 : 1; return;
+    }
     if (!g_cd_vgun.end_t60) { g_cd_vgun.end_t60 = g_t60 ? g_t60 : 1; return; }
     if (g_t60 - g_cd_vgun.end_t60 < S60(0.35f)) return;
     if (mdu_engaged_now() && g_t60 - g_cd_vgun.end_t60 < S60(1.2f)) return;     // a duel still engaged: the next blow's pair may follow - no pop in / out between blows
