@@ -395,7 +395,7 @@ static void dcam_on_down(void) {
         return;
     }
     uint64_t none = 0, pr = dc_call(fnv64("player-is-prone?"), 0, &none);
-    if (pr != ~0ULL && (pr & 0xff)) { xlog("downcam: skipped - we are prone"); return; }
+    if ((pr != ~0ULL && (pr & 0xff)) || g_prone_down_me) { xlog("downcam: skipped - we are prone%s", g_prone_down_me ? " (prone down: no fall to frame)" : ""); return; }
     float a[16];
     const float *me = player_locator(a);
     if (!me || !xv_fin3(me) || !(__builtin_fabsf(me[4]) <= 1.01f)) { xlog("downcam: skipped - no body locator"); return; }
