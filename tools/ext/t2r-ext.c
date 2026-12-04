@@ -67277,6 +67277,9 @@ static int escb_off(void) {
     if (g_escb_off < 0) { FILE *f = exe_side_open("t2r-no-esc-back.txt", "r"); g_escb_off = f != NULL; if (f) fclose(f); }
     return g_escb_off;
 }
+// The options pages' own commands, off in both locks like 'pause' was: RESET TO DEFAULTS (menu-inspect, Menu2 page input exe+1e3bb65), UNBIND
+// (menu-unbind, exe+f91ade) and JUMP TO NEXT UNBOUND (menu-action-vc, exe+f91a9d) of the controls remap page.
+#define ESCB_PAGE_CMDS 0xeca42613f63d2bc7ULL /* menu-inspect */, 0x1a5a855e6be60b89ULL /* menu-unbind */, 0xe786b010e87d4069ULL /* menu-action-vc */
 static int escb_opts_open(void) {
     static uint64_t id[4];
     if (!id[0]) {
@@ -67355,12 +67358,12 @@ static void feature_escb_match(void) {
     if (!on) return;
     uint64_t z = 0;
     dc_call(0x1b83d15fbc9d3a45ULL /* disable-pause-menu/f */, 0, &z);
-    uint64_t keys[10] = {0xff981c136db9f192ULL /* menu-back */, 0x6695c5b7921bb5ddULL /* menu-select */,   // winmm's 9 (0x180035472..)
+    uint64_t keys[13] = {0xff981c136db9f192ULL /* menu-back */, 0x6695c5b7921bb5ddULL /* menu-select */,   // winmm's 9 (0x180035472..)
                          0xe087ad207d99e6a0ULL /* menu-left */, 0xb470a102b9a3f2d0ULL /* menu-up */,
                          0xa23d5059e72fc835ULL /* menu-right */, 0x14d6eedde980c845ULL /* menu-down */,
                          0xac5a18cb83c6f55eULL, 0xf92e1defc7bbcc95ULL, 0x52706d6f021e0403ULL /* menu-select-vc */,
-                         0x49c3daa7c502684dULL /* pause */};
-    dc_call(0x8dd7a4b7c6efdc88ULL /* joypad-disable-all-commands-except */, 10, keys);
+                         0x49c3daa7c502684dULL /* pause */, ESCB_PAGE_CMDS};
+    dc_call(0x8dd7a4b7c6efdc88ULL /* joypad-disable-all-commands-except */, 13, keys);
 }
 // The menu world's player, as spec's original menu does it (re/mp-menu-background.md section 5):
 // the task DOES spawn a player at its start spawner "player", every menu task. winmm's menu lock
@@ -67465,13 +67468,13 @@ static void feature_menu_lock(void) {
              (unsigned long long)top_page(), esc_back ? "" : " - t2r-no-esc-back.txt");
         last_eb = eb;
     }
-    uint64_t keys[9] = {0xff981c136db9f192ULL /* menu-back */, 0x6695c5b7921bb5ddULL /* menu-select */,
+    uint64_t keys[12] = {0xff981c136db9f192ULL /* menu-back */, 0x6695c5b7921bb5ddULL /* menu-select */,
                         0xe087ad207d99e6a0ULL /* menu-left */, 0xb470a102b9a3f2d0ULL /* menu-up */,
                         0xa23d5059e72fc835ULL /* menu-right */, 0x14d6eedde980c845ULL /* menu-down */,
                         0x48dcff44f7a5470bULL /* debug-script-press-x */, 0x52706d6f021e0403ULL /* menu-select-vc */,
-                        0x49c3daa7c502684dULL /* pause */};
+                        0x49c3daa7c502684dULL /* pause */, ESCB_PAGE_CMDS};
     if (eb) { uint64_t z = 0; dc_call(0x1b83d15fbc9d3a45ULL /* disable-pause-menu/f */, 0, &z); }
-    dc_call(0x8dd7a4b7c6efdc88ULL /* joypad-disable-all-commands-except */, eb ? 9 : 8, keys);
+    dc_call(0x8dd7a4b7c6efdc88ULL /* joypad-disable-all-commands-except */, eb ? 12 : 8, keys);
     if (!g_ms_show_player) {
         uint64_t a[2] = {0x4580fab03b7eb9c0ULL /* player */, 0};
         dc_call(fnv64("hide-object-for-one-frame"), 1, a);
