@@ -503,8 +503,11 @@ SERA_COATS = {
           ("OLIVE BELTED COAT", dict(kit="scar-t2r-colcoat-m", cloth="scar-t2r-colcoat-jkcloth", hoods=("scar-t2r-colhood-d", "scar-t2r-colhd-u"))),
           ("DARK BELTED COAT", dict(kit="scar-t2r-cdkcoat-m", cloth="scar-t2r-cdkcoat-jkcloth", hoods=("scar-t2r-cdkhood-d", "scar-t2r-cdkhd-u"))),
           ("PLUM BELTED COAT", dict(kit="scar-t2r-cplcoat-m", cloth="scar-t2r-cplcoat-jkcloth", hoods=("scar-t2r-cplhood-d", "scar-t2r-cplhd-u"))),
-          ("CORD BELTED COAT", dict(kit="scar-t2r-ccdcoat-m", cloth="scar-t2r-ccdcoat-jkcloth", hoods=("scar-t2r-ccdhood-d", "scar-t2r-ccdhd-u")))),
-    "f": ()}
+          ("CORD BELTED COAT", dict(kit="scar-t2r-ccdcoat-m", cloth="scar-t2r-ccdcoat-jkcloth", hoods=("scar-t2r-ccdhood-d", "scar-t2r-ccdhd-u"))))}
+# women wear the men's cloth prop itself (the two skeletons stand within 21 mm of each other); the arm kit and the hoods are the men's files on the
+# women's skeleton (models/sera_coat_f), the kit has no hands: the rows add the women's ones (_HANDF)
+SERA_COATS["f"] = tuple((lb, dict(c, kit=c["kit"][:-2] + "-f", hoods=tuple(h.replace("hood-d", "hoof-d").replace("hd-u", "hf-u") for h in c["hoods"]),
+                                  hands=_HANDF, **({"net": c["net"].replace("-m0", "-f0")} if c.get("net") else {}))) for lb, c in SERA_COATS["m"])
 SERA_BAGS = {"m": (("BUCK HEAD PACK", "scar-t2r-bp-deerm1"), ("WORN BUCK HEAD PACK", "scar-t2r-bp-deerm2")),
              "f": (("BUCK HEAD PACK", "scar-t2r-bp-deerfem1"), ("WORN BUCK HEAD PACK", "scar-t2r-bp-deerfem2"))}
 SERA_GAS = ("NOMAD GAS MASK", {"m": "scar-t2r-nomadmask", "f": "scar-t2r-nomadmask-f"})
@@ -532,7 +535,7 @@ def _sera():
     out = {a: v for a, v in json.load(open(SERA_LIST)).items()
            if os.path.exists(os.path.join(SERA_DIR, a + ".pak")) and os.path.getsize(os.path.join(SERA_DIR, a + ".pak")) == v[0]}
     only = os.environ.get("T2R_CZ_SERA_SEX", "")               # "m" / "f": one sex only (a test build with few free level lines)
-    return {a: v for a, v in out.items() if not only or only == ("f" if a.endswith("-f") or "-f-" in a or "fem" in a or a in SERA_F_HOOD else "m")}
+    return {a: v for a, v in out.items() if not only or only == ("f" if a.endswith("-f") or "-f-" in a or "fem" in a or "hoof-d" in a or "hf-u" in a or a in SERA_F_HOOD else "m")}
 
 
 SERA = _sera()
@@ -547,15 +550,17 @@ def sera_coat_paks(c):
 
 
 def sera_coats(sex):
-    return [(lb, c) for lb, c in SERA_COATS[sex] if all(a in SERA for a in sera_coat_paks(c))]
+    return [(lb, c) for lb, c in SERA_COATS[sex] if all(a in SERA for a in sera_coat_paks(c)) and (PORTS_ON or not c.get("hands"))]
 
 
 def sera_paks(sex):
     """the paks of SERA the rows of this sex wear"""
     out = {a for _lb, c in sera_coats(sex) for a in sera_coat_paks(c)} | {a for _lb, a in SERA_BAGS[sex]} | {SERA_GAS[1][sex]}
     out |= {SERA_BURLAP[1][sex] % g for g in SERA_FACES.get(sex, {}).values()}
-    if sex == "f" and SERA_HR:
-        out |= set(SERA_F_HOOD)
+    if sex == "f":
+        out -= {c["cloth"] for _lb, c in sera_coats("m")}           # (the men's list has it)
+        if SERA_HR:
+            out |= set(SERA_F_HOOD)
     if sex == "m" and SERA_EH:
         out |= set(SERA_ELDER)
     return out & set(SERA)
@@ -582,8 +587,8 @@ for _sx in SEXES:
     for _lb, _c in sera_coats(_sx):
         for _arm in ("",) + ARMS:
             MOD_PARTS[_c["kit"] + "-torso" + _arm] = (_c["kit"] + "-kit", "scar-%s-a-jacket-torso%s" % (_s, _arm))
-        MOD_PROPS[_c["cloth"]] = (_c["cloth"], "scar-%s-a-jacket-cloth" % _s)
-        PORT_CLOTH_SRC[_c["cloth"]] = "scar-%s-a-jacket-cloth" % _s
+        MOD_PROPS[_c["cloth"]] = (_c["cloth"], "scar-male-a-jacket-cloth")          # (one cloth prop for both sexes)
+        PORT_CLOTH_SRC[_c["cloth"]] = "scar-male-a-jacket-cloth"
         for _hp, _hn in zip(_c["hoods"], ("hooddown", "hoodup")):
             MOD_PARTS[_hp] = (_hp, "scar-%s-%s" % (_s, _hn))
         if _c.get("net"):
@@ -645,8 +650,8 @@ def _sera_rows(T, sex):
     stock = ["scar-%s-hooddown" % ("male" if sex == "m" else "female"), "scar-%s-hoodup" % ("male" if sex == "m" else "female")]
     for lb, c in sera_coats(sex):
         paks = [c["kit"] + "-kit", c["cloth"]]
-        T["torso"].append(item(lb, [c["kit"] + "-torso" + a for a in ("",) + ARMS] + ([c["net"]] if c.get("net") else []), [c["cloth"]],
-                               paks + list(c["hoods"]) + ([c["net"]] if c.get("net") else []), tier=_tier(paks), note="own model (sera_coat.py)"))
+        T["torso"].append(item(lb, [c["kit"] + "-torso" + a for a in ("",) + ARMS] + list(c.get("hands", ())) + ([c["net"]] if c.get("net") else []), [c["cloth"]],
+                               paks + (["scar-t2r-handf-kit01-kit"] if c.get("hands") else []) + list(c["hoods"]) + ([c["net"]] if c.get("net") else []), tier=_tier(paks), note="own model (sera_coat.py)"))
     for lb, a in SERA_BAGS[sex]:
         if a in SERA:
             T["backpack"].append(item(lb, [a], paks=[a], tier=_tier([a]), note="own model (scar_deer_bag.py)"))
