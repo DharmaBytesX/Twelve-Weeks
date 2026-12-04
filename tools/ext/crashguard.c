@@ -105,7 +105,52 @@ static const uint8_t cg_sig_hkaabb[] = {0x66,0x0f,0x70,0x12,0xfe, 0x4c,0x8b,0xc9
 static const uint8_t cg_sig_entsub[] = {0x48,0x8b,0xb9,0xb0,0x01,0x00,0x00, 0x48,0x89,0x4d,0xe0, 0x48,0x8b,0x89,0xa8,0x04,0x00,0x00, 0x4d,0x89,0x63,0xf0,
                                         0x4d,0x89,0x73,0xe0, 0x48,0x85,0xc9, 0x74,0x06, 0x48,0x8b,0x01, 0xff,0x50,0x20};
 
-#define CG_N 29
+// Reads of a process or component that was removed one frame earlier. Each recovery is the engine's own "nothing there" path or
+// skips one virtual call whose result is not used.
+// exe+1cee290: component [rcx+0x898] with no [+0x140]: the function's own exit.
+static const uint8_t cg_sig_c898[] = {0x48,0x8b,0x81,0x98,0x08,0x00,0x00, 0x48,0x8b,0xf9, 0x48,0x85,0xc0, 0x0f,0x84,0x2c,0x04,0x00,0x00,
+                                      0x48,0x8b,0x80,0x40,0x01,0x00,0x00, 0x80,0x78,0x44,0x00, 0x0f,0x84,0x1b,0x04,0x00,0x00};
+// exe+2029c90: entry of a table by index; the caller takes 0 as "none" (2028380).
+static const uint8_t cg_sig_tabent[] = {0x33,0xc0, 0x48,0x63,0xd2, 0x48,0xc1,0xe2,0x04, 0x48,0x03,0x91,0x20,0x01,0x00,0x00, 0x4c,0x8d,0x42,0xf8,
+                                        0x4c,0x0f,0x44,0xc0, 0x4c,0x39,0x02, 0x48,0x0f,0x45,0x02, 0xc3};
+// exe+1dfc1d3: a list of process handles; a handle of a removed process reads as null and was used anyway.
+static const uint8_t cg_sig_hlist[] = {0x48,0x8b,0x43,0xf8, 0x48,0x85,0xc0, 0x74,0x1c, 0x8b,0x53,0x04, 0x85,0xd2, 0x74,0x15, 0x4c,0x8b,0x40,0x08,
+                                       0x4d,0x85,0xc0, 0x74,0x0c, 0x8b,0x03, 0x49,0x03,0xc0, 0x39,0x50,0x78, 0x48,0x0f,0x44,0xc8,
+                                       0x83,0xb9,0x80,0x00,0x00,0x00,0x02, 0x74,0x09, 0x48,0x8b,0x01, 0x48,0x8b,0xd5, 0xff,0x50,0x78, 0x48,0x83,0xc3,0x10};
+// exe+17db931: the same with a counted list: the record counts as "not shown", next record.
+static const uint8_t cg_sig_reclist[] = {0x48,0x8b,0x03, 0x49,0x8b,0xfe, 0x48,0x85,0xc0, 0x74,0x17, 0x8b,0x4b,0x08, 0x85,0xc9, 0x74,0x10, 0x48,0x8b,0x78,0x08,
+                                         0x48,0x85,0xff, 0x74,0x07, 0x39,0x4f,0x20, 0x49,0x0f,0x45,0xfe, 0x48,0x8b,0x07, 0x48,0x8b,0xcf, 0xff,0x50,0x70};
+// exe+1cd43c0 / 1cd43f0: "is this process of type X" of a process with no type info: no.. The two differ only in the global they
+// read, so they are armed by address (tlou-ii.exe); elsewhere the bytes are not unique and the site stays unarmed.
+static const uint8_t cg_sig_isproc[] = {0x48,0x8b,0x51,0x40, 0x45,0x8b,0xc1, 0x49,0xc1,0xe9,0x06, 0x41,0x83,0xe0,0x3f, 0xc4,0x22,0xbb,0xf7,0x44,0xca,0x28,
+                                        0x41,0xf6,0xc0,0x01, 0x48,0x0f,0x45,0xc1, 0xc3};
+// exe+14ccb85: the same test by a looked-up type bit.
+static const uint8_t cg_sig_typebit[] = {0x48,0x85,0xc0, 0x74,0xf8, 0x8b,0x48,0x18, 0x8b,0xc1, 0x83,0xe1,0x3f, 0x48,0xc1,0xe8,0x06,
+                                         0xc4,0xc2,0xf3,0xf7,0x44,0xc2,0x28, 0x24,0x01, 0xc3};
+// exe+66a7b0: tail call of a sub-object's virtual bool; a missing sub-object is false there already.
+static const uint8_t cg_sig_subbool[] = {0x48,0x8b,0x49,0x40, 0x48,0x85,0xc9, 0x74,0x07, 0x48,0x8b,0x01, 0x48,0xff,0x60,0x58, 0x32,0xc0, 0xc3};
+// exe+1357750: first word of a lookup that can be null (exe+1356d60); the callers test for 0.
+static const uint8_t cg_sig_look0[] = {0x48,0x83,0xec,0x28, 0xe8,0x07,0xf6,0xff,0xff, 0x48,0x8b,0x00, 0x48,0x83,0xc4,0x28, 0xc3};
+// exe+e1c8d0: destructor loop over owned objects, one of them freed already: next one. Template code, armed by address only.
+static const uint8_t cg_sig_dtor[] = {0x8b,0xc3, 0x48,0x03,0xc5, 0x48,0x8b,0x0c,0xc7, 0x48,0x85,0xc9, 0x74,0x0a, 0x48,0x8b,0x01, 0xba,0x01,0x00,0x00,0x00,
+                                      0xff,0x10, 0xff,0xc3, 0x3b,0x1e, 0x72,0xe2};
+// exe+144335c: notify of a removed listener, result not used. Template code, armed by address only.
+static const uint8_t cg_sig_notify[] = {0xc6,0x40,0x14,0x01, 0x4c,0x8b,0x13, 0x4d,0x8b,0xcb, 0x44,0x8b,0x43,0x28, 0x48,0x8b,0xcb, 0x41,0xff,0x52,0x68,
+                                        0x48,0x8b,0xc3, 0x48,0x83,0xc4,0x20, 0x5b, 0xc3};
+// exe+15f8490: heap compaction moves an anim layer's element array (0xd0 each) and one element has no vtable (a weapon's element overwritten, see
+// "weapon layer watch"): that element is skipped. A count over 64 is a
+// broken array: the loop ends (cg_veh).
+#define CG_LYRNODE_END 0x29
+static const uint8_t cg_sig_lyrnode[] = {0x41,0x8b,0xc7, 0x4c,0x8b,0xce, 0x48,0x69,0xc8,0xd0,0x00,0x00,0x00, 0x4c,0x8b,0xc5, 0x49,0x8b,0xd6, 0x48,0x03,0x4b,0x50,
+                                         0x48,0x8b,0x01, 0xff,0x50,0x50, 0x41,0xff,0xc7, 0x44,0x3b,0xbb,0x90,0x00,0x00,0x00, 0x72,0xd7};
+// exe+15fe855: anim layer of a freed state (behind the "anim ring" guard): the function's own path for no layer.
+static const uint8_t cg_sig_lyrplay[] = {0x48,0x8b,0x5e,0x68, 0x40,0x0f,0x97,0xc7, 0x48,0x8b,0x06, 0x48,0x8b,0xce, 0xc5,0xf8,0x77, 0xff,0x50,0x10,
+                                         0xc5,0xfa,0x10,0x9e,0x9c,0x01,0x00,0x00};
+// exe+1538879: engine assert "m_numDrivenInstances == oldNumDrivenInstance - 1" (FgDrawMgr::DetachInstanceFromAnimData): the mesh is not in the list
+// it is taken out of. The code after the assert is the function's exit.
+static const uint8_t cg_sig_fgdet[] = {0xcc, 0x48,0x85,0xdb, 0x74,0x05, 0x33,0xc9, 0xff,0xd3, 0x90, 0x48,0x8b,0x4c,0x24,0x78};
+
+#define CG_N 43
 static const cg_site g_cg_sites[CG_N] = {
     {"relocator", 0x6c5710, cg_sig_reloc, sizeof cg_sig_reloc, {{7, 0}, {0x13, 0}}, 2, CG_SKIP, 0x16, 0x16, 0,
      "AiFullKnowledge::Relocate pool slot with a null / garbage vtable skipped (was exe+6c5723, 8 players)"},
@@ -133,6 +178,34 @@ static const cg_site g_cg_sites[CG_N] = {
      "anim layer lookup of a missing object: taken as the empty result (was exe+16017df, after a layer list skip)"},
     {"layer reloc", 0x16043b2, cg_sig_lyrreloc, sizeof cg_sig_lyrreloc, {{0x17, 0}, {0x1a, 0}}, 2, CG_SKIP, 0x1d, 0x1d, 0,
      "anim layer relocate of a layer with a null / garbage vtable skipped (was exe+16043cc, 2 players)"},
+    {"component 898", 0x1cee2ab, cg_sig_c898, sizeof cg_sig_c898, {{0x13, 0}, {0x1a, 0}}, 2, CG_SKIP, 0x43f, 0, 0,
+     "update of a component with no data skipped (was exe+1cee2c5, 2 players)"},
+    {"table entry", 0x2029c90, cg_sig_tabent, sizeof cg_sig_tabent, {{9, 0}, {0x18, 0}, {0x1b, 0}}, 3, CG_RET, 0, 0, 0,
+     "table entry of a freed object reads as none (was exe+2029ca8 / 2029c99, 3 players)"},
+    {"handle list", 0x1dfc1d3, cg_sig_hlist, sizeof cg_sig_hlist, {{0x25, 0}, {0x2e, 0}, {0x34, 0}}, 3, CG_SKIP, 0x37, 0x37, 0,
+     "list entry of a removed process skipped (was exe+1dfc1f8, 2 players)"},
+    {"record list", 0x17db931, cg_sig_reclist, sizeof cg_sig_reclist, {{0x22, 0}, {0x28, 0}}, 2, CG_SKIP, 0xcb, 0x2b, 0,
+     "list record of a removed process skipped (was exe+17db953)"},
+    {"process type A", 0x1cd43ce, cg_sig_isproc, sizeof cg_sig_isproc, {{0, 0}, {0xf, 0}}, 2, CG_RET, 0, 0, 0,
+     "type test of a removed process answers no (was exe+1cd43dd)"},
+    {"process type B", 0x1cd43fe, cg_sig_isproc, sizeof cg_sig_isproc, {{0, 0}, {0xf, 0}}, 2, CG_RET, 0, 0, 0,
+     "type test of a removed process answers no (was exe+1cd440d, 2 players)"},
+    {"type bit", 0x14ccb85, cg_sig_typebit, sizeof cg_sig_typebit, {{0x11, 0}}, 1, CG_RET, 0, 0, 0,
+     "type bit of a removed process answers no (was exe+14ccb96, 2 players)"},
+    {"sub-object bool", 0x66a7b0, cg_sig_subbool, sizeof cg_sig_subbool, {{9, 0}, {0xc, 0}}, 2, CG_RET, 0, 0, 0,
+     "virtual bool of a freed sub-object is false (was exe+66a7bc)"},
+    {"null lookup", 0x1357750, cg_sig_look0, sizeof cg_sig_look0, {{9, 0x28}}, 1, CG_RET, 0, 0, 0,
+     "lookup without a result reads 0 (was exe+1357759, 4 players)"},
+    {"owned delete", 0xe1c8d0, cg_sig_dtor, sizeof cg_sig_dtor, {{0xe, 0}, {0x16, 0}}, 2, CG_SKIP, 0x18, 0x18, 0,
+     "delete of an owned object that is freed already skipped (was exe+e1c8e6)"},
+    {"notify", 0x144335c, cg_sig_notify, sizeof cg_sig_notify, {{4, 0}, {0x11, 0}}, 2, CG_SKIP, 0x15, 0x15, 0,
+     "notify of a freed listener skipped (was exe+144336d)"},
+    {"layer element reloc", 0x15f8490, cg_sig_lyrnode, sizeof cg_sig_lyrnode, {{0x17, 0}, {0x1a, 0}}, 2, CG_SKIP, 0x1d, 0x1d, 0,
+     "anim layer element with a null / garbage vtable not relocated (was exe+15f84aa, 9 players, silent)"},
+    {"layer play", 0x15fe855, cg_sig_lyrplay, sizeof cg_sig_lyrplay, {{0, 0}, {8, 0}, {0x11, 0}}, 3, CG_SKIP, 0x5f, 0x14, 0,
+     "anim layer of a freed state not played (was exe+15fe866, 2 players)"},
+    {"fg detach assert", 0x1538879, cg_sig_fgdet, sizeof cg_sig_fgdet, {{0, 0}}, 1, CG_INT3, 0, 0, 0,
+     "mesh that is not in its instance list: detach assert passed (was int3 exe+1538879, 4 players)"},
     {"photo assert", 0xa20630, cg_sig_photo, sizeof cg_sig_photo, {{0, 0}}, 1, CG_INT3, 0, 0, 0,
      "PhotoModeManager::ClosePhotomodeFromPopup assert m_inExitPopUp stepped over (was exe+a20630, Photo Mode opened from the friends page)"},
 #ifdef T2R_EXE_L
@@ -287,6 +360,14 @@ static void cg_install(void) {
     xlog("crash guard: %d of %d engine crash sites + %d of %d null-call sites armed (fail-soft on a freed object)%s%s",
          armed, CG_N, varmed, CGV_N, ml ? "; not found: " : "", miss);
 }
+// offset in sig of the memory call (`call [reg+disp]`) that returns to ret; -1 = not such a call
+static int cgv_call_at(const cg_call *v, int ret) {
+    const uint8_t *s = v->sig;
+    if (ret >= 3 && s[ret - 3] == 0xff && (s[ret - 2] & 0xf8) == 0x50) return ret - 3;
+    if (ret >= 6 && s[ret - 6] == 0xff && (s[ret - 5] & 0xf8) == 0x90) return ret - 6;
+    if (ret >= 2 && s[ret - 2] == 0xff && (s[ret - 1] & 0xf8) == 0x10) return ret - 2;
+    return -1;
+}
 static LONG CALLBACK cg_veh(EXCEPTION_POINTERS *ep) {
     if (!g_cg_on || !ep || !ep->ExceptionRecord || !ep->ContextRecord) return EXCEPTION_CONTINUE_SEARCH;
     DWORD code = ep->ExceptionRecord->ExceptionCode;
@@ -334,6 +415,7 @@ static LONG CALLBACK cg_veh(EXCEPTION_POINTERS *ep) {
         } else {
             if (jumped) c->Rsp += 8;
             c->Rip = at + (uint64_t)s->resume;
+            if (s->sig == cg_sig_lyrnode && (IsBadReadPtr((void *)(c->Rbx + 0x90), 4) || *(uint32_t *)(c->Rbx + 0x90) > 64)) c->Rip = at + CG_LYRNODE_END;
             if (s->mode == CG_SKIPZ) c->Rax = s->ret;
         }
         LONG n = InterlockedIncrement(&g_cg_n[i]);
@@ -345,6 +427,28 @@ static LONG CALLBACK cg_veh(EXCEPTION_POINTERS *ep) {
                  (unsigned long long)c->R15, (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
         return EXCEPTION_CONTINUE_EXECUTION;
     }
+    // the call instruction itself (or the vtable load right before it) faulted: the vtable is null / garbage, nothing was pushed yet
+    if (code == 0xC0000005)
+        for (int i = 0; i < CGV_N; i++) {
+            uint64_t at = g_cgv_at[i];
+            if (!at || rip < at || rip >= at + (uint64_t)g_cgv[i].siglen) continue;
+            const cg_call *v = &g_cgv[i];
+            for (int k = 0; k < v->nr; k++) {
+                int call = cgv_call_at(v, v->ret[k]);
+                if (call < 0 || (rip != at + (uint64_t)call && !(call >= 3 && rip == at + (uint64_t)call - 3 && !memcmp(v->sig + call - 3, "\x48\x8b\x01", 3)))) continue;
+                uint64_t rcx0 = c->Rcx, rax0 = c->Rax;
+                c->Rip = at + (uint64_t)v->ret[k];
+                c->Rax = 0;
+                memset(&c->Xmm0, 0, sizeof c->Xmm0);
+                LONG n = InterlockedIncrement(&g_cgv_n[i]);
+                if (n <= 6)
+                    xlog("crash guard #%ld %s: %s - the call at +%x faulted (vtable %llx, read %llx), rcx %llx rbx %llx rsi %llx rdi %llx, thread %lu, frame %llu",
+                         n, v->name, v->what, call, (unsigned long long)rax0, (unsigned long long)ep->ExceptionRecord->ExceptionInformation[1],
+                         (unsigned long long)rcx0, (unsigned long long)c->Rbx, (unsigned long long)c->Rsi, (unsigned long long)c->Rdi,
+                         (unsigned long)GetCurrentThreadId(), (unsigned long long)g_frame);
+                return EXCEPTION_CONTINUE_EXECUTION;
+            }
+        }
     // only an execute fault (info[0] = 8) at rip itself: the call landed on 0 / garbage, no code there ran
     if (code != 0xC0000005 || ep->ExceptionRecord->NumberParameters < 2 || ep->ExceptionRecord->ExceptionInformation[0] != 8 ||
         ep->ExceptionRecord->ExceptionInformation[1] != rip || IsBadReadPtr((void *)c->Rsp, 8)) return EXCEPTION_CONTINUE_SEARCH;
