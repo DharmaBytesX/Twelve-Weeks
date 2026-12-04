@@ -572,10 +572,10 @@ function createDownloadProgress(list, total, onProgress) {
       lastBytes = done;
       if (onProgress)
         onProgress({
-          done,
+          done: total > 0 ? Math.min(done, total) : done, // a retried part can count twice: never past the total
           total,
           speed,
-          eta: speed > 1 ? (total - done) / speed : null,
+          eta: speed > 1 && total > done ? (total - done) / speed : null,
           file,
           files: list.length,
           filesDone,
