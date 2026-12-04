@@ -14444,8 +14444,76 @@ static int dc_open_ground(void);                  // dcounter.c: an open-ground 
 static void mpace_note_dodged(void);           // melee_pace.c
 static int mhs_is_blow(uint64_t w);
 static int mct_reach_hold(uint64_t me, uint64_t att, uint64_t w, uint64_t ammo, float dmg, uint8_t flag);   // melee_duel_contact.c
+// The bleed-out kill is a credit event, not a shot. winmm's type 3 handler is still the only way
+// to put the downer + weapon into its death report, but it also calls FireAttack, which replays
+// the downer's attack on our body: the gunshot and the shot death reaction played on every
+// bleed-out with nobody firing. The handler's credit write happens before that call; the hook
+// turns the one marked call into winmm's own ForceLocalDeath (health / controller notifies, then
+// RequestState Death), so the report keeps the killer and weapon and no attack is replayed.
+// t2r-bleedout-shot-replay.txt = the old credit hit (A/B).
+enum { BLEED_IDLE, BLEED_ARMED, BLEED_SEEN, BLEED_DONE };
+static volatile int g_bleed_state;                    // armed -> the hook saw the credit hit -> silent death taken
+static volatile int g_bleed_done;                     // the silent Death request was made for this bleed-out
+static uint64_t g_bleed_att, g_bleed_w;              // the credit hit's sender process / downing weapon (the hook only takes this one)
+static int bleed_out_old(void) {
+    static int off = -1;
+    if (off < 0) {
+        off = GetFileAttributesA("t2r-bleedout-shot-replay.txt") != INVALID_FILE_ATTRIBUTES;
+        if (off) xlog("downed: bleed-out shot replay ON (t2r-bleedout-shot-replay.txt) - the old credit hit");
+    }
+    return off;
+}
+// The same net::session::IsConnected ForceLocalDeath checks: source-built winmm 203 entry 0x73100,
+// legacy v1.08 0x18005DA70. Unknown (signature differs) = -1, and the caller keeps the old path.
+static int winmm_is_connected(void) {
+    static void *fn; static int tried;
+    if (!tried) {
+        tried = 1;
+        uint8_t *p = t2r_abi_source() ? (uint8_t *)g_winmm + 0x73100 : (uint8_t *)VMA(0x18005DA70);
+        static const uint8_t sig[3] = {0x0F, 0xB6, 0x05};
+        if (p && !IsBadReadPtr(p, 10) && !memcmp(p, sig, sizeof sig) && p[7] == 0x83 && p[8] == 0xF8 && p[9] == 0x02) fn = p;
+        else xlog("downed: bleed-out IsConnected entry not found - the credit hit keeps the old path");
+    }
+    return fn ? ((int (*)(void))fn)() : -1;
+}
+static int bleed_out_force_death(void) {
+    static int bad;
+    if (bad) return 0;
+    uint8_t *f = (uint8_t *)VMA(0x18002D360);        // winmm net::hooks::ForceLocalDeath (notifies + RequestState Death)
+    static const uint8_t want[6] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28};
+    if (!f || IsBadReadPtr(f, sizeof want) || memcmp(f, want, sizeof want)) {
+        bad = 1;
+        xlog("downed: bleed-out silent Death NOT available (ForceLocalDeath prologue differs) - the credit hit keeps the old path");
+        return 0;
+    }
+    // ForceLocalDeath returns early (after we zeroed health) without a session / local player: keep
+    // the old path instead of leaving a 0-hp alive body with no death edge. State 4 = matched.
+    typedef uint64_t (*fn_lp)(void);
+    int sess = *(volatile int *)VMA(0x180167968), conn = winmm_is_connected();
+    if (!((fn_lp)VMA(0x180050390))() || sess != 4 || conn != 1) {
+        static int nskip; if (LOGCAP(nskip, 10)) xlog("downed: bleed-out ForceLocalDeath skipped (local player missing / session state %d / connected %d) - old path", sess, conn);
+        return 0;
+    }
+    uint64_t zero = 0;
+    dc_call(fnv64("set-player-health"), 1, &zero);
+    ((void (*)(const char *))f)("bled out");
+    xlog("downed: bled out - ForceLocalDeath requested (no credit hit replayed, no shot)");
+    return 1;
+}
 static uint64_t recv_hit_hook(uint64_t me, uint64_t att, uint64_t w, uint64_t ammo, float dmg, uint8_t flag) {
     typedef float (*fn_hp)(uint64_t);
+    typedef uint64_t (*fn_lp)(void);
+    uint64_t lp = ((fn_lp)VMA(0x180050390))();
+    if (InterlockedCompareExchange((volatile LONG *)&g_bleed_state, BLEED_SEEN, BLEED_ARMED) == BLEED_ARMED) {
+        // the type 3 handler targets the local player; a dead downer reaches it as the local player (the trade rule)
+        if ((!g_bleed_att || att == g_bleed_att || att == lp) && w == g_bleed_w && dmg > 249.0f && bleed_out_force_death()) {
+            g_bleed_done = 1; g_bleed_state = BLEED_DONE;
+            return 1;
+        }
+        static int nwrong; if (LOGCAP(nwrong, 10)) xlog("downed: bleed-out credit hit reached the attack path (victim %llx, ours %llx, attacker %llx/%llx, weapon %llx/%llx, dmg %.1f) - old behaviour",
+                                                        (unsigned long long)me, (unsigned long long)lp, (unsigned long long)att, (unsigned long long)g_bleed_att,
+                                                        (unsigned long long)w, (unsigned long long)g_bleed_w, dmg);
+    }
     if (dmg > 0.0f && dmg < 100000.0f) { g_hit_diag_ms = GetTickCount64(); g_hit_diag_until = g_hit_diag_ms + 800; }
     // FUN_18002c7b0(victim, attacker, ...) is not only winmm's type 3 "a hit on US" (victim = FUN_180050390, the local player): winmm's
     // kill of a dead peer's puppet (FUN_1800501d0, damage 1e6, victim = the puppet, attacker = the killer) comes through it too -
@@ -14454,8 +14522,6 @@ static uint64_t recv_hit_hook(uint64_t me, uint64_t att, uint64_t w, uint64_t am
     // and killed (+ the executioner's award, a death with a puppet mid-psync as the attacker -> pt46 crash at exe+b4490f, a camera
     // target handle that no longer resolves). A hit on anybody else goes straight to the engine.
     {
-        typedef uint64_t (*fn_lp)(void);
-        uint64_t lp = ((fn_lp)VMA(0x180050390))();
         // A case: the first of 2 lever action shots dealt no damage (A reacted but no hp was taken, no stinger): B sent the hit
         // (22786), A never logged 'hit received' for it - our Player object was moved by the heap compaction 2 frames after the shot (visdiag
         // 25776 proc 114f148c80 -> 114f148400), so a hit addressed to the OLD object went down the 'a hit on anybody else' path to the engine and
@@ -15728,6 +15794,34 @@ static uint64_t recv3_exec(uint64_t slot, uint8_t *buf, uint64_t len) {
     uint64_t r = g_recv_tramp(slot, 3, buf, len);
     *fin = f0; if (*resv == -1) *resv = r0;
     return r;
+}
+// the bleed-out's kill report (see bleed_out_force_death): winmm's type 3 handler records the
+// downer + weapon (death message, feed, ammo drop), and the marked call takes the no-attack path.
+static void bleed_out_credit(void) {
+    g_bleed_state = BLEED_IDLE; g_bleed_done = 0;
+    int old = bleed_out_old();
+    if (g_down_slot < T2R_MAX_PEERS && g_recv_tramp) {
+        uint8_t hit[0x16] = {0};
+        *(uint64_t *)hit = g_down_hit.w;
+        *(float *)(hit + 0x10) = 250.0f;             // no lethal claim: lastDamager (this event) is the downer; a stale first claim is not reused
+        g_bleed_w = g_down_hit.w;
+        g_bleed_att = 0;
+        {   typedef uint8_t *(*fn_peer)(uint32_t);
+            uint8_t *p = ((fn_peer)t2r_peer)(g_down_slot);
+            uint64_t h = p ? *(uint64_t *)(p + 0x60) : 0;
+            if (h) g_bleed_att = ((uint64_t (*)(uint64_t))VMA(0x18000A200))(h);
+        }
+        g_own_kill_hit = 1; if (!old) g_bleed_state = BLEED_ARMED;
+        g_recv_tramp(g_down_slot, 3, hit, sizeof hit);
+        InterlockedExchange((volatile LONG *)&g_bleed_state, BLEED_IDLE);   // disarm: a late hook thread cannot leave the marker armed
+        g_own_kill_hit = 0;
+    }
+    // no live sender puppet / a guarded handler never reaches the attack hook, or the marked call
+    // fell through: enter Death directly. ForceLocalDeath is a no-op when we are already in Death.
+    if (!old && !g_bleed_done) {
+        if (bleed_out_force_death()) g_bleed_done = 1;
+    }
+    if (!old && !g_bleed_done) xlog("downed: bleed-out did not use the silent Death entry - the credit hit went through the old attack path");
 }
 static int g_no_throw_owner;
 #define MAX_REMOTE_PROJ 8
@@ -25617,13 +25711,10 @@ static void feature_downed(void) {
             // the other clients ragdoll our puppet (feature_remote_deaths: a death right after a down = no death anim)
             own_death_no_anim("bled out");
             // credited to the downer through winmm's own hit message handler (a replay of the
-            // saved hit crashed: its object pointers were stale 15 s later)
-            if (g_down_slot < T2R_MAX_PEERS && g_recv_tramp) {
-                uint8_t hit[0x16] = {0};
-                *(uint64_t *)hit = g_down_hit.w;
-                *(float *)(hit + 0x10) = 250.0f;
-                g_own_kill_hit = 1; g_recv_tramp(g_down_slot, 3, hit, sizeof hit); g_own_kill_hit = 0;
-            }
+            // saved hit crashed: its object pointers were stale 15 s later). The handler records
+            // the killer + weapon for its death report; the hit hook stops its FireAttack, so the
+            // downer's attack (gunshot, shot death) is not replayed on our body.
+            bleed_out_credit();
             // winmm drops the credit hit above while a melee runs (and a 250 hit can kill before it is booked): always set the kill credit
             // (else the death message goes out with killer -1 and the feed says "X Died", pt46)
             trade_credit(g_down_slot, g_down_hit.w, "bleed-out kill-player");
