@@ -32,9 +32,10 @@ pub const RESYNC_S: f64 = 30.0;
 /// py: dedicated.py:31 lock_on (T2R_REGION_LOCK=0: every preference is ignored)
 pub static REGION_LOCK_ON: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_REGION_LOCK", "1") != "0");
 
-/// T2R_DEDICATED_ONLY=1: while dedicated servers are enabled, a match no region can host is not formed. Default OFF: far-region
-/// searchers with no region inside the limit held whole lobbies at 8/8 "finding match"; such a match is player-hosted.
-pub static DED_ONLY: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_DEDICATED_ONLY", "0") == "1");
+/// T2R_DEDICATED_ONLY (default ON): while dedicated servers are enabled, a match no region can host is not formed; its players stay
+/// in the queue. No player-hosted match is ever formed. T2R_DEDICATED_ONLY=0 brings back the player-hosted fallback (it was the default
+/// while far regions had no match server).
+pub static DED_ONLY: LazyLock<bool> = LazyLock::new(|| crate::env_str("T2R_DEDICATED_ONLY", "1") == "1");
 
 /// py: dedicated.py:45 region_area: area (EU / NA / APAC / None) of a T2R_REGIONS name: fra / eu / ams / lon = EU, nyc / sfo / tor / na / us = NA,
 /// sgp / sin / apac / tyo / syd = APAC (the Singapore box).
