@@ -103,6 +103,8 @@ int main(void) {
     reset(23); g_wanted = -1; find(); run(14000); CHECK(!g_gone, "the day is not in yet: it waits");
     run(2000); CHECK(g_gone == 1, "at most 15 s");
     reset(23); C.st = 2; g_wanted = 0; find(); CHECK(g_gone == 1, "no living clan: nothing is in the way");
+    for (int s = 2; s <= 3; s++) { reset(23); C.st = s; CHECK(!cg_gate(CG_REQ) && !cg_gate(CG_FOLLOW), s == 2 ? "a dead clan: no search after the match, no follow before the side pick" : "a clan that survived: the same"); }
+    reset(23); CHECK(cg_gate(CG_REQ) && cg_gate(CG_FOLLOW), "the new side picked: they go on");
     C.st = 1;
     // the risk box
     reset(37); mission(1, 4, 7, 12); find(); CHECK(!g_gone && g_cb.st == 1 && g_cb.r.pct == 100 && g_cb.r.match == 3, "last match of an attack, nothing reached: 100%");
