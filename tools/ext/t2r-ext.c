@@ -4129,7 +4129,7 @@ static int armor_rig_mesh_present(uint64_t chr, const char *mesh, int restore) {
     if (restore) { a[2] = 1; dc_call(fnv64("set-mesh-visible"), 3, a); }
     return present;
 }
-static struct { uint64_t key; int shown, fail, clash_saved, probed, nv_ok, plain, body_ok[ARMOR_RIG_BODY_N]; uint64_t refresh; } g_rig[T2R_MAX_PEERS + 1];
+static struct { uint64_t key, look; int carry; int shown, fail, clash_saved, probed, nv_ok, plain, body_ok[ARMOR_RIG_BODY_N]; uint64_t refresh; } g_rig[T2R_MAX_PEERS + 1];
 static volatile uint8_t g_bp_pup_off[T2R_MAX_PEERS];   // backpack.c: that puppet's worn bag is off (it holds the bag prop): armor_rig_body keeps its bag pair hidden
 static volatile int g_bp_worn_hidden;     // TAB prop out: every worn bag part of our player stays hidden (feature_backpack_prop)
 // mpsnow.c mpsnow_hood_tick: this body wears the winter hood UP ([T2R_US] = ours). armor_rig_body then keeps the hood-DOWN pair (scar-*-hooddown and its
@@ -4262,7 +4262,15 @@ static int armor_wood(int idx) {
 static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int look_i) {
     typeof(g_rig[0]) *r = &g_rig[idx];
     if (idx >= 0 && idx <= T2R_MAX_PEERS) g_rig_wk[idx] = armor_winter_wlf_k(obj_look(chr));       // winter twin: its own pushed clothes
-    if (r->key != key) { memset(r, 0, sizeof *r); r->key = key; r->shown = -1; }
+    uint64_t rlook = obj_look(chr);
+    if (r->key != key) {
+        // The engine moves our player process in memory during a life (the key is its address). The helmet had already hidden the hat then, so
+        // a second save read "hidden" and the hat stayed off after the helmet broke: the first save goes on for the same look.
+        int carry = r->key && r->look == rlook && (r->carry || (r->shown > 0 && (r->shown & 1))), saved = r->clash_saved;
+        memset(r, 0, sizeof *r); r->key = key; r->shown = -1;
+        r->carry = carry; r->clash_saved = saved;
+    }
+    r->look = rlook;
     // the pieces: helmet, vest, helmet without its face shield - the look's own Rattler parts, or the outfit's armour set (CUSTOMIZE, ARMOR)
     const char *pc[3] = {NULL, NULL, NULL}, *const *const mesh = pc;
     for (int k = 0; k < 3; k++) {
@@ -4318,7 +4326,8 @@ static void armor_rig_apply(int idx, uint64_t chr, uint64_t key, int want, int l
          if (r->nv_ok) gvis_set(idx, chr, pc[2], (want & 1) && brk,
                                 brk && (want & 1) ? "armour rig (face shield broken: no-visor helmet on)" : "armour rig (no-visor helmet off)"));
     const char *clash = look_i >= 0 ? cz_body_clash(idx, look_i) : NULL;
-    int helm = want & 1, was_helm = r->shown > 0 && (r->shown & 1);
+    int helm = want & 1, was_helm = r->carry || (r->shown > 0 && (r->shown & 1));
+    r->carry = 0;
     if (clash) {         // the hood / hat the helmet clashes with: hidden while the HELMET shows
         if (helm) {
             // (saved from the instance draw mask, the read gvis_set logs:  lost the KELLIE hair for good after a helmet break - the
