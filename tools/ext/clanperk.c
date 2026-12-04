@@ -157,8 +157,8 @@ static int cp_clip_plan(const char **an, int *mag, int *have, int *extra) {
     return *extra > 0;
 }
 static void cp_give_clip(const cp_perk_t *p, const char *an, int mag, int have, int extra) {
-    uint64_t args[2] = {fnv64(an), (uint64_t)(have + extra)}, ret[64] = {0};
-    g_settotal_orig(ret, 2, args, 0);
+    dc_direct(SID_ADD_QTY, fnv64(an), (uint64_t)extra, 0);      // (as an ammo pickup: set-total-ammo leaves the reserve where the spawn put it)
+    for (int q = 0; q < g_spawnres_n; q++) if (g_spawnres_item[q] == fnv64(an)) g_spawnres_want[q] = have + extra;
     xlog("clanperk: clip %s reserve %d -> %d (magazine %d)", an, have, (int)inv_qty(fnv64(an)), mag);
     cp_use(p, CP_CLIP, "spare clip");
 }
@@ -183,7 +183,7 @@ static void cp_on_spawn(void) {
     int mag = 0, have = 0, extra = 0;
     uint64_t kit = inv_qty(0xa4311670996f650aULL);
     if (kit != ~0ULL && kit < 2) ok |= 1u << CP_MEDKIT; else xlog("clanperk: medkit not needed (carrying %llu)", (unsigned long long)kit);
-    if (g_settotal_orig && cp_clip_plan(&an, &mag, &have, &extra)) ok |= 1u << CP_CLIP; else xlog("clanperk: clip not needed / no primary with room in its reserve");
+    if (cp_clip_plan(&an, &mag, &have, &extra)) ok |= 1u << CP_CLIP; else xlog("clanperk: clip not needed / no primary with room in its reserve");
     ok |= 1u << CP_PARTS;
     int pick = cp_pick_item(&s, g_cp_used, ok);
     if (pick < 0) { xlog("clanperk: struggling (reason %d) but no perk item applies (caps used or nothing needed)", why); return; }

@@ -2485,7 +2485,7 @@ static void skills_on_spawn(void) {
     // Second Chance: +25% / +50% reserve per 2 deaths without a down (max twice)
     int stacks = g_sk_death_streak / 2 > 2 ? 2 : g_sk_death_streak / 2;
     float sc = skl(SK_SECOND) ? stacks * (skl(SK_SECOND) >= 2 ? 0.50f : 0.25f) : 0.0f;
-    for (int i = 0; i < g_spawn_ngun && g_settotal_orig; i++) {
+    for (int i = 0; i < g_spawn_ngun; i++) {
         uint64_t gun = base_weapon(g_spawn_guns[i]);
         const char *ammo = NULL; int start = 0;
         if (gun == fnv64("pistol-beretta") || gun == fnv64("pistol-glock")) { ammo = "ammo-pistol"; start = 10; }
@@ -2501,10 +2501,14 @@ static void skills_on_spawn(void) {
         int have = any ? (int)inv_qty(fnv64(any)) : 0;
         if (any && sc > 0) extra += (int)__builtin_ceilf(have * sc);
         if (!any || extra <= 0) continue;
-        uint64_t args[2] = {fnv64(any), (uint64_t)(have + extra)};
-        uint64_t ret[64] = {0};
-        g_settotal_orig(ret, 2, args, 0);
-        xlog("skills: spawn %s reserve %d -> %d (Gunslinger %d, Second Chance x%.2f)", any, have, have + extra, skl(SK_GUNSLINGER), sc);
+        int cap = reserve_cap_of(gun);
+        if (cap && have + extra > cap) extra = cap > have ? cap - have : 0;      // (2013 reserve cap)
+        if (extra <= 0) continue;
+        // set-total-ammo leaves the reserve where the spawn put it, so the extra rounds are added the way an ammo pickup does (as the spawn ammo's
+        // own shortfall and upgrade_ammo_grant); the spawn reserve check then expects the new total.
+        dc_direct(SID_ADD_QTY, fnv64(any), (uint64_t)extra, 0);
+        for (int q = 0; q < g_spawnres_n; q++) if (g_spawnres_item[q] == fnv64(any)) g_spawnres_want[q] = have + extra;
+        xlog("skills: spawn %s reserve %d -> %d (wanted %d; Gunslinger %d, Second Chance x%.2f)", any, have, (int)inv_qty(fnv64(any)), have + extra, skl(SK_GUNSLINGER), sc);
     }
     if (skl(SK_LUCKY)) xlog("skill: Lucky Break %d (2013 box modifiers)", skl(SK_LUCKY));
     if (skl(SK_SCAV)) xlog("skill: Scavenger %d (2013: kill ammo drops x1.5 / x2, II+ auto pickup, III crafting item)", skl(SK_SCAV));
