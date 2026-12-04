@@ -502,6 +502,19 @@ pub fn selftest(_input: &mut dyn BufRead, out: &mut dyn Write) -> i32 {
             check!(ab_pick(&[c(false, 0.0, 0.9, 0), c(false, 0.0, 0.5, 2), c(false, 0.0, 0.7, 4)], Some(0)) == Some(2), "balance: all from the start: the lowest rated moves");
             check!(ab_pick(&[c(false, 0.0, 0.6, 0), c(false, 9.0, 1.4, 4)], Some(4)) == Some(0), "balance: the best rated player stays, even as the newest joiner");
             check!(ab_pick(&[c(true, 9.0, 0.5, 4), c(false, 0.0, 1.4, 0)], Some(0)).is_none(), "balance: nobody moves twice, the best rated stays: no move");
+            // a player doing well in this match (3+ downs/executions/revives, or the best of its team) is never moved
+            {
+                let tm: Vec<String> = ["abw-a", "abw-b", "abw-c"].iter().map(|s| s.to_string()).collect();
+                ab_live_note("abw-a", "abw-m", 4);
+                ab_live_note("abw-b", "abw-m", 1);
+                let w = ab_doing_well("abw-m", &tm);
+                check!(w.contains("abw-a") && !w.contains("abw-b") && !w.contains("abw-c"), format!("balance: only the player doing well is kept ({:?})", w));
+                ab_live_note("abw-a", "abw-m", 2);
+                let w = ab_doing_well("abw-m", &tm);
+                check!(w.contains("abw-a") && w.len() == 1, format!("balance: the best of its team is kept even under the score ({:?})", w));
+                check!(ab_doing_well("abw-none", &tm).is_empty(), "balance: no counts yet = nobody kept");
+                AB_LIVE.lock().remove("abw-m");
+            }
             let pl: Vec<String> = sim[..6].to_vec();
             for t in &pl {
                 PARTIES.leave(t);

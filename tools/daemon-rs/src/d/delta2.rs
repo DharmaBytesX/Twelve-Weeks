@@ -3,6 +3,7 @@
 //! voice room push, the 0xC4 report op, public_map_pool, the join-in-progress "could not reach the host" memory.
 //! Python names kept; `// py:` lines give the new file's lines (scratch py202full).
 use super::*;
+use crate::clan::clan as cl;
 use crate::{clock, py, voiceroom};
 use indexmap::IndexMap;
 use parking_lot::Mutex;
@@ -175,7 +176,41 @@ pub fn region_lock_filter(ready: &[String]) -> Vec<String> {
 // ---------------------------------------------------------------- daemon.py: fair clan days
 pub static CLAN_FAIR: LazyLock<bool> = LazyLock::new(|| !matches!(crate::env_str("T2R_CLAN_FAIR", "1").as_str(), "" | "0"));
 /// join progress (max of the clock and the lives used) from which a backfill is protected
-pub static LATE_PROTECT: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_LATE_PROTECT", 0.5));
+pub static LATE_PROTECT: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_LATE_PROTECT", 0.25));
+/// from this progress on the supplies of a late joiner count times 1 / (1 - progress), at most 3, and a deficit is forgiven, in every mode
+/// (a day above x1.6 = 37.5 % done does not count as a day). 2 = only the lives decide, as before.
+pub static LATE_SOFT: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_LATE_SOFT", 0.1));
+/// a clan that would lose at least this share in its running attack does not join a match that is past JIP_RISK_PROG (0 = off)
+pub static JIP_RISK: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_JIP_RISK", 0.99));
+pub static JIP_RISK_PROG: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_JIP_RISK_PROG", 0.05));
+/// token -> (time read, its clan's attack_risk): read outside MM.lock by jip_pass, asked in jip_pick
+static JIP_RISK_OF: LazyLock<Mutex<HashMap<String, (f64, f64)>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+pub const JIP_RISK_TTL: f64 = 15.0;
+
+/// refresh the clan risk of the players that search (never under MM.lock: reads the database)
+pub fn jip_risk_read(tokens: &[String]) {
+    if *JIP_RISK <= 0.0 {
+        return;
+    }
+    let now = clock::now();
+    for t in tokens {
+        if JIP_RISK_OF.lock().get(t).is_some_and(|v| now - v.0 < JIP_RISK_TTL) {
+            continue;
+        }
+        let r = db::db_read(|c| Ok(cl::attack_risk(&cl::load(c, &clan_key_r(c, t)?)?))).unwrap_or(0.0);
+        let mut m = JIP_RISK_OF.lock();
+        let was = m.insert(t.clone(), (now, r)).map(|v| v.1).unwrap_or(0.0);
+        m.retain(|_, v| now - v.0 < 600.0);
+        drop(m);
+        if (r >= *JIP_RISK) != (was >= *JIP_RISK) {
+            dlog!("jip:", tag(t), format!("its clan {} in the running attack", if r >= *JIP_RISK { "can lose everyone - no running matches" } else { "no longer risks everyone" }));
+        }
+    }
+}
+
+pub fn jip_at_risk(token: &str) -> bool {
+    *JIP_RISK > 0.0 && JIP_RISK_OF.lock().get(token).is_some_and(|v| v.1 >= *JIP_RISK)
+}
 /// ... or the joiner's team had at most this share of the enemy team's lives at the join
 pub static LATE_BEHIND: LazyLock<f64> = LazyLock::new(|| crate::env_parse("T2R_LATE_BEHIND", 0.5));
 /// user 11-24: a join past 70 % of the match does not use the booster up
@@ -284,6 +319,9 @@ pub fn clan_fair_reason(token: &str, mid: &str) -> String {
                 return "backfill into the team behind on lives".to_string();
             }
         }
+    }
+    if TEAM_SWAP.lock().get(mid).is_some_and(|m| m.contains_key(token)) && crate::env_on("T2R_CLAN_FAIR_MOVED", true) {
+        return "moved to the other team during the match".to_string();
     }
     let pr = MATCH_PRES.lock().get(mid).and_then(|m| m.get(token)).copied();
     if let Some(pr) = pr {

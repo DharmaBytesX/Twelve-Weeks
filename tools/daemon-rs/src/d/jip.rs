@@ -356,6 +356,14 @@ impl MMState {
                     continue;
                 }
             }
+            // a clan that can lose everyone in its attack needs whole matches: it only starts new ones (its own seat stays open to it)
+            if !in_pl && jip_at_risk(token) {
+                let p = join_progress(Some(ck), lv, 0, now).0.max(INT.lead_frac(&mid).unwrap_or(0.0));
+                if p >= *JIP_RISK_PROG {
+                    why_not.push(format!("{}: {} % done and its clan can lose everyone in the running attack", mid, py::fixed(100.0 * p, 0)));
+                    continue;
+                }
+            }
             if !back && *LOBBY_KEEP && *REQUEUE {
                 let kept: Vec<String> = self.rq.kept(&mid, None).into_iter().filter(|k| k != token && !pl.contains(k)).collect();
                 if !kept.is_empty() && active.len() as i64 + need + kept.len() as i64 > *MATCH_SIZE {
@@ -809,15 +817,25 @@ impl MatchMaker {
         }
         g.departed_t.remove(token);
         let lives_ok = lv.is_some_and(|l| now - l.2 <= 3.0 * *JIP_CLOCK_TTL && l.0.min(l.1) < *LIVES_START);
-        if old_key != new_key && !moved && lives_ok {
+        let mut mult = 0.0f64;
+        if lives_ok {
             let l = lv.unwrap_or((0, 0, 0.0));
-            g.late_mult.insert(token.to_string(), (mid.clone(), (*LIVES_START as f64 / std::cmp::max(1, l.0.min(l.1)) as f64).min(3.0)));
+            mult = (*LIVES_START as f64 / std::cmp::max(1, l.0.min(l.1)) as f64).min(3.0);
+        }
+        // the same by how much of the match is over, in every mode: the later the join, the less a day can cost
+        let soft = join_progress(ck, lv, team, now).0.max(INT.lead_frac(&mid).unwrap_or(0.0)).min(1.0);
+        if soft >= *LATE_SOFT {
+            mult = mult.max((1.0 / (1.0 - soft).max(0.1)).min(3.0));
+        }
+        if old_key != new_key && !moved && mult > 0.0 {
+            g.late_mult.insert(token.to_string(), (mid.clone(), mult));
         } else {
             g.late_mult.remove(token);
         }
         if old_key != new_key && !moved {
             AB_JOINED.lock().entry(mid.clone()).or_default().entry(token.to_string()).or_insert(now);
             let (prog, behind) = join_progress(ck, lv, team, now);
+            let prog = if *LATE_SOFT <= 1.0 { prog.max(soft) } else { prog };
             g.late_prog.insert(token.to_string(), (mid.clone(), prog, behind));
             dlog!("jip: join progress", tag(token), format!("{} %{}", py::fixed(100.0 * prog, 0), if behind != 0 { ", its team behind on lives" } else { "" }));
         } else {
@@ -979,6 +997,7 @@ pub fn jip_pass() {
         return;
     }
     let ready = MM.jip_ready();
+    jip_risk_read(&ready);
     let mut done: HashSet<String> = HashSet::new();
     for token in &ready {
         if done.contains(token) {

@@ -905,6 +905,37 @@ pub static AB_FAIR_PICK: LazyLock<bool> = LazyLock::new(|| crate::env_on("T2R_AB
 pub static AB_JOINED: LazyLock<Mutex<HashMap<String, HashMap<String, f64>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// one player of the larger team: (already moved once, joined at (0 = from the start), rating, slot). Returns the slot to move.
+/// No team swaps that punish players who have been doing well: mid -> {token: downs + executions + revives in this match}, from the
+/// ext's live counters (op 0xAB). A player with AB_KEEP_SCORE or more, or the best of its team, is never moved by the auto balance; a moved
+/// player's clan day is protected (clan_fair_reason). T2R_AB_KEEP_SCORE=0 = off.
+pub static AB_LIVE: LazyLock<Mutex<HashMap<String, HashMap<String, i64>>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+pub static AB_KEEP_SCORE: LazyLock<i64> = LazyLock::new(|| crate::env_parse("T2R_AB_KEEP_SCORE", 3i64));
+pub fn ab_live_note(token: &str, mid: &str, score: i64) {
+    let mut m = AB_LIVE.lock();
+    m.entry(mid.to_string()).or_default().insert(token.to_string(), score);
+    if m.len() > 400 {
+        let k = m.keys().next().cloned().unwrap_or_default();
+        m.remove(&k);
+    }
+}
+/// the players of `team` the auto balance must not move because they have been doing well
+pub fn ab_doing_well(mid: &str, team: &[String]) -> HashSet<String> {
+    let mut out = HashSet::new();
+    if *AB_KEEP_SCORE <= 0 {
+        return out;
+    }
+    let m = AB_LIVE.lock();
+    let Some(s) = m.get(mid) else { return out };
+    let sc = |t: &String| s.get(t).copied().unwrap_or(0);
+    let top = team.iter().map(sc).max().unwrap_or(0);
+    for t in team {
+        if sc(t) >= *AB_KEEP_SCORE || (top > 0 && sc(t) == top) {
+            out.insert(t.clone());
+        }
+    }
+    out
+}
+
 pub fn ab_pick(c: &[(bool, f64, f64, usize)], best: Option<usize>) -> Option<usize> {
     c.iter()
         .filter(|x| !x.0 && Some(x.3) != best)
@@ -940,6 +971,7 @@ pub fn auto_balance_tick() {
         let ids: HashSet<&String> = live.iter().map(|l| &l.0).collect();
         AB_NEXT.lock().retain(|k, _| ids.contains(k));
         AB_JOINED.lock().retain(|k, _| ids.contains(k));
+        AB_LIVE.lock().retain(|k, _| ids.contains(k));
     }
     let ph = "f0".repeat(30);
     for (mid, pl, dep, ck, joining, lv) in live {
@@ -1025,11 +1057,13 @@ pub fn auto_balance_tick() {
                 let rate = |t: &String| sk.get(t).copied().unwrap_or(SKILL_NEW);
                 let best = team.iter().max_by(|a, b| rate(&a.1).total_cmp(&rate(&b.1))).map(|x| x.0);
                 let joined = AB_JOINED.lock().get(&mid).cloned().unwrap_or_default();
-                let rows: Vec<(bool, f64, f64, usize)> = cands.iter().map(|c| (c.0, joined.get(&c.3).copied().unwrap_or(0.0), rate(&c.3), c.2)).collect();
+                let well = ab_doing_well(&mid, &team.iter().map(|x| x.1.clone()).collect::<Vec<_>>());
+                let rows: Vec<(bool, f64, f64, usize)> =
+                    cands.iter().filter(|c| !well.contains(&c.3)).map(|c| (c.0, joined.get(&c.3).copied().unwrap_or(0.0), rate(&c.3), c.2)).collect();
                 match ab_pick(&rows, best) {
                     Some(i) => (i, pl[i].clone()),
                     None => {
-                        dlog!(format!("TEAMS auto-balance: match {} is {} v {} - nobody can move fairly (best player / already moved once)", mid, n[0], n[1]));
+                        dlog!(format!("TEAMS auto-balance: match {} is {} v {} - nobody can move fairly (best player / doing well in this match ({}) / already moved once)", mid, n[0], n[1], well.len()));
                         break;
                     }
                 }

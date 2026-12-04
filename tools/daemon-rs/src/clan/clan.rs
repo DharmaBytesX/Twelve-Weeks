@@ -874,6 +874,25 @@ fn event_step(day: i64, cr: &mut Crowd, meta: &mut Map<String, Value>, r: &mut M
     }
 }
 
+/// The share of the clan the running attack takes if nothing more is done for its mission (0 = no attack runs): a late joiner with few
+/// minutes left cannot change it, so a share of 1 keeps a player out of running matches (jip).
+pub fn attack_risk(clan: &Value) -> f64 {
+    if gi(clan, "status", 0) != ALIVE {
+        return 0.0;
+    }
+    let s = event_window(gi(clan, "day", 0));
+    let Some(ev) = EVENT_DAYS.get(&s).filter(|e| !e.growth) else { return 0.0 };
+    let meta = meta_map(clan);
+    let tier = match mission_obj(&meta) {
+        Some(m) => {
+            let id = gm(&m, "id", 0);
+            goals_reached(id, rep_of(&meta, id), gm(&m, "prog", 0))
+        }
+        None => 0,
+    };
+    ev.pcts.get(tier.max(0) as usize).copied().unwrap_or(0.0).abs()
+}
+
 // py: clan.py:450 mission_goals
 /// The three tier goals of mission `mid` after `repeats` completed runs (the goals do not scale with the clan).
 pub fn mission_goals(mid: i64, repeats: i64) -> [i64; 3] {
