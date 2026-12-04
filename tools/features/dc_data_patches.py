@@ -796,7 +796,10 @@ FACTIONS_2013 = {
 #   None = 2013 has no reticle-bloom-def for that gun (bolt rifle, Shorty): no deviation at all.
 # Shotgun pump / bow / crossbow: no 2013 def and TLOU2's is already 0 - untouched.
 AIM_2013 = {
-    "rifle-vepr":             ("variable-rifle",   0.20, 0.3, 20, [(0, .23), (1.5, .60), (1000, .75)], [(0, 0), (5, 0), (40, .50), (1000, .66)]),
+    # Variable Rifle spam fix: one shot's bloom took .3 s to go = the .30 s interval, so full-speed fire stayed at the standing .23 deg.
+    # Now .5 s: paced (>= .5 s) shots stay at .23, full speed adds ~.08 deg per shot (base) to the 1.05 cap.
+    "rifle-vepr":             ("variable-rifle",   0.20, 0.3, 20, [(0, .23), (1.5, .60), (1000, .75)], [(0, 0), (5, 0), (40, .50), (1000, .66)],
+                               {"gone": 0.5}),
     # Semi-Auto Rifle (the crosshair got rather large when shooting consecutively): the straight 2013 port (shot .25, cap
     # = worst move .70 + the 2013 +0x10 delay .4 = 1.10 deg, one shot gone in 1.36 s x .25/.85 = .4 s) let spam fire climb to 4.4x the standing .25 deg
     # (38 cm at 20 m) because TLOU2 holds the bloom while the player-state check is true.  Last element = overrides: shot .15 (between the auto .13 and
