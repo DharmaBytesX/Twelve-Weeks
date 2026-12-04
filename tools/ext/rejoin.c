@@ -70,7 +70,7 @@ static int rj_build(uint8_t *out, uint32_t me) {
     for (int i = 0; i < 12; i++) h.cw_wn[i] = (uint8_t)(g_cw_wn[i] > 255 ? 255 : g_cw_wn[i]);
     if (g_keep_valid) {
         h.kit = 1; h.bal = g_carry_parts_live; h.helm = g_helm; h.vest = g_vest; h.armor_buys = (uint8_t)g_armor_buys; h.machete = g_machete_owned != 0;
-        h.bought = *(volatile uint8_t *)(VMA(0x180135388) + 0x2c68) != 0;
+        if (*(volatile uint8_t *)(VMA(0x180135388) + 0x2c68)) { int t = pac_total(); h.bought = (uint8_t)(1 + (t < 0 ? 0 : t > 254 ? 254 : t)); }   // 0 = none, else 1 + its rounds
         for (int i = 0; i < 5; i++) h.util[i] = (uint16_t)rj_u16((int)g_keep_util[i]);
         for (int i = 0; i < 6; i++) h.ing[i] = (uint16_t)rj_u16((int)g_keep_ing[i]);
         h.keep_melee = g_keep_melee; h.last_melee = g_last_melee; h.keep_hp = (int16_t)g_keep_melee_hp; h.last_hp = (int16_t)g_last_melee_hp;
@@ -115,7 +115,7 @@ static void rj_apply(const uint8_t *b, int n, uint32_t me, uint64_t now) {
         if (h.kit && g_no_kit_carry <= 0 && GetFileAttributesA("t2r-no-kit-carry.txt") == INVALID_FILE_ATTRIBUTES) {
             memset(&g_carry, 0, sizeof g_carry);
             g_carry.valid = 1; g_carry.at = now; g_carry.parts = h.bal; g_carry.helm = h.helm; g_carry.vest = h.vest;
-            g_carry.armor_buys = h.armor_buys; g_carry.machete = h.machete; g_carry.bought = h.bought;
+            g_carry.armor_buys = h.armor_buys; g_carry.machete = h.machete; g_carry.bought = h.bought != 0; g_carry.pac = h.bought - 1;
             for (int i = 0; i < 5; i++) g_carry.util[i] = h.util[i];
             for (int i = 0; i < 6; i++) g_carry.ing[i] = h.ing[i];
             g_carry.keep_melee = h.keep_melee; g_carry.last_melee = h.last_melee; g_carry.keep_melee_hp = h.keep_hp; g_carry.last_melee_hp = h.last_hp; g_carry.keep_miss = h.keep_miss;

@@ -585,6 +585,10 @@ def stage_modfs(salt=0):
     dc_data_patches.patch_satchel_item_name(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))   # the supply satchel pickup (parts item) reads 'Supply Satchel'
     if os.environ.get("T2R_GIFT", "1") != "0":
         dc_data_patches.add_gift_item(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))      # Crafter gift item (gift.c)
+    if dc_data_patches.MILSNIPER_AMMO_ON:
+        dc_data_patches.patch_milsniper_ammo_item(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))   # the Military Sniper's own ammo item
+    if dc_data_patches.OWN_AMMO_ON:
+        dc_data_patches.add_own_ammo_items(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))      # the other purchasables' own ammo items
     if dc_data_patches.ASSAULT_AMMO_ON:
         dc_data_patches.patch_assault_ammo_item(os.path.join(STAGE, "bin", "dc1", "player-inventory.bin"))   # the Assault Rifle's own ammo item (M4 icon, 2013 cap)
     mdata = bytearray(open(modules, "rb").read())        # the file grew: modules.bin lists sizes
@@ -848,6 +852,8 @@ def stage_modfs(salt=0):
         weapon_clone.clone_weapon(os.path.join(STAGE, "bin", "dc1"), dc_data_patches.MILSNIPER_SRC, dc_data_patches.MILSNIPER, None, None, None,
                                   dc_data_patches.MILSNIPER_ACTOR, {dc_data_patches.CAN_JOINT: 0}, dc_data_patches.MILSNIPER_MUZZLE_DZ or None)
         dc_data_patches.patch_m14_gameplay(wg, dc_data_patches.MILSNIPER, dc_data_patches.MILSNIPER_STATS)
+        if dc_data_patches.MILSNIPER_AMMO_ON:
+            dc_data_patches.patch_milsniper_ammo(wg)        # its own ammo pool, not the hunting rifle's
         weapon_clone.set_art_sfx(wa, dc_data_patches.MILSNIPER, dc_data_patches.MILSNIPER_SFX, dc_data_patches.MILSNIPER_AUDIO)
         dc_data_patches.patch_milsniper_scope_reticle(wg)      # own scope view (mil-dot widget), the hunting rifle keeps the shared one
         if dc_data_patches.MILSNIPER_NO_RECHAMBER:       # semi-auto at 2013's 0.4 s: no bolt cycle after the shot
@@ -940,6 +946,8 @@ def stage_modfs(salt=0):
     # 2 rifle, 1 pistol) - try rifle for the reticle (+0x1c0 was not it)
     # (+0x2c weapon class 2 gave it the bolt rifle's rechamber animation - reverted; reticle open)
     # Double Barrel: 2013 big circle (after the Shorty clone, which copies the over-under and keeps its own reticle)
+    if dc_data_patches.OWN_AMMO_ON:
+        dc_data_patches.patch_own_ammo(wg)                  # the purchasables that shared a pool (after their clones)
     if dc_data_patches.DRAGON_ON:
         # Dragon's Buckshot: Abby's over-under as the game has it (cloned BEFORE set_art_model moves the Double Barrel to the side-by-side
         # below), with its upgrade sets / bundles (upgrades=True: t2r-ext FREE_BUNDLES puts stock + bullet-loops + barrel on from spawn); the firearm
@@ -947,6 +955,8 @@ def stage_modfs(salt=0):
         weapon_clone.clone_weapon(os.path.join(STAGE, "bin", "dc1"), dc_data_patches.DBL_WEAPON, dc_data_patches.DRAGON)
         dc_data_patches.patch_tac_reticle(wg, dc_data_patches.DRAGON, dc_data_patches.DBL_RETICLES)
     dc_data_patches.patch_tac_reticle(wg, dc_data_patches.DBL_WEAPON, dc_data_patches.DBL_RETICLES)
+    if dc_data_patches.OWN_AMMO_ON:
+        dc_data_patches.verify_own_ammo(os.path.join(STAGE, "bin", "dc1"))
     dc_data_patches.patch_tac_art_reticle(os.path.join(STAGE, "bin", "dc1", "weapon-art.bin"))
     if dc_data_patches.DBL_MODEL_ON:
         # Double Barrel on Abby's side-by-side model (tools/models/dbl_barrel.py; pak shipped below with the other actors)

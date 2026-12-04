@@ -2487,6 +2487,7 @@ static void skills_on_spawn(void) {
     float sc = skl(SK_SECOND) ? stacks * (skl(SK_SECOND) >= 2 ? 0.50f : 0.25f) : 0.0f;
     for (int i = 0; i < g_spawn_ngun; i++) {
         uint64_t gun = base_weapon(g_spawn_guns[i]);
+        if (is_purchasable(gun)) continue;                  // a bought gun gets no rounds at a spawn
         const char *ammo = NULL; int start = 0;
         if (gun == fnv64("pistol-beretta") || gun == fnv64("pistol-glock")) { ammo = "ammo-pistol"; start = 10; }
         else if (gun == fnv64("pistol-cz75-enforcer")) { ammo = "ammo-pistol"; start = 8; }

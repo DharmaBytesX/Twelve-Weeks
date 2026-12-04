@@ -108,10 +108,14 @@ static void b13_add(uint64_t item, uint32_t count, int kind) {
 // read "less than one recipe's worth" (boxes gave 1-4 units and nothing was craftable).
 #define B13_ING_UNITS 4
 static uint32_t b13_ing_size(uint64_t ing) { (void)ing; return B13_ING_UNITS; }
+// t2r-box-power-ammo.txt = the old rows for the other purchasables too
+static int b13_purch_box(const char *gun) {
+    return !strcmp(gun, "crossbow") || GetFileAttributesA("t2r-box-power-ammo.txt") != INVALID_FILE_ATTRIBUTES;
+}
 static const char *b13_name(uint64_t item) {
     static const char *const N[] = {"alcohol", "rag", "canister", "explosive", "binding", "blade", "health-kit",
         "pipe-bomb", "molotov", "smoke-bomb", "shiv", "crowbar", "machete", "tomahawk", "hatchet", "two-by-four", "baseball-bat",
-        "lead-pipe", "pipe-wrench", "hammer-modern", "hammer-scar", "club-1h-police", "club-1h-scar", "health-small", "ammo-pistol", "ammo-revolver", "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-rifle-tommy", "ammo-arrow",
+        "lead-pipe", "pipe-wrench", "hammer-modern", "hammer-scar", "club-1h-police", "club-1h-scar", "health-small", "ammo-pistol", "ammo-revolver", "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-rifle-tommy", MILSNIPER_AMMO, PUMP_AMMO, DBL_AMMO, GALIL_AMMO, VZ58_AMMO, "ammo-arrow",
         "ammo-crossbow", "ammo-shotgun", "ammo-shotgun-baserri", "parts"};
     for (size_t i = 0; i < sizeof N / sizeof *N; i++) if (fnv64(N[i]) == item) return N[i];
     return "?";
@@ -390,6 +394,8 @@ static void b13_ammo(float kdr) {
         const char *ammo = gun && *gun ? ammo_of_gun(gun) : NULL;
         if (!gun || !ammo) continue;
         uint64_t g = fnv64(gun), gb = base_weapon(g), a = fnv64(ammo);
+        // no box ammo for a purchasable, only for the Crossbow (kill and execution drops keep their rows)
+        if (slot == 2 && !b13_purch_box(gun)) { xlog("supply box 2013: %s - no box ammo (a purchasable; only the Crossbow's is in boxes)", gun); continue; }
         if (g_b13_uber && slot == 2) {                 // 2013 LMS box: the purchasable as a full weapon pickup = its full reserve here
             int cap = reserve_cap_of(g), have = (int)inv_qty(a);
             if (a != done[0] && a != done[1] && cap > have) { b13_add(a, (uint32_t)(cap - have), B13_K_AMMO); done[slot] = a; }
@@ -400,9 +406,6 @@ static void b13_ammo(float kdr) {
         for (size_t i = 0; i < sizeof B13_AMMO / sizeof *B13_AMMO && r < 0; i++)
             if (fnv64(B13_AMMO[i].gun) == g || fnv64(B13_AMMO[i].gun) == gb) r = (int)i;
         if (r < 0 || a == done[0] || a == done[1] || a == done[2]) { xlog("supply box 2013: %s - no box ammo (2013 power weapon / unknown)", gun); continue; }
-        // supply boxes give no ammunition for the assault rifle and El Diablo - boxes only; kill / execution drops keep their rows
-        if ((g == fnv64(ASSAULT_ID) || gb == fnv64(ASSAULT_ID) || g == fnv64("pistol-el-diablo") || gb == fnv64("pistol-el-diablo") || g == fnv64(VZ58_ID)) &&
-            GetFileAttributesA("t2r-box-power-ammo.txt") == INVALID_FILE_ATTRIBUTES) { xlog("supply box 2013: %s - no box ammo (Assault Rifle / El Diablo / Combat Rifle /)", gun); continue; }
         done[slot] = a;
         int have = (int)inv_qty(a), tier = kdr <= 0.75f ? 0 : kdr <= 2.5f ? 1 : 2;
         int ideal = B13_AMMO[r].ideal[tier], big = B13_AMMO[r].big, small = B13_AMMO[r].small;

@@ -69,7 +69,7 @@ static float isp_up(const char *item) {
     static const struct { const char *id; float up; } MEAS[] = {{"molotov", 0.090f}, {"smoke-bomb", 0.005f}, {"pipe-bomb", 0.046f}, {"stun-bomb", 0.046f},
         {"trap-mine", 0.003f}, {"shiv", 0.038f}};
     static const char *const FLUSH[] = {"health-kit", "health-small", "alcohol", "rag", "canister", "explosive", "binding", "blade", "ammo-pistol", "ammo-revolver",
-        "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-rifle-tommy", "ammo-shotgun", "ammo-shotgun-baserri"};
+        "ammo-revolver-joel", "ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", "ammo-rifle-tommy", MILSNIPER_AMMO, PUMP_AMMO, DBL_AMMO, GALIL_AMMO, VZ58_AMMO, "ammo-shotgun", "ammo-shotgun-baserri"};
     if (!item) return 0.06f;
     for (size_t i = 0; i < sizeof FLUSH / sizeof *FLUSH; i++) if (!strcmp(item, FLUSH[i])) return 0.003f;
     if (!strcmp(item, "ammo-arrow") || !strcmp(item, "ammo-crossbow")) return 0.017f;
@@ -172,6 +172,7 @@ static const char *isp_ammo_for_me(const char *cls, uint64_t salt, uint64_t *cou
         const char *gun = b13_loadout_gun(&l, ORDER[k]);
         const char *ammo = gun && *gun ? ammo_of_gun(gun) : NULL;
         if (!gun || !ammo) continue;
+        if (ORDER[k] == 2 && !b13_purch_box(gun)) continue;                // a purchasable: only the Crossbow (as the supply box)
         uint64_t g = fnv64(gun), gb = base_weapon(g);
         int r = -1;
         for (size_t i = 0; i < sizeof B13_AMMO / sizeof *B13_AMMO && r < 0; i++)

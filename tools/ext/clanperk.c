@@ -141,6 +141,7 @@ static int cp_clip_plan(const char **an, int *mag, int *have, int *extra) {
     *an = NULL;
     for (int i = 0; i < g_spawn_ngun && best < 0; i++) {
         uint64_t g = base_weapon(g_spawn_guns[i]);
+        if (is_purchasable(g)) continue;                    // (a bought gun gets no rounds at a spawn)
         for (size_t k = 0; k < sizeof SPAWN_AMMO / sizeof *SPAWN_AMMO; k++) {
             uint64_t sg = SPAWN_AMMO[k].gun ? SPAWN_AMMO[k].gun : fnv64(SPAWN_AMMO[k].name);
             if (sg != g) continue;

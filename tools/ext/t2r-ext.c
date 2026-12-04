@@ -1647,6 +1647,13 @@ static int upgrade_cost(uint64_t wid, int level) {       // level 0 -> price of 
 // its OWN ammo pool (was the Full-Auto Rifle's ammo-rifle-mpx5 = shared reserve + the 5.56 bullet as pickup picture): the game's unused
 // ammo-rifle-tommy (SP Tommy rifle only), dc_data_patches.ASSAULT_AMMO - 2013 had its own type 018e9b2e, max carried 30
 #define ASSAULT_AMMO "ammo-rifle-tommy"
+// the Military Sniper's own ammo pool (dc_data_patches.MILSNIPER_AMMO: an unused game item), not the hunting rifle's ammo-rifle
+#define MILSNIPER_AMMO "ammo-xcaliber-shot-shell"
+// the own pools of the other purchasables that shared one (dc_data_patches.OWN_AMMO)
+#define PUMP_AMMO "ammo-shotgun-net"
+#define DBL_AMMO "ammo-shotgun-rock-salt"
+#define GALIL_AMMO "ammo-rifle-galil"
+#define VZ58_AMMO "ammo-rifle-variable"
 // 2013 Launcher (GEAR UP purchasable row 9, dc_data_patches.EXPBOW, expbow2013.c) as TLOU2's EXPLOSIVE BOW: a clone of Ellie's bow (weapon id below, the bow's model /
 // anims / sounds / draw) that fires only ammo-arrow-explosive (the game's own explosive arrow: model, trail, tracer loop, SP explosion) with the 2013 Launcher's ammo /
 // price numbers; the blast is ex13 kind EX13_LAUNCH with the Launcher's rings. bow_arc_tick draws its aim arc too from its own bullet settings.
@@ -1856,7 +1863,7 @@ static const struct { const char *weapon; uint32_t def; int burst; int mag[3]; f
     // a worse frontier rifle; now under the Frontier's FR_CYC 1.10 / 0.95 / 0.80 at every level with RE-TIMED copies: the bolt's own motion at
     // x1.6 .. x2.1, the holds between cut, tools/part1/vintage_bolt.CYCLE; the interval = the cycle in weapon_stats_apply), reload x1 / 1.1 / 1.2 and kick 115 / 100 / 80 yaw 10 like the Frontier, reserve cap 12
     // Both fire rates slower, the Frontier even slower: 1.15 / 1.05 / 0.95 s, still 0.14 / 0.11 / 0.08 s under the Frontier's 1.29 / 1.16 / 1.03
-    {VINTAGE_ID, 0, 0, {2, 3, 4}, {1.15f, 1.05f, 0.95f}, {1, 1.1f, 1.2f}, {115, 100, 80}, {115, 100, 80}, {10, 10, 10}, 12},    // Combat Rifle (vz58, a GEAR UP purchasable: never upgraded, so one flat level). Between the Semi-Auto Rifle's upgrade I and
+    {VINTAGE_ID, 0, 0, {2, 3, 4}, {1.15f, 1.05f, 0.95f}, {1, 1.1f, 1.2f}, {115, 100, 80}, {115, 100, 80}, {10, 10, 10}, 12},    // Combat Rifle (vz58, a GEAR UP purchasable: never upgraded, so one flat level). Between the Semi-Auto Rifle's upgrade I and
     // II and as precise as its upgrade II: shot 0.33 s (u1 0.35 / u2 0.325), magazine 13 (11 / 14), reload x1.35 (x1.25 / x1.5), kick 70 / 70
     // yaw 15 (= u2; aim deviation = the Semi-Auto's row, dc_data_patches.AIM_2013), reserve cap 20 (was reserve_cap_of's VZ58 case)
     {VZ58_ID, 0, 0, {13, 13, 13}, {0.33f, 0.33f, 0.33f}, {1.35f, 1.35f, 1.35f}, {70, 70, 70}, {70, 70, 70}, {15, 15, 15}, 20},
@@ -2709,10 +2716,13 @@ static void dead_ammo_queue(const char *gun, const char *ammo, int n) {
     g_dead_ammo[k].n += n;
     xlog("dead store: %s ammo bought while dead - %d %s held for the respawn (%d held)", gun, n, ammo, g_dead_ammo[k].n);
 }
+static void pac_bought(uint64_t item, int n);
+static int is_purchasable(uint64_t w);
 static void dead_buys_after_spawn(void) {             // end of the spawn kit (after the spawn reserve, the purchasable's carried rounds, skills)
     for (int k = 0; k < g_n_dead_ammo; k++) {
         int r0 = (int)inv_qty(g_dead_ammo[k].item);
         dc_direct(0x7258db3b9e03e625ULL /* player-inventory-add-item-quantity */, g_dead_ammo[k].item, (uint64_t)g_dead_ammo[k].n, 0);
+        pac_bought(g_dead_ammo[k].item, (int)inv_qty(g_dead_ammo[k].item) - r0);
         xlog("dead store: respawn - %s %d -> %d (+%d bought while dead)", g_dead_ammo[k].name, r0, (int)inv_qty(g_dead_ammo[k].item), g_dead_ammo[k].n);
     }
     g_n_dead_ammo = 0;
@@ -15679,9 +15689,11 @@ static const struct { const char *ammo, *gun; } DMG_AMMO_GUN[] = {
     {"ammo-rifle-vepr", "rifle-vepr"}, {"ammo-rifle", "rifle-remington-bolt"},
     {"ammo-arrow", "bow-ellie"}, {"ammo-shotgun-baserri", "shotgun-baserri-over-under"},
     {"ammo-shotgun", "shotgun-pump"}, {"ammo-crossbow", "crossbow"}, {"ammo-rifle-mpx5", "rifle-mpx5"},
-    {ASSAULT_AMMO, ASSAULT_ID},
+    {ASSAULT_AMMO, ASSAULT_ID}, {MILSNIPER_AMMO, "rifle-milsniper"},
+    {PUMP_AMMO, "shotgun-pump"}, {DBL_AMMO, "shotgun-baserri-over-under"}, {GALIL_AMMO, "rifle-mpx5"}, {VZ58_AMMO, "rifle-vepr"},   // (the gun their shared pool stood for)
 };
-static uint64_t g_dmg_ammo[16], g_dmg_gun[16];
+static uint64_t g_dmg_ammo[24], g_dmg_gun[24];
+_Static_assert(sizeof DMG_AMMO_GUN / sizeof *DMG_AMMO_GUN <= 24, "g_dmg_ammo");
 static int32_t dmg_lookup_hook(void *ctx, uint64_t weapon, uint64_t target, uint64_t map_sid) {
     if (weapon && dmg_map_has(map_sid, weapon) == 0) {
         uint64_t gun = 0;
@@ -39138,12 +39150,17 @@ static const struct { uint64_t item; uint8_t max; } BOX_INGREDIENTS[] = {    // 
 };
 static const char *ammo_of_gun(const char *gun) {
     uint64_t w = base_weapon(fnv64(gun));
-    if (w == fnv64("shotgun-remington-pump") || w == fnv64("shotgun-tactical")) return "ammo-shotgun";
+    if (w == fnv64("shotgun-tactical")) return "ammo-shotgun";
+    // every purchasable has its own pool (dc_data_patches verify_own_ammo)
+    if (w == fnv64("shotgun-remington-pump")) return PUMP_AMMO;
+    if (w == fnv64("shotgun-baserri-over-under")) return DBL_AMMO;
+    if (w == fnv64("rifle-galil")) return GALIL_AMMO;
+    if (w == fnv64("pistol-xcaliber")) return "ammo-xcaliber";
     for (size_t i = 0; i < sizeof DMG_AMMO_GUN / sizeof *DMG_AMMO_GUN; i++)
         if (fnv64(DMG_AMMO_GUN[i].gun) == w) return DMG_AMMO_GUN[i].ammo;
     if (w == fnv64("pistol-glock")) return "ammo-pistol";
     if (w == fnv64("rifle-m14-semi")) return "ammo-rifle-vepr";     // the Vepr's clone: its ammo
-    if (w == fnv64(VZ58_ID)) return "ammo-rifle-vepr";             // the vz58 (a Vepr clone) shares the rifle ammo
+    if (w == fnv64(VZ58_ID)) return VZ58_AMMO;                     // its own pool
     if (w == fnv64("rifle-burst")) return "ammo-rifle-vepr";        // the Burst Rifle (a Vepr clone) shares the rifle ammo (2013)
     if (w == fnv64("pistol-cz75-enforcer")) return "ammo-pistol";   // the Beretta's clone
     if (w == fnv64("pistol-snubby")) return "ammo-revolver";        // the revolver's clone: its ammo
@@ -39151,7 +39168,7 @@ static const char *ammo_of_gun(const char *gun) {
     if (w == fnv64("shotgun-shorty")) return "ammo-shotgun-baserri"; // the double barrel's clone
     if (w == fnv64(VINTAGE_ID)) return "ammo-rifle";              // the Vintage Rifle (the hunting rifle's clone): its ammo
     if (w == fnv64("rifle-frontier")) return "ammo-rifle";           // the hunting rifle's clone: its ammo
-    if (w == fnv64("rifle-milsniper")) return "ammo-rifle";          // the hunting rifle's clone: its ammo
+    if (w == fnv64("rifle-milsniper")) return MILSNIPER_AMMO;        // its own pool
     if (w == fnv64(EXPBOW_ID)) return "ammo-arrow-explosive";       // the Explosive Bow's own pool (pickup look: arrow-bundle, MP_LEVEL_ADDS)
     if (w == fnv64(LAUNCHER_ID)) return "ammo-arrow-explosive";     // the Launcher fires the same explosive arrow (its firearm def's one ammo, dc_data_patches.LAUNCHER)
     if (w == fnv64(ASSAULT_ID)) return ASSAULT_AMMO;            // its own pool (was the Full-Auto Rifle's ammo-rifle-mpx5, the game's No Return sharing)
@@ -40823,11 +40840,11 @@ static const struct { uint64_t gun; const char *ammo; int reserve, per_level; co
     {0x6f9e0b5e4629587bULL, "ammo-rifle-vepr", 0, 3},       // rifle-vepr
     {0xe2894bc89a31fefbULL, "ammo-rifle", 4, 1},            // rifle-remington-bolt (hunting rifle; 2013 start 5)
     {0x253e69372b4f0763ULL, "ammo-arrow", 6, 1},            // bow-ellie (2013 start 7)
-    {0x6b18f8f12b2690b2ULL, "ammo-shotgun-baserri", 2, 1},  // shotgun-baserri-over-under (double barrel)
+    {0x6b18f8f12b2690b2ULL, DBL_AMMO, 2, 1},                // shotgun-baserri-over-under (double barrel)
     {0x5dca761dc4948bdaULL, "ammo-rifle-mpx5", 0, 4},       // rifle-mpx5
     {0x0ULL, "ammo-rifle-vepr", 0, 3, "rifle-m14-semi"},    // our clones: ids from their names
     {0x0ULL, "ammo-rifle-vepr", 6, 3, "rifle-burst"},       // 2013 Burst Rifle start 15 = 9 + 6
-    {0x0ULL, "ammo-rifle-vepr", 5, 0, VZ58_ID},             // vz58 (re/vburst-1128.md): loaded magazine 13 + 5 (magazine 13)
+    {0x0ULL, VZ58_AMMO, 5, 0, VZ58_ID},             // vz58 (re/vburst-1128.md): loaded magazine 13 + 5 (magazine 13)
     {0x0ULL, "ammo-pistol", 1, 3, "pistol-cz75-enforcer"},  // 2013 start 8 = 7 + 1
     {0x0ULL, "ammo-revolver", 2, 2, "pistol-snubby"},       // Snubby: start 7 = 5 loaded + 2 (the revolver's 7)
     {0x0ULL, "ammo-shotgun", 3, 1, "shotgun-tactical"},
@@ -40836,10 +40853,10 @@ static const struct { uint64_t gun; const char *ammo; int reserve, per_level; co
     {0x0ULL, ASSAULT_AMMO, 0, 0, ASSAULT_ID},                 // 2013 Assault Rifle (its own pool): the loaded magazine of 20, no reserve at spawn
     {0x0ULL, "ammo-arrow-explosive", 2, 0, LAUNCHER_ID},        // 2013 Launcher (wiki: starting ammunition 3, magazine 1 -> 1 loaded + 2): the explosive arrow's pool
     {0x0ULL, "ammo-arrow-explosive", 2, 0, EXPBOW_ID},          // 2013 Launcher (wiki: starting ammunition 3, magazine 1 -> 1 loaded + 2): its own pool, the game's explosive arrow
-    {0x0ULL, "ammo-shotgun-baserri", 2, 1, DRAGON_ID},          // Dragon's Buckshot (the Double Barrel's shells): start 4 = 2 loaded + 2
+    {0x0ULL, DBL_AMMO, 2, 1, DRAGON_ID},                        // Dragon's Buckshot (the Double Barrel's shells): start 4 = 2 loaded + 2
     {0x0ULL, "ammo-flamethrower", 0, 0, FLAME_ID},               // 2013 Flamethrower: starting ammunition 30 = the clip (flame_after_spawn sets it), no reserve at spawn (ammo 30 for 360 is bought in the match)
     {0x0ULL, "ammo-rifle", 4, 1, VINTAGE_ID},                   // Vintage Rifle (the hunting rifle's pool): start 6 = 2 loaded + 4 (our choice)
-    {0x0ULL, "ammo-rifle", 0, 0, "rifle-milsniper"},             // Military Sniper (the hunting rifle's pool): 2013 start 4, magazine 5 -> the full magazine, no reserve
+    {0x0ULL, MILSNIPER_AMMO, 0, 0, "rifle-milsniper"},           // Military Sniper (its own pool): 2013 start 4, magazine 5 -> the full magazine, no reserve
 };
 
 // Loaded magazine at spawn of the purchasables the spawn grant sets (their WEAPON_STATS row, when it has one, wins): picker text only.
@@ -41078,7 +41095,7 @@ static volatile LONG g_jip_late_ans, g_jip_back_ans;   // (defined with the join
 static int g_clan_match_ended;
 static void keep_restore(void);
 static struct {
-    int valid, nupg, armor_buys, machete, bought, keep_miss;
+    int valid, nupg, armor_buys, machete, bought, keep_miss, pac;
     uint64_t at, keep_melee, last_melee;
     int32_t keep_melee_hp, last_melee_hp, parts;
     float helm, vest;
@@ -41087,6 +41104,8 @@ static struct {
 } g_carry;
 static int32_t g_carry_parts_live;       // our parts balance, read with the kept stock while alive
 static void award_raw(int amount, uint32_t slot, const char *label);
+static int pac_total(void);
+static int g_pac_pend = -1;              // the purchasable's rounds in a match we left and joined again, -1 = none
 static void kit_carry_take(void) {
     if (g_no_kit_carry < 0) g_no_kit_carry = GetFileAttributesA("t2r-no-kit-carry.txt") != INVALID_FILE_ATTRIBUTES;
     if (g_no_kit_carry || !g_keep_valid || g_clan_match_ended) return;
@@ -41094,6 +41113,7 @@ static void kit_carry_take(void) {
     g_carry.nupg = g_nupg; memcpy(g_carry.upg, g_upg, sizeof g_upg);
     g_carry.helm = g_helm; g_carry.vest = g_vest; g_carry.armor_buys = g_armor_buys; g_carry.machete = g_machete_owned;
     g_carry.bought = *(volatile uint8_t *)(VMA(0x180135388) + 0x2c68);
+    g_carry.pac = pac_total();
     memcpy(g_carry.util, g_keep_util, sizeof g_carry.util); memcpy(g_carry.ing, g_keep_ing, sizeof g_carry.ing);
     g_carry.keep_melee = g_keep_melee; g_carry.keep_melee_hp = g_keep_melee_hp; g_carry.last_melee = g_last_melee; g_carry.last_melee_hp = g_last_melee_hp;
     g_carry.keep_miss = g_keep_miss; g_carry.parts = g_carry_parts_live;
@@ -41116,7 +41136,7 @@ static int kit_carry_give(void) {
     }
     g_armor_buys = g_carry.armor_buys; armor_set(g_carry.helm, g_carry.vest); armor_broadcast();
     g_machete_owned = g_carry.machete;
-    if (g_carry.bought) *(volatile uint8_t *)(VMA(0x180135388) + 0x2c68) = 1;
+    if (g_carry.bought) { *(volatile uint8_t *)(VMA(0x180135388) + 0x2c68) = 1; g_pac_pend = g_carry.pac < 0 ? 0 : g_carry.pac; }
     memcpy(g_keep_util, g_carry.util, sizeof g_carry.util); memcpy(g_keep_ing, g_carry.ing, sizeof g_carry.ing);
     g_keep_melee = g_carry.keep_melee; g_keep_melee_hp = g_carry.keep_melee_hp; g_last_melee = g_carry.last_melee; g_last_melee_hp = g_carry.last_melee_hp;
     g_keep_miss = g_carry.keep_miss;
@@ -41137,10 +41157,8 @@ static int kit_carry_give(void) {
 // at every spawn and the spawn path then sets its ammo to the starting amount (SPAWN_AMMO reserve, spawn_clip_after_spawn /
 // flame_after_spawn clip), so ammo bought or left over was lost on every death (live 201 R-56FT: "spawn clip: rifle-assault-...
 // clip set to 10" on each respawn after the Assault Rifle was bought). While alive (every 6 frames) we remember the purchasable's
-// loaded rounds and its ammo pool; after the spawn kit the gun gets them back (pac_after_spawn). A pool one of the new life's
-// other guns also uses (Military Sniper with a hunting rifle class, Dragon's Buckshot with the Double Barrel) keeps the spawn
-// amount: the carried number holds the other gun's rounds too. A gun with no known pool (ammo_of_gun NULL) carries its clip only.
-// Dropped at match end, on a class switch and when the purchasable is gone. t2r-no-purch-ammo-carry.txt = old (starting ammo).
+// loaded rounds and its ammo pool (its own: no purchasable shares one); after the spawn kit the gun gets them back (pac_after_spawn).
+// Dropped at match end, on a switch to a class with another purchasable and when the purchasable is gone. t2r-no-purch-ammo-carry.txt = old (starting ammo).
 static struct { int valid, clip, reserve; uint64_t gun; const char *name; } g_pac;
 static int pac_off(void) {
     static int off = -1;
@@ -41169,7 +41187,7 @@ static int pac_clip(uint64_t gun) {
 }
 // alive in the match, out of the spawn routine (feature_keep_track): remember the purchasable's rounds
 static void pac_track(void) {
-    if (g_in_spawn || g_frame % 6 || pac_off()) return;
+    if (g_in_spawn || g_frame % 2 || pac_off()) return;
     if (!g_pac.valid && !*(volatile uint8_t *)(VMA(0x180135388) + 0x2c68)) return;   // nothing bought: no natives
     uint64_t me = SID_PLAYER;
     uint64_t dead = dc_call(0xe93f704f02a9ecd5ULL /* character-is-dead? */, 1, &me);
@@ -41188,10 +41206,51 @@ static void pac_track(void) {
     g_pac.valid = 1; g_pac.gun = gun; g_pac.name = id; g_pac.clip = clip;
     g_pac.reserve = an ? (int)inv_qty(fnv64(an)) : -1;
 }
-// after the spawn kit, its starting ammo (SPAWN_AMMO / spawn_clip_after_spawn / flame_after_spawn) and before skills_on_spawn
+// after the spawn kit, its starting ammo (SPAWN_AMMO / spawn_clip_after_spawn / flame_after_spawn) and before skills_on_spawn.
+// The spawn never gives a bought purchasable rounds: it gets exactly the rounds (loaded + reserve) of the last life, 0 stays 0. The old
+// way did not take any away: set-player-weapon-clip-ammo puts the rounds it unloads into the reserve and set-total-ammo was called with the ammo
+// item (it wants the WEAPON: it looks the weapon up and does nothing without one), so every life added the starting rounds to the reserve
+// (live log: Assault Rifle "clip 10 -> 0 (carried 0), reserve 10 -> 10 (carried 0)"). set-total-ammo(weapon, n): magazine = min(n, magazine size),
+// reserve = the rest, in both directions. The same is checked again 10 frames later (pac_check).
+static struct { uint64_t at; int total; } g_pac_chk;
+static int pac_total_now(uint64_t gun, const char *an) {
+    int c = pac_clip(gun), r = an ? (int)inv_qty(fnv64(an)) : 0;
+    return c < 0 ? -1 : c + (r < 0 ? 0 : r);
+}
+static int pac_set_total(uint64_t gun, const char *an, int want) {
+    if (g_settotal_orig) {
+        uint64_t args[2] = {gun, (uint64_t)(uint32_t)want}, ret[64] = {0};
+        g_settotal_orig(ret, 2, args, 0);
+    }
+    int now = pac_total_now(gun, an);
+    if (now < 0 || now == want || !an) return now;
+    uint64_t pool = fnv64(an);                                   // (set-total-ammo did not take: magazine, then the reserve item by item)
+    int clip = pac_clip(gun);
+    if (clip > want) {
+        uint64_t sa[2] = {(uint64_t)(uint32_t)want, gun};
+        dc_call(fnv64("set-player-weapon-clip-ammo"), 2, sa);
+        clip = pac_clip(gun);
+    }
+    int res = want - (clip < 0 ? 0 : clip), have = (int)inv_qty(pool);
+    if (res < 0) res = 0;
+    for (int k = 0; have > res && k < 200; k++) {
+        dc_direct(fnv64("player-inventory-consume-item"), pool, 1, 0);
+        int n = (int)inv_qty(pool);
+        if (n >= have) break;
+        have = n;
+    }
+    if (have < res) dc_direct(0x7258db3b9e03e625ULL /* player-inventory-add-item-quantity */, pool, (uint64_t)(res - have), 0);
+    return pac_total_now(gun, an);
+}
 static void pac_after_spawn(void) {
-    if (!g_pac.valid || pac_off()) return;
+    g_pac_chk.at = 0;
+    if (pac_off()) return;
     const char *id = pac_purch_id();
+    if (!g_pac.valid && g_pac_pend >= 0 && id) {                 // back in a match we left (kit_carry_give): the rounds it had then
+        g_pac.valid = 1; g_pac.gun = fnv64(id); g_pac.name = id; g_pac.clip = g_pac_pend; g_pac.reserve = 0;
+    }
+    g_pac_pend = -1;
+    if (!g_pac.valid) return;
     if (!id || fnv64(id) != g_pac.gun) {
         xlog("purchasable ammo: %s not carried - %s", g_pac.name, id ? "another purchasable this life" : "no bought purchasable this life");
         g_pac.valid = 0;
@@ -41200,78 +41259,46 @@ static void pac_after_spawn(void) {
     int given = 0;
     for (int i = 0; i < g_spawn_ngun; i++) if (base_weapon(g_spawn_guns[i]) == base_weapon(g_pac.gun)) given = 1;
     if (!given) { xlog("purchasable ammo: %s was not given by this spawn - not carried", g_pac.name); return; }
-    int c0 = pac_clip(g_pac.gun);
-    uint64_t sa[2] = {(uint64_t)(uint32_t)g_pac.clip, g_pac.gun};
-    dc_call(fnv64("set-player-weapon-clip-ammo"), 2, sa);
-    int c1 = pac_clip(g_pac.gun);
-    const char *an = ammo_of_gun(id), *shared = NULL;
-    char rs[160] = "no known ammo pool - clip only";
-    if (an && g_pac.reserve >= 0) {
-        uint64_t pool = fnv64(an);
-        for (int i = 0; i < g_spawn_ngun && !shared; i++) {
-            if (base_weapon(g_spawn_guns[i]) == base_weapon(g_pac.gun)) continue;
-            for (size_t k = 0; k < sizeof SPAWN_AMMO / sizeof *SPAWN_AMMO; k++)
-                if ((SPAWN_AMMO[k].gun ? SPAWN_AMMO[k].gun : fnv64(SPAWN_AMMO[k].name)) == base_weapon(g_spawn_guns[i]) && fnv64(SPAWN_AMMO[k].ammo) == pool)
-                    shared = SPAWN_AMMO[k].name ? SPAWN_AMMO[k].name : "the loadout's other gun";
-        }
-        int r0 = (int)inv_qty(pool);
-        if (shared) snprintf(rs, sizeof rs, "%s shared with %s - kept the spawn's %d", an, shared, r0);
-        else if (g_settotal_orig) {
-            uint64_t args[2] = {pool, (uint64_t)g_pac.reserve}, ret[64] = {0};
-            g_settotal_orig(ret, 2, args, 0);
-            int got = (int)inv_qty(pool);
-            if (got < g_pac.reserve) dc_direct(0x7258db3b9e03e625ULL /* player-inventory-add-item-quantity */, pool, (uint64_t)(g_pac.reserve - got), 0);
-            int r1 = (int)inv_qty(pool);
-            snprintf(rs, sizeof rs, "%s reserve %d -> %d (carried %d)", an, r0, r1, g_pac.reserve);
-            if (g_spawnres_n < 4) {                              // reserve_trim's check 6 frames later
-                g_spawnres_item[g_spawnres_n] = pool; g_spawnres_want[g_spawnres_n] = g_pac.reserve; g_spawnres_gun[g_spawnres_n] = g_pac.gun; g_spawnres_n++;
-                g_spawnres_at = g_frame + 6;
-            }
-        }
+    const char *an = ammo_of_gun(id);
+    int want = g_pac.clip + (g_pac.reserve > 0 ? g_pac.reserve : 0), was = pac_total_now(g_pac.gun, an), got = pac_set_total(g_pac.gun, an, want);
+    for (int i = 0; an && i < g_spawnres_n; i++) if (g_spawnres_item[i] == fnv64(an)) g_spawnres_want[i] = want - (pac_clip(g_pac.gun) > 0 ? pac_clip(g_pac.gun) : 0);
+    g_pac_chk.at = g_frame + 10; g_pac_chk.total = want;
+    xlog("purchasable ammo: %s kept the last life's %d round(s) (the spawn gave %d) - now %d, clip %d%s%s", g_pac.name, want, was, got, pac_clip(g_pac.gun),
+         an ? "" : ", no known ammo pool", got == want ? "" : " - DIFFERENT");
+}
+// 10 frames after the spawn: nothing that ran later may have added rounds (death-screen buys are counted: pac_bought)
+static void pac_check(void) {
+    if (!g_pac_chk.at || g_frame < g_pac_chk.at) return;
+    g_pac_chk.at = 0;
+    const char *id = pac_purch_id();
+    if (!g_pac.valid || !id || fnv64(id) != g_pac.gun) return;
+    const char *an = ammo_of_gun(id);
+    int now = pac_total_now(g_pac.gun, an);
+    if (now > g_pac_chk.total) xlog("purchasable ammo: %s has %d round(s) after the spawn, %d are its own - set to %d", g_pac.name, now, g_pac_chk.total, pac_set_total(g_pac.gun, an, g_pac_chk.total));
+    else xlog("purchasable ammo: %s check: %d of %d", g_pac.name, now, g_pac_chk.total);
+}
+static void pac_bought(uint64_t item, int n) {                    // rounds bought on the death screen, added after the spawn
+    const char *an = g_pac.valid && g_pac_chk.at ? ammo_of_gun(g_pac.name) : NULL;
+    if (an && fnv64(an) == item && n > 0) g_pac_chk.total += n;
+}
+// rounds of the bought purchasable right now (its last known life), -1 = none known: for a match that is left and joined again
+static int pac_total(void) { return g_pac.valid ? g_pac.clip + (g_pac.reserve > 0 ? g_pac.reserve : 0) : g_pac_pend; }
+// the gun of the purchasable slot: the spawn's and the skills' free rounds are not for it
+static int is_purchasable(uint64_t w) {
+    const uint32_t *cnt = (const uint32_t *)VMA(0x1800A0DA4);
+    w = base_weapon(w);
+    for (uint32_t i = 0; i < cnt[2] && i < 16; i++) {
+        const char *id = *(const char **)(lo_purch_tab() + i * 0x40 + 0x10);
+        if (id && !IsBadReadPtr(id, 2) && base_weapon(fnv64(id)) == w) return 1;
     }
-    char ts[128] = "";
-    if (an && c1 >= 0 && strcmp(id, EXPBOW_ID) && strcmp(id, LAUNCHER_ID)) {
-        uint8_t *def = wg_firearm_def(id);
-        int mag = def && !IsBadReadPtr(def - 8, 0xa8) && *(uint64_t *)(def - 8) == fnv64("firearm-gameplay-def") ? *(int32_t *)(def + 0x98) : 0;
-        uint64_t pool = fnv64(an);
-        int have = (int)inv_qty(pool), need = mag - c1;
-        if (mag > 0 && mag <= 500 && need > 0 && have > 0) {
-            int take = need < have ? need : have;
-            if (g_settotal_orig) {
-                uint64_t args[2] = {pool, (uint64_t)(have - take)}, ret[64] = {0};
-                g_settotal_orig(ret, 2, args, 0);
-            }
-            int left = (int)inv_qty(pool);
-            if (left > have - take) {
-                dc_direct(fnv64("player-inventory-consume-item"), pool, (uint64_t)(left - (have - take)), 0);
-                left = (int)inv_qty(pool);
-            }
-            if (have - left > take) {
-                dc_direct(fnv64("player-inventory-add-item-quantity"), pool, (uint64_t)(have - left - take), 0);
-                left = (int)inv_qty(pool);
-            }
-            int moved = have - left;
-            if (moved > take) moved = take;
-            if (moved > 0) {
-                uint64_t ta[2] = {(uint64_t)(uint32_t)(c1 + moved), g_pac.gun};
-                dc_call(fnv64("set-player-weapon-clip-ammo"), 2, ta);
-                int c2 = pac_clip(g_pac.gun), lost = c2 >= 0 ? c1 + moved - c2 : 0;
-                if (lost > 0) {
-                    dc_direct(fnv64("player-inventory-add-item-quantity"), pool, (uint64_t)lost, 0);
-                    left = (int)inv_qty(pool);
-                }
-                for (int i = 0; i < g_spawnres_n; i++) if (g_spawnres_item[i] == pool) g_spawnres_want[i] = left;
-                snprintf(ts, sizeof ts, ", magazine topped up %d -> %d of %d from the reserve (%d -> %d)", c1, c2, mag, have, left);
-            } else snprintf(ts, sizeof ts, ", magazine top-up skipped: the reserve did not go down (%d)", left);
-        }
-    }
-    xlog("purchasable ammo: %s carried over - clip %d -> %d (carried %d), %s%s", g_pac.name, c0, c1, g_pac.clip, rs, ts);
+    return 0;
 }
 
 static void feature_keep_track(void) {
     static int carry_done;
-    if (match_substate() != 6) { carry_done = 0; g_pac.valid = 0; kit_carry_take(); g_keep_valid = 0; g_nupg = 0; g_keep_melee = 0; g_keep_melee_hp = 0; melee_track_forget(); g_keep_miss = 0; g_machete_owned = 0; g_dead_machete = 0; g_n_dead_ammo = 0; g_armor_buys = 0; memset(g_ammo_buys, 0, sizeof g_ammo_buys); armor_set(0, 0); return; }   // match over: stock + upgrades + armour reset
+    if (match_substate() != 6) { carry_done = 0; kit_carry_take(); g_pac.valid = 0; g_pac_pend = -1; g_pac_chk.at = 0; g_keep_valid = 0; g_nupg = 0; g_keep_melee = 0; g_keep_melee_hp = 0; melee_track_forget(); g_keep_miss = 0; g_machete_owned = 0; g_dead_machete = 0; g_n_dead_ammo = 0; g_armor_buys = 0; memset(g_ammo_buys, 0, sizeof g_ammo_buys); armor_set(0, 0); return; }   // match over: stock + upgrades + armour reset
     pac_track();
+    pac_check();
     if (g_in_spawn || g_frame % 30) return;
     uint64_t me = SID_PLAYER;
     uint64_t dead = dc_call(0xe93f704f02a9ecd5ULL /* character-is-dead? */, 1, &me);
@@ -41906,8 +41933,8 @@ static void keep_restore(void) {
 // life's ammo, and a bought purchasable stayed - buy a cheap one, switch, keep it). The spawn routine only sets the reserve of the pool of every
 // gun it gives (SPAWN_AMMO), every other ammo pool of the inventory stayed as it was, and winmm's "slot 2 bought" byte (ctx + 0x2c68, read by
 // FUN_180018f20 / set by the purchasable buy FUN_180018fd0) + our g_machete_owned made the spawn kit give the old purchasable again.
-static const char *const AMMO_POOLS[] = {"ammo-pistol", "ammo-revolver", "ammo-revolver-joel","ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", ASSAULT_AMMO, "ammo-shotgun",
-    "ammo-shotgun-baserri", "ammo-arrow", "ammo-crossbow", "ammo-arrow-explosive", "ammo-flamethrower"};
+static const char *const AMMO_POOLS[] = {"ammo-pistol", "ammo-revolver", "ammo-revolver-joel","ammo-rifle", "ammo-rifle-vepr", "ammo-rifle-mpx5", ASSAULT_AMMO, MILSNIPER_AMMO, PUMP_AMMO, DBL_AMMO, GALIL_AMMO, VZ58_AMMO, "ammo-shotgun",
+    "ammo-shotgun-baserri", "ammo-xcaliber", "ammo-arrow", "ammo-crossbow", "ammo-arrow-explosive", "ammo-flamethrower"};
 static int lo_same(const loadout_t *a, const loadout_t *b) { return !memcmp(a->w, b->w, 12) && !memcmp(a->k, b->k, 24); }
 static int lo_owns_purchasable(void) { return *(volatile uint8_t *)(VMA(0x180135388) + 0x2c68) || g_machete_owned; }
 static int g_class_changed;          // set by spawnkit_hook for the spawn it is running
@@ -41968,8 +41995,10 @@ static void spawnkit_hook(void) {
                 if (g_keep_melee == fnv64("machete")) { g_keep_melee = 0; g_keep_melee_hp = 0; }
             }
             g_class_changed = 1;
-            if (g_pac.valid) xlog("purchasable ammo: class switch - %s starts with its starting ammo", g_pac.name);
-            g_pac.valid = 0;                 // a class switch starts every gun's ammo fresh (ammo_reset_pools)
+            if (before.w[2] != want.w[2]) {  // another purchasable (or none); the same one keeps its rounds, a class switch is no way to refill it
+                if (g_pac.valid) xlog("purchasable ammo: class switch - %s is gone", g_pac.name);
+                g_pac.valid = 0;
+            }
             ammo_reset_pools(0);
         } else xlog("loadout: same class picked again - purchasable and ammo rules unchanged");
         xlog("loadout: pending change applied at spawn (%d): guns %u/%u/%u -> %u/%u/%u (read back %u/%u/%u)", g_lo_pending - 1,

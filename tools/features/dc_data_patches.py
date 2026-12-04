@@ -323,6 +323,11 @@ def make_bullet_overlay(game_bin, overlay_dc1):
     print("bullet-settings: " + patch_arrows_never_break(f))
     print("bullet-settings: " + patch_crossbow_flight(f))
     print("bullet-settings: " + patch_bow_speed(f))
+    if MILSNIPER_AMMO_ON:                 # the Military Sniper's own pool fires the hunting rifle's bullet (MILSNIPER_AMMO block)
+        print("bullet-settings: " + patch_milsniper_ammo_bullet(f))
+    if OWN_AMMO_ON:                       # the other purchasables' own pools fire the bullets they fired before (OWN_AMMO block)
+        for gun, own, src, cap in OWN_AMMO:
+            print("bullet-settings: " + _ammo_bullet_copy(f, own, src))
     if ASSAULT_AMMO_ON:                   # the Assault Rifle's own pool fires the FAR's bullet (ASSAULT_AMMO block)
         print("bullet-settings: " + patch_assault_ammo_bullet(f))
     os.makedirs(overlay_dc1, exist_ok=True)
@@ -4690,19 +4695,23 @@ def patch_assault_ammo_item(path):
 def patch_assault_ammo_bullet(f):
     """bullet-settings.bin (DcFile, make_bullet_overlay): ASSAULT_AMMO's bullet = a copy of ASSAULT_AMMO_SRC's (the M4 fired mpx5 bullets
     until now), keeping its own name pointer (+0x158). The symbol entry (header table {sid, type, ptr}) is repointed."""
+    return _ammo_bullet_copy(f, ASSAULT_AMMO, ASSAULT_AMMO_SRC) + " (the Assault Rifle's own pool)"
+
+
+def _ammo_bullet_copy(f, dst, src_name):
     from weapon_clone import copy_obj
     n = struct.unpack_from("<I", f.data, 0x14)[0]
-    ent = [0x28 + i * 24 for i in range(n) if f.q(0x28 + i * 24) == _fnv(ASSAULT_AMMO)]
-    src = [0x28 + i * 24 for i in range(n) if f.q(0x28 + i * 24) == _fnv(ASSAULT_AMMO_SRC)]
+    ent = [0x28 + i * 24 for i in range(n) if f.q(0x28 + i * 24) == _fnv(dst)]
+    src = [0x28 + i * 24 for i in range(n) if f.q(0x28 + i * 24) == _fnv(src_name)]
     assert len(ent) == 1 and len(src) == 1, (ent, src)
     assert f.q(ent[0] + 8) == f.q(src[0] + 8), "the two bullets are not the same type"
     old, sb = f.q(ent[0] + 16), f.q(src[0] + 16)
     name = f.q(old + 0x158)
-    assert bytes(f.data[name:name + len(ASSAULT_AMMO) + 1]) == ASSAULT_AMMO.encode() + b"\0", "bullet name slot moved"
+    assert bytes(f.data[name:name + len(dst) + 1]) == dst.encode() + b"\0", "bullet name slot moved"
     nb = copy_obj(f, sb, min_size=0x160)         # bullet struct 0x160 (the next object's type tag sits at +0x160)
     f.set_ptr(nb + 0x158, f.q(old + 0x158))
     f.set_ptr(ent[0] + 16, nb)
-    return f"{ASSAULT_AMMO} bullet = copy of {ASSAULT_AMMO_SRC}'s (the Assault Rifle's own pool)"
+    return f"{dst} bullet = copy of {src_name}'s"
 
 
 def patch_assault_ammo(path):
@@ -4737,6 +4746,176 @@ def patch_assault_ammo(path):
     open(path, "wb").write(f.save())
     was = "ammo-rifle-vepr" if old == [fnv("ammo-rifle-vepr")] else ASSAULT_AMMO_SRC
     print(f"weapon-gameplay: {ASSAULT} ammo = {ASSAULT_AMMO} (own pool, 2013 018e9b2e; default ammo was {was}, pickups {ASSAULT_AMMO_SRC})")
+
+
+# The Military Sniper's OWN ammo pool (the clone shared the hunting rifle's ammo-rifle: one reserve for both guns, every hunting rifle pickup
+# refilled the sniper). Same method as ASSAULT_AMMO / DIABLO_AMMO: the game's unused item `ammo-xcaliber-shot-shell` (no gun uses it, no loot
+# list, not named in the exe). Its item def becomes ammo-rifle's (pickup data, rifle round picture) with the sniper's cap, its bullet a copy of
+# ammo-rifle's.  T2R_NO_MILSNIPER_AMMO=1: keep the shared pool.
+MILSNIPER_AMMO = "ammo-xcaliber-shot-shell"
+MILSNIPER_AMMO_SRC = "ammo-rifle"
+MILSNIPER_RESERVE = 8                   # t2r-ext WEAPON_STATS rifle-milsniper reserve cap
+MILSNIPER_AMMO_ON = MILSNIPER_ON and os.environ.get("T2R_NO_MILSNIPER_AMMO") != "1"
+
+
+def patch_milsniper_ammo_item(path):
+    """player-inventory.bin (staged): MILSNIPER_AMMO's item def = MILSNIPER_AMMO_SRC's, cap MILSNIPER_RESERVE + magazine (exact)."""
+    from dcfile import DcFile
+    f = DcFile(open(path, "rb").read())
+    t, m = _inv_item(f, MILSNIPER_AMMO), _inv_item(f, MILSNIPER_AMMO_SRC)
+    diff = [o for o in range(0, 0xa8, 8) if f.q(t + o) != f.q(m + o)]
+    assert diff == [0x0, 0x8, 0x10, 0x38, 0x48, 0x88, 0xa0], f"{MILSNIPER_AMMO} vs {MILSNIPER_AMMO_SRC} item defs: {[hex(o) for o in diff]}"
+    assert f.is_ptr(t + 0xa0) and f.is_ptr(t + 0x38) and f.is_ptr(t + 0x48) and not f.is_ptr(m + 0x10) and not f.is_ptr(m + 0x48)
+    f.set_q(t + 0x10, f.q(m + 0x10))
+    f.set_ptr(t + 0x38, f.q(m + 0x38))
+    f.set_ptr(t + 0xa0, f.q(m + 0xa0))
+    f.set_q(t + 0x48, 0)                                                # no small picture, as ammo-rifle: no longer a pointer slot
+    k = (t + 0x48) // 8
+    f.bits[k // 8] &= ~(1 << (k % 8)) & 0xff
+    cap = MILSNIPER_RESERVE + MILSNIPER_STATS[1]
+    old = struct.unpack_from("<I", f.data, t + 0x88)[0]
+    struct.pack_into("<I", f.data, t + 0x88, cap)
+    open(path, "wb").write(f.save())
+    print(f"player-inventory: {MILSNIPER_AMMO} = the Military Sniper's own pool (item data of {MILSNIPER_AMMO_SRC}, cap {old}->{cap})")
+
+
+def patch_milsniper_ammo_bullet(f):
+    """bullet-settings.bin (DcFile): MILSNIPER_AMMO's bullet = a copy of MILSNIPER_AMMO_SRC's, with its own name"""
+    return _ammo_bullet_copy(f, MILSNIPER_AMMO, MILSNIPER_AMMO_SRC) + " (the Military Sniper's own pool)"
+
+
+def patch_milsniper_ammo(path):
+    """weapon-gameplay.bin (after patch_m14_gameplay: the sniper has its own firearm def): the gun's ammo list and its ammo user row name
+    MILSNIPER_AMMO (its only user), the hunting rifle keeps MILSNIPER_AMMO_SRC."""
+    from dcfile import DcFile, fnv
+    from weapon_clone import find_symbol, map_get
+    f = DcFile(open(path, "rb").read())
+    mo = find_symbol(f, "*weapon-gameplay-defs*")
+    fa = f.q(map_get(f, mo, fnv(MILSNIPER)) + 0x10)
+    assert fa != f.q(map_get(f, mo, fnv(MILSNIPER_SRC)) + 0x10), "the Military Sniper still shares the hunting rifle's firearm def"
+    sa = f.q(fa)
+    n, arr = f.q(sa) & 0xffffffff, f.q(sa + 8)
+    assert [f.q(arr + 8 * i) for i in range(n)] == [fnv(MILSNIPER_AMMO_SRC)], "the Military Sniper's ammo list changed"
+    f.set_ptr(fa, _symbol_array(f, [MILSNIPER_AMMO]))
+    ao = find_symbol(f, "*ammo-to-weapon-array*")
+    cnt, aarr = f.q(ao) & 0xffffffff, f.q(ao + 8)
+    pairs = [(f.q(aarr + 16 * i), f.q(aarr + 16 * i + 8)) for i in range(cnt)]
+    key, am = fnv(MILSNIPER), fnv(MILSNIPER_AMMO)
+    assert [a for a, w in pairs if w == key] == [fnv(MILSNIPER_AMMO_SRC)], "the Military Sniper's ammo-user rows changed"
+    assert am not in [a for a, w in pairs], f"{MILSNIPER_AMMO} has users"
+    na = f.append(b"".join(struct.pack("<QQ", am if w == key else a, w) for a, w in pairs), tag="array")
+    f.set_ptr(ao + 8, na)
+    open(path, "wb").write(f.save())
+    print(f"weapon-gameplay: {MILSNIPER} ammo = {MILSNIPER_AMMO} (own pool; was {MILSNIPER_AMMO_SRC})")
+
+
+# The purchasables that still took another gun's ammo (Pump Shotgun = the Tactical Shotgun's, Double Barrel = the Shorty's, Specter = the
+# Full-Auto Rifle's, Combat Rifle = the Variable / Semi-Auto / Burst Rifle's): each gets its own pool. The game names bullets for them that no
+# weapon here fires and that have no inventory item, so the item is NEW: a copy of the shared pool's item in *player-inventory-t2* (as
+# add_gift_item) with its own name and cap; the bullet is a copy of the shared pool's. Nothing in the exe names these four.
+# (gun, own ammo, the pool it shared, most rounds carried with the loaded ones; None = the shared pool's cap)
+OWN_AMMO = [
+    ("shotgun-remington-pump", "ammo-shotgun-net", "ammo-shotgun", None),
+    ("shotgun-baserri-over-under", "ammo-shotgun-rock-salt", "ammo-shotgun-baserri", None),
+    ("rifle-galil", "ammo-rifle-galil", "ammo-rifle-mpx5", None),
+    ("rifle-vz58", "ammo-rifle-variable", "ammo-rifle-vepr", 15 + 13),       # reserve 15 (t2r-ext WEAPON_STATS) + the magazine
+]
+OWN_AMMO_ON = os.environ.get("T2R_NO_OWN_AMMO") != "1"
+
+
+def add_own_ammo_items(path):
+    """player-inventory.bin (staged, after the cap patches): the OWN_AMMO items"""
+    from dcfile import DcFile, fnv
+    from weapon_clone import find_symbol, map_get, map_insert, copy_obj
+    f = DcFile(open(path, "rb").read())
+    out = []
+    for gun, own, src, cap in OWN_AMMO:
+        mo = find_symbol(f, "*player-inventory-t2*")
+        assert map_get(f, mo, fnv(own)) is None, f"{own} has an item"
+        s = _inv_item(f, src)
+        assert map_get(f, mo, fnv(src)) == s, f"{src}: item def is not the map's"
+        nv = copy_obj(f, s, min_size=200)
+        f.set_q(nv, fnv(own))
+        if cap:
+            struct.pack_into("<I", f.data, nv + 0x88, cap)
+        map_insert(f, mo, fnv(own), nv)
+        out.append(f"{own} (copy of {src}, cap {struct.unpack_from('<I', f.data, nv + 0x88)[0]})")
+    open(path, "wb").write(f.save())
+    print("player-inventory: own ammo items " + ", ".join(out))
+
+
+def patch_own_ammo(path):
+    """weapon-gameplay.bin (after every clone of these guns has its own firearm def): each gun's ammo list and ammo user row name its own pool"""
+    from dcfile import DcFile, fnv
+    from weapon_clone import find_symbol, map_get
+    f = DcFile(open(path, "rb").read())
+    mo = find_symbol(f, "*weapon-gameplay-defs*")
+    n, keys, vals = f.q(mo) & 0xffffffff, f.q(mo + 8), f.q(mo + 16)
+    done = []
+    for gun, own, src, cap in OWN_AMMO:
+        d = map_get(f, mo, fnv(gun))
+        if d is None:
+            assert gun == "rifle-vz58", f"{gun}: no gameplay def"          # (T2R_VZ58 off: the gun is not built)
+            continue
+        fa = f.q(d + 0x10)
+        users = [f.q(keys + 8 * i) for i in range(n) if f.q(f.q(vals + 8 * i) + 0x10) == fa and f.is_ptr(f.q(vals + 8 * i) + 0x10)]
+        both = [w for w in PLAYER_GUNS + PURCHASABLES if w != gun and fnv(w) in users]       # (story versions of the gun may share it: not in MP)
+        assert fnv(gun) in users and not both, f"{gun} shares its firearm def with {both}"
+        sa = f.q(fa)
+        lst = [f.q(f.q(sa + 8) + 8 * i) for i in range(f.q(sa) & 0xffffffff)]
+        assert lst[0] == fnv(src) and lst.count(fnv(src)) == 1, f"{gun}: ammo list changed"
+        f.set_ptr(fa, _symbol_array(f, [own] + [a for a in ("ammo-shotgun-dragons-breath",) if fnv(a) in lst]))
+        assert len(lst) == 1 + (fnv("ammo-shotgun-dragons-breath") in lst), f"{gun}: ammo list has more"
+        ao = find_symbol(f, "*ammo-to-weapon-array*")
+        cnt, aarr = f.q(ao) & 0xffffffff, f.q(ao + 8)
+        pairs = [(f.q(aarr + 16 * i), f.q(aarr + 16 * i + 8)) for i in range(cnt)]
+        mine = [a for a, w in pairs if w == fnv(gun)]
+        others = [w for a, w in pairs if a == fnv(own) and w != fnv(gun)]
+        assert not others, f"{own} has other users"
+        assert fnv(src) in mine or fnv(own) in mine, f"{gun}: ammo user rows changed"
+        na = f.append(b"".join(struct.pack("<QQ", fnv(own) if w == fnv(gun) and a == fnv(src) else a, w) for a, w in pairs), tag="array")
+        f.set_ptr(ao + 8, na)
+        done.append(f"{gun} {src} -> {own}")
+    open(path, "wb").write(f.save())
+    print("weapon-gameplay: own ammo " + ", ".join(done))
+
+
+def verify_own_ammo(dc1):
+    """build check (staged dc1): no purchasable takes ammo another gun takes; every pool has an item and a bullet"""
+    from dcfile import DcFile, fnv
+    from weapon_clone import find_symbol, map_get
+    g = DcFile(open(os.path.join(dc1, "weapon-gameplay.bin"), "rb").read())
+    inv = DcFile(open(os.path.join(dc1, "player-inventory.bin"), "rb").read())
+    b = DcFile(open(os.path.join(dc1, "bullet-settings.bin"), "rb").read())
+    mo = find_symbol(g, "*weapon-gameplay-defs*")
+    im = find_symbol(inv, "*player-inventory-t2*")
+
+    def first(w):
+        d = map_get(g, mo, w)
+        if d is None or not g.is_ptr(d + 0x10):
+            return None
+        sa = g.q(g.q(d + 0x10))
+        return g.q(g.q(sa + 8)) if g.is_ptr(g.q(d + 0x10)) and g.q(sa) & 0xffffffff else None
+    guns = PLAYER_GUNS + PURCHASABLES
+    pools = {w: first(fnv(w)) for w in guns}
+    for w in PURCHASABLES:
+        p = pools[w]
+        if p is None:
+            continue
+        shared = [o for o in guns if o != w and pools[o] == p]
+        assert not shared, f"{w} shares its ammo with {shared}"
+        t = map_get(inv, im, p)
+        assert t is not None and inv.q(t) == p and struct.unpack_from("<I", inv.data, t + 0x8c)[0] == 0x10000, f"{w}: ammo item"
+    for gun, own, src, cap in OWN_AMMO:
+        x, y = find_symbol(b, own), find_symbol(b, src)
+        assert [o for o in range(0, 0x160, 8) if b.q(x + o) != b.q(y + o)] == [0x158], f"{own}: bullet"
+    print("own ammo: OK (%d purchasables, no shared pool)" % sum(1 for w in PURCHASABLES if pools[w] is not None))
+
+
+PURCHASABLES = ["shotgun-remington-pump", "pistol-xcaliber", "rifle-galil", "crossbow", "pistol-el-diablo", "rifle-milsniper",
+                "shotgun-baserri-over-under", "rifle-assault-firefly-ellie-player", "rifle-vz58"]
+PLAYER_GUNS = ["pistol-beretta", "pistol-glock", "pistol-revolver-taurus", "pistol-cz75-enforcer", "pistol-snubby", "shotgun-shorty", "rifle-remington-bolt",
+               "rifle-vepr", "rifle-m14-semi", "rifle-burst", "rifle-mpx5", "bow-ellie", "shotgun-tactical", "rifle-frontier", "rifle-vintage"]
 
 
 def verify_assault(dc1):
