@@ -2258,7 +2258,7 @@ def stage_gasmasks(paths, order):
     def make():
         rep.update(wlf_gasmasks.build_all(out97))
         return rep
-    _bc.cached("gasmasks", [_bc.Code("wlf_gasmasks"), _bc.Code("rename_pak"), _bc.Code("mesh_replace"), _env_scoped("wlf_gasmasks"), _bc.File(wlf_gasmasks.FIT_FILE)] +
+    _bc.cached("gasmasks", [_bc.Code("wlf_gasmasks"), _bc.Code("pak_cb"), _bc.Code("rename_pak"), _bc.Code("mesh_replace"), _env_scoped("wlf_gasmasks"), _bc.File(wlf_gasmasks.FIT_FILE)] +
                ([_bc.File(wlf_gasmasks.UNDER_FILE), _bc.Code("scar_ports_pack")] if under["m"] else []), make, files=outs)
     import armour_paks
     for a in actors:
@@ -2285,6 +2285,8 @@ def stage_scar_ports(paths, order):
     if not ci.PORTS_ON:
         print(f"model: rebuilt Seraphite garments NOT shipped (T2R_CZ_PORTS=0, or {ci.PORTS_DIR} does not hold the files of {ci.PORTS_LIST}): their rows stay tier 2")
         return
+    sys.path.insert(0, os.path.join(TOOLS, "models"))
+    import wlf_gasmasks
     lst = json.load(open(ci.PORTS_LIST))
     out97 = os.path.join(STAGE, "actor97")
     adds = dc_data_patches.MP_LEVEL_ADDS + dc_data_patches.FEMALE_LEVEL_ADDS
@@ -2293,6 +2295,9 @@ def stage_scar_ports(paths, order):
         data = open(os.path.join(ci.PORTS_DIR, a + ".pak"), "rb").read()
         assert [len(data), hashlib.sha1(data).hexdigest()] == lst[a], f"{a}: {ci.PORTS_DIR} holds another file than the listed one (tools/models/scar_ports_pack.py)"
         assert "actor " + a in adds, f"{a}: staged but not in the level adds"
+        if a in ci.GASMASK_TEMPLATE.values():           # the plain gas mask: clear glass, like the story ones
+            data, n = wlf_gasmasks.clear_glass(data)
+            assert n, f"{a}: no glass values"
         open(os.path.join(out97, a + ".pak"), "wb").write(data)
         p = "actor97/" + a + ".pak"
         for l in (paths, order):

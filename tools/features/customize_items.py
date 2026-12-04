@@ -497,12 +497,13 @@ SERA_COATS = {
     "m": (("WAXED RAINCOAT", dict(kit="scar-t2r-waxcoat-m", cloth="scar-t2r-wxcoatm-jkcloth", hoods=("scar-t2r-waxhood-d", "scar-t2r-waxhd-u"))),
           ("NOMAD PONCHO", dict(kit="scar-t2r-nomadpo-m", cloth="scar-t2r-nomadpm-jkcloth", hoods=("scar-t2r-nomhood-d", "scar-t2r-nomhd-u"),
                                 net="scar-t2r-masknet-m01")),
+          ("DARK NOMAD PONCHO", dict(kit="scar-t2r-nodrkpo-m", cloth="scar-t2r-nodrkpm-jkcloth", hoods=("scar-t2r-ndkhood-d", "scar-t2r-ndkhd-u"),
+                                     net="scar-t2r-masknet-m01")),
           ("GREEN ROBE", dict(kit="scar-t2r-rgnrobe-m", cloth="scar-t2r-rgnrobe-jkcloth", hoods=("scar-t2r-rgnhood-d", "scar-t2r-rgnhd-u"))),
           ("GREY ROBE", dict(kit="scar-t2r-rgyrobe-m", cloth="scar-t2r-rgyrobe-jkcloth", hoods=("scar-t2r-rgyhood-d", "scar-t2r-rgyhd-u"))),
           ("BROWN ROBE", dict(kit="scar-t2r-rbrrobe-m", cloth="scar-t2r-rbrrobe-jkcloth", hoods=("scar-t2r-rbrhood-d", "scar-t2r-rbrhd-u"))),
           ("OLIVE BELTED COAT", dict(kit="scar-t2r-colcoat-m", cloth="scar-t2r-colcoat-jkcloth", hoods=("scar-t2r-colhood-d", "scar-t2r-colhd-u"))),
           ("DARK BELTED COAT", dict(kit="scar-t2r-cdkcoat-m", cloth="scar-t2r-cdkcoat-jkcloth", hoods=("scar-t2r-cdkhood-d", "scar-t2r-cdkhd-u"))),
-          ("PLUM BELTED COAT", dict(kit="scar-t2r-cplcoat-m", cloth="scar-t2r-cplcoat-jkcloth", hoods=("scar-t2r-cplhood-d", "scar-t2r-cplhd-u"))),
           ("CORD BELTED COAT", dict(kit="scar-t2r-ccdcoat-m", cloth="scar-t2r-ccdcoat-jkcloth", hoods=("scar-t2r-ccdhood-d", "scar-t2r-ccdhd-u"))))}
 # women wear the men's cloth prop itself (the two skeletons stand within 21 mm of each other); the arm kit and the hoods are the men's files on the
 # women's skeleton (models/sera_coat_f), the kit has no hands: the rows add the women's ones (_HANDF)
@@ -673,7 +674,7 @@ def _sera_rows(T, sex):
             it["parts"] = list(it["parts"]) + parts
             it["hide"] = list(it["hide"]) + [d if up else u for d, u in own.values()]
             it["paks"] = list(it["paks"]) + parts
-    nets = [c["net"] for _lb, c in sera_coats(sex) if c.get("net")]
+    nets = sorted({c["net"] for _lb, c in sera_coats(sex) if c.get("net")})
     for it in T["mask"]:                        # the net over the nomad gas mask: only with both
         if it["label"] != SERA_GAS[0]:
             it["hide"] = list(it["hide"]) + nets
@@ -1754,7 +1755,7 @@ if KELLIE:
 U_ADDED = {"WAXED RAINCOAT": ("downs-bow", 5), "NOMAD PONCHO": ("weeks", 8), "BUCK HEAD PACK": ("downs-hunting-rifle", 4),
            "WORN BUCK HEAD PACK": ("exec-bow", 5), "NOMAD GAS MASK": ("molotov-downs", 5), "BURLAP MASK": ("shiv-kills", 4),
            "GREEN ROBE": ("special-executions", 5), "GREY ROBE": ("shiv-kills", 3), "BROWN ROBE": ("survivors", 4), "OLIVE BELTED COAT": ("streak", 4),
-           "DARK BELTED COAT": ("long-range-downs", 5), "PLUM BELTED COAT": ("last-one-standing", 4), "CORD BELTED COAT": ("exec-hunting-rifle", 4)}
+           "DARK BELTED COAT": ("long-range-downs", 5), "DARK NOMAD PONCHO": ("last-one-standing", 4), "CORD BELTED COAT": ("exec-hunting-rifle", 4)}
 # the rows of OUTFITS: a feat of their own (feat, level), off the ladder (a row on it moves the feats of every row behind it)
 U_OUTFITS = {"PILOT HAT": ("long-range-downs", 6), "BLACK DURAG": ("rapid-kills", 4), "PURPLE DURAG": ("rapid-kills", 6), "CAMO CAP": ("downs-hunting-rifle", 4),
              "NICK'S BEANIE": ("marks", 4), "NICK'S JACKET AND VEST": ("exec-9mm", 6), "SETH'S JACKET": ("weeks", 5), "ISAAC'S COAT": ("executions", 8),
